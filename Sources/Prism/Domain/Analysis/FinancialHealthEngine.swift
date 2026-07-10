@@ -226,6 +226,8 @@ public enum FinancialMetricResultError: Error, Equatable, Sendable {
     case unsupportedFormulaVersion(String)
     case numeratorCurrencyMismatch(expected: Currency, actual: Currency)
     case denominatorCurrencyMismatch(expected: Currency, actual: Currency)
+    case invalidNumerator(id: FinancialHealthMetricID)
+    case invalidDenominator(id: FinancialHealthMetricID)
 }
 
 public struct FinancialMetricResult: Codable, Equatable, Sendable {
@@ -266,6 +268,14 @@ public struct FinancialMetricResult: Codable, Equatable, Sendable {
                 expected: currency,
                 actual: money.currency
             )
+        }
+        if id != .savingsRate,
+           case let .available(money) = numerator,
+           money.amount < .zero {
+            throw FinancialMetricResultError.invalidNumerator(id: id)
+        }
+        if case let .available(money) = denominator, money.amount < .zero {
+            throw FinancialMetricResultError.invalidDenominator(id: id)
         }
 
         self.id = id

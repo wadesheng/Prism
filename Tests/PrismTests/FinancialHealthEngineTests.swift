@@ -333,6 +333,76 @@ struct FinancialHealthEngineTests {
         }
     }
 
+    @Test("Debt ratio construction rejects a negative available numerator")
+    func debtRatioRejectsNegativeNumerator() {
+        #expect(throws: FinancialMetricResultError.invalidNumerator(id: .debtRatio)) {
+            try FinancialMetricResult(
+                id: .debtRatio,
+                numerator: .available(healthMoney("-1")),
+                denominator: .available(healthMoney("2")),
+                formulaVersion: FinancialHealthEngine.formulaVersion,
+                currency: .cny
+            )
+        }
+    }
+
+    @Test("Every health metric rejects a negative available denominator")
+    func allMetricsRejectNegativeDenominators() {
+        for id in FinancialHealthMetricID.allCases {
+            #expect(throws: FinancialMetricResultError.invalidDenominator(id: id)) {
+                try FinancialMetricResult(
+                    id: id,
+                    numerator: .available(healthMoney("1")),
+                    denominator: .available(healthMoney("-2")),
+                    formulaVersion: FinancialHealthEngine.formulaVersion,
+                    currency: .cny
+                )
+            }
+        }
+    }
+
+    @Test("Savings metrics preserve a negative numerator through Codable")
+    func negativeSavingsOperandRoundTrip() throws {
+        let original = try FinancialMetricResult(
+            id: .savingsRate,
+            numerator: .available(healthMoney("-1")),
+            denominator: .available(healthMoney("2")),
+            formulaVersion: FinancialHealthEngine.formulaVersion,
+            currency: .cny
+        )
+
+        let encoded = try JSONEncoder().encode(original)
+        let decoded = try JSONDecoder().decode(FinancialMetricResult.self, from: encoded)
+
+        #expect(decoded == original)
+        #expect(decoded.value == .available(try healthDecimal("-0.5")))
+    }
+
+    @Test("FinancialMetricResult decoding rejects coordinated negative operand and value tampering")
+    func metricDecodingRejectsCoordinatedNegativeTampering() throws {
+        let metric = try FinancialMetricResult(
+            id: .debtRatio,
+            numerator: .available(healthMoney("1")),
+            denominator: .available(healthMoney("2")),
+            formulaVersion: FinancialHealthEngine.formulaVersion,
+            currency: .cny
+        )
+        var object = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(metric)) as? [String: Any]
+        )
+        var numerator = try #require(object["numerator"] as? [String: Any])
+        var money = try #require(numerator["money"] as? [String: Any])
+        money["amount"] = -1
+        numerator["money"] = money
+        object["numerator"] = numerator
+        object["value"] = ["kind": "available", "value": NSDecimalNumber(string: "-0.5")]
+        let corrupted = try JSONSerialization.data(withJSONObject: object)
+
+        #expect(throws: FinancialMetricResultError.invalidNumerator(id: .debtRatio)) {
+            try JSONDecoder().decode(FinancialMetricResult.self, from: corrupted)
+        }
+    }
+
     @Test("FinancialMetricResult decoding cannot bypass currency validation")
     func metricDecodingReusesCurrencyValidation() throws {
         let report = try FinancialHealthEngine().analyze(healthInput())
@@ -358,7 +428,7 @@ struct FinancialHealthEngineTests {
         var object = try #require(
             JSONSerialization.jsonObject(with: JSONEncoder().encode(metric)) as? [String: Any]
         )
-        object["value"] = ["kind": "available", "value": "0.99"]
+        object["value"] = ["kind": "available", "value": NSDecimalNumber(string: "0.99")]
         let corrupted = try JSONSerialization.data(withJSONObject: object)
 
         #expect(throws: DecodingError.self) {
@@ -416,7 +486,10 @@ struct FinancialHealthEngineTests {
         )
         var metrics = try #require(object["metrics"] as? [[String: Any]])
         let debtIndex = try #require(metrics.firstIndex { $0["id"] as? String == "debtServicePressure" })
-        metrics[debtIndex]["value"] = ["kind": "available", "value": "0.99"]
+        metrics[debtIndex]["value"] = [
+            "kind": "available",
+            "value": NSDecimalNumber(string: "0.99")
+        ]
         object["metrics"] = metrics
         let corrupted = try JSONSerialization.data(withJSONObject: object)
 
