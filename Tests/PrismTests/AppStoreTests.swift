@@ -574,6 +574,102 @@ struct AppStoreTests {
         #expect(store.snapshot?.revision == 2)
     }
 
+    @Test("Updating to the current reporting currency is a successful no-op")
+    @MainActor
+    func reportingCurrencyNoOp() async throws {
+        let original = try makeSnapshot(reportingCurrency: .cny, revision: 3)
+        let repository = ControllableRepository(loadBehavior: .succeed(original))
+        let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
+        await store.load()
+
+        let succeeded = await store.updateReportingCurrency(.cny)
+
+        #expect(succeeded)
+        #expect(store.snapshot == original)
+        #expect(await repository.saves().isEmpty)
+        #expect(await repository.saveExpectations().isEmpty)
+    }
+
+    @Test("Reporting currency saves with CAS even when conversion rates are missing")
+    @MainActor
+    func reportingCurrencyUpdate() async throws {
+        let asset = try makeAsset(name: "CNY cash")
+        let valuation = try Valuation(
+            assetID: asset.id,
+            value: Money(100, currency: .cny),
+            asOf: initialDate,
+            source: "manual",
+            method: .manual
+        )
+        let original = try LedgerSnapshot(
+            portfolio: Portfolio(assets: [asset], valuations: [valuation]),
+            exchangeRateBook: ExchangeRateBook(rates: [], snapshotDate: initialDate),
+            reportingCurrency: .cny,
+            revision: 6,
+            updatedAt: initialDate
+        )
+        let repository = ControllableRepository(loadBehavior: .succeed(original))
+        let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
+        await store.load()
+
+        let succeeded = await store.updateReportingCurrency(.usd)
+
+        #expect(succeeded)
+        #expect(store.snapshot?.reportingCurrency == .usd)
+        #expect(store.snapshot?.revision == 7)
+        #expect(store.snapshot?.updatedAt == mutationDate)
+        #expect(await repository.saves() == [store.snapshot])
+        #expect(await repository.saveExpectations() == [6])
+    }
+
+    @Test("Reporting currency save failure keeps the prior snapshot")
+    @MainActor
+    func reportingCurrencySaveFailure() async throws {
+        let original = try makeSnapshot(reportingCurrency: .cny, revision: 4)
+        let repository = ControllableRepository(
+            loadBehavior: .succeed(original),
+            failSaves: true
+        )
+        let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
+        await store.load()
+
+        let succeeded = await store.updateReportingCurrency(.hkd)
+
+        #expect(succeeded == false)
+        #expect(store.snapshot == original)
+        #expect(store.lastError == .repository(.saveFailed))
+        #expect(await repository.saves().isEmpty)
+        #expect(await repository.saveExpectations() == [4])
+    }
+
+    @Test("A second reporting currency update is rejected while the first save is busy")
+    @MainActor
+    func reportingCurrencyBusy() async throws {
+        let original = try makeSnapshot(reportingCurrency: .cny, revision: 2)
+        let repository = ControllableRepository(
+            loadBehavior: .succeed(original),
+            suspendSaves: true
+        )
+        let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
+        await store.load()
+
+        let firstUpdate = Task { @MainActor in
+            await store.updateReportingCurrency(.usd)
+        }
+        await repository.waitUntilSaveSuspends()
+
+        let secondSucceeded = await store.updateReportingCurrency(.hkd)
+        #expect(secondSucceeded == false)
+        #expect(store.lastError == .busy)
+        #expect(store.snapshot == original)
+        #expect(await repository.saveExpectations() == [2])
+
+        await repository.resumeSave()
+        #expect(await firstUpdate.value)
+        #expect(store.snapshot?.reportingCurrency == .usd)
+        #expect(store.snapshot?.revision == 3)
+    }
+
     @Test("In-memory repository rejects stale and conflicting saves")
     func inMemoryRevisionRules() async throws {
         let initial = try makeSnapshot(revision: 2)

@@ -203,14 +203,44 @@ public final class AppStore {
         }
     }
 
-    private func mutate(_ build: (LedgerSnapshot) throws -> LedgerSnapshot) async {
+    @discardableResult
+    public func updateReportingCurrency(_ currency: Currency) async -> Bool {
         guard operation == .none else {
             recordBusy()
-            return
+            return false
         }
         guard let current = snapshot else {
             fail(.noSnapshot)
-            return
+            return false
+        }
+        guard current.reportingCurrency != currency else {
+            return true
+        }
+
+        return await mutate { current in
+            let (nextRevision, overflow) = current.revision.addingReportingOverflow(1)
+            guard !overflow else {
+                throw AppStoreError.revisionOverflow
+            }
+            return try LedgerSnapshot(
+                portfolio: current.portfolio,
+                exchangeRateBook: current.exchangeRateBook,
+                reportingCurrency: currency,
+                revision: nextRevision,
+                updatedAt: max(self.clock.now(), current.updatedAt)
+            )
+        }
+    }
+
+    @discardableResult
+    private func mutate(_ build: (LedgerSnapshot) throws -> LedgerSnapshot) async -> Bool {
+        guard operation == .none else {
+            recordBusy()
+            return false
+        }
+        guard let current = snapshot else {
+            fail(.noSnapshot)
+            return false
         }
 
         operation = .mutating
@@ -221,6 +251,7 @@ public final class AppStore {
             snapshot = proposed
             loadState = .loaded
             lastError = nil
+            return true
         } catch let error as AppStoreError {
             fail(error)
         } catch is PortfolioError {
@@ -230,6 +261,7 @@ public final class AppStore {
         } catch {
             fail(mapRepositoryError(error, fallback: .saveFailed))
         }
+        return false
     }
 
     private func replacingPortfolio(

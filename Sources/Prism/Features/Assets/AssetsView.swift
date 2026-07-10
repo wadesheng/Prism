@@ -52,7 +52,8 @@ struct AssetsView: View {
             if assets.isEmpty {
                 VStack(spacing: 12) {
                     ContentUnavailableView(query.isEmpty ? "还没有资产" : "没有匹配的资产", systemImage: "building.columns", description: Text(query.isEmpty ? "添加第一项资产及估值，开始建立净资产视图。" : "尝试更短的名称、类别或清空搜索。"))
-                    Button("添加资产") { editorDraft = AssetEditorDraft() }.keyboardShortcut("n", modifiers: [.command])
+                    Button("添加资产") { editorDraft = AssetEditorDraft() }
+                        .help("添加资产及当前估值；也可使用财务菜单中的“添加资产”。")
                 }
             } else {
                 HSplitView {

@@ -17,13 +17,21 @@ struct ContentView: View {
         .toolbar {
             ToolbarItemGroup {
                 Button { refresh() } label: { Label("刷新", systemImage: "arrow.clockwise") }
-                    .keyboardShortcut("r", modifiers: [.command]).help("从本地账本重新载入")
+                    .help("从本地账本重新载入")
                 Button { showAssetEditor = true } label: { Label("添加资产", systemImage: "plus") }
-                    .keyboardShortcut("n", modifiers: [.command]).help("添加资产及当前估值")
+                    .help("添加资产及当前估值")
                 Button {} label: { Label("导入", systemImage: "square.and.arrow.down") }
                     .disabled(true).help("批量导入界面将在后续版本开放")
             }
         }
+        .focusedSceneValue(
+            \.prismActions,
+            PrismFocusedActions(
+                refresh: refresh,
+                addAsset: { showAssetEditor = true },
+                importAssets: nil
+            )
+        )
         .sheet(isPresented: $showAssetEditor) {
             AssetEditor(draft: AssetEditorDraft(), title: "添加资产") { result in
                 await store.addAsset(result.asset, initialValuation: result.valuation)

@@ -5,6 +5,7 @@ import SwiftUI
 struct PrismApp: App {
     @NSApplicationDelegateAdaptor(PrismAppDelegate.self) private var appDelegate
     @State private var context = SharedAppContext()
+    @State private var preferences = AppPreferences()
 
     var body: some Scene {
         WindowGroup("Prism", id: "main") {
@@ -12,9 +13,12 @@ struct PrismApp: App {
                 .frame(minWidth: 980, minHeight: 640)
         }
         .defaultSize(width: 1180, height: 760)
+        .commands {
+            PrismCommands()
+        }
 
         Settings {
-            SettingsView()
+            SettingsView(context: context, preferences: preferences)
         }
     }
 }
