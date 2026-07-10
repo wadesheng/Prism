@@ -30,7 +30,7 @@ public final class AppStore {
 
     @ObservationIgnored private let repository: any LedgerRepository
     @ObservationIgnored private let clock: any AppClock
-    @ObservationIgnored private var isMutating = false
+    @ObservationIgnored internal private(set) var isMutating = false
 
     public init(repository: any LedgerRepository, clock: any AppClock = SystemAppClock()) {
         self.repository = repository

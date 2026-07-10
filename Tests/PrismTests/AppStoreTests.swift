@@ -163,6 +163,33 @@ struct AppStoreTests {
         #expect(await repository.saves().isEmpty)
     }
 
+    @Test("Updating an asset replaces its fields and saves the next revision")
+    @MainActor
+    func updateAsset() async throws {
+        let originalAsset = try makeAsset(name: "Original")
+        let original = try makeSnapshot(assets: [originalAsset], revision: 7)
+        let repository = ControllableRepository(loadBehavior: .succeed(original))
+        let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
+        await store.load()
+        let replacement = try Asset(
+            id: originalAsset.id,
+            name: "Replacement",
+            category: .stock,
+            market: .unitedStates,
+            currency: .usd,
+            liquidity: .medium,
+            quantity: 12,
+            costBasis: Money(345, currency: .usd)
+        )
+
+        await store.updateAsset(replacement)
+
+        #expect(store.snapshot?.portfolio.assets == [replacement])
+        #expect(store.snapshot?.revision == 8)
+        #expect(store.snapshot?.updatedAt == mutationDate)
+        #expect(await repository.saves() == [store.snapshot])
+    }
+
     @Test("Archiving an asset preserves every other field")
     @MainActor
     func archiveAssetPreservesFields() async throws {
@@ -254,13 +281,21 @@ struct AppStoreTests {
 
         let firstTask = Task { @MainActor in await store.addAsset(first) }
         await repository.waitUntilSaveSuspends()
+
+        #expect(store.snapshot == original)
+        #expect(store.snapshot?.revision == 0)
+        #expect(store.snapshot?.portfolio.assets.isEmpty == true)
+        #expect(store.isMutating)
+
         await store.addAsset(second)
         #expect(store.lastError == .busy)
+        #expect(store.snapshot == original)
         await repository.resumeSave()
         await firstTask.value
 
         #expect(store.snapshot?.portfolio.assets == [first])
         #expect(store.snapshot?.revision == 1)
+        #expect(store.isMutating == false)
     }
 
     @Test("In-memory repository rejects stale and conflicting saves")
