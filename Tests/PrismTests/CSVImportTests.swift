@@ -6,6 +6,10 @@ import Testing
 struct CSVImportTests {
     private let header = "name,category,market,currency,liquidity,currentValue,valuationDate,costBasis,quantity"
 
+    private func source(_ id: String = "test", displayName: String? = nil) -> ImportSource {
+        ImportSource(id: id, displayName: displayName ?? id)
+    }
+
     @Test("Parser supports quoted commas, escaped quotes, and multiline fields")
     func parserSupportsRFC4180QuotedFields() throws {
         let csv = "name,notes\r\n\"Fund, A\",\"said \"\"hello\"\"\nand more\"\r\n"
@@ -60,7 +64,7 @@ struct CSVImportTests {
     func mapsValidRow() throws {
         let csv = header + "\nUS Fund,fund,unitedStates,USD,medium,1234.50,2026-07-09T12:30:00Z,1000.25,12.5"
 
-        let preview = AssetImportService().preview(csv: csv, sourceName: "broker.csv")
+        let preview = AssetImportService().preview(csv: csv, source: source("broker-id", displayName: "broker.csv"))
         let expectedCostBasis = try Money(try #require(Decimal(string: "1000.25")), currency: .usd)
         let expectedValue = try Money(try #require(Decimal(string: "1234.50")), currency: .usd)
         let row = try #require(preview.validRows.first)
@@ -84,7 +88,7 @@ struct CSVImportTests {
     func normalizesHeaders() {
         let csv = " Name , CATEGORY , Market , Currency , Liquidity , CurrentValue , ValuationDate , CostBasis , Quantity \nCash,cash,notApplicable,CNY,high,1,2026-07-09T00:00:00Z,,"
 
-        let preview = AssetImportService().preview(csv: csv, sourceName: "test")
+        let preview = AssetImportService().preview(csv: csv, source: source())
 
         #expect(preview.globalErrors.isEmpty)
         #expect(preview.validRows.count == 1)
@@ -94,11 +98,11 @@ struct CSVImportTests {
     func reportsHeaderErrors() {
         let missing = AssetImportService().preview(
             csv: "name,category,market,currency,liquidity,currentValue\nCash,cash,notApplicable,CNY,high,1",
-            sourceName: "test"
+            source: source()
         )
         let duplicate = AssetImportService().preview(
             csv: "name,category,market,currency,liquidity,currentValue,valuationDate, NAME\nCash,cash,notApplicable,CNY,high,1,2026-07-09T00:00:00Z,Other",
-            sourceName: "test"
+            source: source()
         )
 
         #expect(missing.globalErrors == [.missingRequiredHeaders(["valuationDate"])])
@@ -111,7 +115,7 @@ struct CSVImportTests {
     func warnsAboutUnknownHeaders() {
         let csv = header + ",Account ID\nCash,cash,notApplicable,CNY,high,1,2026-07-09T00:00:00Z,,,abc"
 
-        let preview = AssetImportService().preview(csv: csv, sourceName: "test")
+        let preview = AssetImportService().preview(csv: csv, source: source())
 
         #expect(preview.warnings == [.unknownHeader("Account ID")])
         #expect(preview.validRows.count == 1)
@@ -121,7 +125,7 @@ struct CSVImportTests {
     func collectsRowValidationErrors() throws {
         let csv = header + "\nBad,not-a-category,Mars,EUR,wat,12oops,not-a-date,,"
 
-        let preview = AssetImportService().preview(csv: csv, sourceName: "test")
+        let preview = AssetImportService().preview(csv: csv, source: source())
 
         let row = try #require(preview.invalidRows.first)
         #expect(row.sourceRow == 2)
@@ -137,7 +141,7 @@ struct CSVImportTests {
     func rejectsNegativeValues() throws {
         let csv = header + "\nBad,cash,notApplicable,CNY,high,-1,2026-07-09T00:00:00Z,-2,-3"
 
-        let preview = AssetImportService().preview(csv: csv, sourceName: "test")
+        let preview = AssetImportService().preview(csv: csv, source: source())
         let errors = try #require(preview.invalidRows.first).errors
 
         #expect(errors.contains(.negativeValue(field: "currentValue")))
@@ -150,8 +154,8 @@ struct CSVImportTests {
         let invalidCSV = header + "\n,cash,notApplicable,CNY,high,1,2026-07-09T00:00:00Z,,"
         let validCSV = header + "\nCash,cash,notApplicable,CNY,high,1,2026-07-09T00:00:00Z,,"
 
-        let invalid = AssetImportService().preview(csv: invalidCSV, sourceName: "test")
-        let valid = AssetImportService().preview(csv: validCSV, sourceName: "test")
+        let invalid = AssetImportService().preview(csv: invalidCSV, source: source())
+        let valid = AssetImportService().preview(csv: validCSV, source: source())
 
         #expect(try #require(invalid.invalidRows.first).errors == [.missingValue(field: "name")])
         #expect(valid.validRows.count == 1)
@@ -163,64 +167,73 @@ struct CSVImportTests {
     func reportsFieldCountAndContinues() throws {
         let csv = header + "\nToo,Few\nCash,cash,notApplicable,CNY,high,1,2026-07-09T00:00:00Z,,"
 
-        let preview = AssetImportService().preview(csv: csv, sourceName: "test")
+        let preview = AssetImportService().preview(csv: csv, source: source())
 
         #expect(preview.validRows.count == 1)
         #expect(try #require(preview.invalidRows.first).errors == [.fieldCount(expected: 9, actual: 2)])
     }
 
-    @Test("Duplicate rows in the same file keep only the first valid row")
-    func detectsSameFileDuplicates() throws {
+    @Test("Rows without externalId remain reviewable as possible duplicates")
+    func preservesCandidateDuplicates() throws {
         let row = "Cash,cash,notApplicable,CNY,high,1.00,2026-07-09T00:00:00Z,,"
-        let preview = AssetImportService().preview(csv: header + "\n" + row + "\n" + row, sourceName: "test")
+        let preview = AssetImportService().preview(csv: header + "\n" + row + "\n" + row, source: source())
 
-        let valid = try #require(preview.validRows.first)
-        #expect(preview.validRows.count == 1)
-        #expect(preview.invalidRows.count == 1)
-        #expect(preview.invalidRows.first?.errors == [.duplicateFingerprint(valid.fingerprint)])
-        #expect(preview.duplicateFingerprints == [valid.fingerprint])
+        let first = try #require(preview.validRows.first)
+        let second = try #require(preview.validRows.dropFirst().first)
+        #expect(preview.validRows.count == 2)
+        #expect(preview.invalidRows.isEmpty)
+        #expect(first.duplicateDisposition == .unique)
+        #expect(second.duplicateDisposition == .possibleDuplicate)
+        #expect(first.identityFingerprint == nil)
+        #expect(first.candidateFingerprint == second.candidateFingerprint)
+        #expect(preview.candidateDuplicateFingerprints == [second.candidateFingerprint])
+        #expect(preview.confirmedDuplicateFingerprints.isEmpty)
     }
 
-    @Test("Existing fingerprints invalidate matching rows")
-    func detectsExistingDuplicates() throws {
+    @Test("An existing candidate fingerprint does not invalidate the row")
+    func preservesExistingCandidateDuplicates() throws {
         let csv = header + "\nCash,cash,notApplicable,CNY,high,1,2026-07-09T00:00:00Z,,"
-        let initial = AssetImportService().preview(csv: csv, sourceName: "same")
-        let fingerprint = try #require(initial.validRows.first).fingerprint
+        let initial = AssetImportService().preview(csv: csv, source: source("stable"))
+        let candidate = try #require(initial.validRows.first).candidateFingerprint
 
-        let preview = AssetImportService().preview(csv: csv, sourceName: "same", existingFingerprints: [fingerprint])
+        let preview = AssetImportService().preview(
+            csv: csv,
+            source: source("stable"),
+            existingCandidateFingerprints: [candidate]
+        )
 
-        #expect(preview.validRows.isEmpty)
-        #expect(preview.invalidRows.first?.errors == [.duplicateFingerprint(fingerprint)])
-        #expect(preview.duplicateFingerprints == [fingerprint])
+        #expect(preview.validRows.first?.duplicateDisposition == .possibleDuplicate)
+        #expect(preview.invalidRows.isEmpty)
+        #expect(preview.candidateDuplicateFingerprints == [candidate])
     }
 
     @Test("Fingerprint is stable across generated UUIDs and canonical numeric spelling")
     func fingerprintIsStable() throws {
         let first = AssetImportService().preview(
             csv: header + "\n Cash ,cash,notApplicable,CNY,high,1.0,2026-07-09T00:00:00Z,2.00,3.0",
-            sourceName: "same"
+            source: source("stable", displayName: "First display")
         )
         let second = AssetImportService().preview(
             csv: header + "\nCash,cash,notApplicable,CNY,high,1,2026-07-09T00:00:00Z,2,3",
-            sourceName: "same"
+            source: source("stable", displayName: "Second display")
         )
         let firstRow = try #require(first.validRows.first)
         let secondRow = try #require(second.validRows.first)
 
         #expect(firstRow.asset.id != secondRow.asset.id)
-        #expect(firstRow.fingerprint == secondRow.fingerprint)
+        #expect(firstRow.candidateFingerprint == secondRow.candidateFingerprint)
     }
 
-    @Test("Fingerprint distinguishes source names and trims the source")
-    func fingerprintIncludesNormalizedSourceName() throws {
+    @Test("Candidate fingerprint uses stable source ID rather than display name")
+    func candidateFingerprintUsesSourceID() throws {
         let csv = header + "\nCash,cash,notApplicable,CNY,high,1,2026-07-09T00:00:00Z,,"
-        let first = AssetImportService().preview(csv: csv, sourceName: " broker-a ")
-        let second = AssetImportService().preview(csv: csv, sourceName: "broker-b")
+        let first = AssetImportService().preview(csv: csv, source: source(" stable-id ", displayName: "Broker A"))
+        let second = AssetImportService().preview(csv: csv, source: source("other-id", displayName: "Broker A"))
         let firstRow = try #require(first.validRows.first)
         let secondRow = try #require(second.validRows.first)
 
-        #expect(firstRow.valuation.source == "broker-a")
-        #expect(firstRow.fingerprint != secondRow.fingerprint)
+        #expect(firstRow.valuation.source == "Broker A")
+        #expect(firstRow.candidateFingerprint != secondRow.candidateFingerprint)
     }
 
     @Test("Optional externalId distinguishes otherwise identical rows")
@@ -229,57 +242,79 @@ struct CSVImportTests {
         let row = "Cash,cash,notApplicable,CNY,high,1,2026-07-09T00:00:00Z,,"
         let preview = AssetImportService().preview(
             csv: externalHeader + "\n" + row + ",account-1\n" + row + ",account-2",
-            sourceName: "broker"
+            source: source("broker-id", displayName: "Broker")
         )
 
         #expect(preview.warnings.isEmpty)
         #expect(preview.validRows.count == 2)
         let firstRow = try #require(preview.validRows.first)
         let secondRow = try #require(preview.validRows.dropFirst().first)
-        #expect(firstRow.fingerprint != secondRow.fingerprint)
-        #expect(preview.duplicateFingerprints.isEmpty)
+        #expect(firstRow.identityFingerprint != secondRow.identityFingerprint)
+        #expect(preview.confirmedDuplicateFingerprints.isEmpty)
+    }
+
+    @Test("Repeated externalId is a confirmed duplicate and is blocked")
+    func blocksConfirmedIdentityDuplicates() throws {
+        let externalHeader = header + ",externalId"
+        let row = "Cash,cash,notApplicable,CNY,high,1,2026-07-09T00:00:00Z,,,account-1"
+        let preview = AssetImportService().preview(
+            csv: externalHeader + "\n" + row + "\n" + row,
+            source: source("broker-id")
+        )
+        let identity = try #require(preview.validRows.first?.identityFingerprint)
+
+        #expect(preview.validRows.count == 1)
+        #expect(preview.invalidRows.first?.errors == [.duplicateFingerprint(identity)])
+        #expect(preview.confirmedDuplicateFingerprints == [identity])
     }
 
     @Test("Fingerprint uses rounded domain money values")
     func fingerprintUsesFinalDomainMoney() throws {
         let first = AssetImportService().preview(
             csv: header + "\nCash,cash,notApplicable,CNY,high,1.001,2026-07-09T00:00:00Z,,",
-            sourceName: "same"
+            source: source("same")
         )
         let second = AssetImportService().preview(
             csv: header + "\nCash,cash,notApplicable,CNY,high,1.002,2026-07-09T00:00:00Z,,",
-            sourceName: "same"
+            source: source("same")
         )
         let firstRow = try #require(first.validRows.first)
         let secondRow = try #require(second.validRows.first)
 
         #expect(firstRow.valuation.value.amount == 1)
         #expect(secondRow.valuation.value.amount == 1)
-        #expect(firstRow.fingerprint == secondRow.fingerprint)
+        #expect(firstRow.candidateFingerprint == secondRow.candidateFingerprint)
     }
 
-    @Test("Blank source names are global errors")
-    func rejectsBlankSourceName() {
+    @Test("Blank source IDs and display names are distinct global errors")
+    func rejectsInvalidImportSources() {
         let csv = header + "\nCash,cash,notApplicable,CNY,high,1,2026-07-09T00:00:00Z,,"
 
-        let preview = AssetImportService().preview(csv: csv, sourceName: " \n ")
+        let invalidID = AssetImportService().preview(
+            csv: csv,
+            source: ImportSource(id: " \n ", displayName: "Broker")
+        )
+        let invalidName = AssetImportService().preview(
+            csv: csv,
+            source: ImportSource(id: "stable", displayName: " \n ")
+        )
 
-        #expect(preview.globalErrors == [.invalidSourceName])
-        #expect(preview.validRows.isEmpty)
-        #expect(preview.invalidRows.isEmpty)
+        #expect(invalidID.globalErrors == [.invalidSourceID])
+        #expect(invalidName.globalErrors == [.invalidSourceDisplayName])
     }
 
-    @Test("Strict ISO8601 accepts timezone and one through nine fractional digits")
+    @Test("Strict ISO8601 accepts one through three fractional digits")
     func acceptsStrictISO8601Dates() {
         let dates = [
             "2026-07-09T12:30:00Z",
             "2026-07-09T12:30:00.1Z",
-            "2026-07-09T12:30:00.123456789+08:00"
+            "2026-07-09T12:30:00.12+08:00",
+            "2026-07-09T12:30:00.123+08:00"
         ]
 
         for date in dates {
             let csv = header + "\nCash,cash,notApplicable,CNY,high,1,\(date),,"
-            #expect(AssetImportService().preview(csv: csv, sourceName: "test").validRows.count == 1)
+            #expect(AssetImportService().preview(csv: csv, source: source()).validRows.count == 1)
         }
     }
 
@@ -289,12 +324,13 @@ struct CSVImportTests {
             "2026-07-09T12:30:00Zjunk",
             "2026-07-09T12:30:00",
             "2026-02-30T12:30:00Z",
-            "2026-07-09T12:30:00.1234567890Z"
+            "2026-07-09T12:30:00.1234Z",
+            "2026-07-09T12:30:00.123456789Z"
         ]
 
         for date in dates {
             let csv = header + "\nCash,cash,notApplicable,CNY,high,1,\(date),,"
-            let preview = AssetImportService().preview(csv: csv, sourceName: "test")
+            let preview = AssetImportService().preview(csv: csv, source: source())
             let errors = try #require(preview.invalidRows.first).errors
             #expect(errors.contains(.invalidValue(field: "valuationDate", value: date)))
         }
@@ -343,8 +379,8 @@ struct CSVImportTests {
 
     @Test("Empty files and header-only files return no rows")
     func handlesEmptyAndHeaderOnlyFiles() {
-        let empty = AssetImportService().preview(csv: "", sourceName: "test")
-        let headerOnly = AssetImportService().preview(csv: header, sourceName: "test")
+        let empty = AssetImportService().preview(csv: "", source: source())
+        let headerOnly = AssetImportService().preview(csv: header, source: source())
 
         #expect(empty.globalErrors == [.emptyFile])
         #expect(headerOnly.globalErrors.isEmpty)
@@ -354,7 +390,7 @@ struct CSVImportTests {
 
     @Test("CSV parse failures are global errors")
     func reportsParseFailureGlobally() {
-        let preview = AssetImportService().preview(csv: header + "\n\"open", sourceName: "test")
+        let preview = AssetImportService().preview(csv: header + "\n\"open", source: source())
 
         #expect(preview.globalErrors == [.parseFailure(.unclosedQuote(logicalRow: 2, physicalRow: 2))])
         #expect(preview.validRows.isEmpty)

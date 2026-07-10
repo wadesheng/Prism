@@ -19,12 +19,17 @@ public struct AssetImportService: Sendable {
 
     public func preview(
         csv: String,
-        sourceName: String,
-        existingFingerprints: Set<String> = []
+        source: ImportSource,
+        existingIdentityFingerprints: Set<String> = [],
+        existingCandidateFingerprints: Set<String> = []
     ) -> ImportPreview {
-        let normalizedSourceName = sourceName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalizedSourceName.isEmpty else {
-            return ImportPreview(globalErrors: [.invalidSourceName])
+        let normalizedSourceID = source.id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalizedSourceID.isEmpty else {
+            return ImportPreview(globalErrors: [.invalidSourceID])
+        }
+        let normalizedDisplayName = source.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalizedDisplayName.isEmpty else {
+            return ImportPreview(globalErrors: [.invalidSourceDisplayName])
         }
 
         let records: [CSVRecord]
@@ -45,8 +50,10 @@ public struct AssetImportService: Sendable {
 
         var validRows: [ValidImportRow] = []
         var invalidRows: [InvalidImportRow] = []
-        var duplicateFingerprints: [String] = []
-        var seenFingerprints = existingFingerprints
+        var confirmedDuplicateFingerprints: [String] = []
+        var candidateDuplicateFingerprints: [String] = []
+        var seenIdentityFingerprints = existingIdentityFingerprints
+        var seenCandidateFingerprints = existingCandidateFingerprints
 
         for record in records.dropFirst() {
             guard record.fields.count == headerRecord.fields.count else {
@@ -59,7 +66,7 @@ public struct AssetImportService: Sendable {
             }
 
             let values = standardValues(from: record.fields, indices: headerResult.indices)
-            let mapped = mapRow(values: values, sourceName: normalizedSourceName)
+            let mapped = mapRow(values: values, sourceDisplayName: normalizedDisplayName)
             guard mapped.errors.isEmpty, let asset = mapped.asset, let valuation = mapped.valuation else {
                 invalidRows.append(InvalidImportRow(
                     sourceRow: record.physicalStartRow,
@@ -68,28 +75,42 @@ public struct AssetImportService: Sendable {
                 ))
                 continue
             }
-            let fingerprint = fingerprint(
+            let candidateFingerprint = candidateFingerprint(
+                sourceID: normalizedSourceID,
                 asset: asset,
-                valuation: valuation,
-                externalID: values["externalId", default: ""]
+                valuation: valuation
             )
+            let externalID = values["externalId", default: ""].trimmingCharacters(in: .whitespacesAndNewlines)
+            let identityFingerprint = externalID.isEmpty
+                ? nil
+                : identityFingerprint(sourceID: normalizedSourceID, externalID: externalID)
 
-            if seenFingerprints.contains(fingerprint) {
-                duplicateFingerprints.append(fingerprint)
+            if let identityFingerprint, seenIdentityFingerprints.contains(identityFingerprint) {
+                confirmedDuplicateFingerprints.append(identityFingerprint)
                 invalidRows.append(InvalidImportRow(
                     sourceRow: record.physicalStartRow,
                     rawFields: record.fields,
-                    errors: [.duplicateFingerprint(fingerprint)]
+                    errors: [.duplicateFingerprint(identityFingerprint)]
                 ))
                 continue
             }
 
-            seenFingerprints.insert(fingerprint)
+            if let identityFingerprint {
+                seenIdentityFingerprints.insert(identityFingerprint)
+            }
+            let isPossibleDuplicate = identityFingerprint == nil
+                && seenCandidateFingerprints.contains(candidateFingerprint)
+            if isPossibleDuplicate {
+                candidateDuplicateFingerprints.append(candidateFingerprint)
+            }
+            seenCandidateFingerprints.insert(candidateFingerprint)
             validRows.append(ValidImportRow(
                 sourceRow: record.physicalStartRow,
                 asset: asset,
                 valuation: valuation,
-                fingerprint: fingerprint
+                identityFingerprint: identityFingerprint,
+                candidateFingerprint: candidateFingerprint,
+                duplicateDisposition: isPossibleDuplicate ? .possibleDuplicate : .unique
             ))
         }
 
@@ -97,7 +118,8 @@ public struct AssetImportService: Sendable {
             validRows: validRows,
             invalidRows: invalidRows,
             warnings: headerResult.warnings,
-            duplicateFingerprints: duplicateFingerprints
+            confirmedDuplicateFingerprints: confirmedDuplicateFingerprints,
+            candidateDuplicateFingerprints: candidateDuplicateFingerprints
         )
     }
 
@@ -136,7 +158,7 @@ public struct AssetImportService: Sendable {
         return values
     }
 
-    private func mapRow(values: [String: String], sourceName: String) -> MappedRow {
+    private func mapRow(values: [String: String], sourceDisplayName: String) -> MappedRow {
         var errors: [ImportValidationError] = []
         for header in Self.requiredHeaders where values[header, default: ""].isEmpty {
             errors.append(.missingValue(field: header))
@@ -171,7 +193,7 @@ public struct AssetImportService: Sendable {
                 assetID: asset.id,
                 value: try Money(currentValue, currency: currency),
                 asOf: valuationDate,
-                source: sourceName,
+                source: sourceDisplayName,
                 method: .manual
             )
             return MappedRow(
@@ -222,7 +244,7 @@ public struct AssetImportService: Sendable {
 
     private func dateValue(_ value: String, errors: inout [ImportValidationError]) -> Date? {
         guard !value.isEmpty else { return nil }
-        let pattern = #"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})$"#
+        let pattern = #"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,3})?(?:Z|[+-][0-9]{2}:[0-9]{2})$"#
         guard value.range(of: pattern, options: .regularExpression) != nil,
               Self.hasValidDateComponents(value) else {
             errors.append(.invalidValue(field: "valuationDate", value: value))
@@ -243,12 +265,15 @@ public struct AssetImportService: Sendable {
         return date
     }
 
-    private func fingerprint(asset: Asset, valuation: Valuation, externalID: String) -> String {
+    private func identityFingerprint(sourceID: String, externalID: String) -> String {
+        Self.sha256([sourceID, externalID])
+    }
+
+    private func candidateFingerprint(sourceID: String, asset: Asset, valuation: Valuation) -> String {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let canonicalFields = [
-            valuation.source.trimmingCharacters(in: .whitespacesAndNewlines),
-            externalID.trimmingCharacters(in: .whitespacesAndNewlines),
+            sourceID,
             asset.name.trimmingCharacters(in: .whitespacesAndNewlines),
             asset.category.rawValue,
             asset.market.rawValue,
@@ -259,7 +284,11 @@ public struct AssetImportService: Sendable {
             asset.costBasis.map { Self.canonicalDecimal($0.amount) } ?? "",
             asset.quantity.map(Self.canonicalDecimal) ?? ""
         ]
-        let digest = SHA256.hash(data: Data(canonicalFields.joined(separator: "\u{1F}").utf8))
+        return Self.sha256(canonicalFields)
+    }
+
+    private static func sha256(_ fields: [String]) -> String {
+        let digest = SHA256.hash(data: Data(fields.joined(separator: "\u{1F}").utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 

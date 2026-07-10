@@ -2,7 +2,8 @@ import Foundation
 
 public enum ImportValidationError: Error, Equatable, Sendable {
     case emptyFile
-    case invalidSourceName
+    case invalidSourceID
+    case invalidSourceDisplayName
     case parseFailure(CSVParseError)
     case missingRequiredHeaders([String])
     case duplicateHeader(String)
@@ -13,6 +14,21 @@ public enum ImportValidationError: Error, Equatable, Sendable {
     case duplicateFingerprint(String)
 }
 
+public struct ImportSource: Equatable, Sendable {
+    public let id: String
+    public let displayName: String
+
+    public init(id: String, displayName: String) {
+        self.id = id
+        self.displayName = displayName
+    }
+}
+
+public enum DuplicateDisposition: Equatable, Sendable {
+    case unique
+    case possibleDuplicate
+}
+
 public enum ImportWarning: Equatable, Sendable {
     case unknownHeader(String)
 }
@@ -21,13 +37,24 @@ public struct ValidImportRow: Equatable, Sendable {
     public let sourceRow: Int
     public let asset: Asset
     public let valuation: Valuation
-    public let fingerprint: String
+    public let identityFingerprint: String?
+    public let candidateFingerprint: String
+    public let duplicateDisposition: DuplicateDisposition
 
-    public init(sourceRow: Int, asset: Asset, valuation: Valuation, fingerprint: String) {
+    public init(
+        sourceRow: Int,
+        asset: Asset,
+        valuation: Valuation,
+        identityFingerprint: String?,
+        candidateFingerprint: String,
+        duplicateDisposition: DuplicateDisposition
+    ) {
         self.sourceRow = sourceRow
         self.asset = asset
         self.valuation = valuation
-        self.fingerprint = fingerprint
+        self.identityFingerprint = identityFingerprint
+        self.candidateFingerprint = candidateFingerprint
+        self.duplicateDisposition = duplicateDisposition
     }
 }
 
@@ -48,19 +75,22 @@ public struct ImportPreview: Equatable, Sendable {
     public let invalidRows: [InvalidImportRow]
     public let globalErrors: [ImportValidationError]
     public let warnings: [ImportWarning]
-    public let duplicateFingerprints: [String]
+    public let confirmedDuplicateFingerprints: [String]
+    public let candidateDuplicateFingerprints: [String]
 
     public init(
         validRows: [ValidImportRow] = [],
         invalidRows: [InvalidImportRow] = [],
         globalErrors: [ImportValidationError] = [],
         warnings: [ImportWarning] = [],
-        duplicateFingerprints: [String] = []
+        confirmedDuplicateFingerprints: [String] = [],
+        candidateDuplicateFingerprints: [String] = []
     ) {
         self.validRows = validRows
         self.invalidRows = invalidRows
         self.globalErrors = globalErrors
         self.warnings = warnings
-        self.duplicateFingerprints = duplicateFingerprints
+        self.confirmedDuplicateFingerprints = confirmedDuplicateFingerprints
+        self.candidateDuplicateFingerprints = candidateDuplicateFingerprints
     }
 }
