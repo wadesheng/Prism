@@ -154,3 +154,37 @@
 - [ ] **Step 4: Inspect the running UI at 1180×760 and 980×640 in light and dark appearance; record issues in `docs/TESTING.md` and fix every release-blocking issue**
 - [ ] **Step 5: Run `git diff --check` and scan for unfinished markers, forced unwraps in production code, hardcoded secrets and placeholder copy**
 - [ ] **Step 6: Update README with supported workflows, limitations, data location and recovery guidance**
+
+### Task 9: Encrypted SQLite Persistence and Keychain Key
+
+**Files:**
+- Modify: `Package.swift`
+- Create: `Sources/Prism/Services/Security/LedgerKeyProvider.swift`
+- Create: `Sources/Prism/Services/Security/KeychainLedgerKeyProvider.swift`
+- Create: `Sources/Prism/Stores/EncryptedSQLiteLedgerRepository.swift`
+- Modify: `Sources/Prism/App/PrismApp.swift`
+- Test: `Tests/PrismTests/EncryptedSQLiteLedgerRepositoryTests.swift`
+- Test: `Tests/PrismTests/KeychainLedgerKeyProviderTests.swift`
+
+- [x] **Step 1: Write failing tests for encrypted round trip, revision CAS, revision jumps, rollback, tampered ciphertext, wrong key, empty initialization and reopen persistence**
+
+```swift
+@Test func encryptedRepositoryPersistsWithoutPlaintext() async throws {
+    let repository = try EncryptedSQLiteLedgerRepository(
+        databaseURL: temporaryDatabaseURL,
+        keyProvider: FixedLedgerKeyProvider.testKey,
+        initialSnapshot: snapshot
+    )
+    try await repository.save(nextSnapshot, expectedRevision: snapshot.revision)
+    let bytes = try Data(contentsOf: temporaryDatabaseURL)
+    #expect(!bytes.contains(Data("Sensitive Asset Name".utf8)))
+    #expect(try await repository.load() == nextSnapshot)
+}
+```
+
+- [x] **Step 2: Run `swift test --filter EncryptedSQLiteLedgerRepositoryTests`; expect missing repository types**
+- [x] **Step 3: Link system SQLite3 and define a `LedgerKeyProvider` protocol with a deterministic in-memory test implementation**
+- [x] **Step 4: Implement Keychain create/read using a service-scoped 256-bit key; map duplicate, missing, access-denied and malformed key states to typed errors without logging key material**
+- [x] **Step 5: Implement SQLite schema version 2 with one encrypted ledger state row, integer-millisecond timestamps, AES-GCM associated data, serialized first-open, `BEGIN IMMEDIATE` CAS writes, rollback recovery and typed corruption/migration errors**
+- [x] **Step 6: Replace production in-memory bootstrap with the encrypted repository under Application Support; retain in-memory repositories only for previews and tests**
+- [x] **Step 7: Run repository tests, the full test suite and plaintext scans against temporary database/WAL/SHM files; expect pass and no sensitive fixture bytes**
