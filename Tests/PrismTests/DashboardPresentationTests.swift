@@ -120,7 +120,7 @@ struct DashboardPresentationTests {
 }
 
 private extension UUID {
-    init(_ suffix: Int) {
-        self.init(uuidString: String(format: "00000000-0000-0000-0000-%012d", suffix))!
+    init(_ suffix: UInt8) {
+        self.init(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, suffix))
     }
 }
