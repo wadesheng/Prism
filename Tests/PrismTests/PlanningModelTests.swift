@@ -7,12 +7,38 @@ private func planningMoney(_ amount: String, currency: Currency = .cny) throws -
     return try Money(decimal, currency: currency)
 }
 
+private func gregorianCalendar(timeZone: TimeZone = .gmt) -> Calendar {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = timeZone
+    return calendar
+}
+
+private func businessInstant(
+    year: Int,
+    month: Int,
+    day: Int,
+    hour: Int = 0,
+    minute: Int = 0,
+    timeZone: TimeZone = .gmt
+) throws -> Date {
+    let calendar = gregorianCalendar(timeZone: timeZone)
+    return try #require(calendar.date(from: DateComponents(
+        year: year,
+        month: month,
+        day: day,
+        hour: hour,
+        minute: minute
+    )))
+}
+
 private func cashFlowProfile(
     currency: Currency = .cny,
     stableMonthlyIncome: Money? = nil,
     variableMonthlyIncome: Money? = nil,
-    fixedMonthlyExpenses: Money? = nil,
-    variableMonthlyExpenses: Money? = nil,
+    necessaryFixedMonthlyExpenses: Money? = nil,
+    discretionaryFixedMonthlyExpenses: Money? = nil,
+    necessaryVariableMonthlyExpenses: Money? = nil,
+    discretionaryVariableMonthlyExpenses: Money? = nil,
     monthlyDebtPayments: Money? = nil,
     asOf: Date = Date(timeIntervalSinceReferenceDate: 1_000)
 ) throws -> CashFlowProfile {
@@ -20,8 +46,10 @@ private func cashFlowProfile(
         currency: currency,
         stableMonthlyIncome: stableMonthlyIncome ?? Money(10_000, currency: currency),
         variableMonthlyIncome: variableMonthlyIncome ?? Money(2_000, currency: currency),
-        fixedMonthlyExpenses: fixedMonthlyExpenses ?? Money(3_000, currency: currency),
-        variableMonthlyExpenses: variableMonthlyExpenses ?? Money(1_000, currency: currency),
+        necessaryFixedMonthlyExpenses: necessaryFixedMonthlyExpenses ?? Money(2_000, currency: currency),
+        discretionaryFixedMonthlyExpenses: discretionaryFixedMonthlyExpenses ?? Money(1_000, currency: currency),
+        necessaryVariableMonthlyExpenses: necessaryVariableMonthlyExpenses ?? Money(500, currency: currency),
+        discretionaryVariableMonthlyExpenses: discretionaryVariableMonthlyExpenses ?? Money(500, currency: currency),
         monthlyDebtPayments: monthlyDebtPayments ?? Money(2_500, currency: currency),
         asOf: asOf
     )
@@ -31,17 +59,23 @@ private func financialGoal(
     name: String = "Emergency fund",
     targetAmount: Money? = nil,
     preparedAmount: Money? = nil,
-    targetDate: Date = Date(timeIntervalSinceReferenceDate: 864_000),
+    targetDate: FinancialDate? = nil,
     acceptableDelayDays: Int = 30
 ) throws -> FinancialGoal {
     let id = try #require(UUID(uuidString: "00000000-0000-0000-0000-000000000101"))
+    let resolvedTargetDate: FinancialDate
+    if let targetDate {
+        resolvedTargetDate = targetDate
+    } else {
+        resolvedTargetDate = try FinancialDate(year: 2001, month: 1, day: 11)
+    }
     return try FinancialGoal(
         id: id,
         name: name,
         kind: .emergencyFund,
         targetAmount: targetAmount ?? Money(100_000, currency: .cny),
         preparedAmount: preparedAmount ?? Money(25_000, currency: .cny),
-        targetDate: targetDate,
+        targetDate: resolvedTargetDate,
         priority: .high,
         acceptableDelayDays: acceptableDelayDays,
         isArchived: false
@@ -56,7 +90,7 @@ struct PlanningModelTests {
 
         #expect(try profile.totalIncome == Money(12_000, currency: .cny))
         #expect(try profile.totalExpenses == Money(6_500, currency: .cny))
-        #expect(try profile.necessaryExpenses == Money(5_500, currency: .cny))
+        #expect(try profile.necessaryExpenses == Money(5_000, currency: .cny))
         #expect(try profile.netCashFlow == Money(5_500, currency: .cny))
     }
 
@@ -81,11 +115,17 @@ struct PlanningModelTests {
         #expect(throws: CashFlowProfileError.negativeVariableMonthlyIncome) {
             try cashFlowProfile(variableMonthlyIncome: Money(-1, currency: .cny))
         }
-        #expect(throws: CashFlowProfileError.negativeFixedMonthlyExpenses) {
-            try cashFlowProfile(fixedMonthlyExpenses: Money(-1, currency: .cny))
+        #expect(throws: CashFlowProfileError.negativeNecessaryFixedMonthlyExpenses) {
+            try cashFlowProfile(necessaryFixedMonthlyExpenses: Money(-1, currency: .cny))
         }
-        #expect(throws: CashFlowProfileError.negativeVariableMonthlyExpenses) {
-            try cashFlowProfile(variableMonthlyExpenses: Money(-1, currency: .cny))
+        #expect(throws: CashFlowProfileError.negativeDiscretionaryFixedMonthlyExpenses) {
+            try cashFlowProfile(discretionaryFixedMonthlyExpenses: Money(-1, currency: .cny))
+        }
+        #expect(throws: CashFlowProfileError.negativeNecessaryVariableMonthlyExpenses) {
+            try cashFlowProfile(necessaryVariableMonthlyExpenses: Money(-1, currency: .cny))
+        }
+        #expect(throws: CashFlowProfileError.negativeDiscretionaryVariableMonthlyExpenses) {
+            try cashFlowProfile(discretionaryVariableMonthlyExpenses: Money(-1, currency: .cny))
         }
         #expect(throws: CashFlowProfileError.negativeMonthlyDebtPayments) {
             try cashFlowProfile(monthlyDebtPayments: Money(-1, currency: .cny))
@@ -100,31 +140,46 @@ struct PlanningModelTests {
         #expect(throws: CashFlowProfileError.variableMonthlyIncomeCurrencyMismatch(expected: .cny, actual: .usd)) {
             try cashFlowProfile(variableMonthlyIncome: Money(1, currency: .usd))
         }
-        #expect(throws: CashFlowProfileError.fixedMonthlyExpensesCurrencyMismatch(expected: .cny, actual: .usd)) {
-            try cashFlowProfile(fixedMonthlyExpenses: Money(1, currency: .usd))
+        #expect(throws: CashFlowProfileError.necessaryFixedMonthlyExpensesCurrencyMismatch(expected: .cny, actual: .usd)) {
+            try cashFlowProfile(necessaryFixedMonthlyExpenses: Money(1, currency: .usd))
         }
-        #expect(throws: CashFlowProfileError.variableMonthlyExpensesCurrencyMismatch(expected: .cny, actual: .usd)) {
-            try cashFlowProfile(variableMonthlyExpenses: Money(1, currency: .usd))
+        #expect(throws: CashFlowProfileError.discretionaryFixedMonthlyExpensesCurrencyMismatch(expected: .cny, actual: .usd)) {
+            try cashFlowProfile(discretionaryFixedMonthlyExpenses: Money(1, currency: .usd))
+        }
+        #expect(throws: CashFlowProfileError.necessaryVariableMonthlyExpensesCurrencyMismatch(expected: .cny, actual: .usd)) {
+            try cashFlowProfile(necessaryVariableMonthlyExpenses: Money(1, currency: .usd))
+        }
+        #expect(throws: CashFlowProfileError.discretionaryVariableMonthlyExpensesCurrencyMismatch(expected: .cny, actual: .usd)) {
+            try cashFlowProfile(discretionaryVariableMonthlyExpenses: Money(1, currency: .usd))
         }
         #expect(throws: CashFlowProfileError.monthlyDebtPaymentsCurrencyMismatch(expected: .cny, actual: .usd)) {
             try cashFlowProfile(monthlyDebtPayments: Money(1, currency: .usd))
         }
     }
 
-    @Test("Cash flow rejects non-finite as-of dates")
-    func cashFlowRejectsNonFiniteDates() {
+    @Test("Cash flow rejects non-finite and out-of-range as-of dates")
+    func cashFlowRejectsInvalidDates() throws {
         #expect(throws: CashFlowProfileError.invalidAsOf) {
             try cashFlowProfile(asOf: Date(timeIntervalSinceReferenceDate: .nan))
         }
         #expect(throws: CashFlowProfileError.invalidAsOf) {
             try cashFlowProfile(asOf: Date(timeIntervalSinceReferenceDate: .infinity))
         }
+        #expect(throws: CashFlowProfileError.invalidAsOf) {
+            try cashFlowProfile(asOf: businessInstant(year: 1899, month: 12, day: 31))
+        }
+        #expect(throws: CashFlowProfileError.invalidAsOf) {
+            try cashFlowProfile(asOf: businessInstant(year: 2201, month: 1, day: 1))
+        }
+        #expect(throws: CashFlowProfileError.invalidAsOf) {
+            try cashFlowProfile(asOf: Date(timeIntervalSinceReferenceDate: 1_000_000_000_000))
+        }
     }
 
     @Test("Cash flow Codable reuses validation")
     func cashFlowDecodingRejectsInvalidRawData() {
-        let negative = Data(#"{"currency":"CNY","stableMonthlyIncome":{"amount":-1,"currency":"CNY"},"variableMonthlyIncome":{"amount":0,"currency":"CNY"},"fixedMonthlyExpenses":{"amount":0,"currency":"CNY"},"variableMonthlyExpenses":{"amount":0,"currency":"CNY"},"monthlyDebtPayments":{"amount":0,"currency":"CNY"},"asOf":0}"#.utf8)
-        let mismatch = Data(#"{"currency":"CNY","stableMonthlyIncome":{"amount":1,"currency":"USD"},"variableMonthlyIncome":{"amount":0,"currency":"CNY"},"fixedMonthlyExpenses":{"amount":0,"currency":"CNY"},"variableMonthlyExpenses":{"amount":0,"currency":"CNY"},"monthlyDebtPayments":{"amount":0,"currency":"CNY"},"asOf":0}"#.utf8)
+        let negative = Data(#"{"currency":"CNY","stableMonthlyIncome":{"amount":-1,"currency":"CNY"},"variableMonthlyIncome":{"amount":0,"currency":"CNY"},"necessaryFixedMonthlyExpenses":{"amount":0,"currency":"CNY"},"discretionaryFixedMonthlyExpenses":{"amount":0,"currency":"CNY"},"necessaryVariableMonthlyExpenses":{"amount":0,"currency":"CNY"},"discretionaryVariableMonthlyExpenses":{"amount":0,"currency":"CNY"},"monthlyDebtPayments":{"amount":0,"currency":"CNY"},"asOf":0}"#.utf8)
+        let mismatch = Data(#"{"currency":"CNY","stableMonthlyIncome":{"amount":1,"currency":"USD"},"variableMonthlyIncome":{"amount":0,"currency":"CNY"},"necessaryFixedMonthlyExpenses":{"amount":0,"currency":"CNY"},"discretionaryFixedMonthlyExpenses":{"amount":0,"currency":"CNY"},"necessaryVariableMonthlyExpenses":{"amount":0,"currency":"CNY"},"discretionaryVariableMonthlyExpenses":{"amount":0,"currency":"CNY"},"monthlyDebtPayments":{"amount":0,"currency":"CNY"},"asOf":0}"#.utf8)
 
         #expect(throws: CashFlowProfileError.negativeStableMonthlyIncome) {
             try JSONDecoder().decode(CashFlowProfile.self, from: negative)
@@ -149,13 +204,14 @@ struct PlanningModelTests {
         let referenceDate = Date(timeIntervalSinceReferenceDate: 0)
         let goal = try financialGoal(
             name: "  Emergency fund \n",
-            targetDate: Date(timeIntervalSinceReferenceDate: 10 * 86_400)
+            targetDate: FinancialDate(year: 2001, month: 1, day: 11)
         )
+        let calendar = gregorianCalendar()
 
         #expect(goal.name == "Emergency fund")
         #expect(try goal.remainingAmount == Money(75_000, currency: .cny))
-        #expect(goal.progressRatio == Decimal(string: "0.25"))
-        #expect(try goal.daysRemaining(relativeTo: referenceDate) == 10)
+        #expect(try goal.progressRatio() == Decimal(string: "0.25"))
+        #expect(try goal.daysRemaining(relativeTo: referenceDate, calendar: calendar) == 10)
     }
 
     @Test("Financial goals reject empty names")
@@ -199,13 +255,38 @@ struct PlanningModelTests {
         }
     }
 
-    @Test("Financial goals reject non-finite dates")
-    func goalRejectsNonFiniteDates() {
-        #expect(throws: FinancialGoalError.invalidTargetDate) {
-            try financialGoal(targetDate: Date(timeIntervalSinceReferenceDate: .nan))
+    @Test("Financial dates accept real Gregorian days in the business range")
+    func financialDateAcceptsValidLeapDay() throws {
+        let date = try FinancialDate(year: 2024, month: 2, day: 29)
+
+        #expect(date.year == 2024)
+        #expect(date.month == 2)
+        #expect(date.day == 29)
+    }
+
+    @Test("Financial dates reject years outside 1900 through 2200")
+    func financialDateRejectsOutOfRangeYears() {
+        #expect(throws: FinancialDateError.yearOutOfRange(1899)) {
+            try FinancialDate(year: 1899, month: 12, day: 31)
         }
-        #expect(throws: FinancialGoalError.invalidTargetDate) {
-            try financialGoal(targetDate: Date(timeIntervalSinceReferenceDate: -.infinity))
+        #expect(throws: FinancialDateError.yearOutOfRange(2201)) {
+            try FinancialDate(year: 2201, month: 1, day: 1)
+        }
+    }
+
+    @Test("Financial dates reject normalized but nonexistent Gregorian days")
+    func financialDateRejectsInvalidDay() {
+        #expect(throws: FinancialDateError.invalidDate(year: 2026, month: 2, day: 30)) {
+            try FinancialDate(year: 2026, month: 2, day: 30)
+        }
+    }
+
+    @Test("Financial date Codable reuses validation")
+    func financialDateDecodingRejectsInvalidRawData() {
+        let invalid = Data(#"{"year":2026,"month":2,"day":30}"#.utf8)
+
+        #expect(throws: FinancialDateError.invalidDate(year: 2026, month: 2, day: 30)) {
+            try JSONDecoder().decode(FinancialDate.self, from: invalid)
         }
     }
 
@@ -217,15 +298,40 @@ struct PlanningModelTests {
         )
 
         #expect(try goal.remainingAmount == Money.zero(currency: .hkd))
-        #expect(goal.progressRatio == Decimal(string: "1.5"))
+        #expect(try goal.progressRatio() == Decimal(string: "1.5"))
+    }
+
+    @Test("Financial goal progress reports Decimal overflow instead of returning NaN")
+    func goalProgressReportsOverflow() throws {
+        let goal = try financialGoal(
+            targetAmount: planningMoney("0.01"),
+            preparedAmount: Money(.greatestFiniteMagnitude, currency: .cny)
+        )
+
+        #expect(throws: FinancialGoalError.calculationFailed(.overflow)) {
+            try goal.progressRatio()
+        }
+    }
+
+    @Test("Financial goal progress accepts a finite Decimal approximation")
+    func goalProgressAcceptsFiniteApproximation() throws {
+        let goal = try financialGoal(
+            targetAmount: Money(3, currency: .cny),
+            preparedAmount: Money(1, currency: .cny)
+        )
+        let ratio = try goal.progressRatio()
+
+        #expect(!ratio.isNaN)
+        #expect(ratio > .zero)
+        #expect(ratio < Decimal(1))
     }
 
     @Test("Past target dates produce negative days remaining")
     func overdueGoal() throws {
         let referenceDate = Date(timeIntervalSinceReferenceDate: 20 * 86_400)
-        let goal = try financialGoal(targetDate: Date(timeIntervalSinceReferenceDate: 15 * 86_400))
+        let goal = try financialGoal(targetDate: FinancialDate(year: 2001, month: 1, day: 16))
 
-        #expect(try goal.daysRemaining(relativeTo: referenceDate) == -5)
+        #expect(try goal.daysRemaining(relativeTo: referenceDate, calendar: gregorianCalendar()) == -5)
     }
 
     @Test("Days remaining is stable across a daylight-saving transition")
@@ -233,10 +339,21 @@ struct PlanningModelTests {
         var pacificCalendar = Calendar(identifier: .gregorian)
         pacificCalendar.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
         let referenceDate = try #require(pacificCalendar.date(from: DateComponents(year: 2026, month: 3, day: 7, hour: 12)))
-        let targetDate = try #require(pacificCalendar.date(from: DateComponents(year: 2026, month: 3, day: 9, hour: 12)))
-        let goal = try financialGoal(targetDate: targetDate)
+        let goal = try financialGoal(targetDate: FinancialDate(year: 2026, month: 3, day: 9))
 
-        #expect(try goal.daysRemaining(relativeTo: referenceDate) == 2)
+        #expect(try goal.daysRemaining(relativeTo: referenceDate, calendar: pacificCalendar) == 2)
+    }
+
+    @Test("Days remaining follows the caller's Shanghai civil-day boundary")
+    func goalDaysRemainingUsesCallerTimeZone() throws {
+        let shanghai = try #require(TimeZone(identifier: "Asia/Shanghai"))
+        let calendar = gregorianCalendar(timeZone: shanghai)
+        let beforeMidnight = try businessInstant(year: 2026, month: 1, day: 1, hour: 23, minute: 30, timeZone: shanghai)
+        let afterMidnight = try businessInstant(year: 2026, month: 1, day: 2, hour: 0, minute: 30, timeZone: shanghai)
+        let goal = try financialGoal(targetDate: FinancialDate(year: 2026, month: 1, day: 2))
+
+        #expect(try goal.daysRemaining(relativeTo: beforeMidnight, calendar: calendar) == 1)
+        #expect(try goal.daysRemaining(relativeTo: afterMidnight, calendar: calendar) == 0)
     }
 
     @Test("Days remaining rejects a non-finite explicit reference date")
@@ -244,13 +361,28 @@ struct PlanningModelTests {
         let goal = try financialGoal()
 
         #expect(throws: FinancialGoalError.invalidReferenceDate) {
-            try goal.daysRemaining(relativeTo: Date(timeIntervalSinceReferenceDate: .nan))
+            try goal.daysRemaining(
+                relativeTo: Date(timeIntervalSinceReferenceDate: .nan),
+                calendar: gregorianCalendar()
+            )
+        }
+        #expect(throws: FinancialGoalError.invalidReferenceDate) {
+            try goal.daysRemaining(
+                relativeTo: businessInstant(year: 2201, month: 1, day: 1),
+                calendar: gregorianCalendar()
+            )
+        }
+        #expect(throws: FinancialGoalError.invalidReferenceDate) {
+            try goal.daysRemaining(
+                relativeTo: Date(timeIntervalSinceReferenceDate: 1_000_000_000_000),
+                calendar: gregorianCalendar()
+            )
         }
     }
 
     @Test("Financial goal Codable reuses validation")
     func goalDecodingRejectsInvalidRawData() {
-        let invalid = Data(#"{"id":"00000000-0000-0000-0000-000000000101","name":"Goal","kind":"housing","targetAmount":{"amount":0,"currency":"CNY"},"preparedAmount":{"amount":0,"currency":"CNY"},"targetDate":0,"priority":"high","acceptableDelayDays":0,"isArchived":false}"#.utf8)
+        let invalid = Data(#"{"id":"00000000-0000-0000-0000-000000000101","name":"Goal","kind":"housing","targetAmount":{"amount":0,"currency":"CNY"},"preparedAmount":{"amount":0,"currency":"CNY"},"targetDate":{"year":2026,"month":1,"day":1},"priority":"high","acceptableDelayDays":0,"isArchived":false}"#.utf8)
 
         #expect(throws: FinancialGoalError.invalidTargetAmount) {
             try JSONDecoder().decode(FinancialGoal.self, from: invalid)
@@ -266,7 +398,7 @@ struct PlanningModelTests {
             kind: .retirement,
             targetAmount: Money(9_000_000, currency: .hkd),
             preparedAmount: Money(2_000_000, currency: .hkd),
-            targetDate: Date(timeIntervalSinceReferenceDate: 1_000_000),
+            targetDate: FinancialDate(year: 2050, month: 6, day: 30),
             priority: .critical,
             acceptableDelayDays: 3_650,
             isArchived: true
@@ -282,8 +414,8 @@ struct PlanningModelTests {
 
     @Test("Financial health input accepts coherent same-currency values")
     func healthInputAcceptsValidValues() throws {
-        let cashFlow = try cashFlowProfile(currency: .usd)
         let referenceDate = Date(timeIntervalSinceReferenceDate: 2_000)
+        let cashFlow = try cashFlowProfile(currency: .usd, asOf: referenceDate)
         let input = try FinancialHealthInput(
             cashFlow: cashFlow,
             liquidAssets: Money(20_000, currency: .usd),
@@ -300,6 +432,36 @@ struct PlanningModelTests {
         #expect(input.totalAssets == expectedTotalAssets)
         #expect(input.totalLiabilities == expectedTotalLiabilities)
         #expect(input.referenceDate == referenceDate)
+    }
+
+    @Test("Financial health input rejects liquid assets above total assets")
+    func healthInputRejectsLiquidAssetsAboveTotalAssets() throws {
+        let cashFlow = try cashFlowProfile()
+
+        #expect(throws: FinancialHealthInputError.liquidAssetsExceedTotalAssets) {
+            try FinancialHealthInput(
+                cashFlow: cashFlow,
+                liquidAssets: Money(101, currency: .cny),
+                totalAssets: Money(100, currency: .cny),
+                totalLiabilities: Money(0, currency: .cny),
+                referenceDate: Date(timeIntervalSinceReferenceDate: 2_000)
+            )
+        }
+    }
+
+    @Test("Financial health input rejects cash flow observations after the reference instant")
+    func healthInputRejectsFutureCashFlow() throws {
+        let cashFlow = try cashFlowProfile(asOf: Date(timeIntervalSinceReferenceDate: 2_001))
+
+        #expect(throws: FinancialHealthInputError.cashFlowAsOfAfterReferenceDate) {
+            try FinancialHealthInput(
+                cashFlow: cashFlow,
+                liquidAssets: Money(1, currency: .cny),
+                totalAssets: Money(1, currency: .cny),
+                totalLiabilities: Money(0, currency: .cny),
+                referenceDate: Date(timeIntervalSinceReferenceDate: 2_000)
+            )
+        }
     }
 
     @Test("Financial health input rejects every negative balance")
@@ -332,12 +494,18 @@ struct PlanningModelTests {
         }
     }
 
-    @Test("Financial health input rejects non-finite reference dates")
-    func healthInputRejectsNonFiniteReferenceDate() throws {
+    @Test("Financial health input rejects non-finite and out-of-range reference dates")
+    func healthInputRejectsInvalidReferenceDate() throws {
         let cashFlow = try cashFlowProfile()
 
         #expect(throws: FinancialHealthInputError.invalidReferenceDate) {
             try FinancialHealthInput(cashFlow: cashFlow, liquidAssets: Money(1, currency: .cny), totalAssets: Money(1, currency: .cny), totalLiabilities: Money(1, currency: .cny), referenceDate: Date(timeIntervalSinceReferenceDate: .nan))
+        }
+        #expect(throws: FinancialHealthInputError.invalidReferenceDate) {
+            try FinancialHealthInput(cashFlow: cashFlow, liquidAssets: Money(1, currency: .cny), totalAssets: Money(1, currency: .cny), totalLiabilities: Money(1, currency: .cny), referenceDate: businessInstant(year: 2201, month: 1, day: 1))
+        }
+        #expect(throws: FinancialHealthInputError.invalidReferenceDate) {
+            try FinancialHealthInput(cashFlow: cashFlow, liquidAssets: Money(1, currency: .cny), totalAssets: Money(1, currency: .cny), totalLiabilities: Money(1, currency: .cny), referenceDate: Date(timeIntervalSinceReferenceDate: 1_000_000_000_000))
         }
     }
 
@@ -346,17 +514,39 @@ struct PlanningModelTests {
         let cashFlowData = try JSONEncoder().encode(cashFlowProfile())
         let rawCashFlowObject = try JSONSerialization.jsonObject(with: cashFlowData)
         let cashFlowObject = try #require(rawCashFlowObject as? [String: Any])
-        let invalidObject: [String: Any] = [
+        let mismatchObject: [String: Any] = [
             "cashFlow": cashFlowObject,
             "liquidAssets": ["amount": 1, "currency": "USD"],
             "totalAssets": ["amount": 1, "currency": "CNY"],
             "totalLiabilities": ["amount": 1, "currency": "CNY"],
+            "referenceDate": 2_000
+        ]
+        let liquidAssetsObject: [String: Any] = [
+            "cashFlow": cashFlowObject,
+            "liquidAssets": ["amount": 2, "currency": "CNY"],
+            "totalAssets": ["amount": 1, "currency": "CNY"],
+            "totalLiabilities": ["amount": 0, "currency": "CNY"],
+            "referenceDate": 2_000
+        ]
+        let futureCashFlowObject: [String: Any] = [
+            "cashFlow": cashFlowObject,
+            "liquidAssets": ["amount": 1, "currency": "CNY"],
+            "totalAssets": ["amount": 1, "currency": "CNY"],
+            "totalLiabilities": ["amount": 0, "currency": "CNY"],
             "referenceDate": 0
         ]
-        let invalid = try JSONSerialization.data(withJSONObject: invalidObject)
+        let mismatch = try JSONSerialization.data(withJSONObject: mismatchObject)
+        let excessiveLiquidAssets = try JSONSerialization.data(withJSONObject: liquidAssetsObject)
+        let futureCashFlow = try JSONSerialization.data(withJSONObject: futureCashFlowObject)
 
         #expect(throws: FinancialHealthInputError.liquidAssetsCurrencyMismatch(expected: .cny, actual: .usd)) {
-            try JSONDecoder().decode(FinancialHealthInput.self, from: invalid)
+            try JSONDecoder().decode(FinancialHealthInput.self, from: mismatch)
+        }
+        #expect(throws: FinancialHealthInputError.liquidAssetsExceedTotalAssets) {
+            try JSONDecoder().decode(FinancialHealthInput.self, from: excessiveLiquidAssets)
+        }
+        #expect(throws: FinancialHealthInputError.cashFlowAsOfAfterReferenceDate) {
+            try JSONDecoder().decode(FinancialHealthInput.self, from: futureCashFlow)
         }
     }
 

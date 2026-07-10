@@ -21,9 +21,11 @@ public enum FinancialGoalError: Error, Equatable, Sendable {
     case invalidTargetAmount
     case invalidPreparedAmount
     case preparedAmountCurrencyMismatch(expected: Currency, actual: Currency)
-    case invalidTargetDate
     case invalidReferenceDate
+    case targetDateNotRepresentable
+    case dayCalculationFailed
     case invalidAcceptableDelayDays(Int)
+    case calculationFailed(MoneyError)
 }
 
 public struct FinancialGoal: Codable, Hashable, Sendable {
@@ -32,7 +34,7 @@ public struct FinancialGoal: Codable, Hashable, Sendable {
     public let kind: GoalKind
     public let targetAmount: Money
     public let preparedAmount: Money
-    public let targetDate: Date
+    public let targetDate: FinancialDate
     public let priority: GoalPriority
     public let acceptableDelayDays: Int
     public let isArchived: Bool
@@ -43,7 +45,7 @@ public struct FinancialGoal: Codable, Hashable, Sendable {
         kind: GoalKind,
         targetAmount: Money,
         preparedAmount: Money,
-        targetDate: Date,
+        targetDate: FinancialDate,
         priority: GoalPriority,
         acceptableDelayDays: Int,
         isArchived: Bool = false
@@ -63,9 +65,6 @@ public struct FinancialGoal: Codable, Hashable, Sendable {
                 expected: targetAmount.currency,
                 actual: preparedAmount.currency
             )
-        }
-        guard targetDate.timeIntervalSinceReferenceDate.isFinite else {
-            throw FinancialGoalError.invalidTargetDate
         }
         guard (0...3_650).contains(acceptableDelayDays) else {
             throw FinancialGoalError.invalidAcceptableDelayDays(acceptableDelayDays)
@@ -91,21 +90,54 @@ public struct FinancialGoal: Codable, Hashable, Sendable {
         }
     }
 
-    public var progressRatio: Decimal {
-        preparedAmount.amount / targetAmount.amount
+    public func progressRatio() throws -> Decimal {
+        var prepared = preparedAmount.amount
+        var target = targetAmount.amount
+        var result = Decimal()
+        let error = NSDecimalDivide(&result, &prepared, &target, .bankers)
+
+        switch error {
+        case .noError:
+            guard !result.isNaN else {
+                throw FinancialGoalError.calculationFailed(.invalidAmount)
+            }
+            return result
+        case .lossOfPrecision:
+            throw FinancialGoalError.calculationFailed(.lossOfPrecision)
+        case .underflow:
+            throw FinancialGoalError.calculationFailed(.underflow)
+        case .overflow:
+            throw FinancialGoalError.calculationFailed(.overflow)
+        case .divideByZero:
+            throw FinancialGoalError.calculationFailed(.divideByZero)
+        @unknown default:
+            throw FinancialGoalError.calculationFailed(.invalidAmount)
+        }
     }
 
-    public func daysRemaining(relativeTo referenceDate: Date) throws -> Int {
-        guard referenceDate.timeIntervalSinceReferenceDate.isFinite else {
+    public func daysRemaining(relativeTo referenceDate: Date, calendar: Calendar) throws -> Int {
+        guard let referenceComponents = BusinessDateValidator.supportedComponents(
+            for: referenceDate,
+            calendar: calendar
+        ),
+        let referenceDay = BusinessDateValidator.startOfDay(
+            year: referenceComponents.year,
+            month: referenceComponents.month,
+            day: referenceComponents.day,
+            calendar: calendar
+        ) else {
             throw FinancialGoalError.invalidReferenceDate
         }
-
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .gmt
-        let referenceDay = calendar.startOfDay(for: referenceDate)
-        let targetDay = calendar.startOfDay(for: targetDate)
+        guard let targetDay = BusinessDateValidator.startOfDay(
+            year: targetDate.year,
+            month: targetDate.month,
+            day: targetDate.day,
+            calendar: calendar
+        ) else {
+            throw FinancialGoalError.targetDateNotRepresentable
+        }
         guard let days = calendar.dateComponents([.day], from: referenceDay, to: targetDay).day else {
-            throw FinancialGoalError.invalidReferenceDate
+            throw FinancialGoalError.dayCalculationFailed
         }
         return days
     }
@@ -130,7 +162,7 @@ public struct FinancialGoal: Codable, Hashable, Sendable {
             kind: container.decode(GoalKind.self, forKey: .kind),
             targetAmount: container.decode(Money.self, forKey: .targetAmount),
             preparedAmount: container.decode(Money.self, forKey: .preparedAmount),
-            targetDate: container.decode(Date.self, forKey: .targetDate),
+            targetDate: container.decode(FinancialDate.self, forKey: .targetDate),
             priority: container.decode(GoalPriority.self, forKey: .priority),
             acceptableDelayDays: container.decode(Int.self, forKey: .acceptableDelayDays),
             isArchived: container.decode(Bool.self, forKey: .isArchived)

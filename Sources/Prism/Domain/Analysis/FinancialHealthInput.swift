@@ -8,6 +8,8 @@ public enum FinancialHealthInputError: Error, Equatable, Sendable {
     case totalAssetsCurrencyMismatch(expected: Currency, actual: Currency)
     case totalLiabilitiesCurrencyMismatch(expected: Currency, actual: Currency)
     case invalidReferenceDate
+    case liquidAssetsExceedTotalAssets
+    case cashFlowAsOfAfterReferenceDate
 }
 
 public struct FinancialHealthInput: Codable, Hashable, Sendable {
@@ -51,8 +53,14 @@ public struct FinancialHealthInput: Codable, Hashable, Sendable {
                 actual: totalLiabilities.currency
             )
         }
-        guard referenceDate.timeIntervalSinceReferenceDate.isFinite else {
+        guard BusinessDateValidator.isSupportedUTCInstant(referenceDate) else {
             throw FinancialHealthInputError.invalidReferenceDate
+        }
+        guard liquidAssets.amount <= totalAssets.amount else {
+            throw FinancialHealthInputError.liquidAssetsExceedTotalAssets
+        }
+        guard cashFlow.asOf <= referenceDate else {
+            throw FinancialHealthInputError.cashFlowAsOfAfterReferenceDate
         }
 
         self.cashFlow = cashFlow

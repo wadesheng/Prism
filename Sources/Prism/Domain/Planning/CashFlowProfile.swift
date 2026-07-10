@@ -3,13 +3,17 @@ import Foundation
 public enum CashFlowProfileError: Error, Equatable, Sendable {
     case negativeStableMonthlyIncome
     case negativeVariableMonthlyIncome
-    case negativeFixedMonthlyExpenses
-    case negativeVariableMonthlyExpenses
+    case negativeNecessaryFixedMonthlyExpenses
+    case negativeDiscretionaryFixedMonthlyExpenses
+    case negativeNecessaryVariableMonthlyExpenses
+    case negativeDiscretionaryVariableMonthlyExpenses
     case negativeMonthlyDebtPayments
     case stableMonthlyIncomeCurrencyMismatch(expected: Currency, actual: Currency)
     case variableMonthlyIncomeCurrencyMismatch(expected: Currency, actual: Currency)
-    case fixedMonthlyExpensesCurrencyMismatch(expected: Currency, actual: Currency)
-    case variableMonthlyExpensesCurrencyMismatch(expected: Currency, actual: Currency)
+    case necessaryFixedMonthlyExpensesCurrencyMismatch(expected: Currency, actual: Currency)
+    case discretionaryFixedMonthlyExpensesCurrencyMismatch(expected: Currency, actual: Currency)
+    case necessaryVariableMonthlyExpensesCurrencyMismatch(expected: Currency, actual: Currency)
+    case discretionaryVariableMonthlyExpensesCurrencyMismatch(expected: Currency, actual: Currency)
     case monthlyDebtPaymentsCurrencyMismatch(expected: Currency, actual: Currency)
     case invalidAsOf
 }
@@ -18,8 +22,10 @@ public struct CashFlowProfile: Codable, Hashable, Sendable {
     public let currency: Currency
     public let stableMonthlyIncome: Money
     public let variableMonthlyIncome: Money
-    public let fixedMonthlyExpenses: Money
-    public let variableMonthlyExpenses: Money
+    public let necessaryFixedMonthlyExpenses: Money
+    public let discretionaryFixedMonthlyExpenses: Money
+    public let necessaryVariableMonthlyExpenses: Money
+    public let discretionaryVariableMonthlyExpenses: Money
     public let monthlyDebtPayments: Money
     public let asOf: Date
 
@@ -27,8 +33,10 @@ public struct CashFlowProfile: Codable, Hashable, Sendable {
         currency: Currency,
         stableMonthlyIncome: Money,
         variableMonthlyIncome: Money,
-        fixedMonthlyExpenses: Money,
-        variableMonthlyExpenses: Money,
+        necessaryFixedMonthlyExpenses: Money,
+        discretionaryFixedMonthlyExpenses: Money,
+        necessaryVariableMonthlyExpenses: Money,
+        discretionaryVariableMonthlyExpenses: Money,
         monthlyDebtPayments: Money,
         asOf: Date
     ) throws {
@@ -38,11 +46,17 @@ public struct CashFlowProfile: Codable, Hashable, Sendable {
         guard variableMonthlyIncome.amount >= .zero else {
             throw CashFlowProfileError.negativeVariableMonthlyIncome
         }
-        guard fixedMonthlyExpenses.amount >= .zero else {
-            throw CashFlowProfileError.negativeFixedMonthlyExpenses
+        guard necessaryFixedMonthlyExpenses.amount >= .zero else {
+            throw CashFlowProfileError.negativeNecessaryFixedMonthlyExpenses
         }
-        guard variableMonthlyExpenses.amount >= .zero else {
-            throw CashFlowProfileError.negativeVariableMonthlyExpenses
+        guard discretionaryFixedMonthlyExpenses.amount >= .zero else {
+            throw CashFlowProfileError.negativeDiscretionaryFixedMonthlyExpenses
+        }
+        guard necessaryVariableMonthlyExpenses.amount >= .zero else {
+            throw CashFlowProfileError.negativeNecessaryVariableMonthlyExpenses
+        }
+        guard discretionaryVariableMonthlyExpenses.amount >= .zero else {
+            throw CashFlowProfileError.negativeDiscretionaryVariableMonthlyExpenses
         }
         guard monthlyDebtPayments.amount >= .zero else {
             throw CashFlowProfileError.negativeMonthlyDebtPayments
@@ -59,16 +73,28 @@ public struct CashFlowProfile: Codable, Hashable, Sendable {
                 actual: variableMonthlyIncome.currency
             )
         }
-        guard fixedMonthlyExpenses.currency == currency else {
-            throw CashFlowProfileError.fixedMonthlyExpensesCurrencyMismatch(
+        guard necessaryFixedMonthlyExpenses.currency == currency else {
+            throw CashFlowProfileError.necessaryFixedMonthlyExpensesCurrencyMismatch(
                 expected: currency,
-                actual: fixedMonthlyExpenses.currency
+                actual: necessaryFixedMonthlyExpenses.currency
             )
         }
-        guard variableMonthlyExpenses.currency == currency else {
-            throw CashFlowProfileError.variableMonthlyExpensesCurrencyMismatch(
+        guard discretionaryFixedMonthlyExpenses.currency == currency else {
+            throw CashFlowProfileError.discretionaryFixedMonthlyExpensesCurrencyMismatch(
                 expected: currency,
-                actual: variableMonthlyExpenses.currency
+                actual: discretionaryFixedMonthlyExpenses.currency
+            )
+        }
+        guard necessaryVariableMonthlyExpenses.currency == currency else {
+            throw CashFlowProfileError.necessaryVariableMonthlyExpensesCurrencyMismatch(
+                expected: currency,
+                actual: necessaryVariableMonthlyExpenses.currency
+            )
+        }
+        guard discretionaryVariableMonthlyExpenses.currency == currency else {
+            throw CashFlowProfileError.discretionaryVariableMonthlyExpensesCurrencyMismatch(
+                expected: currency,
+                actual: discretionaryVariableMonthlyExpenses.currency
             )
         }
         guard monthlyDebtPayments.currency == currency else {
@@ -77,15 +103,17 @@ public struct CashFlowProfile: Codable, Hashable, Sendable {
                 actual: monthlyDebtPayments.currency
             )
         }
-        guard asOf.timeIntervalSinceReferenceDate.isFinite else {
+        guard BusinessDateValidator.isSupportedUTCInstant(asOf) else {
             throw CashFlowProfileError.invalidAsOf
         }
 
         self.currency = currency
         self.stableMonthlyIncome = stableMonthlyIncome
         self.variableMonthlyIncome = variableMonthlyIncome
-        self.fixedMonthlyExpenses = fixedMonthlyExpenses
-        self.variableMonthlyExpenses = variableMonthlyExpenses
+        self.necessaryFixedMonthlyExpenses = necessaryFixedMonthlyExpenses
+        self.discretionaryFixedMonthlyExpenses = discretionaryFixedMonthlyExpenses
+        self.necessaryVariableMonthlyExpenses = necessaryVariableMonthlyExpenses
+        self.discretionaryVariableMonthlyExpenses = discretionaryVariableMonthlyExpenses
         self.monthlyDebtPayments = monthlyDebtPayments
         self.asOf = asOf
     }
@@ -98,14 +126,17 @@ public struct CashFlowProfile: Codable, Hashable, Sendable {
 
     public var totalExpenses: Money {
         get throws {
-            let expenses = try fixedMonthlyExpenses.adding(variableMonthlyExpenses)
-            return try expenses.adding(monthlyDebtPayments)
+            let fixedExpenses = try necessaryFixedMonthlyExpenses.adding(discretionaryFixedMonthlyExpenses)
+            let variableExpenses = try necessaryVariableMonthlyExpenses.adding(discretionaryVariableMonthlyExpenses)
+            let expensesBeforeDebt = try fixedExpenses.adding(variableExpenses)
+            return try expensesBeforeDebt.adding(monthlyDebtPayments)
         }
     }
 
     public var necessaryExpenses: Money {
         get throws {
-            try fixedMonthlyExpenses.adding(monthlyDebtPayments)
+            let necessaryExpenses = try necessaryFixedMonthlyExpenses.adding(necessaryVariableMonthlyExpenses)
+            return try necessaryExpenses.adding(monthlyDebtPayments)
         }
     }
 
@@ -121,8 +152,10 @@ public struct CashFlowProfile: Codable, Hashable, Sendable {
         case currency
         case stableMonthlyIncome
         case variableMonthlyIncome
-        case fixedMonthlyExpenses
-        case variableMonthlyExpenses
+        case necessaryFixedMonthlyExpenses
+        case discretionaryFixedMonthlyExpenses
+        case necessaryVariableMonthlyExpenses
+        case discretionaryVariableMonthlyExpenses
         case monthlyDebtPayments
         case asOf
     }
@@ -133,8 +166,10 @@ public struct CashFlowProfile: Codable, Hashable, Sendable {
             currency: container.decode(Currency.self, forKey: .currency),
             stableMonthlyIncome: container.decode(Money.self, forKey: .stableMonthlyIncome),
             variableMonthlyIncome: container.decode(Money.self, forKey: .variableMonthlyIncome),
-            fixedMonthlyExpenses: container.decode(Money.self, forKey: .fixedMonthlyExpenses),
-            variableMonthlyExpenses: container.decode(Money.self, forKey: .variableMonthlyExpenses),
+            necessaryFixedMonthlyExpenses: container.decode(Money.self, forKey: .necessaryFixedMonthlyExpenses),
+            discretionaryFixedMonthlyExpenses: container.decode(Money.self, forKey: .discretionaryFixedMonthlyExpenses),
+            necessaryVariableMonthlyExpenses: container.decode(Money.self, forKey: .necessaryVariableMonthlyExpenses),
+            discretionaryVariableMonthlyExpenses: container.decode(Money.self, forKey: .discretionaryVariableMonthlyExpenses),
             monthlyDebtPayments: container.decode(Money.self, forKey: .monthlyDebtPayments),
             asOf: container.decode(Date.self, forKey: .asOf)
         )
