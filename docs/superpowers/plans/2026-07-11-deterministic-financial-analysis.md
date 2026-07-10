@@ -65,10 +65,10 @@
 - Create: `Sources/Prism/Domain/Analysis/RiskContributionEngine.swift`
 - Test: `Tests/PrismTests/RiskContributionEngineTests.swift`
 
-- [ ] **Step 1: Write failing tests for aligned per-asset return series, covariance, marginal contribution and component contribution to portfolio volatility**
-- [ ] **Step 2: Define a versioned alignment policy that rejects stale, mixed-frequency or insufficient observations and keeps non-trading assets outside daily security-risk calculations**
-- [ ] **Step 3: Implement deterministic Decimal aggregation with Double limited to documented dimensionless matrix operations, explicit unavailable reasons and self-validating Codable results**
-- [ ] **Step 4: Verify contributions reconcile to portfolio risk within tolerance, zero-volatility and singular-covariance cases remain explicit, and no output becomes a security recommendation**
+- [x] **Step 1: Write failing tests for aligned per-asset return series, covariance, marginal contribution and component contribution to portfolio volatility**
+- [x] **Step 2: Define a versioned alignment policy that rejects stale, mixed-frequency or insufficient observations and keeps non-trading assets outside daily security-risk calculations**
+- [x] **Step 3: Implement deterministic Decimal aggregation with Double limited to documented dimensionless matrix operations, explicit unavailable reasons and self-validating Codable results**
+- [x] **Step 4: Verify contributions reconcile to portfolio risk within tolerance, zero-volatility and singular-covariance cases remain explicit, and no output becomes a security recommendation**
 
 ### Task 3C: Persisted Analysis Input Foundation
 
