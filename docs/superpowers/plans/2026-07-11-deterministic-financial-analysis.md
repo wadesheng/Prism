@@ -18,10 +18,10 @@
 - Create: `Sources/Prism/Domain/Analysis/FinancialHealthInput.swift`
 - Test: `Tests/PrismTests/PlanningModelTests.swift`
 
-- [ ] **Step 1: Write failing validation and Codable tests for monthly income/expense, goal amount/date/priority and explicit reference dates**
-- [ ] **Step 2: Run `swift test --filter PlanningModelTests`; expect missing models**
-- [ ] **Step 3: Implement throwing, Codable models that reject negative money, currency mismatches, non-finite dates and invalid goal progress**
-- [ ] **Step 4: Run focused and full tests; expect pass**
+- [x] **Step 1: Write failing validation and Codable tests for monthly income/expense, goal amount/date/priority and explicit reference dates**
+- [x] **Step 2: Run `swift test --filter PlanningModelTests`; expect missing models**
+- [x] **Step 3: Implement throwing, Codable models that reject negative money, currency mismatches, non-finite dates and invalid goal progress**
+- [x] **Step 4: Run focused and full tests; expect pass**
 
 ### Task 2: Financial Health Engine
 
@@ -29,10 +29,10 @@
 - Create: `Sources/Prism/Domain/Analysis/FinancialHealthEngine.swift`
 - Test: `Tests/PrismTests/FinancialHealthEngineTests.swift`
 
-- [ ] **Step 1: Write failing tests for emergency-fund months, debt ratio, debt-service pressure, savings rate and unavailable denominators**
-- [ ] **Step 2: Run focused tests and verify missing engine failure**
-- [ ] **Step 3: Implement Decimal-only ratios with explicit `MetricValue.available/unavailable(reason:)`, formula identifiers and input references**
-- [ ] **Step 4: Run focused and full tests; expect pass**
+- [x] **Step 1: Write failing tests for emergency-fund months, debt ratio, debt-service pressure, savings rate and unavailable denominators**
+- [x] **Step 2: Run focused tests and verify missing engine failure**
+- [x] **Step 3: Implement Decimal-only ratios with explicit `MetricValue.available/unavailable(reason:)`, formula identifiers and input references**
+- [x] **Step 4: Run focused and full tests; expect pass**
 
 ### Task 3: Return and Risk Engines
 
@@ -46,6 +46,18 @@
 - [ ] **Step 2: Verify missing engine failures**
 - [ ] **Step 3: Implement deterministic calculations with sorted inputs, duplicate-date policies, convergence bounds and explicit insufficient-data results**
 - [ ] **Step 4: Validate against independent fixture calculations and run full tests**
+
+### Task 3A: Realized and Unrealized Profit/Loss
+
+**Files:**
+- Create: `Sources/Prism/Domain/Ledger/PositionTransaction.swift`
+- Create: `Sources/Prism/Domain/Analysis/ProfitLossEngine.swift`
+- Test: `Tests/PrismTests/ProfitLossEngineTests.swift`
+
+- [ ] **Step 1: Write failing validation tests for manual buy/sell/fee transactions and golden tests for open cost, realized profit/loss and unrealized profit/loss**
+- [ ] **Step 2: Define and version a deterministic analytics-only average-cost policy, explicitly separate it from tax accounting, and verify missing transaction history remains unavailable rather than fabricated**
+- [ ] **Step 3: Implement same-currency Decimal calculations, stable transaction ordering, duplicate detection and self-validating Codable results**
+- [ ] **Step 4: Validate partial sales, fees, oversells, zero positions, current valuations and randomized input order; run focused and full tests**
 
 ### Task 4: Goals, Rebalancing and Stress Tests
 
