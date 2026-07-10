@@ -1,0 +1,93 @@
+import Foundation
+
+public enum AssetCategory: String, CaseIterable, Codable, Hashable, Sendable {
+    case cash
+    case deposit
+    case stock
+    case fund
+    case wealthManagement
+    case bond
+    case realEstate
+    case insuranceCashValue
+    case pension
+    case other
+}
+
+public enum Market: String, CaseIterable, Codable, Hashable, Sendable {
+    case mainlandChina
+    case hongKong
+    case unitedStates
+    case notApplicable
+}
+
+public enum LiquidityLevel: String, CaseIterable, Codable, Hashable, Sendable {
+    case high
+    case medium
+    case low
+    case illiquid
+}
+
+public enum AssetError: Error, Equatable, Sendable {
+    case emptyName
+    case invalidQuantity
+}
+
+public struct Asset: Codable, Hashable, Sendable {
+    public let id: UUID
+    public let name: String
+    public let category: AssetCategory
+    public let market: Market
+    public let currency: Currency
+    public let liquidity: LiquidityLevel
+    public let quantity: Decimal?
+    public let costBasis: Money?
+    public let isArchived: Bool
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        category: AssetCategory,
+        market: Market,
+        currency: Currency,
+        liquidity: LiquidityLevel,
+        quantity: Decimal? = nil,
+        costBasis: Money? = nil,
+        isArchived: Bool = false
+    ) throws {
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw AssetError.emptyName
+        }
+        guard quantity?.isNaN != true else {
+            throw AssetError.invalidQuantity
+        }
+
+        self.id = id
+        self.name = name
+        self.category = category
+        self.market = market
+        self.currency = currency
+        self.liquidity = liquidity
+        self.quantity = quantity
+        self.costBasis = costBasis
+        self.isArchived = isArchived
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, category, market, currency, liquidity, quantity, costBasis, isArchived
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            id: container.decode(UUID.self, forKey: .id),
+            name: container.decode(String.self, forKey: .name),
+            category: container.decode(AssetCategory.self, forKey: .category),
+            market: container.decode(Market.self, forKey: .market),
+            currency: container.decode(Currency.self, forKey: .currency),
+            liquidity: container.decode(LiquidityLevel.self, forKey: .liquidity),
+            quantity: container.decodeIfPresent(Decimal.self, forKey: .quantity),
+            costBasis: container.decodeIfPresent(Money.self, forKey: .costBasis),
+            isArchived: container.decode(Bool.self, forKey: .isArchived)
+        )
+    }
+}
