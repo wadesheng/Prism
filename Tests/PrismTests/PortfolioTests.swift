@@ -12,6 +12,12 @@ private final class FakeMoneyConverter: MoneyConverting, @unchecked Sendable {
     }
 }
 
+private struct IncorrectCurrencyConverter: MoneyConverting {
+    func convert(_ money: Money, to currency: Currency) throws -> Money {
+        try Money(money.amount, currency: .usd)
+    }
+}
+
 @Suite("PortfolioTests")
 struct PortfolioTests {
     @Test("Active net worth subtracts liabilities from latest asset valuations")
@@ -19,7 +25,7 @@ struct PortfolioTests {
         let asset = try Asset(name: "Home", category: .realEstate, market: .mainlandChina, currency: .cny, liquidity: .illiquid)
         let interestRate = try #require(Decimal(string: "0.03"))
         let liability = try Liability(name: "Mortgage", kind: .mortgage, balance: Money(20_000, currency: .cny), annualInterestRate: interestRate)
-        let valuation = Valuation(assetID: asset.id, value: try Money(100_000, currency: .cny), asOf: Date(), source: "Appraiser", method: .appraisal)
+        let valuation = try Valuation(assetID: asset.id, value: Money(100_000, currency: .cny), asOf: Date(), source: "Appraiser", method: .appraisal)
         let portfolio = try Portfolio(assets: [asset], liabilities: [liability], valuations: [valuation])
 
         #expect(try portfolio.assetsTotal(in: .cny, using: FakeMoneyConverter()) == Money(100_000, currency: .cny))
@@ -37,8 +43,8 @@ struct PortfolioTests {
             assets: [activeAsset, archivedAsset],
             liabilities: [activeLiability, archivedLiability],
             valuations: [
-                Valuation(assetID: activeAsset.id, value: try Money(100, currency: .cny), asOf: Date(), source: "Bank", method: .marketPrice),
-                Valuation(assetID: archivedAsset.id, value: try Money(500, currency: .cny), asOf: Date(), source: "Broker", method: .marketPrice)
+                try Valuation(assetID: activeAsset.id, value: Money(100, currency: .cny), asOf: Date(), source: "Bank", method: .marketPrice),
+                try Valuation(assetID: archivedAsset.id, value: Money(500, currency: .cny), asOf: Date(), source: "Broker", method: .marketPrice)
             ]
         )
 
@@ -50,10 +56,9 @@ struct PortfolioTests {
     @Test("Latest valuation is selected by as-of date")
     func selectsLatestValuation() throws {
         let asset = try Asset(name: "Stock", category: .stock, market: .unitedStates, currency: .usd, liquidity: .high)
-        let older = Valuation(assetID: asset.id, value: try Money(10, currency: .usd), asOf: Date(timeIntervalSince1970: 1), source: "Old", method: .marketPrice)
-        let newer = Valuation(assetID: asset.id, value: try Money(20, currency: .usd), asOf: Date(timeIntervalSince1970: 2), source: "New", method: .marketPrice)
-        let unrelated = Valuation(assetID: UUID(), value: try Money(30, currency: .usd), asOf: Date(timeIntervalSince1970: 3), source: "Other", method: .manual)
-        let portfolio = try Portfolio(assets: [asset], valuations: [newer, unrelated, older])
+        let older = try Valuation(assetID: asset.id, value: Money(10, currency: .usd), asOf: Date(timeIntervalSince1970: 1), source: "Old", method: .marketPrice)
+        let newer = try Valuation(assetID: asset.id, value: Money(20, currency: .usd), asOf: Date(timeIntervalSince1970: 2), source: "New", method: .marketPrice)
+        let portfolio = try Portfolio(assets: [asset], valuations: [newer, older])
 
         #expect(portfolio.latestValuation(for: asset.id) == newer)
     }
@@ -71,7 +76,7 @@ struct PortfolioTests {
     @Test("Cross-currency totals use the injected converter")
     func usesInjectedConverter() throws {
         let asset = try Asset(name: "US stock", category: .stock, market: .unitedStates, currency: .usd, liquidity: .high)
-        let valuation = Valuation(assetID: asset.id, value: try Money(10, currency: .usd), asOf: Date(), source: "Exchange", method: .marketPrice)
+        let valuation = try Valuation(assetID: asset.id, value: Money(10, currency: .usd), asOf: Date(), source: "Exchange", method: .marketPrice)
         let converter = FakeMoneyConverter()
         let portfolio = try Portfolio(assets: [asset], valuations: [valuation])
 
@@ -106,6 +111,22 @@ struct PortfolioTests {
         }
     }
 
+    @Test("Asset rejects cost basis in another currency")
+    func assetRejectsMismatchedCostBasisCurrency() throws {
+        #expect(throws: AssetError.costBasisCurrencyMismatch) {
+            try Asset(name: "Stock", category: .stock, market: .unitedStates, currency: .usd, liquidity: .high, costBasis: Money(1, currency: .cny))
+        }
+    }
+
+    @Test("Asset decoding rejects cost basis in another currency")
+    func assetDecodingRejectsMismatchedCostBasisCurrency() {
+        let json = Data(#"{"id":"00000000-0000-0000-0000-000000000001","name":"Stock","category":"stock","market":"unitedStates","currency":"USD","liquidity":"high","costBasis":{"amount":1,"currency":"CNY"},"isArchived":false}"#.utf8)
+
+        #expect(throws: AssetError.costBasisCurrencyMismatch) {
+            try JSONDecoder().decode(Asset.self, from: json)
+        }
+    }
+
     @Test("Liability rejects an empty name")
     func liabilityRejectsEmptyName() throws {
         #expect(throws: LiabilityError.emptyName) {
@@ -130,6 +151,53 @@ struct PortfolioTests {
     func liabilityRejectsMismatchedMonthlyPayment() throws {
         #expect(throws: LiabilityError.monthlyPaymentCurrencyMismatch) {
             try Liability(name: "Loan", kind: .consumerLoan, balance: Money(1, currency: .cny), annualInterestRate: 0, monthlyPayment: Money(1, currency: .usd))
+        }
+    }
+
+    @Test("Liability rejects negative balances and monthly payments")
+    func liabilityRejectsNegativeMoney() throws {
+        #expect(throws: LiabilityError.invalidBalance) {
+            try Liability(name: "Loan", kind: .consumerLoan, balance: Money(-1, currency: .cny), annualInterestRate: 0)
+        }
+        #expect(throws: LiabilityError.invalidMonthlyPayment) {
+            try Liability(name: "Loan", kind: .consumerLoan, balance: Money(1, currency: .cny), annualInterestRate: 0, monthlyPayment: Money(-1, currency: .cny))
+        }
+    }
+
+    @Test("Liability decoding rejects a negative balance")
+    func liabilityDecodingRejectsNegativeBalance() {
+        let json = Data(#"{"id":"00000000-0000-0000-0000-000000000002","name":"Loan","kind":"consumerLoan","balance":{"amount":-1,"currency":"CNY"},"annualInterestRate":0,"isArchived":false}"#.utf8)
+
+        #expect(throws: LiabilityError.invalidBalance) {
+            try JSONDecoder().decode(Liability.self, from: json)
+        }
+    }
+
+    @Test("Liability decoding rejects a negative monthly payment")
+    func liabilityDecodingRejectsNegativeMonthlyPayment() {
+        let json = Data(#"{"id":"00000000-0000-0000-0000-000000000005","name":"Loan","kind":"consumerLoan","balance":{"amount":1,"currency":"CNY"},"annualInterestRate":0,"monthlyPayment":{"amount":-1,"currency":"CNY"},"isArchived":false}"#.utf8)
+
+        #expect(throws: LiabilityError.invalidMonthlyPayment) {
+            try JSONDecoder().decode(Liability.self, from: json)
+        }
+    }
+
+    @Test("Valuation rejects blank sources and non-finite dates")
+    func valuationRejectsInvalidSourceAndDate() throws {
+        #expect(throws: ValuationError.invalidSource) {
+            try Valuation(assetID: UUID(), value: Money(1, currency: .cny), asOf: Date(), source: " \n", method: .manual)
+        }
+        #expect(throws: ValuationError.invalidDate) {
+            try Valuation(assetID: UUID(), value: Money(1, currency: .cny), asOf: Date(timeIntervalSinceReferenceDate: .infinity), source: "Manual", method: .manual)
+        }
+    }
+
+    @Test("Valuation decoding rejects a blank source")
+    func valuationDecodingRejectsBlankSource() {
+        let json = Data(#"{"id":"00000000-0000-0000-0000-000000000003","assetID":"00000000-0000-0000-0000-000000000004","value":{"amount":1,"currency":"CNY"},"asOf":0,"source":"  ","method":"manual"}"#.utf8)
+
+        #expect(throws: ValuationError.invalidSource) {
+            try JSONDecoder().decode(Valuation.self, from: json)
         }
     }
 
@@ -158,11 +226,55 @@ struct PortfolioTests {
     @Test("Portfolio rejects duplicate valuation identifiers")
     func rejectsDuplicateValuationIdentifiers() throws {
         let id = UUID()
-        let first = Valuation(id: id, assetID: UUID(), value: try Money(1, currency: .cny), asOf: Date(), source: "First", method: .manual)
-        let second = Valuation(id: id, assetID: UUID(), value: try Money(2, currency: .cny), asOf: Date(), source: "Second", method: .appraisal)
+        let asset = try Asset(name: "Cash", category: .cash, market: .notApplicable, currency: .cny, liquidity: .high)
+        let first = try Valuation(id: id, assetID: asset.id, value: Money(1, currency: .cny), asOf: Date(timeIntervalSinceReferenceDate: 1), source: "First", method: .manual)
+        let second = try Valuation(id: id, assetID: asset.id, value: Money(2, currency: .cny), asOf: Date(timeIntervalSinceReferenceDate: 2), source: "Second", method: .appraisal)
 
         #expect(throws: PortfolioError.duplicateIdentifier(id)) {
-            try Portfolio(valuations: [first, second])
+            try Portfolio(assets: [asset], valuations: [first, second])
+        }
+    }
+
+    @Test("Portfolio rejects valuations whose asset is missing")
+    func rejectsValuationWithMissingAsset() throws {
+        let assetID = UUID()
+        let valuation = try Valuation(assetID: assetID, value: Money(1, currency: .cny), asOf: Date(), source: "Manual", method: .manual)
+
+        #expect(throws: PortfolioError.missingAssetForValuation(assetID)) {
+            try Portfolio(valuations: [valuation])
+        }
+    }
+
+    @Test("Portfolio rejects valuation currency that differs from its asset")
+    func rejectsMismatchedValuationCurrency() throws {
+        let asset = try Asset(name: "Stock", category: .stock, market: .unitedStates, currency: .usd, liquidity: .high)
+        let valuation = try Valuation(assetID: asset.id, value: Money(1, currency: .cny), asOf: Date(), source: "Manual", method: .manual)
+
+        #expect(throws: PortfolioError.valuationCurrencyMismatch(assetID: asset.id, expected: .usd, actual: .cny)) {
+            try Portfolio(assets: [asset], valuations: [valuation])
+        }
+    }
+
+    @Test("Portfolio rejects duplicate valuation timestamps for one asset")
+    func rejectsDuplicateValuationTimestamp() throws {
+        let asset = try Asset(name: "Cash", category: .cash, market: .notApplicable, currency: .cny, liquidity: .high)
+        let asOf = Date(timeIntervalSinceReferenceDate: 100)
+        let first = try Valuation(assetID: asset.id, value: Money(1, currency: .cny), asOf: asOf, source: "First", method: .manual)
+        let second = try Valuation(assetID: asset.id, value: Money(2, currency: .cny), asOf: asOf, source: "Second", method: .manual)
+
+        #expect(throws: PortfolioError.duplicateValuation(assetID: asset.id, asOf: asOf)) {
+            try Portfolio(assets: [asset], valuations: [first, second])
+        }
+    }
+
+    @Test("Portfolio rejects converter output in the wrong currency")
+    func rejectsIncorrectConvertedCurrency() throws {
+        let asset = try Asset(name: "Deposit", category: .deposit, market: .notApplicable, currency: .hkd, liquidity: .high)
+        let valuation = try Valuation(assetID: asset.id, value: Money(1, currency: .hkd), asOf: Date(), source: "Bank", method: .marketPrice)
+        let portfolio = try Portfolio(assets: [asset], valuations: [valuation])
+
+        #expect(throws: PortfolioError.invalidConvertedCurrency(expected: .cny, actual: .usd)) {
+            try portfolio.assetsTotal(in: .cny, using: IncorrectCurrencyConverter())
         }
     }
 
@@ -179,7 +291,7 @@ struct PortfolioTests {
         )
         let interestRate = try #require(Decimal(string: "0.04"))
         let liability = try Liability(name: "Mortgage", kind: .mortgage, balance: Money(20, currency: .hkd), annualInterestRate: interestRate, monthlyPayment: Money(1, currency: .hkd), dueDate: Date(timeIntervalSince1970: 500))
-        let valuation = Valuation(assetID: asset.id, value: try Money(100, currency: .hkd), asOf: Date(timeIntervalSince1970: 600), source: "Manual", method: .manual)
+        let valuation = try Valuation(assetID: asset.id, value: Money(100, currency: .hkd), asOf: Date(timeIntervalSince1970: 600), source: "Manual", method: .manual)
         let original = try Portfolio(assets: [asset], liabilities: [liability], valuations: [valuation])
 
         let data = try JSONEncoder().encode(original)

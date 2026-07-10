@@ -30,6 +30,7 @@ public enum LiquidityLevel: String, CaseIterable, Codable, Hashable, Sendable {
 public enum AssetError: Error, Equatable, Sendable {
     case emptyName
     case invalidQuantity
+    case costBasisCurrencyMismatch
 }
 
 public struct Asset: Codable, Hashable, Sendable {
@@ -59,6 +60,9 @@ public struct Asset: Codable, Hashable, Sendable {
         }
         guard quantity?.isNaN != true else {
             throw AssetError.invalidQuantity
+        }
+        if let costBasis, costBasis.currency != currency {
+            throw AssetError.costBasisCurrencyMismatch
         }
 
         self.id = id

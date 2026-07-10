@@ -9,7 +9,9 @@ public enum LiabilityKind: String, CaseIterable, Codable, Hashable, Sendable {
 
 public enum LiabilityError: Error, Equatable, Sendable {
     case emptyName
+    case invalidBalance
     case invalidAnnualInterestRate
+    case invalidMonthlyPayment
     case monthlyPaymentCurrencyMismatch
 }
 
@@ -36,10 +38,16 @@ public struct Liability: Codable, Hashable, Sendable {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw LiabilityError.emptyName
         }
+        guard balance.amount >= .zero else {
+            throw LiabilityError.invalidBalance
+        }
         guard !annualInterestRate.isNaN,
               annualInterestRate >= .zero,
               annualInterestRate <= Decimal(1) else {
             throw LiabilityError.invalidAnnualInterestRate
+        }
+        if let monthlyPayment, monthlyPayment.amount < .zero {
+            throw LiabilityError.invalidMonthlyPayment
         }
         if let monthlyPayment, monthlyPayment.currency != balance.currency {
             throw LiabilityError.monthlyPaymentCurrencyMismatch

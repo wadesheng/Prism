@@ -7,6 +7,10 @@ public protocol MoneyConverting: Sendable {
 public enum PortfolioError: Error, Equatable, Sendable {
     case missingValuation(UUID)
     case duplicateIdentifier(UUID)
+    case missingAssetForValuation(UUID)
+    case valuationCurrencyMismatch(assetID: UUID, expected: Currency, actual: Currency)
+    case duplicateValuation(assetID: UUID, asOf: Date)
+    case invalidConvertedCurrency(expected: Currency, actual: Currency)
 }
 
 public struct Portfolio: Codable, Hashable, Sendable {
@@ -22,6 +26,23 @@ public struct Portfolio: Codable, Hashable, Sendable {
         try Self.requireUniqueIdentifiers(assets.map(\.id))
         try Self.requireUniqueIdentifiers(liabilities.map(\.id))
         try Self.requireUniqueIdentifiers(valuations.map(\.id))
+        let assetsByID = Dictionary(uniqueKeysWithValues: assets.map { ($0.id, $0) })
+        var valuationDatesByAsset: [UUID: Set<Date>] = [:]
+        for valuation in valuations {
+            guard let asset = assetsByID[valuation.assetID] else {
+                throw PortfolioError.missingAssetForValuation(valuation.assetID)
+            }
+            guard valuation.value.currency == asset.currency else {
+                throw PortfolioError.valuationCurrencyMismatch(
+                    assetID: asset.id,
+                    expected: asset.currency,
+                    actual: valuation.value.currency
+                )
+            }
+            guard valuationDatesByAsset[asset.id, default: []].insert(valuation.asOf).inserted else {
+                throw PortfolioError.duplicateValuation(assetID: asset.id, asOf: valuation.asOf)
+            }
+        }
 
         self.assets = assets
         self.liabilities = liabilities
@@ -84,7 +105,14 @@ public struct Portfolio: Codable, Hashable, Sendable {
         guard money.currency != reportingCurrency else {
             return money
         }
-        return try converter.convert(money, to: reportingCurrency)
+        let converted = try converter.convert(money, to: reportingCurrency)
+        guard converted.currency == reportingCurrency else {
+            throw PortfolioError.invalidConvertedCurrency(
+                expected: reportingCurrency,
+                actual: converted.currency
+            )
+        }
+        return converted
     }
 
     private static func requireUniqueIdentifiers(_ identifiers: [UUID]) throws {
