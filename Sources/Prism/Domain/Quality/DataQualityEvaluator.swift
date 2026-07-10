@@ -34,6 +34,7 @@ public struct DataQualityEvaluator: Sendable {
                     kind: .missingCost,
                     title: "Missing cost basis",
                     detail: "The asset has no cost basis.",
+                    entityType: .asset,
                     entityID: asset.id
                 ))
             }
@@ -46,6 +47,7 @@ public struct DataQualityEvaluator: Sendable {
                         kind: .staleValuation,
                         title: "Stale valuation",
                         detail: "The latest valuation is older than the configured threshold.",
+                        entityType: .asset,
                         entityID: asset.id
                     ))
                 }
@@ -55,6 +57,7 @@ public struct DataQualityEvaluator: Sendable {
                     kind: .missingValuation,
                     title: "Missing valuation",
                     detail: "The asset has no valuation.",
+                    entityType: .asset,
                     entityID: asset.id
                 ))
             }
@@ -63,6 +66,7 @@ public struct DataQualityEvaluator: Sendable {
                 try appendMissingExchangeRateIssue(
                     from: asset.currency,
                     to: reportingCurrency,
+                    entityType: .asset,
                     entityID: asset.id,
                     using: exchangeRateBook,
                     to: &issues
@@ -74,6 +78,7 @@ public struct DataQualityEvaluator: Sendable {
             try appendMissingExchangeRateIssue(
                 from: liability.balance.currency,
                 to: reportingCurrency,
+                entityType: .liability,
                 entityID: liability.id,
                 using: exchangeRateBook,
                 to: &issues
@@ -96,6 +101,7 @@ public struct DataQualityEvaluator: Sendable {
                     kind: .orphanValuation,
                     title: "Orphan valuation",
                     detail: "Valuation references an asset that is not present.",
+                    entityType: .valuation,
                     entityID: valuation.id
                 )
             }
@@ -105,6 +111,7 @@ public struct DataQualityEvaluator: Sendable {
     private func appendMissingExchangeRateIssue(
         from source: Currency,
         to destination: Currency,
+        entityType: DataQualityEntityType,
         entityID: UUID,
         using book: ExchangeRateBook,
         to issues: inout [DataQualityIssue]
@@ -117,6 +124,7 @@ public struct DataQualityEvaluator: Sendable {
                 kind: .missingExchangeRate,
                 title: "Missing exchange rate",
                 detail: "No direct or inverse exchange rate is available for the reporting currency.",
+                entityType: entityType,
                 entityID: entityID
             ))
         } catch {

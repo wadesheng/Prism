@@ -12,7 +12,7 @@ struct DataQualityTests {
         let valuation = try makeValuation(for: asset, ageInDays: 0)
         let issues = try evaluate(asset: asset, valuation: valuation)
 
-        #expect(issues.contains { $0.kind == .missingCost && $0.severity == .warning && $0.entityID == asset.id })
+        #expect(issues.contains { $0.kind == .missingCost && $0.severity == .warning && $0.entityType == .asset && $0.entityID == asset.id })
     }
 
     @Test("Cash assets are exempt from missing-cost issues")
@@ -83,7 +83,7 @@ struct DataQualityTests {
         let evaluator = try DataQualityEvaluator(referenceDate: referenceDate, staleAfterDays: 30)
         let issues = evaluator.evaluateOrphanValuations(assets: [asset], valuations: [orphan])
 
-        #expect(issues == [DataQualityIssue(severity: .critical, kind: .orphanValuation, title: "Orphan valuation", detail: "Valuation references an asset that is not present.", entityID: orphan.id)])
+        #expect(issues == [DataQualityIssue(severity: .critical, kind: .orphanValuation, title: "Orphan valuation", detail: "Valuation references an asset that is not present.", entityType: .valuation, entityID: orphan.id)])
     }
 
     @Test("Issues have stable identifiers and deterministic severity-first ordering")
@@ -108,11 +108,11 @@ struct DataQualityTests {
     @Test("Decoding recomputes the deterministic issue identifier")
     func decodingPreservesStableIdentifier() throws {
         let entityID = try #require(UUID(uuidString: "00000000-0000-0000-0000-000000000001"))
-        let json = Data(#"{"id":"forged","severity":"warning","kind":"missingCost","title":"Missing cost basis","detail":"Missing.","entityID":"00000000-0000-0000-0000-000000000001"}"#.utf8)
+        let json = Data(#"{"id":"forged","severity":"warning","kind":"missingCost","title":"Missing cost basis","detail":"Missing.","entityType":"asset","entityID":"00000000-0000-0000-0000-000000000001"}"#.utf8)
 
         let issue = try JSONDecoder().decode(DataQualityIssue.self, from: json)
 
-        #expect(issue.id == "missingCost:\(entityID.uuidString.lowercased())")
+        #expect(issue.id == "missingCost:asset:\(entityID.uuidString.lowercased())")
     }
 
     @Test("Foreign-currency active liabilities report missing exchange rates")
@@ -125,7 +125,26 @@ struct DataQualityTests {
 
         let issues = try evaluator.evaluate(portfolio: portfolio, reportingCurrency: .cny, exchangeRateBook: book)
 
-        #expect(issues.contains { $0.kind == .missingExchangeRate && $0.severity == .critical && $0.entityID == id })
+        #expect(issues.contains { $0.kind == .missingExchangeRate && $0.severity == .critical && $0.entityType == .liability && $0.entityID == id })
+    }
+
+    @Test("Asset and liability issues remain unique when their identifiers match")
+    func sharedIdentifierAcrossEntityTypes() throws {
+        let id = try #require(UUID(uuidString: "00000000-0000-0000-0000-000000000010"))
+        let asset = try makeAsset(id: id, category: .cash, currency: .usd)
+        let valuation = try makeValuation(for: asset, ageInDays: 0)
+        let liability = try Liability(id: id, name: "Loan", kind: .consumerLoan, balance: Money(10, currency: .usd), annualInterestRate: 0)
+        let portfolio = try Portfolio(assets: [asset], liabilities: [liability], valuations: [valuation])
+        let book = try ExchangeRateBook(rates: [], snapshotDate: referenceDate)
+        let evaluator = try DataQualityEvaluator(referenceDate: referenceDate, staleAfterDays: 30)
+
+        let issues = try evaluator.evaluate(portfolio: portfolio, reportingCurrency: .cny, exchangeRateBook: book)
+            .filter { $0.kind == .missingExchangeRate }
+
+        #expect(issues.count == 2)
+        #expect(Set(issues.map(\.id)).count == 2)
+        #expect(Set(issues.map(\.entityType)) == [.asset, .liability])
+        #expect(issues.map(\.entityType) == [.asset, .liability])
     }
 
     @Test("A zero-day stale threshold accepts the reference instant and rejects older valuations")
