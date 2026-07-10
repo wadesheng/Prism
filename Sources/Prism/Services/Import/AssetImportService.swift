@@ -4,7 +4,7 @@ import Foundation
 public struct AssetImportService: Sendable {
     private static let standardHeaders = [
         "name", "category", "market", "currency", "liquidity",
-        "currentValue", "valuationDate", "costBasis", "quantity"
+        "currentValue", "valuationDate", "costBasis", "quantity", "externalId"
     ]
     private static let requiredHeaders = Array(standardHeaders.prefix(7))
     private static let normalizedStandardHeaders = Dictionary(
@@ -22,13 +22,16 @@ public struct AssetImportService: Sendable {
         sourceName: String,
         existingFingerprints: Set<String> = []
     ) -> ImportPreview {
+        let normalizedSourceName = sourceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalizedSourceName.isEmpty else {
+            return ImportPreview(globalErrors: [.invalidSourceName])
+        }
+
         let records: [CSVRecord]
         do {
             records = try parser.parse(csv)
-        } catch let error as CSVParseError {
+        } catch let error {
             return ImportPreview(globalErrors: [.parseFailure(error)])
-        } catch {
-            return ImportPreview(globalErrors: [])
         }
 
         guard let headerRecord = records.first else {
@@ -56,9 +59,8 @@ public struct AssetImportService: Sendable {
             }
 
             let values = standardValues(from: record.fields, indices: headerResult.indices)
-            let mapped = mapRow(values: values, sourceName: sourceName)
-            guard mapped.errors.isEmpty, let asset = mapped.asset, let valuation = mapped.valuation,
-                  let fingerprint = fingerprint(for: values, mapped: mapped) else {
+            let mapped = mapRow(values: values, sourceName: normalizedSourceName)
+            guard mapped.errors.isEmpty, let asset = mapped.asset, let valuation = mapped.valuation else {
                 invalidRows.append(InvalidImportRow(
                     sourceRow: record.physicalStartRow,
                     rawFields: record.fields,
@@ -66,6 +68,11 @@ public struct AssetImportService: Sendable {
                 ))
                 continue
             }
+            let fingerprint = fingerprint(
+                asset: asset,
+                valuation: valuation,
+                externalID: values["externalId", default: ""]
+            )
 
             if seenFingerprints.contains(fingerprint) {
                 duplicateFingerprints.append(fingerprint)
@@ -170,14 +177,6 @@ public struct AssetImportService: Sendable {
             return MappedRow(
                 asset: asset,
                 valuation: valuation,
-                category: category,
-                market: market,
-                currency: currency,
-                liquidity: liquidity,
-                currentValue: currentValue,
-                valuationDate: valuationDate,
-                costBasis: costBasis,
-                quantity: quantity,
                 errors: []
             )
         } catch {
@@ -223,13 +222,20 @@ public struct AssetImportService: Sendable {
 
     private func dateValue(_ value: String, errors: inout [ImportValidationError]) -> Date? {
         guard !value.isEmpty else { return nil }
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        var date = formatter.date(from: value)
-        if date == nil {
-            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            date = formatter.date(from: value)
+        let pattern = #"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})$"#
+        guard value.range(of: pattern, options: .regularExpression) != nil,
+              Self.hasValidDateComponents(value) else {
+            errors.append(.invalidValue(field: "valuationDate", value: value))
+            return nil
         }
+        let formatter = ISO8601DateFormatter()
+        let hasFraction = value.contains(".")
+        if hasFraction {
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        } else {
+            formatter.formatOptions = [.withInternetDateTime]
+        }
+        let date = formatter.date(from: value)
         guard let date, date.timeIntervalSinceReferenceDate.isFinite else {
             errors.append(.invalidValue(field: "valuationDate", value: value))
             return nil
@@ -237,22 +243,21 @@ public struct AssetImportService: Sendable {
         return date
     }
 
-    private func fingerprint(for values: [String: String], mapped: MappedRow) -> String? {
-        guard let category = mapped.category, let market = mapped.market, let currency = mapped.currency,
-              let liquidity = mapped.liquidity, let currentValue = mapped.currentValue,
-              let valuationDate = mapped.valuationDate else { return nil }
+    private func fingerprint(asset: Asset, valuation: Valuation, externalID: String) -> String {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let canonicalFields = [
-            values["name", default: ""].trimmingCharacters(in: .whitespacesAndNewlines),
-            category.rawValue,
-            market.rawValue,
-            currency.rawValue,
-            liquidity.rawValue,
-            Self.canonicalDecimal(currentValue),
-            formatter.string(from: valuationDate),
-            mapped.costBasis.map(Self.canonicalDecimal) ?? "",
-            mapped.quantity.map(Self.canonicalDecimal) ?? ""
+            valuation.source.trimmingCharacters(in: .whitespacesAndNewlines),
+            externalID.trimmingCharacters(in: .whitespacesAndNewlines),
+            asset.name.trimmingCharacters(in: .whitespacesAndNewlines),
+            asset.category.rawValue,
+            asset.market.rawValue,
+            asset.currency.rawValue,
+            asset.liquidity.rawValue,
+            Self.canonicalDecimal(valuation.value.amount),
+            formatter.string(from: valuation.asOf),
+            asset.costBasis.map { Self.canonicalDecimal($0.amount) } ?? "",
+            asset.quantity.map(Self.canonicalDecimal) ?? ""
         ]
         let digest = SHA256.hash(data: Data(canonicalFields.joined(separator: "\u{1F}").utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
@@ -265,6 +270,52 @@ public struct AssetImportService: Sendable {
     private static func canonicalDecimal(_ decimal: Decimal) -> String {
         NSDecimalNumber(decimal: decimal).stringValue
     }
+
+    private static func hasValidDateComponents(_ value: String) -> Bool {
+        guard let year = Int(value.prefix(4)),
+              let month = Int(value.dropFirst(5).prefix(2)),
+              let day = Int(value.dropFirst(8).prefix(2)),
+              let hour = Int(value.dropFirst(11).prefix(2)),
+              let minute = Int(value.dropFirst(14).prefix(2)),
+              let second = Int(value.dropFirst(17).prefix(2)),
+              let timeZone = timeZone(from: value) else { return false }
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        var components = DateComponents()
+        components.calendar = calendar
+        components.timeZone = timeZone
+        components.year = year
+        components.month = month
+        components.day = day
+        components.hour = hour
+        components.minute = minute
+        components.second = second
+        guard let date = calendar.date(from: components) else { return false }
+        let roundTripped = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        return roundTripped.year == year
+            && roundTripped.month == month
+            && roundTripped.day == day
+            && roundTripped.hour == hour
+            && roundTripped.minute == minute
+            && roundTripped.second == second
+    }
+
+    private static func timeZone(from value: String) -> TimeZone? {
+        if value.hasSuffix("Z") {
+            return TimeZone(secondsFromGMT: 0)
+        }
+        let suffix = String(value.suffix(6))
+        guard suffix.count == 6,
+              let sign = suffix.first,
+              sign == "+" || sign == "-",
+              let hours = Int(suffix.dropFirst().prefix(2)),
+              let minutes = Int(suffix.suffix(2)),
+              hours <= 23,
+              minutes <= 59 else { return nil }
+        let multiplier = sign == "+" ? 1 : -1
+        return TimeZone(secondsFromGMT: multiplier * ((hours * 60 + minutes) * 60))
+    }
 }
 
 private struct HeaderResult {
@@ -276,39 +327,15 @@ private struct HeaderResult {
 private struct MappedRow {
     let asset: Asset?
     let valuation: Valuation?
-    let category: AssetCategory?
-    let market: Market?
-    let currency: Currency?
-    let liquidity: LiquidityLevel?
-    let currentValue: Decimal?
-    let valuationDate: Date?
-    let costBasis: Decimal?
-    let quantity: Decimal?
     let errors: [ImportValidationError]
 
     init(
         asset: Asset? = nil,
         valuation: Valuation? = nil,
-        category: AssetCategory? = nil,
-        market: Market? = nil,
-        currency: Currency? = nil,
-        liquidity: LiquidityLevel? = nil,
-        currentValue: Decimal? = nil,
-        valuationDate: Date? = nil,
-        costBasis: Decimal? = nil,
-        quantity: Decimal? = nil,
         errors: [ImportValidationError]
     ) {
         self.asset = asset
         self.valuation = valuation
-        self.category = category
-        self.market = market
-        self.currency = currency
-        self.liquidity = liquidity
-        self.currentValue = currentValue
-        self.valuationDate = valuationDate
-        self.costBasis = costBasis
-        self.quantity = quantity
         self.errors = errors
     }
 }

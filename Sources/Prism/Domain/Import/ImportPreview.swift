@@ -2,6 +2,7 @@ import Foundation
 
 public enum ImportValidationError: Error, Equatable, Sendable {
     case emptyFile
+    case invalidSourceName
     case parseFailure(CSVParseError)
     case missingRequiredHeaders([String])
     case duplicateHeader(String)
