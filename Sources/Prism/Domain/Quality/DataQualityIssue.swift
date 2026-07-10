@@ -16,6 +16,7 @@ public enum DataQualitySeverity: String, CaseIterable, Codable, Hashable, Sendab
 
 public enum DataQualityIssueKind: String, CaseIterable, Codable, Hashable, Sendable {
     case missingCost
+    case missingValuation
     case staleValuation
     case missingExchangeRate
     case orphanValuation

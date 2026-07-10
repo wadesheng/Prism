@@ -41,7 +41,7 @@ public struct DataQualityEvaluator: Sendable {
             } else {
                 issues.append(DataQualityIssue(
                     severity: .critical,
-                    kind: .staleValuation,
+                    kind: .missingValuation,
                     title: "Missing valuation",
                     detail: "The asset has no valuation.",
                     entityID: asset.id

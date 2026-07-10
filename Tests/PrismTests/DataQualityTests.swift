@@ -29,7 +29,7 @@ struct DataQualityTests {
         let asset = try makeAsset(category: .cash)
         let issues = try evaluate(asset: asset, valuation: nil)
 
-        #expect(issues.contains { $0.kind == .staleValuation && $0.severity == .critical && $0.entityID == asset.id })
+        #expect(issues.contains { $0.kind == .missingValuation && $0.severity == .critical && $0.entityID == asset.id })
     }
 
     @Test("Valuations become stale only after the exact day boundary")
