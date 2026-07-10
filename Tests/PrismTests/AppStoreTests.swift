@@ -130,6 +130,25 @@ struct AppStoreTests {
         }
     }
 
+    @Test("Snapshot canonicalizes updatedAt to an integer Unix millisecond")
+    func snapshotCanonicalizesUpdatedAt() throws {
+        let input = Date(timeIntervalSince1970: 1_700_000_000.123_789)
+
+        let snapshot = try makeSnapshot(updatedAt: input)
+
+        #expect(snapshot.updatedAt.timeIntervalSince1970 == 1_700_000_000.123)
+        #expect(snapshot.updatedAtMillisecondsSince1970 == 1_700_000_000_123)
+    }
+
+    @Test("Snapshot accepts a current wall-clock date and keeps a stable millisecond representation")
+    func snapshotCanonicalizesCurrentDate() throws {
+        let snapshot = try makeSnapshot(updatedAt: Date())
+        let milliseconds = snapshot.updatedAtMillisecondsSince1970
+
+        #expect(milliseconds == Int64(snapshot.updatedAt.timeIntervalSince1970 * 1_000))
+        #expect(snapshot.updatedAt == Date(timeIntervalSince1970: Double(milliseconds) / 1_000))
+    }
+
     @Test("Load succeeds and clears an earlier load error")
     @MainActor
     func loadSuccess() async throws {

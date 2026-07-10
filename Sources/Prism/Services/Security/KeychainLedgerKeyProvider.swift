@@ -7,9 +7,18 @@ enum LedgerKeychainRead: Sendable {
     case failure(OSStatus)
 }
 
+enum LedgerKeyAccessibility: Sendable, Equatable {
+    case whenUnlockedThisDeviceOnly
+}
+
 protocol LedgerKeychainClient: Sendable {
     func read(service: String, account: String) -> LedgerKeychainRead
-    func add(key: Data, service: String, account: String) -> OSStatus
+    func add(
+        key: Data,
+        service: String,
+        account: String,
+        accessibility: LedgerKeyAccessibility
+    ) -> OSStatus
 }
 
 struct SecurityLedgerKeychainClient: LedgerKeychainClient {
@@ -34,12 +43,22 @@ struct SecurityLedgerKeychainClient: LedgerKeychainClient {
         }
     }
 
-    func add(key: Data, service: String, account: String) -> OSStatus {
+    func add(
+        key: Data,
+        service: String,
+        account: String,
+        accessibility: LedgerKeyAccessibility
+    ) -> OSStatus {
+        let securityAccessibility: CFString
+        switch accessibility {
+        case .whenUnlockedThisDeviceOnly:
+            securityAccessibility = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        }
         let attributes: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
             kSecAttrAccount: account,
-            kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            kSecAttrAccessible: securityAccessibility,
             kSecValueData: key
         ]
         return SecItemAdd(attributes as CFDictionary, nil)
@@ -54,16 +73,19 @@ public struct KeychainLedgerKeyProvider: LedgerKeyProvider {
     private let account: String
     private let client: any LedgerKeychainClient
     private let randomBytes: @Sendable (Int) throws -> Data
+    private let createIfMissing: Bool
 
     public init(
         service: String = Self.defaultService,
-        account: String = Self.defaultAccount
+        account: String = Self.defaultAccount,
+        createIfMissing: Bool = true
     ) {
         self.init(
             service: service,
             account: account,
             client: SecurityLedgerKeychainClient(),
-            randomBytes: Self.secureRandomBytes
+            randomBytes: Self.secureRandomBytes,
+            createIfMissing: createIfMissing
         )
     }
 
@@ -71,12 +93,14 @@ public struct KeychainLedgerKeyProvider: LedgerKeyProvider {
         service: String = Self.defaultService,
         account: String = Self.defaultAccount,
         client: any LedgerKeychainClient,
-        randomBytes: @escaping @Sendable (Int) throws -> Data = Self.secureRandomBytes
+        randomBytes: @escaping @Sendable (Int) throws -> Data = Self.secureRandomBytes,
+        createIfMissing: Bool = true
     ) {
         self.service = service
         self.account = account
         self.client = client
         self.randomBytes = randomBytes
+        self.createIfMissing = createIfMissing
     }
 
     public func key() throws -> Data {
@@ -86,8 +110,14 @@ public struct KeychainLedgerKeyProvider: LedgerKeyProvider {
         case .failure(let status):
             throw map(status)
         case .missing:
+            guard createIfMissing else { throw LedgerKeyProviderError.missing }
             let generated = try validate(randomBytes(32))
-            let status = client.add(key: generated, service: service, account: account)
+            let status = client.add(
+                key: generated,
+                service: service,
+                account: account,
+                accessibility: .whenUnlockedThisDeviceOnly
+            )
             switch status {
             case errSecSuccess:
                 return generated
@@ -114,7 +144,9 @@ public struct KeychainLedgerKeyProvider: LedgerKeyProvider {
 
     private func map(_ status: OSStatus) -> LedgerKeyProviderError {
         switch status {
-        case errSecAuthFailed, errSecInteractionNotAllowed, errSecUserCanceled:
+        case errSecInteractionNotAllowed:
+            return .keychainLocked
+        case errSecAuthFailed, errSecUserCanceled:
             return .accessDenied
         case errSecItemNotFound:
             return .missing

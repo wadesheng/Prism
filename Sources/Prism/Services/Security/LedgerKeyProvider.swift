@@ -3,6 +3,7 @@ import Foundation
 public enum LedgerKeyProviderError: Error, Equatable, Sendable {
     case missing
     case malformed
+    case keychainLocked
     case accessDenied
     case osStatus(Int32)
     case randomGenerationFailed(Int32)

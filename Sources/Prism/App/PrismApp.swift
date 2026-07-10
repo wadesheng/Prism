@@ -37,12 +37,14 @@ private struct BootstrapView: View {
                 ContentUnavailableView(
                     "无法启动 Prism",
                     systemImage: "xmark.octagon",
-                    description: Text("Prism 无法创建本地账本。请重试；若问题持续，请保留诊断信息并联系支持。")
+                    description: Text(context.failure?.message ?? "本地账本不可用。")
                 )
-                Button("重试") {
-                    Task { await context.retry() }
+                if context.failure?.isRetryable == true {
+                    Button("重试") {
+                        Task { await context.retry() }
+                    }
+                    .keyboardShortcut(.defaultAction)
                 }
-                .keyboardShortcut(.defaultAction)
             }
         }
     }

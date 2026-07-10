@@ -15,7 +15,7 @@ struct KeychainLedgerKeyProviderTests {
         #expect(client.addCount == 0)
     }
 
-    @Test("Missing key is generated and stored with device-only after-first-unlock access")
+    @Test("Missing key is generated with when-unlocked device-only access")
     func generatesMissingKey() throws {
         let client = FakeLedgerKeychainClient(reads: [.missing], addStatus: errSecSuccess)
         let generated = Data(repeating: 3, count: 32)
@@ -25,6 +25,7 @@ struct KeychainLedgerKeyProviderTests {
         #expect(client.lastAdd?.service == "com.wadesheng.Prism.ledger-key")
         #expect(client.lastAdd?.account == "primary")
         #expect(client.lastAdd?.key == generated)
+        #expect(client.lastAdd?.accessibility == .whenUnlockedThisDeviceOnly)
     }
 
     @Test("Concurrent duplicate creation re-reads the winning key")
@@ -51,6 +52,11 @@ struct KeychainLedgerKeyProviderTests {
         )
         #expect(throws: LedgerKeyProviderError.accessDenied) { try denied.key() }
 
+        let locked = KeychainLedgerKeyProvider(
+            client: FakeLedgerKeychainClient(reads: [.failure(errSecInteractionNotAllowed)])
+        )
+        #expect(throws: LedgerKeyProviderError.keychainLocked) { try locked.key() }
+
         let missingAfterDuplicate = KeychainLedgerKeyProvider(
             client: FakeLedgerKeychainClient(reads: [.missing, .missing], addStatus: errSecDuplicateItem)
         )
@@ -63,6 +69,15 @@ struct KeychainLedgerKeyProviderTests {
             try unexpected.key()
         }
     }
+
+    @Test("Missing key is not regenerated when creation is disabled for an existing database")
+    func missingKeyDoesNotOverwriteExistingDatabase() {
+        let client = FakeLedgerKeychainClient(reads: [.missing])
+        let provider = KeychainLedgerKeyProvider(client: client, createIfMissing: false)
+
+        #expect(throws: LedgerKeyProviderError.missing) { try provider.key() }
+        #expect(client.addCount == 0)
+    }
 }
 
 private final class FakeLedgerKeychainClient: LedgerKeychainClient, @unchecked Sendable {
@@ -70,7 +85,7 @@ private final class FakeLedgerKeychainClient: LedgerKeychainClient, @unchecked S
     private var reads: [LedgerKeychainRead]
     private let addStatus: OSStatus
     private(set) var addCount = 0
-    private(set) var lastAdd: (service: String, account: String, key: Data)?
+    private(set) var lastAdd: (service: String, account: String, key: Data, accessibility: LedgerKeyAccessibility)?
 
     init(reads: [LedgerKeychainRead], addStatus: OSStatus = errSecSuccess) {
         self.reads = reads
@@ -81,10 +96,15 @@ private final class FakeLedgerKeychainClient: LedgerKeychainClient, @unchecked S
         lock.withLock { reads.isEmpty ? .missing : reads.removeFirst() }
     }
 
-    func add(key: Data, service: String, account: String) -> OSStatus {
+    func add(
+        key: Data,
+        service: String,
+        account: String,
+        accessibility: LedgerKeyAccessibility
+    ) -> OSStatus {
         lock.withLock {
             addCount += 1
-            lastAdd = (service, account, key)
+            lastAdd = (service, account, key, accessibility)
             return addStatus
         }
     }

@@ -37,7 +37,7 @@ struct AppBootstrapTests {
         #expect(context.failure == nil)
         await context.retry()
         #expect(context.store == nil)
-        #expect(context.failure == .ledgerInitialization)
+        #expect(context.failure == .storageUnavailable)
         await context.retry()
         #expect(context.store === expectedStore)
         #expect(context.failure == nil)
@@ -49,6 +49,32 @@ struct AppBootstrapTests {
         let url = AppBootstrap.databaseURL(applicationSupportURL: base)
 
         #expect(url.path == "/Library/Application Support/Prism/prism.sqlite3")
+    }
+
+    @Test("Bootstrap preserves safe actionable persistence failure categories")
+    func bootstrapFailureClassification() {
+        #expect(AppBootstrap.classify(LedgerKeyProviderError.keychainLocked) == .keychainLocked)
+        #expect(AppBootstrap.classify(LedgerKeyProviderError.accessDenied) == .accessDenied)
+        #expect(AppBootstrap.classify(LedgerKeyProviderError.missing) == .keyMissingOrMalformed)
+        #expect(AppBootstrap.classify(LedgerKeyProviderError.malformed) == .keyMissingOrMalformed)
+        #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.corruptState) == .databaseCorrupt)
+        #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.decryptionFailed) == .decryptionFailed)
+        #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.unsupportedSchema(2)) == .incompatibleSchema)
+        #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.connectionUnavailable) == .storageUnavailable)
+    }
+
+    @Test("Only transient bootstrap failures expose retry and messages are actionable")
+    func bootstrapFailurePresentation() {
+        #expect(AppBootstrapFailure.keychainLocked.isRetryable)
+        #expect(AppBootstrapFailure.storageUnavailable.isRetryable)
+        #expect(!AppBootstrapFailure.accessDenied.isRetryable)
+        #expect(!AppBootstrapFailure.keyMissingOrMalformed.isRetryable)
+        #expect(!AppBootstrapFailure.databaseCorrupt.isRetryable)
+        #expect(!AppBootstrapFailure.decryptionFailed.isRetryable)
+        #expect(!AppBootstrapFailure.incompatibleSchema.isRetryable)
+        #expect(AppBootstrapFailure.keychainLocked.message.contains("解锁"))
+        #expect(AppBootstrapFailure.incompatibleSchema.message.contains("升级"))
+        #expect(AppBootstrapFailure.databaseCorrupt.message.contains("备份"))
     }
 
     @MainActor

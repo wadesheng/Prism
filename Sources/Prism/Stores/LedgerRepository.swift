@@ -11,6 +11,7 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
     public let reportingCurrency: Currency
     public let revision: Int
     public let updatedAt: Date
+    public let updatedAtMillisecondsSince1970: Int64
 
     public init(
         portfolio: Portfolio,
@@ -25,11 +26,19 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         guard updatedAt.timeIntervalSinceReferenceDate.isFinite else {
             throw LedgerSnapshotError.invalidUpdatedAt
         }
+        let milliseconds = (updatedAt.timeIntervalSince1970 * 1_000).rounded(.towardZero)
+        guard milliseconds.isFinite,
+              let canonicalMilliseconds = Int64(exactly: milliseconds) else {
+            throw LedgerSnapshotError.invalidUpdatedAt
+        }
         self.portfolio = portfolio
         self.exchangeRateBook = exchangeRateBook
         self.reportingCurrency = reportingCurrency
         self.revision = revision
-        self.updatedAt = updatedAt
+        self.updatedAt = Date(
+            timeIntervalSince1970: Double(canonicalMilliseconds) / 1_000
+        )
+        updatedAtMillisecondsSince1970 = canonicalMilliseconds
     }
 
     private enum CodingKeys: String, CodingKey {

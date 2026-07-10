@@ -6,23 +6,48 @@ public enum EncryptedSQLiteLedgerRepositoryError: Error, Equatable, Sendable {
     case database(operation: String, code: Int32)
     case unsupportedSchema(Int)
     case decryptionFailed
+    case encryptionFailed
     case corruptState
     case stateTooLarge(maximumBytes: Int)
+    case transactionRecoveryFailed(originalCode: Int32, rollbackCode: Int32)
+    case connectionUnavailable
+}
+
+enum SQLiteConnectionOperation: Sendable {
+    case begin
+    case commit
+    case rollback
+    case execute
+}
+
+protocol ConnectionFaultInjecting: Sendable {
+    func failureCode(for operation: SQLiteConnectionOperation) -> Int32?
+}
+
+protocol LedgerEncryptionFaultInjecting: Sendable {
+    func beforeSeal() throws
 }
 
 public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
-    private static let schemaVersion = 1
+    private static let schemaVersion = 2
     private static let associatedDataMagic = Data("PrismEncryptedLedger".utf8)
     public static let defaultMaximumCiphertextBytes = 64 * 1_024 * 1_024
 
     private let connection: SQLiteConnection
     private let encryptionKey: SymmetricKey
     private let maximumCiphertextBytes: Int
+    private let encryptionFaultInjector: (any LedgerEncryptionFaultInjecting)?
 
-    private init(connection: SQLiteConnection, key: Data, maximumCiphertextBytes: Int) {
+    private init(
+        connection: SQLiteConnection,
+        key: Data,
+        maximumCiphertextBytes: Int,
+        encryptionFaultInjector: (any LedgerEncryptionFaultInjecting)?
+    ) {
         self.connection = connection
         encryptionKey = SymmetricKey(data: key)
         self.maximumCiphertextBytes = maximumCiphertextBytes
+        self.encryptionFaultInjector = encryptionFaultInjector
     }
 
     public static func open(
@@ -30,6 +55,42 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
         keyProvider: any LedgerKeyProvider,
         initialSnapshot: LedgerSnapshot,
         maximumCiphertextBytes: Int = defaultMaximumCiphertextBytes
+    ) async throws -> EncryptedSQLiteLedgerRepository {
+        try await make(
+            databaseURL: databaseURL,
+            keyProvider: keyProvider,
+            initialSnapshot: initialSnapshot,
+            maximumCiphertextBytes: maximumCiphertextBytes,
+            connectionFaultInjector: nil,
+            encryptionFaultInjector: nil
+        )
+    }
+
+    static func openForTesting(
+        databaseURL: URL,
+        keyProvider: any LedgerKeyProvider,
+        initialSnapshot: LedgerSnapshot,
+        maximumCiphertextBytes: Int = defaultMaximumCiphertextBytes,
+        connectionFaultInjector: (any ConnectionFaultInjecting)? = nil,
+        encryptionFaultInjector: (any LedgerEncryptionFaultInjecting)? = nil
+    ) async throws -> EncryptedSQLiteLedgerRepository {
+        try await make(
+            databaseURL: databaseURL,
+            keyProvider: keyProvider,
+            initialSnapshot: initialSnapshot,
+            maximumCiphertextBytes: maximumCiphertextBytes,
+            connectionFaultInjector: connectionFaultInjector,
+            encryptionFaultInjector: encryptionFaultInjector
+        )
+    }
+
+    private static func make(
+        databaseURL: URL,
+        keyProvider: any LedgerKeyProvider,
+        initialSnapshot: LedgerSnapshot,
+        maximumCiphertextBytes: Int,
+        connectionFaultInjector: (any ConnectionFaultInjecting)?,
+        encryptionFaultInjector: (any LedgerEncryptionFaultInjecting)?
     ) async throws -> EncryptedSQLiteLedgerRepository {
         guard maximumCiphertextBytes > 0 else {
             throw EncryptedSQLiteLedgerRepositoryError.stateTooLarge(
@@ -42,16 +103,29 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
         try FileManager.default.createDirectory(
             at: parent,
             withIntermediateDirectories: true,
-            attributes: nil
+            attributes: [.posixPermissions: 0o700]
         )
-        let connection = try SQLiteConnection(databaseURL: databaseURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parent.path)
+        let connection = try SQLiteConnection(
+            databaseURL: databaseURL,
+            faultInjector: connectionFaultInjector
+        )
+        try restrictPermissions(at: databaseURL, to: 0o600)
         let repository = EncryptedSQLiteLedgerRepository(
             connection: connection,
             key: key,
-            maximumCiphertextBytes: maximumCiphertextBytes
+            maximumCiphertextBytes: maximumCiphertextBytes,
+            encryptionFaultInjector: encryptionFaultInjector
         )
         try await repository.initialize(initialSnapshot: initialSnapshot)
         return repository
+    }
+
+    private static func restrictPermissions(at url: URL, to permissions: Int) throws {
+        try FileManager.default.setAttributes(
+            [.posixPermissions: permissions],
+            ofItemAtPath: url.path
+        )
     }
 
     public func load() async throws -> LedgerSnapshot {
@@ -60,60 +134,88 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
     }
 
     public func save(_ snapshot: LedgerSnapshot, expectedRevision: Int) async throws {
-        try connection.execute("BEGIN IMMEDIATE", operation: "begin save")
-        var committed = false
-        defer {
-            if !committed {
-                try? connection.execute("ROLLBACK", operation: "rollback save")
+        try withImmediateTransaction {
+            let current = try readCurrentRevision(operation: "read current revision")
+            guard current == expectedRevision else {
+                throw LedgerRepositoryError.staleRevision(
+                    current: current,
+                    attempted: expectedRevision
+                )
+            }
+            let (nextRevision, overflow) = expectedRevision.addingReportingOverflow(1)
+            guard !overflow, snapshot.revision == nextRevision else {
+                throw LedgerRepositoryError.invalidRevisionTransition(
+                    expected: expectedRevision,
+                    proposed: snapshot.revision
+                )
+            }
+
+            let encrypted = try encrypt(snapshot)
+            let statement = try connection.prepare(
+                """
+                UPDATE ledger_state
+                SET revision = ?, updated_at = ?, nonce = ?, ciphertext = ?, tag = ?
+                WHERE id = 1 AND revision = ?
+                """,
+                operation: "prepare state update"
+            )
+            try statement.bind(Int64(snapshot.revision), at: 1, operation: "bind revision")
+            try statement.bind(snapshot.updatedAtMillisecondsSince1970, at: 2, operation: "bind updated date")
+            try statement.bind(encrypted.nonce, at: 3, operation: "bind nonce")
+            try statement.bind(encrypted.ciphertext, at: 4, operation: "bind ciphertext")
+            try statement.bind(encrypted.tag, at: 5, operation: "bind tag")
+            try statement.bind(Int64(expectedRevision), at: 6, operation: "bind expected revision")
+            try statement.requireDone(operation: "update state")
+            guard connection.changes == 1 else {
+                let actual = try readCurrentRevision(operation: "read revision after conflict")
+                throw LedgerRepositoryError.staleRevision(current: actual, attempted: expectedRevision)
             }
         }
-
-        let current = try readCurrentRevision(operation: "read current revision")
-        guard current == expectedRevision else {
-            throw LedgerRepositoryError.staleRevision(
-                current: current,
-                attempted: expectedRevision
-            )
-        }
-        let (nextRevision, overflow) = expectedRevision.addingReportingOverflow(1)
-        guard !overflow, snapshot.revision == nextRevision else {
-            throw LedgerRepositoryError.invalidRevisionTransition(
-                expected: expectedRevision,
-                proposed: snapshot.revision
-            )
-        }
-
-        let encrypted = try encrypt(snapshot)
-        let statement = try connection.prepare(
-            """
-            UPDATE ledger_state
-            SET revision = ?, updated_at = ?, nonce = ?, ciphertext = ?, tag = ?
-            WHERE id = 1 AND revision = ?
-            """,
-            operation: "prepare state update"
-        )
-        try statement.bind(Int64(snapshot.revision), at: 1, operation: "bind revision")
-        try statement.bind(snapshot.updatedAt.timeIntervalSince1970, at: 2, operation: "bind updated date")
-        try statement.bind(encrypted.nonce, at: 3, operation: "bind nonce")
-        try statement.bind(encrypted.ciphertext, at: 4, operation: "bind ciphertext")
-        try statement.bind(encrypted.tag, at: 5, operation: "bind tag")
-        try statement.bind(Int64(expectedRevision), at: 6, operation: "bind expected revision")
-        try statement.requireDone(operation: "update state")
-        guard connection.changes == 1 else {
-            let actual = try readCurrentRevision(operation: "read revision after conflict")
-            throw LedgerRepositoryError.staleRevision(current: actual, attempted: expectedRevision)
-        }
-        try connection.execute("COMMIT", operation: "commit save")
-        committed = true
     }
 
     private func initialize(initialSnapshot: LedgerSnapshot) throws {
         try connection.execute("PRAGMA journal_mode=WAL", operation: "enable WAL")
         try connection.execute("PRAGMA synchronous=FULL", operation: "enable full sync")
         try connection.execute("PRAGMA foreign_keys=ON", operation: "enable foreign keys")
+        try restrictDatabaseFilePermissions()
+
+        let metadataExists = try tableExists("ledger_metadata")
+        let stateTableExists = try tableExists("ledger_state")
+        if metadataExists {
+            try validateSchemaVersion()
+            guard stateTableExists, try stateExists() else {
+                throw EncryptedSQLiteLedgerRepositoryError.corruptState
+            }
+            _ = try decrypt(readState(operation: "validate existing state"))
+            return
+        }
+        guard !stateTableExists else {
+            throw EncryptedSQLiteLedgerRepositoryError.corruptState
+        }
+
+        try withImmediateTransaction {
+            let metadataAfterLock = try tableExists("ledger_metadata")
+            let stateAfterLock = try tableExists("ledger_state")
+            if metadataAfterLock {
+                try validateSchemaVersion()
+                guard stateAfterLock, try stateExists() else {
+                    throw EncryptedSQLiteLedgerRepositoryError.corruptState
+                }
+                _ = try decrypt(readState(operation: "validate concurrent initial state"))
+                return
+            }
+            guard !stateAfterLock else {
+                throw EncryptedSQLiteLedgerRepositoryError.corruptState
+            }
+            try createSchema()
+            try insertInitialRow(initialSnapshot)
+        }
+    }
+
+    private func createSchema() throws {
         try connection.execute(
             """
-            CREATE TABLE IF NOT EXISTS ledger_metadata (
+            CREATE TABLE ledger_metadata (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 schema_version INTEGER NOT NULL
             )
@@ -122,10 +224,10 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
         )
         try connection.execute(
             """
-            CREATE TABLE IF NOT EXISTS ledger_state (
+            CREATE TABLE ledger_state (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 revision INTEGER NOT NULL CHECK (revision >= 0),
-                updated_at REAL NOT NULL,
+                updated_at INTEGER NOT NULL,
                 nonce BLOB NOT NULL,
                 ciphertext BLOB NOT NULL,
                 tag BLOB NOT NULL
@@ -134,30 +236,13 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
             operation: "create ledger schema"
         )
         try connection.execute(
-            "INSERT OR IGNORE INTO ledger_metadata (id, schema_version) VALUES (1, 1)",
+            "INSERT INTO ledger_metadata (id, schema_version) VALUES (1, 2)",
             operation: "initialize metadata"
         )
-        let version = try readSchemaVersion()
-        guard version == Self.schemaVersion else {
-            throw EncryptedSQLiteLedgerRepositoryError.unsupportedSchema(version)
-        }
-
-        if try stateExists() {
-            _ = try decrypt(readState(operation: "validate existing state"))
-        } else {
-            try insertInitial(initialSnapshot)
-        }
     }
 
-    private func insertInitial(_ snapshot: LedgerSnapshot) throws {
+    private func insertInitialRow(_ snapshot: LedgerSnapshot) throws {
         let encrypted = try encrypt(snapshot)
-        try connection.execute("BEGIN IMMEDIATE", operation: "begin initialization")
-        var committed = false
-        defer {
-            if !committed {
-                try? connection.execute("ROLLBACK", operation: "rollback initialization")
-            }
-        }
         let statement = try connection.prepare(
             """
             INSERT INTO ledger_state (id, revision, updated_at, nonce, ciphertext, tag)
@@ -166,13 +251,18 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
             operation: "prepare initial state"
         )
         try statement.bind(Int64(snapshot.revision), at: 1, operation: "bind initial revision")
-        try statement.bind(snapshot.updatedAt.timeIntervalSince1970, at: 2, operation: "bind initial date")
+        try statement.bind(snapshot.updatedAtMillisecondsSince1970, at: 2, operation: "bind initial date")
         try statement.bind(encrypted.nonce, at: 3, operation: "bind initial nonce")
         try statement.bind(encrypted.ciphertext, at: 4, operation: "bind initial ciphertext")
         try statement.bind(encrypted.tag, at: 5, operation: "bind initial tag")
         try statement.requireDone(operation: "insert initial state")
-        try connection.execute("COMMIT", operation: "commit initialization")
-        committed = true
+    }
+
+    private func validateSchemaVersion() throws {
+        let version = try readSchemaVersion()
+        guard version == Self.schemaVersion else {
+            throw EncryptedSQLiteLedgerRepositoryError.unsupportedSchema(version)
+        }
     }
 
     private func readSchemaVersion() throws -> Int {
@@ -202,6 +292,15 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
         return result == SQLITE_ROW
     }
 
+    private func tableExists(_ name: String) throws -> Bool {
+        let statement = try connection.prepare(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            operation: "prepare schema inspection"
+        )
+        try statement.bind(name, at: 1, operation: "bind schema name")
+        return try statement.step(operation: "inspect schema") == SQLITE_ROW
+    }
+
     private func readCurrentRevision(operation: String) throws -> Int {
         let statement = try connection.prepare(
             "SELECT revision FROM ledger_state WHERE id = 1",
@@ -223,10 +322,7 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
               let revision = Int(exactly: statement.int64(at: 0)) else {
             throw EncryptedSQLiteLedgerRepositoryError.corruptState
         }
-        let updatedAt = statement.double(at: 1)
-        guard updatedAt.isFinite else {
-            throw EncryptedSQLiteLedgerRepositoryError.corruptState
-        }
+        let updatedAtMilliseconds = statement.int64(at: 1)
         guard try statement.byteCount(at: 2) == 12,
               try statement.byteCount(at: 4) == 16 else {
             throw EncryptedSQLiteLedgerRepositoryError.corruptState
@@ -241,7 +337,7 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
         let tag = try statement.data(at: 4)
         return StoredState(
             revision: revision,
-            updatedAt: updatedAt,
+            updatedAtMilliseconds: updatedAtMilliseconds,
             nonce: nonce,
             ciphertext: ciphertext,
             tag: tag
@@ -264,6 +360,7 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
             )
         }
         do {
+            try encryptionFaultInjector?.beforeSeal()
             let box = try AES.GCM.seal(
                 plaintext,
                 using: encryptionKey,
@@ -275,7 +372,7 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
                 tag: box.tag
             )
         } catch {
-            throw EncryptedSQLiteLedgerRepositoryError.decryptionFailed
+            throw EncryptedSQLiteLedgerRepositoryError.encryptionFailed
         }
     }
 
@@ -305,10 +402,64 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
             throw EncryptedSQLiteLedgerRepositoryError.corruptState
         }
         guard snapshot.revision == state.revision,
-              snapshot.updatedAt.timeIntervalSince1970 == state.updatedAt else {
+              snapshot.updatedAtMillisecondsSince1970 == state.updatedAtMilliseconds else {
             throw EncryptedSQLiteLedgerRepositoryError.corruptState
         }
         return snapshot
+    }
+
+    private func withImmediateTransaction<T>(_ body: () throws -> T) throws -> T {
+        try connection.execute(
+            "BEGIN IMMEDIATE",
+            operation: "begin transaction",
+            connectionOperation: .begin
+        )
+        let result: T
+        do {
+            result = try body()
+            try connection.execute(
+                "COMMIT",
+                operation: "commit transaction",
+                connectionOperation: .commit
+            )
+        } catch {
+            let originalError = error
+            do {
+                try connection.execute(
+                    "ROLLBACK",
+                    operation: "rollback transaction",
+                    connectionOperation: .rollback
+                )
+            } catch {
+                let originalCode = databaseCode(from: originalError)
+                let rollbackCode = databaseCode(from: error)
+                connection.invalidate()
+                throw EncryptedSQLiteLedgerRepositoryError.transactionRecoveryFailed(
+                    originalCode: originalCode,
+                    rollbackCode: rollbackCode
+                )
+            }
+            throw originalError
+        }
+        try restrictDatabaseFilePermissions()
+        return result
+    }
+
+    private func databaseCode(from error: Error) -> Int32 {
+        if case .database(_, let code) = error as? EncryptedSQLiteLedgerRepositoryError {
+            return code
+        }
+        return SQLITE_ERROR
+    }
+
+    private func restrictDatabaseFilePermissions() throws {
+        for path in [connection.databasePath, connection.databasePath + "-wal", connection.databasePath + "-shm"]
+        where FileManager.default.fileExists(atPath: path) {
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o600],
+                ofItemAtPath: path
+            )
+        }
     }
 
     private func associatedData(revision: Int) -> Data {
@@ -333,7 +484,7 @@ private struct StoredCiphertext {
 
 private struct StoredState {
     let revision: Int
-    let updatedAt: Double
+    let updatedAtMilliseconds: Int64
     let nonce: Data
     let ciphertext: Data
     let tag: Data
@@ -341,8 +492,12 @@ private struct StoredState {
 
 private final class SQLiteConnection: @unchecked Sendable {
     private var handle: OpaquePointer?
+    let databasePath: String
+    private let faultInjector: (any ConnectionFaultInjecting)?
 
-    init(databaseURL: URL) throws {
+    init(databaseURL: URL, faultInjector: (any ConnectionFaultInjecting)?) throws {
+        databasePath = databaseURL.path
+        self.faultInjector = faultInjector
         var opened: OpaquePointer?
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
         let result = sqlite3_open_v2(databaseURL.path, &opened, flags, nil)
@@ -376,12 +531,23 @@ private final class SQLiteConnection: @unchecked Sendable {
         return sqlite3_changes(handle)
     }
 
-    func execute(_ sql: String, operation: String) throws {
+    func invalidate() {
+        if let handle {
+            sqlite3_close_v2(handle)
+            self.handle = nil
+        }
+    }
+
+    func execute(
+        _ sql: String,
+        operation: String,
+        connectionOperation: SQLiteConnectionOperation = .execute
+    ) throws {
         guard let handle else {
-            throw EncryptedSQLiteLedgerRepositoryError.database(
-                operation: operation,
-                code: SQLITE_MISUSE
-            )
+            throw EncryptedSQLiteLedgerRepositoryError.connectionUnavailable
+        }
+        if let code = faultInjector?.failureCode(for: connectionOperation) {
+            throw EncryptedSQLiteLedgerRepositoryError.database(operation: operation, code: code)
         }
         let result = sqlite3_exec(handle, sql, nil, nil, nil)
         guard result == SQLITE_OK else {
@@ -394,10 +560,7 @@ private final class SQLiteConnection: @unchecked Sendable {
 
     func prepare(_ sql: String, operation: String) throws -> SQLiteStatement {
         guard let handle else {
-            throw EncryptedSQLiteLedgerRepositoryError.database(
-                operation: operation,
-                code: SQLITE_MISUSE
-            )
+            throw EncryptedSQLiteLedgerRepositoryError.connectionUnavailable
         }
         var statement: OpaquePointer?
         let result = sqlite3_prepare_v2(handle, sql, -1, &statement, nil)
@@ -428,8 +591,11 @@ private final class SQLiteStatement {
         try require(sqlite3_bind_int64(handle, index, value), operation: operation)
     }
 
-    func bind(_ value: Double, at index: Int32, operation: String) throws {
-        try require(sqlite3_bind_double(handle, index, value), operation: operation)
+    func bind(_ value: String, at index: Int32, operation: String) throws {
+        let result = value.withCString { pointer in
+            sqlite3_bind_text(handle, index, pointer, -1, Self.transient)
+        }
+        try require(result, operation: operation)
     }
 
     func bind(_ value: Data, at index: Int32, operation: String) throws {
@@ -470,10 +636,6 @@ private final class SQLiteStatement {
 
     func int64(at index: Int32) -> Int64 {
         sqlite3_column_int64(handle, index)
-    }
-
-    func double(at index: Int32) -> Double {
-        sqlite3_column_double(handle, index)
     }
 
     func data(at index: Int32) throws -> Data {
