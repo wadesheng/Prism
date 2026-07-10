@@ -14,11 +14,65 @@ public enum FinancialHealthMetricID: String, CaseIterable, Codable, Hashable, Se
             .ratio
         }
     }
+
+    public var zeroDenominatorReason: MetricUnavailableReason {
+        switch self {
+        case .emergencyFundMonths:
+            .zeroNecessaryExpenses
+        case .debtRatio:
+            .zeroTotalAssets
+        case .debtServicePressure, .savingsRate:
+            .zeroIncome
+        }
+    }
 }
 
 public enum FinancialMetricUnit: String, CaseIterable, Codable, Hashable, Sendable {
     case months
     case ratio
+}
+
+private enum MetricMoneyErrorCode: String, Codable {
+    case currencyMismatch
+    case invalidAmount
+    case lossOfPrecision
+    case underflow
+    case overflow
+    case divideByZero
+
+    init(_ error: MoneyError) {
+        switch error {
+        case .currencyMismatch:
+            self = .currencyMismatch
+        case .invalidAmount:
+            self = .invalidAmount
+        case .lossOfPrecision:
+            self = .lossOfPrecision
+        case .underflow:
+            self = .underflow
+        case .overflow:
+            self = .overflow
+        case .divideByZero:
+            self = .divideByZero
+        }
+    }
+
+    var moneyError: MoneyError {
+        switch self {
+        case .currencyMismatch:
+            .currencyMismatch
+        case .invalidAmount:
+            .invalidAmount
+        case .lossOfPrecision:
+            .lossOfPrecision
+        case .underflow:
+            .underflow
+        case .overflow:
+            .overflow
+        case .divideByZero:
+            .divideByZero
+        }
+    }
 }
 
 public enum MetricUnavailableReason: Equatable, Codable, Sendable {
@@ -32,49 +86,6 @@ public enum MetricUnavailableReason: Equatable, Codable, Sendable {
         case zeroTotalAssets
         case zeroIncome
         case calculation
-    }
-
-    private enum MoneyErrorCode: String, Codable {
-        case currencyMismatch
-        case invalidAmount
-        case lossOfPrecision
-        case underflow
-        case overflow
-        case divideByZero
-
-        init(_ error: MoneyError) {
-            switch error {
-            case .currencyMismatch:
-                self = .currencyMismatch
-            case .invalidAmount:
-                self = .invalidAmount
-            case .lossOfPrecision:
-                self = .lossOfPrecision
-            case .underflow:
-                self = .underflow
-            case .overflow:
-                self = .overflow
-            case .divideByZero:
-                self = .divideByZero
-            }
-        }
-
-        var moneyError: MoneyError {
-            switch self {
-            case .currencyMismatch:
-                .currencyMismatch
-            case .invalidAmount:
-                .invalidAmount
-            case .lossOfPrecision:
-                .lossOfPrecision
-            case .underflow:
-                .underflow
-            case .overflow:
-                .overflow
-            case .divideByZero:
-                .divideByZero
-            }
-        }
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -93,7 +104,7 @@ public enum MetricUnavailableReason: Equatable, Codable, Sendable {
             self = .zeroIncome
         case .calculation:
             self = .calculation(
-                try container.decode(MoneyErrorCode.self, forKey: .error).moneyError
+                try container.decode(MetricMoneyErrorCode.self, forKey: .error).moneyError
             )
         }
     }
@@ -109,7 +120,47 @@ public enum MetricUnavailableReason: Equatable, Codable, Sendable {
             try container.encode(Kind.zeroIncome, forKey: .kind)
         case let .calculation(error):
             try container.encode(Kind.calculation, forKey: .kind)
-            try container.encode(MoneyErrorCode(error), forKey: .error)
+            try container.encode(MetricMoneyErrorCode(error), forKey: .error)
+        }
+    }
+}
+
+public enum MetricOperand: Codable, Equatable, Sendable {
+    case available(Money)
+    case unavailable(MoneyError)
+
+    private enum Kind: String, Codable {
+        case available
+        case unavailable
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case money
+        case error
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        switch try container.decode(Kind.self, forKey: .kind) {
+        case .available:
+            self = .available(try container.decode(Money.self, forKey: .money))
+        case .unavailable:
+            self = .unavailable(
+                try container.decode(MetricMoneyErrorCode.self, forKey: .error).moneyError
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case let .available(money):
+            try container.encode(Kind.available, forKey: .kind)
+            try container.encode(money, forKey: .money)
+        case let .unavailable(error):
+            try container.encode(Kind.unavailable, forKey: .kind)
+            try container.encode(MetricMoneyErrorCode(error), forKey: .error)
         }
     }
 }
@@ -172,8 +223,7 @@ public enum MetricValue: Equatable, Codable, Sendable {
 }
 
 public enum FinancialMetricResultError: Error, Equatable, Sendable {
-    case unsupportedFormulaID(String)
-    case invalidAvailableValue
+    case unsupportedFormulaVersion(String)
     case numeratorCurrencyMismatch(expected: Currency, actual: Currency)
     case denominatorCurrencyMismatch(expected: Currency, actual: Currency)
 }
@@ -181,14 +231,14 @@ public enum FinancialMetricResultError: Error, Equatable, Sendable {
 public struct FinancialMetricResult: Codable, Equatable, Sendable {
     public let id: FinancialHealthMetricID
     public let unit: FinancialMetricUnit
-    public let formulaID: String
+    public let formulaVersion: String
     public let value: MetricValue
-    public let numerator: Money
-    public let denominator: Money
+    public let numerator: MetricOperand
+    public let denominator: MetricOperand
     public let currency: Currency
 
-    public var formulaVersion: String {
-        formulaID
+    public var formulaID: String {
+        formulaVersion
     }
 
     public var inputCurrency: Currency {
@@ -197,84 +247,40 @@ public struct FinancialMetricResult: Codable, Equatable, Sendable {
 
     public init(
         id: FinancialHealthMetricID,
-        unit: FinancialMetricUnit,
-        formulaID: String,
-        value: MetricValue,
-        numerator: Money,
-        denominator: Money,
-        inputCurrency: Currency
+        numerator: MetricOperand,
+        denominator: MetricOperand,
+        formulaVersion: String,
+        currency: Currency
     ) throws {
-        guard formulaID == FinancialHealthEngine.formulaVersion else {
-            throw FinancialMetricResultError.unsupportedFormulaID(formulaID)
+        guard formulaVersion == FinancialHealthEngine.formulaVersion else {
+            throw FinancialMetricResultError.unsupportedFormulaVersion(formulaVersion)
         }
-        if case let .available(decimal) = value, decimal.isNaN {
-            throw FinancialMetricResultError.invalidAvailableValue
-        }
-        guard numerator.currency == inputCurrency else {
+        if case let .available(money) = numerator, money.currency != currency {
             throw FinancialMetricResultError.numeratorCurrencyMismatch(
-                expected: inputCurrency,
-                actual: numerator.currency
+                expected: currency,
+                actual: money.currency
             )
         }
-        guard denominator.currency == inputCurrency else {
+        if case let .available(money) = denominator, money.currency != currency {
             throw FinancialMetricResultError.denominatorCurrencyMismatch(
-                expected: inputCurrency,
-                actual: denominator.currency
+                expected: currency,
+                actual: money.currency
             )
         }
 
         self.id = id
-        self.unit = unit
-        self.formulaID = formulaID
-        self.value = value
+        unit = id.unit
+        self.formulaVersion = formulaVersion
+        value = Self.deriveValue(id: id, numerator: numerator, denominator: denominator)
         self.numerator = numerator
         self.denominator = denominator
-        currency = inputCurrency
-    }
-
-    public init(
-        id: FinancialHealthMetricID,
-        unit: FinancialMetricUnit,
-        value: MetricValue,
-        numerator: Money,
-        denominator: Money,
-        inputCurrency: Currency
-    ) throws {
-        try self.init(
-            id: id,
-            unit: unit,
-            formulaID: FinancialHealthEngine.formulaVersion,
-            value: value,
-            numerator: numerator,
-            denominator: denominator,
-            inputCurrency: inputCurrency
-        )
-    }
-
-    public init(
-        id: FinancialHealthMetricID,
-        unit: FinancialMetricUnit,
-        formulaID: String,
-        value: MetricValue,
-        numerator: Money,
-        denominator: Money,
-        currency: Currency
-    ) throws {
-        try self.init(
-            id: id,
-            unit: unit,
-            formulaID: formulaID,
-            value: value,
-            numerator: numerator,
-            denominator: denominator,
-            inputCurrency: currency
-        )
+        self.currency = currency
     }
 
     private enum CodingKeys: String, CodingKey {
         case id
         case unit
-        case formulaID
+        case formulaVersion
         case value
         case numerator
         case denominator
@@ -283,15 +289,85 @@ public struct FinancialMetricResult: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        try self.init(
+        let encodedUnit = try container.decode(FinancialMetricUnit.self, forKey: .unit)
+        let encodedValue = try container.decode(MetricValue.self, forKey: .value)
+        let result = try Self(
             id: container.decode(FinancialHealthMetricID.self, forKey: .id),
-            unit: container.decode(FinancialMetricUnit.self, forKey: .unit),
-            formulaID: container.decode(String.self, forKey: .formulaID),
-            value: container.decode(MetricValue.self, forKey: .value),
-            numerator: container.decode(Money.self, forKey: .numerator),
-            denominator: container.decode(Money.self, forKey: .denominator),
-            inputCurrency: container.decode(Currency.self, forKey: .currency)
+            numerator: container.decode(MetricOperand.self, forKey: .numerator),
+            denominator: container.decode(MetricOperand.self, forKey: .denominator),
+            formulaVersion: container.decode(String.self, forKey: .formulaVersion),
+            currency: container.decode(Currency.self, forKey: .currency)
         )
+        guard encodedUnit == result.unit else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .unit,
+                in: container,
+                debugDescription: "Encoded metric unit does not match the unit derived from its identifier."
+            )
+        }
+        guard encodedValue == result.value else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .value,
+                in: container,
+                debugDescription: "Encoded metric value does not match the value derived from its operands."
+            )
+        }
+        self = result
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(unit, forKey: .unit)
+        try container.encode(formulaVersion, forKey: .formulaVersion)
+        try container.encode(value, forKey: .value)
+        try container.encode(numerator, forKey: .numerator)
+        try container.encode(denominator, forKey: .denominator)
+        try container.encode(currency, forKey: .currency)
+    }
+
+    private static func deriveValue(
+        id: FinancialHealthMetricID,
+        numerator: MetricOperand,
+        denominator: MetricOperand
+    ) -> MetricValue {
+        switch numerator {
+        case let .unavailable(error):
+            return .unavailable(reason: .calculation(error))
+        case let .available(numeratorMoney):
+            switch denominator {
+            case let .unavailable(error):
+                return .unavailable(reason: .calculation(error))
+            case let .available(denominatorMoney):
+                guard denominatorMoney.amount != .zero else {
+                    return .unavailable(reason: id.zeroDenominatorReason)
+                }
+                return divide(numeratorMoney.amount, by: denominatorMoney.amount)
+            }
+        }
+    }
+
+    private static func divide(_ numerator: Decimal, by denominator: Decimal) -> MetricValue {
+        var numerator = numerator
+        var denominator = denominator
+        var result = Decimal()
+        let error = NSDecimalDivide(&result, &numerator, &denominator, .bankers)
+
+        switch error {
+        case .noError, .lossOfPrecision:
+            guard !result.isNaN else {
+                return .unavailable(reason: .calculation(.invalidAmount))
+            }
+            return .available(result)
+        case .underflow:
+            return .unavailable(reason: .calculation(.underflow))
+        case .overflow:
+            return .unavailable(reason: .calculation(.overflow))
+        case .divideByZero:
+            return .unavailable(reason: .calculation(.divideByZero))
+        @unknown default:
+            return .unavailable(reason: .calculation(.invalidAmount))
+        }
     }
 }
 
@@ -406,38 +482,31 @@ public struct FinancialHealthEngine: Sendable {
     public init() {}
 
     public func analyze(_ input: FinancialHealthInput) throws -> FinancialHealthReport {
-        let necessaryExpenses = try input.cashFlow.necessaryExpenses
-        let totalIncome = try input.cashFlow.totalIncome
-        let netCashFlow = try input.cashFlow.netCashFlow
         let currency = input.cashFlow.currency
 
         let metrics = try [
             metric(
                 id: .emergencyFundMonths,
-                numerator: input.liquidAssets,
-                denominator: necessaryExpenses,
-                zeroReason: .zeroNecessaryExpenses,
+                numerator: .available(input.liquidAssets),
+                denominator: operand { try input.cashFlow.necessaryExpenses },
                 currency: currency
             ),
             metric(
                 id: .debtRatio,
-                numerator: input.totalLiabilities,
-                denominator: input.totalAssets,
-                zeroReason: .zeroTotalAssets,
+                numerator: .available(input.totalLiabilities),
+                denominator: .available(input.totalAssets),
                 currency: currency
             ),
             metric(
                 id: .debtServicePressure,
-                numerator: input.cashFlow.monthlyDebtPayments,
-                denominator: totalIncome,
-                zeroReason: .zeroIncome,
+                numerator: .available(input.cashFlow.monthlyDebtPayments),
+                denominator: .available(input.cashFlow.stableMonthlyIncome),
                 currency: currency
             ),
             metric(
                 id: .savingsRate,
-                numerator: netCashFlow,
-                denominator: totalIncome,
-                zeroReason: .zeroIncome,
+                numerator: operand { try input.cashFlow.netCashFlow },
+                denominator: operand { try input.cashFlow.totalIncome },
                 currency: currency
             )
         ]
@@ -450,56 +519,26 @@ public struct FinancialHealthEngine: Sendable {
         )
     }
 
-    private func metric(
-        id: FinancialHealthMetricID,
-        numerator: Money,
-        denominator: Money,
-        zeroReason: MetricUnavailableReason,
-        currency: Currency
-    ) throws -> FinancialMetricResult {
-        let value: MetricValue
-        if denominator.amount == .zero {
-            value = .unavailable(reason: zeroReason)
-        } else {
-            value = Self.divide(numerator.amount, by: denominator.amount)
+    private func operand(_ calculation: () throws -> Money) throws -> MetricOperand {
+        do {
+            return .available(try calculation())
+        } catch let error as MoneyError {
+            return .unavailable(error)
         }
-
-        return try FinancialMetricResult(
-            id: id,
-            unit: id.unit,
-            formulaID: Self.formulaVersion,
-            value: value,
-            numerator: numerator,
-            denominator: denominator,
-            inputCurrency: currency
-        )
     }
 
-    private static func divide(_ numerator: Decimal, by denominator: Decimal) -> MetricValue {
-        var numerator = numerator
-        var denominator = denominator
-        var result = Decimal()
-        let error = NSDecimalDivide(&result, &numerator, &denominator, .bankers)
-
-        switch error {
-        case .noError:
-            guard !result.isNaN else {
-                return .unavailable(reason: .calculation(.invalidAmount))
-            }
-            return .available(result)
-        case .lossOfPrecision:
-            guard !result.isNaN else {
-                return .unavailable(reason: .calculation(.invalidAmount))
-            }
-            return .available(result)
-        case .underflow:
-            return .unavailable(reason: .calculation(.underflow))
-        case .overflow:
-            return .unavailable(reason: .calculation(.overflow))
-        case .divideByZero:
-            return .unavailable(reason: .calculation(.divideByZero))
-        @unknown default:
-            return .unavailable(reason: .calculation(.invalidAmount))
-        }
+    private func metric(
+        id: FinancialHealthMetricID,
+        numerator: MetricOperand,
+        denominator: MetricOperand,
+        currency: Currency
+    ) throws -> FinancialMetricResult {
+        return try FinancialMetricResult(
+            id: id,
+            numerator: numerator,
+            denominator: denominator,
+            formulaVersion: Self.formulaVersion,
+            currency: currency
+        )
     }
 }
