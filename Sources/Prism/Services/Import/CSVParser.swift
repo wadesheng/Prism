@@ -2,6 +2,8 @@ import Foundation
 
 public enum CSVParseError: Error, Equatable, Sendable {
     case unclosedQuote(logicalRow: Int, physicalRow: Int)
+    case invalidQuote(logicalRow: Int, physicalRow: Int, column: Int)
+    case unexpectedCharacterAfterQuote(logicalRow: Int, physicalRow: Int, column: Int)
 }
 
 public struct CSVRecord: Equatable, Sendable {
@@ -33,8 +35,9 @@ public struct CSVParser: Sendable {
         var field = ""
         var logicalRow = 1
         var physicalRow = 1
+        var physicalColumn = 1
         var recordStartRow = 1
-        var isQuoted = false
+        var state = CSVParserState.unquoted
         var index = 0
         var recordHasContent = false
 
@@ -55,87 +58,104 @@ public struct CSVParser: Sendable {
         while index < characters.count {
             let character = characters[index]
 
-            if isQuoted {
+            switch state {
+            case .quoted:
                 if character == "\"" {
                     if index + 1 < characters.count, characters[index + 1] == "\"" {
                         field.append("\"")
                         index += 2
+                        physicalColumn += 2
                         continue
                     }
-                    isQuoted = false
+                    state = .afterClosingQuote
                     index += 1
+                    physicalColumn += 1
                     continue
                 }
 
                 if character == "\r\n" {
                     field.append("\r\n")
                     physicalRow += 1
+                    physicalColumn = 1
                     index += 1
                     continue
                 }
                 if character == "\r" {
-                    if index + 1 < characters.count, characters[index + 1] == "\n" {
-                        field.append("\r\n")
-                        index += 2
-                    } else {
-                        field.append("\r")
-                        index += 1
-                    }
+                    field.append("\r")
                     physicalRow += 1
+                    physicalColumn = 1
+                    index += 1
                     continue
                 }
                 if character == "\n" {
                     field.append("\n")
                     physicalRow += 1
+                    physicalColumn = 1
                     index += 1
                     continue
                 }
 
                 field.append(character)
                 index += 1
-                continue
-            }
+                physicalColumn += 1
 
-            if character == "\"", field.isEmpty {
-                isQuoted = true
-                recordHasContent = true
-                index += 1
-                continue
-            }
-
-            switch character {
-            case ",":
-                fields.append(field)
-                field.removeAll(keepingCapacity: true)
-                recordHasContent = true
-                index += 1
-            case "\r":
-                appendRecord(endingAt: physicalRow)
-                if index + 1 < characters.count, characters[index + 1] == "\n" {
-                    index += 2
-                } else {
+            case .unquoted:
+                if character == "\"" {
+                    guard field.isEmpty else {
+                        throw CSVParseError.invalidQuote(
+                            logicalRow: logicalRow,
+                            physicalRow: physicalRow,
+                            column: physicalColumn
+                        )
+                    }
+                    state = .quoted
+                    recordHasContent = true
                     index += 1
+                    physicalColumn += 1
+                } else if character == "," {
+                    fields.append(field)
+                    field.removeAll(keepingCapacity: true)
+                    recordHasContent = true
+                    index += 1
+                    physicalColumn += 1
+                } else if Self.isNewline(character) {
+                    appendRecord(endingAt: physicalRow)
+                    index += 1
+                    physicalRow += 1
+                    physicalColumn = 1
+                    recordStartRow = physicalRow
+                } else {
+                    field.append(character)
+                    recordHasContent = true
+                    index += 1
+                    physicalColumn += 1
                 }
-                physicalRow += 1
-                recordStartRow = physicalRow
-            case "\r\n":
-                appendRecord(endingAt: physicalRow)
-                index += 1
-                physicalRow += 1
-                recordStartRow = physicalRow
-            case "\n":
-                appendRecord(endingAt: physicalRow)
-                index += 1
-                physicalRow += 1
-                recordStartRow = physicalRow
-            default:
-                field.append(character)
-                recordHasContent = true
-                index += 1
+
+            case .afterClosingQuote:
+                if character == "," {
+                    fields.append(field)
+                    field.removeAll(keepingCapacity: true)
+                    state = .unquoted
+                    index += 1
+                    physicalColumn += 1
+                } else if Self.isNewline(character) {
+                    appendRecord(endingAt: physicalRow)
+                    state = .unquoted
+                    index += 1
+                    physicalRow += 1
+                    physicalColumn = 1
+                    recordStartRow = physicalRow
+                } else {
+                    throw CSVParseError.unexpectedCharacterAfterQuote(
+                        logicalRow: logicalRow,
+                        physicalRow: physicalRow,
+                        column: physicalColumn
+                    )
+                }
             }
         }
 
-        guard !isQuoted else {
+        guard state != .quoted else {
             throw CSVParseError.unclosedQuote(logicalRow: logicalRow, physicalRow: physicalRow)
         }
         if recordHasContent || !field.isEmpty || !fields.isEmpty {
@@ -143,4 +163,14 @@ public struct CSVParser: Sendable {
         }
         return records
     }
+
+    private static func isNewline(_ character: Character) -> Bool {
+        character == "\r\n" || character == "\r" || character == "\n"
+    }
+}
+
+private enum CSVParserState {
+    case unquoted
+    case quoted
+    case afterClosingQuote
 }

@@ -35,6 +35,27 @@ struct CSVImportTests {
         }
     }
 
+    @Test("Parser rejects a bare quote in an unquoted field")
+    func parserRejectsBareQuote() {
+        #expect(throws: CSVParseError.invalidQuote(logicalRow: 2, physicalRow: 2, column: 3)) {
+            try CSVParser().parse("a,b\nab\"cd,e")
+        }
+    }
+
+    @Test("Parser rejects characters after a quoted field closes")
+    func parserRejectsCharacterAfterClosingQuote() {
+        #expect(throws: CSVParseError.unexpectedCharacterAfterQuote(logicalRow: 1, physicalRow: 1, column: 8)) {
+            try CSVParser().parse("\"value\"x,ok")
+        }
+    }
+
+    @Test("Parser accepts an empty quoted field")
+    func parserAcceptsEmptyQuotedField() throws {
+        let records = try CSVParser().parse("\"\",value")
+
+        #expect(records.map(\.fields) == [["", "value"]])
+    }
+
     @Test("Valid CSV maps to an asset and valuation")
     func mapsValidRow() throws {
         let csv = header + "\nUS Fund,fund,unitedStates,USD,medium,1234.50,2026-07-09T12:30:00Z,1000.25,12.5"
