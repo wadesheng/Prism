@@ -1,4 +1,6 @@
 import Foundation
+import CoreFoundation
+import SwiftUI
 import Testing
 @testable import Prism
 
@@ -34,7 +36,47 @@ struct SettingsTests {
         )
     }
 
-    @Test("Preferences round trip through an injected defaults suite")
+    @Test("Malformed boolean preferences fail closed and repair to CFBoolean false")
+    @MainActor
+    func malformedBooleanPreferencesFailClosed() throws {
+        let malformedValues: [Any] = ["YES", 2, 0, 0.0]
+
+        for malformedValue in malformedValues {
+            let fixture = try DefaultsFixture()
+            fixture.defaults.set(
+                malformedValue,
+                forKey: AppPreferences.StorageKey.cloudAnalysisConsent
+            )
+            fixture.defaults.set(
+                malformedValue,
+                forKey: AppPreferences.StorageKey.launchAtLoginPreference
+            )
+
+            let preferences = AppPreferences(defaults: fixture.defaults)
+
+            #expect(preferences.cloudAnalysisConsent == false)
+            #expect(preferences.launchAtLoginPreference == false)
+            #expect(
+                isStoredCFBoolean(
+                    fixture.defaults,
+                    key: AppPreferences.StorageKey.cloudAnalysisConsent,
+                    expected: false
+                ),
+                "cloud malformed value: \(String(describing: malformedValue))"
+            )
+            #expect(
+                isStoredCFBoolean(
+                    fixture.defaults,
+                    key: AppPreferences.StorageKey.launchAtLoginPreference,
+                    expected: false
+                ),
+                "launch malformed value: \(String(describing: malformedValue))"
+            )
+            fixture.remove()
+        }
+    }
+
+    @Test("Real CFBoolean true and false preferences round trip without coercion")
     @MainActor
     func roundTrip() throws {
         let fixture = try DefaultsFixture()
@@ -43,13 +85,34 @@ struct SettingsTests {
 
         first.preferredReportCurrency = .usd
         first.cloudAnalysisConsent = true
-        first.launchAtLoginPreference = true
+        first.launchAtLoginPreference = false
         let second = AppPreferences(defaults: fixture.defaults)
 
         #expect(second.preferredReportCurrency == .usd)
         #expect(second.cloudAnalysisConsent)
-        #expect(second.launchAtLoginPreference)
+        #expect(second.launchAtLoginPreference == false)
         #expect(second.analyticsSharing == false)
+        #expect(
+            isStoredCFBoolean(
+                fixture.defaults,
+                key: AppPreferences.StorageKey.cloudAnalysisConsent,
+                expected: true
+            )
+        )
+        #expect(
+            isStoredCFBoolean(
+                fixture.defaults,
+                key: AppPreferences.StorageKey.launchAtLoginPreference,
+                expected: false
+            )
+        )
+
+        second.cloudAnalysisConsent = false
+        second.launchAtLoginPreference = true
+        let third = AppPreferences(defaults: fixture.defaults)
+
+        #expect(third.cloudAnalysisConsent == false)
+        #expect(third.launchAtLoginPreference)
     }
 
     @Test("Reset restores safe defaults")
@@ -100,6 +163,19 @@ struct SettingsTests {
         #expect(addCount == 1)
         #expect(actions.importAssets == nil)
     }
+
+    @Test("Command presentation reserves Command-N for the system new-window action")
+    func commandPresentationAvoidsNewWindowConflict() {
+        let addAsset = PrismCommandPresentation.addAsset
+        let refresh = PrismCommandPresentation.refresh
+        let importAssets = PrismCommandPresentation.importAssets
+
+        #expect(addAsset.title == "添加资产")
+        #expect(addAsset.key == "n")
+        #expect(addAsset.modifiers == [.command, .option])
+        #expect(refresh.modifiers == [.command])
+        #expect(importAssets.modifiers == [.command, .shift])
+    }
 }
 
 private struct DefaultsFixture {
@@ -115,4 +191,17 @@ private struct DefaultsFixture {
     func remove() {
         defaults.removePersistentDomain(forName: suiteName)
     }
+}
+
+private func isStoredCFBoolean(
+    _ defaults: UserDefaults,
+    key: String,
+    expected: Bool
+) -> Bool {
+    guard let storedValue = defaults.object(forKey: key),
+          CFGetTypeID(storedValue as CFTypeRef) == CFBooleanGetTypeID(),
+          let number = storedValue as? NSNumber else {
+        return false
+    }
+    return number.boolValue == expected
 }

@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 import Observation
 
 @MainActor
@@ -49,13 +50,32 @@ final class AppPreferences {
                 defaults.set(Currency.cny.rawValue, forKey: StorageKey.preferredReportCurrency)
             }
         }
-        cloudAnalysisConsent = defaults.bool(forKey: StorageKey.cloudAnalysisConsent)
-        launchAtLoginPreference = defaults.bool(forKey: StorageKey.launchAtLoginPreference)
+        cloudAnalysisConsent = Self.strictBoolean(
+            defaults: defaults,
+            key: StorageKey.cloudAnalysisConsent
+        )
+        launchAtLoginPreference = Self.strictBoolean(
+            defaults: defaults,
+            key: StorageKey.launchAtLoginPreference
+        )
     }
 
     func reset() {
         preferredReportCurrency = .cny
         cloudAnalysisConsent = false
         launchAtLoginPreference = false
+    }
+
+    private static func strictBoolean(defaults: UserDefaults, key: String) -> Bool {
+        guard let storedValue = defaults.object(forKey: key) else {
+            return false
+        }
+        guard CFGetTypeID(storedValue as CFTypeRef) == CFBooleanGetTypeID(),
+              let number = storedValue as? NSNumber else {
+            defaults.removeObject(forKey: key)
+            defaults.set(false, forKey: key)
+            return false
+        }
+        return number.boolValue
     }
 }
