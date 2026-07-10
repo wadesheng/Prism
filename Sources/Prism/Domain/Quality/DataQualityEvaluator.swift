@@ -1,10 +1,21 @@
 import Foundation
 
+public enum DataQualityEvaluatorError: Error, Equatable, Sendable {
+    case invalidReferenceDate
+    case invalidStaleAfterDays
+}
+
 public struct DataQualityEvaluator: Sendable {
     public let referenceDate: Date
     public let staleAfterDays: Int
 
-    public init(referenceDate: Date, staleAfterDays: Int) {
+    public init(referenceDate: Date, staleAfterDays: Int) throws {
+        guard referenceDate.timeIntervalSinceReferenceDate.isFinite else {
+            throw DataQualityEvaluatorError.invalidReferenceDate
+        }
+        guard staleAfterDays >= 0 else {
+            throw DataQualityEvaluatorError.invalidStaleAfterDays
+        }
         self.referenceDate = referenceDate
         self.staleAfterDays = staleAfterDays
     }
@@ -13,7 +24,7 @@ public struct DataQualityEvaluator: Sendable {
         portfolio: Portfolio,
         reportingCurrency: Currency,
         exchangeRateBook: ExchangeRateBook
-    ) -> [DataQualityIssue] {
+    ) throws -> [DataQualityIssue] {
         var issues: [DataQualityIssue] = []
 
         for asset in portfolio.activeAssets {
@@ -48,16 +59,25 @@ public struct DataQualityEvaluator: Sendable {
                 ))
             }
 
-            if asset.currency != reportingCurrency,
-               !canConvert(from: asset.currency, to: reportingCurrency, using: exchangeRateBook) {
-                issues.append(DataQualityIssue(
-                    severity: .critical,
-                    kind: .missingExchangeRate,
-                    title: "Missing exchange rate",
-                    detail: "No direct or inverse exchange rate is available for the reporting currency.",
-                    entityID: asset.id
-                ))
+            if asset.currency != reportingCurrency {
+                try appendMissingExchangeRateIssue(
+                    from: asset.currency,
+                    to: reportingCurrency,
+                    entityID: asset.id,
+                    using: exchangeRateBook,
+                    to: &issues
+                )
             }
+        }
+
+        for liability in portfolio.activeLiabilities where liability.balance.currency != reportingCurrency {
+            try appendMissingExchangeRateIssue(
+                from: liability.balance.currency,
+                to: reportingCurrency,
+                entityID: liability.id,
+                using: exchangeRateBook,
+                to: &issues
+            )
         }
 
         return issues.sorted(by: DataQualityIssue.areInDeterministicOrder)
@@ -82,17 +102,25 @@ public struct DataQualityEvaluator: Sendable {
             .sorted(by: DataQualityIssue.areInDeterministicOrder)
     }
 
-    private func canConvert(
+    private func appendMissingExchangeRateIssue(
         from source: Currency,
         to destination: Currency,
-        using book: ExchangeRateBook
-    ) -> Bool {
+        entityID: UUID,
+        using book: ExchangeRateBook,
+        to issues: inout [DataQualityIssue]
+    ) throws {
         do {
-            let probe = try Money(.zero, currency: source)
-            _ = try book.convert(probe, to: destination)
-            return true
+            _ = try book.rateSelection(from: source, to: destination)
+        } catch ExchangeRateBookError.missingRate {
+            issues.append(DataQualityIssue(
+                severity: .critical,
+                kind: .missingExchangeRate,
+                title: "Missing exchange rate",
+                detail: "No direct or inverse exchange rate is available for the reporting currency.",
+                entityID: entityID
+            ))
         } catch {
-            return false
+            throw error
         }
     }
 }

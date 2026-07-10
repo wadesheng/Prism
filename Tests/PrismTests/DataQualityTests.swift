@@ -43,14 +43,14 @@ struct DataQualityTests {
             source: "Bank",
             method: .marketPrice
         )
-        let evaluator = DataQualityEvaluator(referenceDate: referenceDate, staleAfterDays: 30)
+        let evaluator = try DataQualityEvaluator(referenceDate: referenceDate, staleAfterDays: 30)
         let book = try ExchangeRateBook(rates: [], snapshotDate: referenceDate)
 
         let boundaryPortfolio = try Portfolio(assets: [asset], valuations: [exactlyThirtyDays])
-        #expect(!evaluator.evaluate(portfolio: boundaryPortfolio, reportingCurrency: .cny, exchangeRateBook: book).contains { $0.kind == .staleValuation })
+        #expect(try !evaluator.evaluate(portfolio: boundaryPortfolio, reportingCurrency: .cny, exchangeRateBook: book).contains { $0.kind == .staleValuation })
 
         let stalePortfolio = try Portfolio(assets: [asset], valuations: [beyondThirtyDays])
-        #expect(evaluator.evaluate(portfolio: stalePortfolio, reportingCurrency: .cny, exchangeRateBook: book).contains { $0.kind == .staleValuation && $0.severity == .warning })
+        #expect(try evaluator.evaluate(portfolio: stalePortfolio, reportingCurrency: .cny, exchangeRateBook: book).contains { $0.kind == .staleValuation && $0.severity == .warning })
     }
 
     @Test("Cross-currency assets without a rate produce critical issues")
@@ -70,7 +70,7 @@ struct DataQualityTests {
         let rate = try ExchangeRate(base: .cny, quote: .usd, rate: 7, asOf: referenceDate, source: "Bank")
         let book = try ExchangeRateBook(rates: [rate], snapshotDate: referenceDate)
 
-        let issues = DataQualityEvaluator(referenceDate: referenceDate, staleAfterDays: 30)
+        let issues = try DataQualityEvaluator(referenceDate: referenceDate, staleAfterDays: 30)
             .evaluate(portfolio: portfolio, reportingCurrency: .cny, exchangeRateBook: book)
 
         #expect(!issues.contains { $0.kind == .missingExchangeRate })
@@ -80,7 +80,7 @@ struct DataQualityTests {
     func orphanValuation() throws {
         let asset = try makeAsset(category: .cash)
         let orphan = try Valuation(assetID: UUID(), value: Money(1, currency: .cny), asOf: referenceDate, source: "Manual", method: .manual)
-        let evaluator = DataQualityEvaluator(referenceDate: referenceDate, staleAfterDays: 30)
+        let evaluator = try DataQualityEvaluator(referenceDate: referenceDate, staleAfterDays: 30)
         let issues = evaluator.evaluateOrphanValuations(assets: [asset], valuations: [orphan])
 
         #expect(issues == [DataQualityIssue(severity: .critical, kind: .orphanValuation, title: "Orphan valuation", detail: "Valuation references an asset that is not present.", entityID: orphan.id)])
@@ -92,12 +92,12 @@ struct DataQualityTests {
         let earlierID = try #require(UUID(uuidString: "00000000-0000-0000-0000-000000000001"))
         let later = try makeAsset(id: laterID, category: .stock)
         let earlier = try makeAsset(id: earlierID, category: .stock)
-        let evaluator = DataQualityEvaluator(referenceDate: referenceDate, staleAfterDays: 30)
+        let evaluator = try DataQualityEvaluator(referenceDate: referenceDate, staleAfterDays: 30)
         let portfolio = try Portfolio(assets: [later, earlier])
         let book = try ExchangeRateBook(rates: [], snapshotDate: referenceDate)
 
-        let first = evaluator.evaluate(portfolio: portfolio, reportingCurrency: .cny, exchangeRateBook: book)
-        let second = evaluator.evaluate(portfolio: portfolio, reportingCurrency: .cny, exchangeRateBook: book)
+        let first = try evaluator.evaluate(portfolio: portfolio, reportingCurrency: .cny, exchangeRateBook: book)
+        let second = try evaluator.evaluate(portfolio: portfolio, reportingCurrency: .cny, exchangeRateBook: book)
 
         #expect(first == second)
         #expect(first.map(\.severity) == [.critical, .critical, .warning, .warning])
@@ -115,6 +115,44 @@ struct DataQualityTests {
         #expect(issue.id == "missingCost:\(entityID.uuidString.lowercased())")
     }
 
+    @Test("Foreign-currency active liabilities report missing exchange rates")
+    func liabilityMissingExchangeRate() throws {
+        let id = try #require(UUID(uuidString: "00000000-0000-0000-0000-000000000009"))
+        let liability = try Liability(id: id, name: "Loan", kind: .consumerLoan, balance: Money(10, currency: .usd), annualInterestRate: 0)
+        let portfolio = try Portfolio(liabilities: [liability])
+        let book = try ExchangeRateBook(rates: [], snapshotDate: referenceDate)
+        let evaluator = try DataQualityEvaluator(referenceDate: referenceDate, staleAfterDays: 30)
+
+        let issues = try evaluator.evaluate(portfolio: portfolio, reportingCurrency: .cny, exchangeRateBook: book)
+
+        #expect(issues.contains { $0.kind == .missingExchangeRate && $0.severity == .critical && $0.entityID == id })
+    }
+
+    @Test("A zero-day stale threshold accepts the reference instant and rejects older valuations")
+    func zeroDayThreshold() throws {
+        let asset = try makeAsset(category: .cash)
+        let current = try makeValuation(for: asset, ageInDays: 0)
+        let old = try Valuation(assetID: asset.id, value: Money(1, currency: .cny), asOf: referenceDate.addingTimeInterval(-1), source: "Bank", method: .marketPrice)
+        let evaluator = try DataQualityEvaluator(referenceDate: referenceDate, staleAfterDays: 0)
+        let book = try ExchangeRateBook(rates: [], snapshotDate: referenceDate)
+
+        let currentIssues = try evaluator.evaluate(portfolio: Portfolio(assets: [asset], valuations: [current]), reportingCurrency: .cny, exchangeRateBook: book)
+        let oldIssues = try evaluator.evaluate(portfolio: Portfolio(assets: [asset], valuations: [old]), reportingCurrency: .cny, exchangeRateBook: book)
+
+        #expect(!currentIssues.contains { $0.kind == .staleValuation })
+        #expect(oldIssues.contains { $0.kind == .staleValuation })
+    }
+
+    @Test("Evaluator initialization validates its explicit time inputs")
+    func evaluatorValidation() {
+        #expect(throws: DataQualityEvaluatorError.invalidStaleAfterDays) {
+            try DataQualityEvaluator(referenceDate: referenceDate, staleAfterDays: -1)
+        }
+        #expect(throws: DataQualityEvaluatorError.invalidReferenceDate) {
+            try DataQualityEvaluator(referenceDate: Date(timeIntervalSinceReferenceDate: .infinity), staleAfterDays: 0)
+        }
+    }
+
     private func evaluate(
         asset: Asset,
         valuation: Valuation?,
@@ -122,7 +160,7 @@ struct DataQualityTests {
     ) throws -> [DataQualityIssue] {
         let portfolio = try Portfolio(assets: [asset], valuations: valuation.map { [$0] } ?? [])
         let book = try ExchangeRateBook(rates: [], snapshotDate: referenceDate)
-        return DataQualityEvaluator(referenceDate: referenceDate, staleAfterDays: 30)
+        return try DataQualityEvaluator(referenceDate: referenceDate, staleAfterDays: 30)
             .evaluate(portfolio: portfolio, reportingCurrency: reportingCurrency, exchangeRateBook: book)
     }
 
