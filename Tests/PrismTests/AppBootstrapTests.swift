@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import Prism
 
@@ -7,18 +8,24 @@ struct AppBootstrapTests {
 
     @Test("Shared app context returns one store identity to every window")
     @MainActor
-    func sharedStoreIdentity() throws {
-        let context = SharedAppContext()
+    func sharedStoreIdentity() async throws {
+        let expectedStore = try makeStore()
+        let context = SharedAppContext { expectedStore }
+        #expect(context.store == nil)
+        #expect(!context.isLoading)
+
+        await context.retry()
         let first = try #require(context.store)
         let second = try #require(context.store)
 
         #expect(first === second)
+        #expect(first === expectedStore)
     }
 
     @Test("Failed bootstrap can retry with the same safe factory boundary")
     @MainActor
-    func retryAfterFailure() throws {
-        let expectedStore = try AppBootstrap.makeStore()
+    func retryAfterFailure() async throws {
+        let expectedStore = try makeStore()
         var attempts = 0
         let context = SharedAppContext {
             attempts += 1
@@ -27,9 +34,33 @@ struct AppBootstrapTests {
         }
 
         #expect(context.store == nil)
+        #expect(context.failure == nil)
+        await context.retry()
+        #expect(context.store == nil)
         #expect(context.failure == .ledgerInitialization)
-        context.retry()
+        await context.retry()
         #expect(context.store === expectedStore)
         #expect(context.failure == nil)
+    }
+
+    @Test("Production database lives under the Prism Application Support directory")
+    func productionDatabasePath() {
+        let base = URL(fileURLWithPath: "/Library/Application Support", isDirectory: true)
+        let url = AppBootstrap.databaseURL(applicationSupportURL: base)
+
+        #expect(url.path == "/Library/Application Support/Prism/prism.sqlite3")
+    }
+
+    @MainActor
+    private func makeStore() throws -> AppStore {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let snapshot = try LedgerSnapshot(
+            portfolio: Portfolio(),
+            exchangeRateBook: ExchangeRateBook(rates: [], snapshotDate: now),
+            reportingCurrency: .cny,
+            revision: 0,
+            updatedAt: now
+        )
+        return AppStore(repository: InMemoryLedgerRepository(snapshot: snapshot))
     }
 }

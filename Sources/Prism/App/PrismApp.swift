@@ -25,6 +25,13 @@ private struct BootstrapView: View {
     var body: some View {
         if let store = context.store {
             ContentView(store: store)
+        } else if context.isLoading || context.failure == nil {
+            ProgressView("正在初始化加密账本…")
+                .task {
+                    if !context.isLoading, context.failure == nil {
+                        await context.retry()
+                    }
+                }
         } else {
             VStack(spacing: 12) {
                 ContentUnavailableView(
@@ -32,8 +39,10 @@ private struct BootstrapView: View {
                     systemImage: "xmark.octagon",
                     description: Text("Prism 无法创建本地账本。请重试；若问题持续，请保留诊断信息并联系支持。")
                 )
-                Button("重试") { context.retry() }
-                    .keyboardShortcut(.defaultAction)
+                Button("重试") {
+                    Task { await context.retry() }
+                }
+                .keyboardShortcut(.defaultAction)
             }
         }
     }

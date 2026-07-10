@@ -13,7 +13,11 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "Prism",
-            path: "Sources/Prism"
+            path: "Sources/Prism",
+            linkerSettings: [
+                .linkedLibrary("sqlite3"),
+                .linkedFramework("Security")
+            ]
         ),
         .testTarget(
             name: "PrismTests",

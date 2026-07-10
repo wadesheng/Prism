@@ -7,7 +7,11 @@ enum AppBootstrapFailure: String, Equatable, Sendable {
 }
 
 enum AppBootstrap {
-    @MainActor static func makeStore() throws -> AppStore {
+    @MainActor
+    static func makeStore(
+        fileManager: FileManager = .default,
+        keyProvider: any LedgerKeyProvider = KeychainLedgerKeyProvider()
+    ) async throws -> AppStore {
         let now = Date()
         let snapshot = try LedgerSnapshot(
             portfolio: Portfolio(),
@@ -16,7 +20,24 @@ enum AppBootstrap {
             revision: 0,
             updatedAt: now
         )
-        return AppStore(repository: InMemoryLedgerRepository(snapshot: snapshot))
+        guard let applicationSupportURL = fileManager.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let repository = try await EncryptedSQLiteLedgerRepository.open(
+            databaseURL: databaseURL(applicationSupportURL: applicationSupportURL),
+            keyProvider: keyProvider,
+            initialSnapshot: snapshot
+        )
+        return AppStore(repository: repository)
+    }
+
+    static func databaseURL(applicationSupportURL: URL) -> URL {
+        applicationSupportURL
+            .appending(path: "Prism", directoryHint: .isDirectory)
+            .appending(path: "prism.sqlite3")
     }
 }
 
@@ -30,16 +51,23 @@ final class SharedAppContext {
 
     private(set) var store: AppStore?
     private(set) var failure: AppBootstrapFailure?
-    @ObservationIgnored private let makeStore: () throws -> AppStore
+    private(set) var isLoading = false
+    @ObservationIgnored private let makeStore: @MainActor () async throws -> AppStore
 
-    init(makeStore: @escaping () throws -> AppStore = { try AppBootstrap.makeStore() }) {
+    init(
+        makeStore: @escaping @MainActor () async throws -> AppStore = {
+            try await AppBootstrap.makeStore()
+        }
+    ) {
         self.makeStore = makeStore
-        retry()
     }
 
-    func retry() {
+    func retry() async {
+        guard !isLoading else { return }
+        isLoading = true
+        defer { isLoading = false }
         do {
-            store = try makeStore()
+            store = try await makeStore()
             failure = nil
         } catch {
             store = nil
