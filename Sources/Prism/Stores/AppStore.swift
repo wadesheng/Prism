@@ -12,6 +12,17 @@ public enum AppStoreError: Error, Equatable, Sendable {
     case invalidSnapshot
     case valuationAssetMismatch
     case assetCurrencyChangeRequiresMigration
+    case duplicatePositionTransaction(UUID)
+    case missingPositionTransaction(UUID)
+    case voidedPositionTransaction(UUID)
+    case missingAssetForPositionTransaction(UUID)
+    case duplicateFinancialGoal(UUID)
+    case missingFinancialGoal(UUID)
+    case duplicateGoalFundingPlan(UUID)
+    case missingGoalFundingPlan(UUID)
+    case goalCurrencyChangeRequiresMigration
+    case riskProfileVersionIdentityConflict(UUID)
+    case invalidAnalysisInput
     case revisionOverflow
     case repository(LedgerRepositoryError)
     case repositoryFailure
@@ -101,7 +112,10 @@ public final class AppStore {
             }
             let original = current.portfolio.assets[index]
             if original.currency != asset.currency,
-               current.portfolio.valuations.contains(where: { $0.assetID == asset.id }) {
+               current.portfolio.valuations.contains(where: { $0.assetID == asset.id })
+                || current.analysisInputState.transactions.contains(where: {
+                    $0.assetID == asset.id
+                }) {
                 throw AppStoreError.assetCurrencyChangeRequiresMigration
             }
             var assets = current.portfolio.assets
@@ -121,7 +135,10 @@ public final class AppStore {
             }
             let original = current.portfolio.assets[index]
             if original.currency != asset.currency,
-               current.portfolio.valuations.contains(where: { $0.assetID == asset.id }) {
+               current.portfolio.valuations.contains(where: { $0.assetID == asset.id })
+                || current.analysisInputState.transactions.contains(where: {
+                    $0.assetID == asset.id
+                }) {
                 throw AppStoreError.assetCurrencyChangeRequiresMigration
             }
             var assets = current.portfolio.assets
@@ -204,6 +221,278 @@ public final class AppStore {
     }
 
     @discardableResult
+    public func addPositionTransaction(_ transaction: PositionTransaction) async -> Bool {
+        await mutate { current in
+            guard current.portfolio.assets.contains(where: {
+                $0.id == transaction.assetID
+            }) else {
+                throw AppStoreError.missingAssetForPositionTransaction(
+                    transaction.assetID
+                )
+            }
+            guard !current.analysisInputState.transactions.contains(where: {
+                $0.id == transaction.id
+            }) else {
+                throw AppStoreError.duplicatePositionTransaction(transaction.id)
+            }
+            let state = try current.analysisInputState.replacingTransactions(
+                current.analysisInputState.transactions + [transaction]
+            )
+            return try self.replacingSnapshot(
+                in: current,
+                analysisInputState: state
+            )
+        }
+    }
+
+    @discardableResult
+    public func updatePositionTransaction(_ transaction: PositionTransaction) async -> Bool {
+        await mutate { current in
+            guard current.portfolio.assets.contains(where: {
+                $0.id == transaction.assetID
+            }) else {
+                throw AppStoreError.missingAssetForPositionTransaction(
+                    transaction.assetID
+                )
+            }
+            guard let index = current.analysisInputState.transactions.firstIndex(where: {
+                $0.id == transaction.id
+            }) else {
+                throw AppStoreError.missingPositionTransaction(transaction.id)
+            }
+            guard !current.analysisInputState.voidedTransactionIDs.contains(
+                transaction.id
+            ) else {
+                throw AppStoreError.voidedPositionTransaction(transaction.id)
+            }
+            var transactions = current.analysisInputState.transactions
+            transactions[index] = transaction
+            let state = try current.analysisInputState.replacingTransactions(transactions)
+            return try self.replacingSnapshot(
+                in: current,
+                analysisInputState: state
+            )
+        }
+    }
+
+    @discardableResult
+    public func voidPositionTransaction(id: UUID) async -> Bool {
+        await mutate { current in
+            guard current.analysisInputState.transactions.contains(where: {
+                $0.id == id
+            }) else {
+                throw AppStoreError.missingPositionTransaction(id)
+            }
+            guard !current.analysisInputState.voidedTransactionIDs.contains(id) else {
+                throw AppStoreError.voidedPositionTransaction(id)
+            }
+            let state = try current.analysisInputState.replacingVoidedTransactionIDs(
+                current.analysisInputState.voidedTransactionIDs + [id]
+            )
+            return try self.replacingSnapshot(
+                in: current,
+                analysisInputState: state
+            )
+        }
+    }
+
+    @discardableResult
+    public func setPositionHistoryCoverage(
+        _ coverage: PositionHistoryCoverage,
+        for assetID: UUID
+    ) async -> Bool {
+        await mutate { current in
+            guard current.portfolio.assets.contains(where: { $0.id == assetID }) else {
+                throw AppStoreError.missingAsset(assetID)
+            }
+            var completeIDs = current.analysisInputState
+                .completeTransactionHistoryAssetIDs
+                .filter { $0 != assetID }
+            if coverage == .completeFromInception {
+                completeIDs.append(assetID)
+            }
+            let state = try current.analysisInputState
+                .replacingCompleteTransactionHistoryAssetIDs(completeIDs)
+            return try self.replacingSnapshot(
+                in: current,
+                analysisInputState: state
+            )
+        }
+    }
+
+    @discardableResult
+    public func setCashFlowProfile(_ profile: CashFlowProfile?) async -> Bool {
+        await mutate { current in
+            let state = try current.analysisInputState.replacingCashFlowProfile(profile)
+            return try self.replacingSnapshot(
+                in: current,
+                analysisInputState: state
+            )
+        }
+    }
+
+    @discardableResult
+    public func addFinancialGoal(_ goal: FinancialGoal) async -> Bool {
+        await mutate { current in
+            guard !current.analysisInputState.goals.contains(where: {
+                $0.id == goal.id
+            }) else {
+                throw AppStoreError.duplicateFinancialGoal(goal.id)
+            }
+            let state = try current.analysisInputState.replacingGoals(
+                current.analysisInputState.goals + [goal]
+            )
+            return try self.replacingSnapshot(
+                in: current,
+                analysisInputState: state
+            )
+        }
+    }
+
+    @discardableResult
+    public func updateFinancialGoal(_ goal: FinancialGoal) async -> Bool {
+        await mutate { current in
+            guard let index = current.analysisInputState.goals.firstIndex(where: {
+                $0.id == goal.id
+            }) else {
+                throw AppStoreError.missingFinancialGoal(goal.id)
+            }
+            let original = current.analysisInputState.goals[index]
+            if original.targetAmount.currency != goal.targetAmount.currency,
+               current.analysisInputState.goalFundingPlans.contains(where: {
+                   $0.goalID == goal.id
+               }) {
+                throw AppStoreError.goalCurrencyChangeRequiresMigration
+            }
+            var goals = current.analysisInputState.goals
+            goals[index] = goal
+            let state = try current.analysisInputState.replacingGoals(goals)
+            return try self.replacingSnapshot(
+                in: current,
+                analysisInputState: state
+            )
+        }
+    }
+
+    @discardableResult
+    public func archiveFinancialGoal(id: UUID) async -> Bool {
+        await mutate { current in
+            guard let index = current.analysisInputState.goals.firstIndex(where: {
+                $0.id == id
+            }) else {
+                throw AppStoreError.missingFinancialGoal(id)
+            }
+            let goal = current.analysisInputState.goals[index]
+            var goals = current.analysisInputState.goals
+            goals[index] = try FinancialGoal(
+                id: goal.id,
+                name: goal.name,
+                kind: goal.kind,
+                targetAmount: goal.targetAmount,
+                preparedAmount: goal.preparedAmount,
+                targetDate: goal.targetDate,
+                priority: goal.priority,
+                acceptableDelayDays: goal.acceptableDelayDays,
+                isArchived: true
+            )
+            let state = try current.analysisInputState.replacingGoals(goals)
+            return try self.replacingSnapshot(
+                in: current,
+                analysisInputState: state
+            )
+        }
+    }
+
+    @discardableResult
+    public func setAllocationPolicy(_ policy: AllocationPolicy?) async -> Bool {
+        await mutate { current in
+            let state = try current.analysisInputState.replacingAllocationPolicy(policy)
+            return try self.replacingSnapshot(
+                in: current,
+                analysisInputState: state
+            )
+        }
+    }
+
+    @discardableResult
+    public func addGoalFundingPlan(_ plan: GoalFundingPlan) async -> Bool {
+        await mutate { current in
+            guard current.analysisInputState.goals.contains(where: {
+                $0.id == plan.goalID
+            }) else {
+                throw AppStoreError.missingFinancialGoal(plan.goalID)
+            }
+            guard !current.analysisInputState.goalFundingPlans.contains(where: {
+                $0.goalID == plan.goalID
+            }) else {
+                throw AppStoreError.duplicateGoalFundingPlan(plan.goalID)
+            }
+            let state = try current.analysisInputState.replacingGoalFundingPlans(
+                current.analysisInputState.goalFundingPlans + [plan]
+            )
+            return try self.replacingSnapshot(
+                in: current,
+                analysisInputState: state
+            )
+        }
+    }
+
+    @discardableResult
+    public func updateGoalFundingPlan(_ plan: GoalFundingPlan) async -> Bool {
+        await mutate { current in
+            guard let index = current.analysisInputState.goalFundingPlans.firstIndex(where: {
+                $0.goalID == plan.goalID
+            }) else {
+                throw AppStoreError.missingGoalFundingPlan(plan.goalID)
+            }
+            var plans = current.analysisInputState.goalFundingPlans
+            plans[index] = plan
+            let state = try current.analysisInputState.replacingGoalFundingPlans(plans)
+            return try self.replacingSnapshot(
+                in: current,
+                analysisInputState: state
+            )
+        }
+    }
+
+    @discardableResult
+    public func removeGoalFundingPlan(for goalID: UUID) async -> Bool {
+        await mutate { current in
+            guard current.analysisInputState.goalFundingPlans.contains(where: {
+                $0.goalID == goalID
+            }) else {
+                throw AppStoreError.missingGoalFundingPlan(goalID)
+            }
+            let state = try current.analysisInputState.replacingGoalFundingPlans(
+                current.analysisInputState.goalFundingPlans.filter {
+                    $0.goalID != goalID
+                }
+            )
+            return try self.replacingSnapshot(
+                in: current,
+                analysisInputState: state
+            )
+        }
+    }
+
+    @discardableResult
+    public func setRiskProfileVersion(_ version: RiskProfileVersion?) async -> Bool {
+        await mutate { current in
+            if let existing = current.analysisInputState.riskProfileVersion,
+               let version,
+               existing.id == version.id,
+               existing != version {
+                throw AppStoreError.riskProfileVersionIdentityConflict(version.id)
+            }
+            let state = try current.analysisInputState.replacingRiskProfileVersion(version)
+            return try self.replacingSnapshot(
+                in: current,
+                analysisInputState: state
+            )
+        }
+    }
+
+    @discardableResult
     public func updateReportingCurrency(_ currency: Currency) async -> Bool {
         guard operation == .none else {
             recordBusy()
@@ -218,16 +507,9 @@ public final class AppStore {
         }
 
         return await mutate { current in
-            let (nextRevision, overflow) = current.revision.addingReportingOverflow(1)
-            guard !overflow else {
-                throw AppStoreError.revisionOverflow
-            }
-            return try LedgerSnapshot(
-                portfolio: current.portfolio,
-                exchangeRateBook: current.exchangeRateBook,
-                reportingCurrency: currency,
-                revision: nextRevision,
-                updatedAt: max(self.clock.now(), current.updatedAt)
+            try self.replacingSnapshot(
+                in: current,
+                reportingCurrency: currency
             )
         }
     }
@@ -256,8 +538,17 @@ public final class AppStore {
             fail(error)
         } catch is PortfolioError {
             fail(.invalidPortfolio)
-        } catch is LedgerSnapshotError {
-            fail(.invalidSnapshot)
+        } catch let error as LedgerSnapshotError {
+            switch error {
+            case .missingAssetForTransaction,
+                 .transactionCurrencyMismatch,
+                 .missingAssetForHistoryCoverage:
+                fail(.invalidAnalysisInput)
+            case .invalidRevision, .invalidUpdatedAt:
+                fail(.invalidSnapshot)
+            }
+        } catch is AnalysisInputStateError {
+            fail(.invalidAnalysisInput)
         } catch {
             fail(mapRepositoryError(error, fallback: .saveFailed))
         }
@@ -275,14 +566,24 @@ public final class AppStore {
             liabilities: liabilities ?? current.portfolio.liabilities,
             valuations: valuations ?? current.portfolio.valuations
         )
+        return try replacingSnapshot(in: current, portfolio: portfolio)
+    }
+
+    private func replacingSnapshot(
+        in current: LedgerSnapshot,
+        portfolio: Portfolio? = nil,
+        reportingCurrency: Currency? = nil,
+        analysisInputState: AnalysisInputState? = nil
+    ) throws -> LedgerSnapshot {
         let (nextRevision, overflow) = current.revision.addingReportingOverflow(1)
         guard !overflow else {
             throw AppStoreError.revisionOverflow
         }
         return try LedgerSnapshot(
-            portfolio: portfolio,
+            portfolio: portfolio ?? current.portfolio,
             exchangeRateBook: current.exchangeRateBook,
-            reportingCurrency: current.reportingCurrency,
+            reportingCurrency: reportingCurrency ?? current.reportingCurrency,
+            analysisInputState: analysisInputState ?? current.analysisInputState,
             revision: nextRevision,
             updatedAt: max(clock.now(), current.updatedAt)
         )

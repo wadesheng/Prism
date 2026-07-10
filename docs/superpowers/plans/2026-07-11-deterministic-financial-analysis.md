@@ -80,10 +80,10 @@
 - Modify: `Sources/Prism/Stores/AppStore.swift`
 - Test: `Tests/PrismTests/AnalysisInputPersistenceTests.swift`
 
-- [ ] **Step 1: Write failing tests for persisting transactions, one cash-flow profile, goals, category target ranges, explicit goal funding plans and an optional risk-profile version**
-- [ ] **Step 2: Add immutable, validated analysis input state and AppStore CRUD operations with the existing save-before-publish and CAS guarantees**
-- [ ] **Step 3: Decode legacy encrypted ledger snapshots with safe empty defaults, preserve fail-closed behavior for malformed new fields and verify reopen migration compatibility**
-- [ ] **Step 4: Run concurrency, rollback, Codable, encrypted reopen and full regression tests**
+- [x] **Step 1: Write failing tests for persisting transactions, one cash-flow profile, goals, category target ranges, explicit goal funding plans and an optional risk-profile version**
+- [x] **Step 2: Add immutable, validated analysis input state and AppStore CRUD operations with the existing save-before-publish and CAS guarantees**
+- [x] **Step 3: Decode legacy encrypted ledger snapshots with safe empty defaults, preserve fail-closed behavior for malformed new fields and verify reopen migration compatibility**
+- [x] **Step 4: Run concurrency, rollback, Codable, encrypted reopen and full regression tests**
 
 ### Task 4: Goals, Rebalancing and Stress Tests
 

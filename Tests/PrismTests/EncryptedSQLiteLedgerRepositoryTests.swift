@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import SQLite3
 import Testing
 @testable import Prism
@@ -33,6 +34,94 @@ struct EncryptedSQLiteLedgerRepositoryTests {
         #expect(try await reopened.load() == next)
         let bytes = try Data(contentsOf: fixture.databaseURL)
         #expect(!bytes.contains(Data("Private Holding".utf8)))
+    }
+
+    @Test("Complete analysis inputs persist across encrypted reopen without plaintext leakage")
+    func analysisInputsPersistAcrossReopen() async throws {
+        let fixture = try Fixture()
+        let state = try encryptedAnalysisInputState()
+        let initial = try fixture.snapshot(
+            revision: 0,
+            name: "Private Holding",
+            analysisInputState: state
+        )
+        var repository: EncryptedSQLiteLedgerRepository? = try await fixture.open(
+            initialSnapshot: initial
+        )
+        #expect(try await repository?.load().analysisInputState == state)
+        repository = nil
+
+        let reopened = try await fixture.open(initialSnapshot: initial)
+
+        #expect(try await reopened.load().analysisInputState == state)
+        for url in [
+            fixture.databaseURL,
+            URL(filePath: fixture.databaseURL.path + "-wal"),
+            URL(filePath: fixture.databaseURL.path + "-shm")
+        ] where FileManager.default.fileExists(atPath: url.path) {
+            let bytes = try Data(contentsOf: url)
+            #expect(!bytes.contains(Data("Encrypted Secret Goal".utf8)))
+        }
+    }
+
+    @Test("Legacy schema-two ciphertext without the new JSON key migrates lazily")
+    func legacyAnalysisPayloadMigratesLazily() async throws {
+        let fixture = try Fixture()
+        let initial = try fixture.snapshot(revision: 0, name: "Legacy")
+        var repository: EncryptedSQLiteLedgerRepository? = try await fixture.open(
+            initialSnapshot: initial
+        )
+        repository = nil
+        let legacyPayload = try snapshotPayload(initial) { object in
+            object.removeValue(forKey: "analysisInputState")
+        }
+        try replaceEncryptedLedgerState(
+            at: fixture.databaseURL,
+            plaintext: legacyPayload,
+            snapshot: initial,
+            key: fixture.key
+        )
+
+        repository = try await fixture.open(initialSnapshot: initial)
+        let migrated = try await repository?.load()
+
+        #expect(migrated?.analysisInputState == .empty)
+        #expect(migrated?.revision == initial.revision)
+        #expect(migrated?.updatedAt == initial.updatedAt)
+
+        let nextState = try encryptedAnalysisInputState()
+        let next = try fixture.snapshot(
+            revision: 1,
+            name: "Migrated",
+            analysisInputState: nextState
+        )
+        try await repository?.save(next, expectedRevision: 0)
+        repository = nil
+        let reopened = try await fixture.open(initialSnapshot: initial)
+        #expect(try await reopened.load() == next)
+    }
+
+    @Test("Present but malformed analysis input ciphertext fails closed")
+    func malformedAnalysisPayloadFailsClosed() async throws {
+        let fixture = try Fixture()
+        let initial = try fixture.snapshot(revision: 0, name: "Malformed")
+        do {
+            let repository = try await fixture.open(initialSnapshot: initial)
+            _ = try await repository.load()
+        }
+        let malformedPayload = try snapshotPayload(initial) { object in
+            object["analysisInputState"] = NSNull()
+        }
+        try replaceEncryptedLedgerState(
+            at: fixture.databaseURL,
+            plaintext: malformedPayload,
+            snapshot: initial,
+            key: fixture.key
+        )
+
+        await #expect(throws: EncryptedSQLiteLedgerRepositoryError.corruptState) {
+            _ = try await fixture.open(initialSnapshot: initial)
+        }
     }
 
     @Test("CAS rejects stale writers and revision jumps without changing state")
@@ -456,7 +545,12 @@ private struct Fixture {
         databaseURL = directory.appending(path: "ledger.sqlite3")
     }
 
-    func snapshot(revision: Int, name: String, updatedAt: Date? = nil) throws -> LedgerSnapshot {
+    func snapshot(
+        revision: Int,
+        name: String,
+        updatedAt: Date? = nil,
+        analysisInputState: AnalysisInputState = .empty
+    ) throws -> LedgerSnapshot {
         let asset = try Asset(
             id: UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)),
             name: name,
@@ -472,6 +566,7 @@ private struct Fixture {
                 snapshotDate: Date(timeIntervalSince1970: 1_700_000_000)
             ),
             reportingCurrency: .cny,
+            analysisInputState: analysisInputState,
             revision: revision,
             updatedAt: updatedAt ?? Date(timeIntervalSince1970: 1_700_000_000 + Double(revision))
         )
@@ -628,4 +723,169 @@ private func databaseReadOnlySnapshot(_ url: URL) throws -> DatabaseReadOnlySnap
         journalMode: try scalarText(url, sql: "PRAGMA journal_mode"),
         metadataVersion: try scalarText(url, sql: "SELECT CAST(schema_version AS TEXT) FROM ledger_metadata WHERE id = 1")
     )
+}
+
+private func encryptedAnalysisInputState() throws -> AnalysisInputState {
+    let assetID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1))
+    let goalID = UUID(uuidString: "00000000-0000-0000-0000-000000000401")!
+    let risk = try RiskProfileVersion(
+        id: UUID(uuidString: "00000000-0000-0000-0000-000000000402")!,
+        questionnaireVersion: "encrypted-v1",
+        effectiveAt: Date(timeIntervalSince1970: 1_700_000_000),
+        riskCapacityScore: 70,
+        riskWillingnessScore: 60,
+        investmentHorizonYears: 15,
+        liquidityNeedScore: 20,
+        maximumAcceptableDrawdown: Decimal(string: "0.25")!
+    )
+    let transaction = try PositionTransaction(
+        id: UUID(uuidString: "00000000-0000-0000-0000-000000000403")!,
+        assetID: assetID,
+        tradeDate: FinancialDate(year: 2026, month: 1, day: 1),
+        sameDayOrder: 0,
+        kind: .buy(
+            quantity: 1,
+            grossAmount: Money(1_000, currency: .cny),
+            fee: Money(1, currency: .cny)
+        )
+    )
+    let cashFlow = try CashFlowProfile(
+        currency: .cny,
+        stableMonthlyIncome: Money(20_000, currency: .cny),
+        variableMonthlyIncome: Money.zero(currency: .cny),
+        necessaryFixedMonthlyExpenses: Money(5_000, currency: .cny),
+        discretionaryFixedMonthlyExpenses: Money.zero(currency: .cny),
+        necessaryVariableMonthlyExpenses: Money(2_000, currency: .cny),
+        discretionaryVariableMonthlyExpenses: Money.zero(currency: .cny),
+        monthlyDebtPayments: Money.zero(currency: .cny),
+        asOf: Date(timeIntervalSince1970: 1_700_000_000)
+    )
+    let goal = try FinancialGoal(
+        id: goalID,
+        name: "Encrypted Secret Goal",
+        kind: .emergencyFund,
+        targetAmount: Money(50_000, currency: .cny),
+        preparedAmount: Money(10_000, currency: .cny),
+        targetDate: FinancialDate(year: 2028, month: 1, day: 1),
+        priority: .high,
+        acceptableDelayDays: 30
+    )
+    let policy = try AllocationPolicy(
+        effectiveAt: Date(timeIntervalSince1970: 1_700_000_000),
+        ranges: [
+            CategoryAllocationRange(
+                category: .cash,
+                minimumWeight: Decimal(string: "0.5")!,
+                targetWeight: 1,
+                maximumWeight: 1
+            )
+        ],
+        basedOnRiskProfileVersion: risk
+    )
+    let plan = try GoalFundingPlan(
+        goalID: goalID,
+        monthlyContribution: Money(1_000, currency: .cny),
+        startsOn: FinancialDate(year: 2026, month: 2, day: 1),
+        basedOnRiskProfileVersion: risk
+    )
+    return try AnalysisInputState(
+        transactions: [transaction],
+        voidedTransactionIDs: [transaction.id],
+        completeTransactionHistoryAssetIDs: [assetID],
+        cashFlowProfile: cashFlow,
+        goals: [goal],
+        allocationPolicy: policy,
+        goalFundingPlans: [plan],
+        riskProfileVersion: risk
+    )
+}
+
+private func snapshotPayload(
+    _ snapshot: LedgerSnapshot,
+    mutate: (inout [String: Any]) -> Void
+) throws -> Data {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    encoder.dateEncodingStrategy = .millisecondsSince1970
+    let encoded = try encoder.encode(snapshot)
+    var object = try #require(
+        JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+    )
+    mutate(&object)
+    return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+}
+
+private func replaceEncryptedLedgerState(
+    at url: URL,
+    plaintext: Data,
+    snapshot: LedgerSnapshot,
+    key: Data
+) throws {
+    let sealed = try AES.GCM.seal(
+        plaintext,
+        using: SymmetricKey(data: key),
+        authenticating: ledgerAssociatedData(revision: snapshot.revision)
+    )
+    var database: OpaquePointer?
+    guard sqlite3_open_v2(url.path, &database, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
+          let database else {
+        throw EncryptedSQLiteLedgerRepositoryError.corruptState
+    }
+    defer { sqlite3_close_v2(database) }
+    var statement: OpaquePointer?
+    guard sqlite3_prepare_v2(
+        database,
+        "UPDATE ledger_state SET revision = ?, updated_at = ?, nonce = ?, ciphertext = ?, tag = ? WHERE id = 1",
+        -1,
+        &statement,
+        nil
+    ) == SQLITE_OK,
+    let statement else {
+        throw EncryptedSQLiteLedgerRepositoryError.corruptState
+    }
+    defer { sqlite3_finalize(statement) }
+
+    let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    guard sqlite3_bind_int64(statement, 1, Int64(snapshot.revision)) == SQLITE_OK,
+          sqlite3_bind_int64(
+            statement,
+            2,
+            snapshot.updatedAtMillisecondsSince1970
+          ) == SQLITE_OK,
+          bindTestBlob(Data(sealed.nonce), to: statement, index: 3, transient: transient),
+          bindTestBlob(sealed.ciphertext, to: statement, index: 4, transient: transient),
+          bindTestBlob(sealed.tag, to: statement, index: 5, transient: transient),
+          sqlite3_step(statement) == SQLITE_DONE else {
+        throw EncryptedSQLiteLedgerRepositoryError.corruptState
+    }
+}
+
+private func bindTestBlob(
+    _ data: Data,
+    to statement: OpaquePointer,
+    index: Int32,
+    transient: sqlite3_destructor_type
+) -> Bool {
+    data.withUnsafeBytes { buffer in
+        sqlite3_bind_blob(
+            statement,
+            index,
+            buffer.baseAddress,
+            Int32(data.count),
+            transient
+        ) == SQLITE_OK
+    }
+}
+
+private func ledgerAssociatedData(revision: Int) -> Data {
+    var data = Data("PrismEncryptedLedger".utf8)
+    appendTestBigEndian(2, to: &data)
+    appendTestBigEndian(UInt64(bitPattern: Int64(revision)), to: &data)
+    return data
+}
+
+private func appendTestBigEndian(_ value: UInt64, to data: inout Data) {
+    for shift in stride(from: 56, through: 0, by: -8) {
+        data.append(UInt8(truncatingIfNeeded: value >> UInt64(shift)))
+    }
 }
