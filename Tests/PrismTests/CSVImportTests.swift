@@ -1,0 +1,211 @@
+import Foundation
+import Testing
+@testable import Prism
+
+@Suite("CSVImportTests")
+struct CSVImportTests {
+    private let header = "name,category,market,currency,liquidity,currentValue,valuationDate,costBasis,quantity"
+
+    @Test("Parser supports quoted commas, escaped quotes, and multiline fields")
+    func parserSupportsRFC4180QuotedFields() throws {
+        let csv = "name,notes\r\n\"Fund, A\",\"said \"\"hello\"\"\nand more\"\r\n"
+
+        let records = try CSVParser().parse(csv)
+
+        #expect(records.count == 2, Comment(rawValue: String(describing: records)))
+        let dataRecord = try #require(records.count == 2 ? records[1] : nil)
+        #expect(dataRecord.fields == ["Fund, A", "said \"hello\"\nand more"])
+        #expect(dataRecord.logicalRow == 2)
+        #expect(dataRecord.physicalStartRow == 2)
+        #expect(dataRecord.physicalEndRow == 3)
+    }
+
+    @Test("Parser strips BOM and accepts LF and CRLF")
+    func parserStripsBOMAndAcceptsNewlines() throws {
+        let records = try CSVParser().parse("\u{FEFF}a,b\r\nc,d\ne,f")
+
+        #expect(records.map(\.fields) == [["a", "b"], ["c", "d"], ["e", "f"]])
+        #expect(records.map(\.physicalStartRow) == [1, 2, 3])
+    }
+
+    @Test("Parser rejects an unclosed quote with row information")
+    func parserRejectsUnclosedQuote() {
+        #expect(throws: CSVParseError.unclosedQuote(logicalRow: 2, physicalRow: 3)) {
+            try CSVParser().parse("a,b\n\"open\ncontinued")
+        }
+    }
+
+    @Test("Valid CSV maps to an asset and valuation")
+    func mapsValidRow() throws {
+        let csv = header + "\nUS Fund,fund,unitedStates,USD,medium,1234.50,2026-07-09T12:30:00Z,1000.25,12.5"
+
+        let preview = AssetImportService().preview(csv: csv, sourceName: "broker.csv")
+        let expectedCostBasis = try Money(try #require(Decimal(string: "1000.25")), currency: .usd)
+        let expectedValue = try Money(try #require(Decimal(string: "1234.50")), currency: .usd)
+        let row = try #require(preview.validRows.first)
+        #expect(preview.validRows.count == 1)
+        #expect(preview.invalidRows.isEmpty)
+        #expect(row.sourceRow == 2)
+        #expect(row.asset.name == "US Fund")
+        #expect(row.asset.category == .fund)
+        #expect(row.asset.market == .unitedStates)
+        #expect(row.asset.currency == .usd)
+        #expect(row.asset.liquidity == .medium)
+        #expect(row.asset.costBasis == expectedCostBasis)
+        #expect(row.asset.quantity == Decimal(string: "12.5"))
+        #expect(row.valuation.assetID == row.asset.id)
+        #expect(row.valuation.value == expectedValue)
+        #expect(row.valuation.source == "broker.csv")
+        #expect(row.valuation.method == .manual)
+    }
+
+    @Test("Header normalization permits case and surrounding whitespace")
+    func normalizesHeaders() {
+        let csv = " Name , CATEGORY , Market , Currency , Liquidity , CurrentValue , ValuationDate , CostBasis , Quantity \nCash,cash,notApplicable,CNY,high,1,2026-07-09T00:00:00Z,,"
+
+        let preview = AssetImportService().preview(csv: csv, sourceName: "test")
+
+        #expect(preview.globalErrors.isEmpty)
+        #expect(preview.validRows.count == 1)
+    }
+
+    @Test("Missing and duplicate required headers are global errors")
+    func reportsHeaderErrors() {
+        let missing = AssetImportService().preview(
+            csv: "name,category,market,currency,liquidity,currentValue\nCash,cash,notApplicable,CNY,high,1",
+            sourceName: "test"
+        )
+        let duplicate = AssetImportService().preview(
+            csv: "name,category,market,currency,liquidity,currentValue,valuationDate, NAME\nCash,cash,notApplicable,CNY,high,1,2026-07-09T00:00:00Z,Other",
+            sourceName: "test"
+        )
+
+        #expect(missing.globalErrors == [.missingRequiredHeaders(["valuationDate"])])
+        #expect(duplicate.globalErrors == [.duplicateHeader("name")])
+        #expect(missing.validRows.isEmpty)
+        #expect(duplicate.validRows.isEmpty)
+    }
+
+    @Test("Unknown headers produce warnings without blocking valid rows")
+    func warnsAboutUnknownHeaders() {
+        let csv = header + ",Account ID\nCash,cash,notApplicable,CNY,high,1,2026-07-09T00:00:00Z,,,abc"
+
+        let preview = AssetImportService().preview(csv: csv, sourceName: "test")
+
+        #expect(preview.warnings == [.unknownHeader("Account ID")])
+        #expect(preview.validRows.count == 1)
+    }
+
+    @Test("Invalid decimal, currency, enum, and date are collected per row")
+    func collectsRowValidationErrors() throws {
+        let csv = header + "\nBad,not-a-category,Mars,EUR,wat,12oops,not-a-date,,"
+
+        let preview = AssetImportService().preview(csv: csv, sourceName: "test")
+
+        let row = try #require(preview.invalidRows.first)
+        #expect(row.sourceRow == 2)
+        #expect(row.errors.contains(.invalidValue(field: "category", value: "not-a-category")))
+        #expect(row.errors.contains(.invalidValue(field: "market", value: "Mars")))
+        #expect(row.errors.contains(.invalidValue(field: "currency", value: "EUR")))
+        #expect(row.errors.contains(.invalidValue(field: "liquidity", value: "wat")))
+        #expect(row.errors.contains(.invalidValue(field: "currentValue", value: "12oops")))
+        #expect(row.errors.contains(.invalidValue(field: "valuationDate", value: "not-a-date")))
+    }
+
+    @Test("Negative monetary and quantity values are rejected")
+    func rejectsNegativeValues() throws {
+        let csv = header + "\nBad,cash,notApplicable,CNY,high,-1,2026-07-09T00:00:00Z,-2,-3"
+
+        let preview = AssetImportService().preview(csv: csv, sourceName: "test")
+        let errors = try #require(preview.invalidRows.first).errors
+
+        #expect(errors.contains(.negativeValue(field: "currentValue")))
+        #expect(errors.contains(.negativeValue(field: "costBasis")))
+        #expect(errors.contains(.negativeValue(field: "quantity")))
+    }
+
+    @Test("Required blank values are row errors while optional values may be blank")
+    func validatesRequiredValues() throws {
+        let invalidCSV = header + "\n,cash,notApplicable,CNY,high,1,2026-07-09T00:00:00Z,,"
+        let validCSV = header + "\nCash,cash,notApplicable,CNY,high,1,2026-07-09T00:00:00Z,,"
+
+        let invalid = AssetImportService().preview(csv: invalidCSV, sourceName: "test")
+        let valid = AssetImportService().preview(csv: validCSV, sourceName: "test")
+
+        #expect(try #require(invalid.invalidRows.first).errors == [.missingValue(field: "name")])
+        #expect(valid.validRows.count == 1)
+        #expect(valid.validRows.first?.asset.costBasis == nil)
+        #expect(valid.validRows.first?.asset.quantity == nil)
+    }
+
+    @Test("Field count mismatch invalidates only that row and processing continues")
+    func reportsFieldCountAndContinues() throws {
+        let csv = header + "\nToo,Few\nCash,cash,notApplicable,CNY,high,1,2026-07-09T00:00:00Z,,"
+
+        let preview = AssetImportService().preview(csv: csv, sourceName: "test")
+
+        #expect(preview.validRows.count == 1)
+        #expect(try #require(preview.invalidRows.first).errors == [.fieldCount(expected: 9, actual: 2)])
+    }
+
+    @Test("Duplicate rows in the same file keep only the first valid row")
+    func detectsSameFileDuplicates() throws {
+        let row = "Cash,cash,notApplicable,CNY,high,1.00,2026-07-09T00:00:00Z,,"
+        let preview = AssetImportService().preview(csv: header + "\n" + row + "\n" + row, sourceName: "test")
+
+        let valid = try #require(preview.validRows.first)
+        #expect(preview.validRows.count == 1)
+        #expect(preview.invalidRows.count == 1)
+        #expect(preview.invalidRows.first?.errors == [.duplicateFingerprint(valid.fingerprint)])
+        #expect(preview.duplicateFingerprints == [valid.fingerprint])
+    }
+
+    @Test("Existing fingerprints invalidate matching rows")
+    func detectsExistingDuplicates() throws {
+        let csv = header + "\nCash,cash,notApplicable,CNY,high,1,2026-07-09T00:00:00Z,,"
+        let initial = AssetImportService().preview(csv: csv, sourceName: "first")
+        let fingerprint = try #require(initial.validRows.first).fingerprint
+
+        let preview = AssetImportService().preview(csv: csv, sourceName: "second", existingFingerprints: [fingerprint])
+
+        #expect(preview.validRows.isEmpty)
+        #expect(preview.invalidRows.first?.errors == [.duplicateFingerprint(fingerprint)])
+        #expect(preview.duplicateFingerprints == [fingerprint])
+    }
+
+    @Test("Fingerprint is stable across generated UUIDs and canonical numeric spelling")
+    func fingerprintIsStable() throws {
+        let first = AssetImportService().preview(
+            csv: header + "\n Cash ,cash,notApplicable,CNY,high,1.0,2026-07-09T00:00:00Z,2.00,3.0",
+            sourceName: "one"
+        )
+        let second = AssetImportService().preview(
+            csv: header + "\nCash,cash,notApplicable,CNY,high,1,2026-07-09T00:00:00Z,2,3",
+            sourceName: "two"
+        )
+        let firstRow = try #require(first.validRows.first)
+        let secondRow = try #require(second.validRows.first)
+
+        #expect(firstRow.asset.id != secondRow.asset.id)
+        #expect(firstRow.fingerprint == secondRow.fingerprint)
+    }
+
+    @Test("Empty files and header-only files return no rows")
+    func handlesEmptyAndHeaderOnlyFiles() {
+        let empty = AssetImportService().preview(csv: "", sourceName: "test")
+        let headerOnly = AssetImportService().preview(csv: header, sourceName: "test")
+
+        #expect(empty.globalErrors == [.emptyFile])
+        #expect(headerOnly.globalErrors.isEmpty)
+        #expect(headerOnly.validRows.isEmpty)
+        #expect(headerOnly.invalidRows.isEmpty)
+    }
+
+    @Test("CSV parse failures are global errors")
+    func reportsParseFailureGlobally() {
+        let preview = AssetImportService().preview(csv: header + "\n\"open", sourceName: "test")
+
+        #expect(preview.globalErrors == [.parseFailure(.unclosedQuote(logicalRow: 2, physicalRow: 2))])
+        #expect(preview.validRows.isEmpty)
+    }
+}
