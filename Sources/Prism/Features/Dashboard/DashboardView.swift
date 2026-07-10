@@ -2,10 +2,11 @@ import SwiftUI
 
 struct DashboardView: View {
     let snapshot: LedgerSnapshot
+    let referenceDate: Date
     private let formatter = MoneyFormatter()
 
     var body: some View {
-        switch DashboardPresenter().present(snapshot) {
+        switch DashboardPresenter().present(snapshot, referenceDate: referenceDate) {
         case .available(let dashboard): available(dashboard)
         case .unavailable(let reason): unavailable(reason)
         }
@@ -64,7 +65,7 @@ struct DashboardView: View {
 #Preview("Dashboard") {
     Group {
         if let snapshot = try? PreviewData.sampleSnapshot() {
-            DashboardView(snapshot: snapshot)
+            DashboardView(snapshot: snapshot, referenceDate: snapshot.updatedAt)
                 .frame(width: 980, height: 640)
         } else {
             ContentUnavailableView("预览数据不可用", systemImage: "exclamationmark.triangle")

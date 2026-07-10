@@ -38,19 +38,20 @@ public struct DashboardAvailablePresentation: Equatable, Sendable {
 public struct DashboardPresenter: Sendable {
     public init() {}
 
-    public func present(_ snapshot: LedgerSnapshot) -> DashboardPresentation {
+    public func present(_ snapshot: LedgerSnapshot, referenceDate: Date) -> DashboardPresentation {
         do {
             let portfolio = snapshot.portfolio
-            let totalAssets = try portfolio.assetsTotal(in: snapshot.reportingCurrency, using: snapshot.exchangeRateBook)
+            let latestValuations = portfolio.latestValuationsByAssetID
+            let totalAssets = try assetsTotal(snapshot: snapshot, latestValuations: latestValuations)
             let totalLiabilities = try portfolio.liabilitiesTotal(in: snapshot.reportingCurrency, using: snapshot.exchangeRateBook)
             let netWorth = try totalAssets.subtracting(totalLiabilities)
-            let evaluator = try DataQualityEvaluator(referenceDate: snapshot.updatedAt, staleAfterDays: 30)
+            let evaluator = try DataQualityEvaluator(referenceDate: referenceDate, staleAfterDays: 30)
             let issues = try evaluator.evaluate(
                 portfolio: portfolio,
                 reportingCurrency: snapshot.reportingCurrency,
                 exchangeRateBook: snapshot.exchangeRateBook
             )
-            let allocation = try allocation(for: snapshot)
+            let allocation = try allocation(for: snapshot, latestValuations: latestValuations)
             let isEmpty = portfolio.activeAssets.isEmpty && portfolio.activeLiabilities.isEmpty
             return .available(DashboardAvailablePresentation(
                 totalAssets: totalAssets,
@@ -73,10 +74,25 @@ public struct DashboardPresenter: Sendable {
         }
     }
 
-    private func allocation(for snapshot: LedgerSnapshot) throws -> [DashboardAllocation] {
+    private func assetsTotal(snapshot: LedgerSnapshot, latestValuations: [UUID: Valuation]) throws -> Money {
+        var total = Money.zero(currency: snapshot.reportingCurrency)
+        for asset in snapshot.portfolio.activeAssets {
+            guard let valuation = latestValuations[asset.id] else {
+                throw PortfolioError.missingValuation(asset.id)
+            }
+            let converted = try snapshot.exchangeRateBook.convert(valuation.value, to: snapshot.reportingCurrency)
+            total = try total.adding(converted)
+        }
+        return total
+    }
+
+    private func allocation(
+        for snapshot: LedgerSnapshot,
+        latestValuations: [UUID: Valuation]
+    ) throws -> [DashboardAllocation] {
         var totals: [AssetCategory: Money] = [:]
         for asset in snapshot.portfolio.activeAssets {
-            guard let valuation = snapshot.portfolio.latestValuation(for: asset.id) else {
+            guard let valuation = latestValuations[asset.id] else {
                 throw PortfolioError.missingValuation(asset.id)
             }
             let converted = try snapshot.exchangeRateBook.convert(valuation.value, to: snapshot.reportingCurrency)

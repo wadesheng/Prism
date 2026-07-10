@@ -8,7 +8,7 @@ struct DashboardPresentationTests {
 
     @Test("Empty ledger produces an available zero presentation")
     func empty() throws {
-        let presentation = DashboardPresenter().present(try snapshot())
+        let presentation = DashboardPresenter().present(try snapshot(), referenceDate: date)
 
         guard case .available(let dashboard) = presentation else {
             Issue.record("Expected an available empty dashboard")
@@ -35,7 +35,7 @@ struct DashboardPresentationTests {
             liabilities: [card],
             valuations: [valuation(cash, 1_000), valuation(stock, 100)],
             rates: [rate]
-        ))
+        ), referenceDate: date)
 
         let dashboard = try #require(presentation.availableValue)
         let expectedAssets = try Money(1_700, currency: .cny)
@@ -56,7 +56,7 @@ struct DashboardPresentationTests {
         let presentation = DashboardPresenter().present(try snapshot(
             assets: [stock],
             valuations: [valuation(stock, 100)]
-        ))
+        ), referenceDate: date)
 
         guard case .unavailable(let reason) = presentation else {
             Issue.record("Expected unavailable, not a fabricated zero")
@@ -74,7 +74,7 @@ struct DashboardPresentationTests {
         let dashboard = try #require(DashboardPresenter().present(try snapshot(
             assets: [stock, cash, secondCash, bond],
             valuations: [valuation(stock, 500), valuation(cash, 200), valuation(secondCash, 300), valuation(bond, 500)]
-        )).availableValue)
+        ), referenceDate: date).availableValue)
 
         #expect(dashboard.allocation.map(\.category) == [.bond, .cash, .stock])
         let expectedValue = try Money(500, currency: .cny)
@@ -90,6 +90,17 @@ struct DashboardPresentationTests {
         #expect(text.contains("12,345.60"))
         #expect(text.contains("¥") || text.contains("CN¥") || text.contains("CNY"))
         #expect(formatter.accessibilityString(from: money).contains("人民币"))
+    }
+
+    @Test("Quality warnings use the injected reference date rather than snapshot update time")
+    func injectedReferenceDateDetectsStaleValuation() throws {
+        let fund = try asset(id: UUID(1), name: "基金", category: .fund, cost: 100)
+        let dashboard = try #require(DashboardPresenter().present(
+            try snapshot(assets: [fund], valuations: [valuation(fund, 100)]),
+            referenceDate: date.addingTimeInterval(31 * 86_400)
+        ).availableValue)
+
+        #expect(dashboard.qualityWarningCount == 1)
     }
 
     private func snapshot(

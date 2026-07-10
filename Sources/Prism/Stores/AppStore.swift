@@ -11,6 +11,7 @@ public enum AppStoreError: Error, Equatable, Sendable {
     case invalidPortfolio
     case invalidSnapshot
     case valuationAssetMismatch
+    case assetCurrencyChangeRequiresMigration
     case revisionOverflow
     case repository(LedgerRepositoryError)
     case repositoryFailure
@@ -98,6 +99,11 @@ public final class AppStore {
             guard let index = current.portfolio.assets.firstIndex(where: { $0.id == asset.id }) else {
                 throw AppStoreError.missingAsset(asset.id)
             }
+            let original = current.portfolio.assets[index]
+            if original.currency != asset.currency,
+               current.portfolio.valuations.contains(where: { $0.assetID == asset.id }) {
+                throw AppStoreError.assetCurrencyChangeRequiresMigration
+            }
             var assets = current.portfolio.assets
             assets[index] = asset
             return try self.replacingPortfolio(in: current, assets: assets)
@@ -112,6 +118,11 @@ public final class AppStore {
             }
             guard let index = current.portfolio.assets.firstIndex(where: { $0.id == asset.id }) else {
                 throw AppStoreError.missingAsset(asset.id)
+            }
+            let original = current.portfolio.assets[index]
+            if original.currency != asset.currency,
+               current.portfolio.valuations.contains(where: { $0.assetID == asset.id }) {
+                throw AppStoreError.assetCurrencyChangeRequiresMigration
             }
             var assets = current.portfolio.assets
             assets[index] = asset

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DataQualityView: View {
     let snapshot: LedgerSnapshot
+    let referenceDate: Date
     @State private var issues: [DataQualityIssue]?
     @State private var errorText: String?
 
@@ -35,12 +36,12 @@ struct DataQualityView: View {
             } else { ProgressView("正在检查账本…") }
         }
         .navigationTitle("数据质量")
-        .task(id: snapshot.revision) { evaluate() }
+        .task(id: EvaluationID(revision: snapshot.revision, referenceDate: referenceDate)) { evaluate() }
     }
 
     private func evaluate() {
         do {
-            let evaluator = try DataQualityEvaluator(referenceDate: snapshot.updatedAt, staleAfterDays: 30)
+            let evaluator = try DataQualityEvaluator(referenceDate: referenceDate, staleAfterDays: 30)
             issues = try evaluator.evaluate(portfolio: snapshot.portfolio, reportingCurrency: snapshot.reportingCurrency, exchangeRateBook: snapshot.exchangeRateBook)
             errorText = nil
         } catch {
@@ -48,4 +49,9 @@ struct DataQualityView: View {
             issues = nil
         }
     }
+}
+
+private struct EvaluationID: Hashable {
+    let revision: Int
+    let referenceDate: Date
 }

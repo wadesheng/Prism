@@ -41,4 +41,30 @@ struct AssetEditorDraftTests {
         draft.currentValue = "100"
         #expect(throws: AssetEditorDraftError.invalidQuantity) { try draft.build() }
     }
+
+    @Test("Existing asset draft locks its currency and rejects programmatic changes")
+    func existingCurrencyIsLocked() throws {
+        let asset = try Asset(name: "现金", category: .cash, market: .notApplicable, currency: .cny, liquidity: .high)
+        var draft = AssetEditorDraft(asset: asset, valuation: nil)
+        draft.currentValue = "100"
+
+        #expect(draft.isCurrencyLocked)
+        draft.currency = .usd
+        #expect(throws: AssetEditorDraftError.currencyChangeRequiresMigration) { try draft.build() }
+    }
+
+    @Test("Editor state blocks dismissal while saving and dismisses only after success")
+    func editorSavingState() {
+        var state = AssetEditorState()
+        #expect(state.canDismiss)
+        state.beginSaving()
+        #expect(state.isSaving)
+        #expect(!state.canDismiss)
+        let failedDismiss = state.completeSaving(succeeded: false)
+        #expect(!failedDismiss)
+        #expect(state.canDismiss)
+        state.beginSaving()
+        let successfulDismiss = state.completeSaving(succeeded: true)
+        #expect(successfulDismiss)
+    }
 }

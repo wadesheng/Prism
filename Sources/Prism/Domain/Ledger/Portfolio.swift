@@ -63,6 +63,15 @@ public struct Portfolio: Codable, Hashable, Sendable {
             .max { $0.asOf < $1.asOf }
     }
 
+    public var latestValuationsByAssetID: [UUID: Valuation] {
+        valuations.reduce(into: [:]) { latest, valuation in
+            if let existing = latest[valuation.assetID], existing.asOf >= valuation.asOf {
+                return
+            }
+            latest[valuation.assetID] = valuation
+        }
+    }
+
     public func assetsTotal(
         in reportingCurrency: Currency,
         using converter: any MoneyConverting

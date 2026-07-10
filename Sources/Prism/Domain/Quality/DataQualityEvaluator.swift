@@ -26,6 +26,7 @@ public struct DataQualityEvaluator: Sendable {
         exchangeRateBook: ExchangeRateBook
     ) throws -> [DataQualityIssue] {
         var issues: [DataQualityIssue] = []
+        let latestValuations = portfolio.latestValuationsByAssetID
 
         for asset in portfolio.activeAssets {
             if asset.category != .cash, asset.costBasis == nil {
@@ -39,7 +40,7 @@ public struct DataQualityEvaluator: Sendable {
                 ))
             }
 
-            if let valuation = portfolio.latestValuation(for: asset.id) {
+            if let valuation = latestValuations[asset.id] {
                 let staleInterval = TimeInterval(staleAfterDays) * 86_400
                 if referenceDate.timeIntervalSince(valuation.asOf) > staleInterval {
                     issues.append(DataQualityIssue(

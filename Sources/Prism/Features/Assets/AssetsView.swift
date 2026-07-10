@@ -35,7 +35,7 @@ struct AssetsView: View {
                 } else {
                     await store.addAsset(result.asset, initialValuation: result.valuation)
                 }
-                return store.lastError == nil
+                return store.lastError?.userFacingDescription
             }
         }
         .confirmationDialog("归档资产？", isPresented: Binding(get: { archiveAsset != nil }, set: { if !$0 { archiveAsset = nil } })) {

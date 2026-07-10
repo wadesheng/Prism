@@ -250,6 +250,31 @@ struct AppStoreTests {
         #expect(await repository.saves().count == 1)
     }
 
+    @Test("Asset currency change with valuation history requires migration")
+    @MainActor
+    func assetCurrencyChangeRequiresMigration() async throws {
+        let asset = try makeAsset(name: "Fund")
+        let first = try Valuation(assetID: asset.id, value: Money(20, currency: .cny), asOf: initialDate, source: "first", method: .manual)
+        let secondDate = initialDate.addingTimeInterval(60)
+        let second = try Valuation(assetID: asset.id, value: Money(30, currency: .cny), asOf: secondDate, source: "second", method: .manual)
+        let original = try LedgerSnapshot(
+            portfolio: Portfolio(assets: [asset], valuations: [first, second]),
+            exchangeRateBook: ExchangeRateBook(rates: [], snapshotDate: secondDate),
+            reportingCurrency: .cny, revision: 8, updatedAt: secondDate
+        )
+        let repository = ControllableRepository(loadBehavior: .succeed(original))
+        let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
+        await store.load()
+        let changed = try Asset(id: asset.id, name: asset.name, category: asset.category, market: asset.market, currency: .usd, liquidity: asset.liquidity)
+        let valuation = try Valuation(assetID: asset.id, value: Money(40, currency: .usd), asOf: mutationDate, source: "new", method: .manual)
+
+        await store.updateAsset(changed, valuation: valuation)
+
+        #expect(store.lastError == .assetCurrencyChangeRequiresMigration)
+        #expect(store.snapshot == original)
+        #expect(await repository.saves().isEmpty)
+    }
+
     @Test("Duplicate asset and missing asset update are rejected without saving")
     @MainActor
     func validatesAssetIdentifiers() async throws {

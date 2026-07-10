@@ -5,6 +5,7 @@ struct ContentView: View {
     @State private var selection = AppSection.initial
     @State private var query = ""
     @State private var showAssetEditor = false
+    @State private var referenceDate = Date()
 
     var body: some View {
         NavigationSplitView {
@@ -15,7 +16,7 @@ struct ContentView: View {
         .searchable(text: $query, placement: .toolbar, prompt: "搜索名称或类别")
         .toolbar {
             ToolbarItemGroup {
-                Button { Task { await store.load() } } label: { Label("刷新", systemImage: "arrow.clockwise") }
+                Button { refresh() } label: { Label("刷新", systemImage: "arrow.clockwise") }
                     .keyboardShortcut("r", modifiers: [.command]).help("从本地账本重新载入")
                 Button { showAssetEditor = true } label: { Label("添加资产", systemImage: "plus") }
                     .keyboardShortcut("n", modifiers: [.command]).help("添加资产及当前估值")
@@ -26,10 +27,13 @@ struct ContentView: View {
         .sheet(isPresented: $showAssetEditor) {
             AssetEditor(draft: AssetEditorDraft(), title: "添加资产") { result in
                 await store.addAsset(result.asset, initialValuation: result.valuation)
-                return store.lastError == nil
+                return store.lastError?.userFacingDescription
             }
         }
-        .task { if store.loadState == .idle { await store.load() } }
+        .task {
+            referenceDate = Date()
+            if store.loadState == .idle { await store.load() }
+        }
     }
 
     @ViewBuilder private var detail: some View {
@@ -40,7 +44,7 @@ struct ContentView: View {
         case .failed(let error) where store.snapshot == nil:
             VStack(spacing: 12) {
                 ContentUnavailableView("无法载入账本", systemImage: "exclamationmark.triangle", description: Text(error.description))
-                Button("重试") { Task { await store.load() } }
+                Button("重试") { refresh() }
             }
         default:
             if let snapshot = store.snapshot {
@@ -54,9 +58,9 @@ struct ContentView: View {
                             .background(.bar)
                     }
                     switch selection {
-                    case .dashboard: DashboardView(snapshot: snapshot)
+                    case .dashboard: DashboardView(snapshot: snapshot, referenceDate: referenceDate)
                     case .assets: AssetsView(store: store, query: query)
-                    case .dataQuality: DataQualityView(snapshot: snapshot)
+                    case .dataQuality: DataQualityView(snapshot: snapshot, referenceDate: referenceDate)
                     default: ComingSoonView(section: selection)
                     }
                 }
@@ -65,14 +69,13 @@ struct ContentView: View {
             }
         }
     }
+
+    private func refresh() {
+        referenceDate = Date()
+        Task { await store.load() }
+    }
 }
 
 private extension AppStoreError {
-    var description: String {
-        switch self {
-        case .busy: "账本正在执行另一项操作，请稍后再试。"
-        case .repository: "本地账本读取失败，现有数据未被更改。"
-        default: "账本数据无法安全载入。"
-        }
-    }
+    var description: String { userFacingDescription }
 }
