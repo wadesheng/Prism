@@ -54,10 +54,10 @@
 - Create: `Sources/Prism/Domain/Analysis/ProfitLossEngine.swift`
 - Test: `Tests/PrismTests/ProfitLossEngineTests.swift`
 
-- [ ] **Step 1: Write failing validation tests for manual buy/sell/fee transactions and golden tests for open cost, realized profit/loss and unrealized profit/loss**
-- [ ] **Step 2: Define and version a deterministic analytics-only average-cost policy, explicitly separate it from tax accounting, and verify missing transaction history remains unavailable rather than fabricated**
-- [ ] **Step 3: Implement same-currency Decimal calculations, stable transaction ordering, duplicate detection and self-validating Codable results**
-- [ ] **Step 4: Validate partial sales, fees, oversells, zero positions, current valuations and randomized input order; run focused and full tests**
+- [x] **Step 1: Write failing validation tests for manual buy/sell/fee transactions and golden tests for open cost, realized profit/loss and unrealized profit/loss**
+- [x] **Step 2: Define and version a deterministic analytics-only average-cost policy, explicitly separate it from tax accounting, and verify missing transaction history remains unavailable rather than fabricated**
+- [x] **Step 3: Implement same-currency Decimal calculations, stable transaction ordering, duplicate detection and self-validating Codable results**
+- [x] **Step 4: Validate partial sales, fees, oversells, zero positions, current valuations and randomized input order; run focused and full tests**
 
 ### Task 3B: Asset Risk Contribution
 
@@ -70,20 +70,37 @@
 - [ ] **Step 3: Implement deterministic Decimal aggregation with Double limited to documented dimensionless matrix operations, explicit unavailable reasons and self-validating Codable results**
 - [ ] **Step 4: Verify contributions reconcile to portfolio risk within tolerance, zero-volatility and singular-covariance cases remain explicit, and no output becomes a security recommendation**
 
+### Task 3C: Persisted Analysis Input Foundation
+
+**Files:**
+- Create: `Sources/Prism/Domain/Analysis/AnalysisInputState.swift`
+- Create: `Sources/Prism/Domain/Planning/AllocationPolicy.swift`
+- Create: `Sources/Prism/Domain/Planning/GoalFundingPlan.swift`
+- Modify: `Sources/Prism/Stores/LedgerRepository.swift`
+- Modify: `Sources/Prism/Stores/AppStore.swift`
+- Test: `Tests/PrismTests/AnalysisInputPersistenceTests.swift`
+
+- [ ] **Step 1: Write failing tests for persisting transactions, one cash-flow profile, goals, category target ranges, explicit goal funding plans and an optional risk-profile version**
+- [ ] **Step 2: Add immutable, validated analysis input state and AppStore CRUD operations with the existing save-before-publish and CAS guarantees**
+- [ ] **Step 3: Decode legacy encrypted ledger snapshots with safe empty defaults, preserve fail-closed behavior for malformed new fields and verify reopen migration compatibility**
+- [ ] **Step 4: Run concurrency, rollback, Codable, encrypted reopen and full regression tests**
+
 ### Task 4: Goals, Rebalancing and Stress Tests
 
 **Files:**
 - Create: `Sources/Prism/Domain/Planning/GoalProjectionEngine.swift`
 - Create: `Sources/Prism/Domain/Planning/RebalancingEngine.swift`
 - Create: `Sources/Prism/Domain/Analysis/StressTestEngine.swift`
+- Create: `Sources/Prism/Domain/Analysis/PortfolioAnalysisEngine.swift`
 - Test: `Tests/PrismTests/GoalProjectionTests.swift`
 - Test: `Tests/PrismTests/RebalancingTests.swift`
 - Test: `Tests/PrismTests/StressTestTests.swift`
+- Test: `Tests/PrismTests/PortfolioAnalysisEngineTests.swift`
 
-- [ ] **Step 1: Write failing tests for goal gap/monthly contribution, target-range drift, category-only adjustment amounts and combined market/FX/income/expense shocks**
+- [ ] **Step 1: Write failing tests for goal gap/monthly contribution, target-range drift, category-only adjustment amounts, net-worth/allocation history and combined market/FX/income/expense/interest-rate/real-estate shocks**
 - [ ] **Step 2: Verify failures because engines are missing**
-- [ ] **Step 3: Implement pure engines with no security-level recommendations and no implicit rates**
-- [ ] **Step 4: Run focused and full tests; expect pass**
+- [ ] **Step 3: Implement pure engines with no security-level recommendations and no implicit rates; unsupported debt-term or industry data remains explicitly unavailable**
+- [ ] **Step 4: Verify stress outputs include goal gaps, debt pressure and sustainable-duration effects; run focused and full tests**
 
 ### Task 5: Versioned Analysis Snapshot and Report
 
@@ -96,6 +113,7 @@
 - [ ] **Step 1: Write failing tests proving reports bind ledger revision, formula version, reference date, rates and deterministic outputs**
 - [ ] **Step 2: Verify missing pipeline failure**
 - [ ] **Step 3: Implement snapshot construction, quality gates and report generation; data gaps remain explicit rather than fabricated**
+- [ ] **Step 3a: Bind P&L, risk contribution, selected exchange-rate source timestamps, observation windows, freshness/completeness and every formula version into the immutable report**
 - [ ] **Step 4: Encode/decode a golden report and verify byte-stable sorted JSON fixtures**
 
 ### Task 6: Analysis and Goal UI
@@ -105,12 +123,15 @@
 - Create: `Sources/Prism/Features/Analysis/HealthMetricView.swift`
 - Create: `Sources/Prism/Features/Analysis/StressScenarioView.swift`
 - Create: `Sources/Prism/Features/Plans/GoalsView.swift`
+- Create: `Sources/Prism/Features/Analysis/ReturnsAndRiskView.swift`
+- Create: `Sources/Prism/Features/Planning/AnalysisInputEditor.swift`
 - Modify: `Sources/Prism/Views/ContentView.swift`
 - Test: `Tests/PrismTests/AnalysisPresentationTests.swift`
 
 - [ ] **Step 1: Write failing presenter tests for available/unavailable metrics, severity, explanations and deterministic chart order**
 - [ ] **Step 2: Implement pure presentation models**
-- [ ] **Step 3: Build native analysis sections for health, allocation risk, stress scenarios and goal gaps with honest empty/error states**
+- [ ] **Step 3: Build native sections for health, returns, realized/unrealized P&L, volatility, drawdown, concentration, risk contribution, allocation drift, stress scenarios and goal gaps with honest empty/error states**
+- [ ] **Step 3a: Add usable local editors for cash flow, goals, transactions, category target ranges and goal funding plans**
 - [ ] **Step 4: Run tests, build and runtime UI verification**
 
 ### Task 7: Phase B Reliability Gate
@@ -120,6 +141,6 @@
 - Modify: `docs/TESTING.md`
 
 - [ ] **Step 1: Document every formula, unit, unavailable condition, observation window and rounding point**
-- [ ] **Step 2: Run all golden, boundary, random-order and Codable tests**
+- [ ] **Step 2: Run all golden, boundary, random-order, Codable and legacy-ledger migration tests**
 - [ ] **Step 3: Benchmark 10,000 transactions and 5,000 valuations; record latency and memory**
-- [ ] **Step 4: Run full tests, independent build, UI smoke test and `git diff --check`**
+- [ ] **Step 4: Run full tests, independent build, complete input-to-report UI smoke test and `git diff --check`**
