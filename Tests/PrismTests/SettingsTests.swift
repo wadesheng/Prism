@@ -171,7 +171,7 @@ struct SettingsTests {
         let importAssets = PrismCommandPresentation.importAssets
 
         #expect(addAsset.title == "添加资产")
-        #expect(addAsset.key == "n")
+        #expect(addAsset.key == "a")
         #expect(addAsset.modifiers == [.command, .option])
         #expect(refresh.modifiers == [.command])
         #expect(importAssets.modifiers == [.command, .shift])

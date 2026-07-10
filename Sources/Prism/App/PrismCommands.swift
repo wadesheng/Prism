@@ -8,7 +8,7 @@ struct PrismCommandPresentation {
     static let menuTitle = "财务"
     static let addAsset = PrismCommandPresentation(
         title: "添加资产",
-        key: "n",
+        key: "a",
         modifiers: [.command, .option]
     )
     static let refresh = PrismCommandPresentation(
