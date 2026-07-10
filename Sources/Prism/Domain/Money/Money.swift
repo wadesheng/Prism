@@ -27,6 +27,15 @@ public struct Money: Equatable, Hashable, Codable, Sendable {
         self.currency = currency
     }
 
+    public static func zero(currency: Currency) -> Money {
+        Money(uncheckedZero: currency)
+    }
+
+    private init(uncheckedZero currency: Currency) {
+        amount = .zero
+        self.currency = currency
+    }
+
     public func adding(_ other: Money) throws -> Money {
         try requireMatchingCurrency(other)
         let result = try Self.calculate(amount, other.amount, using: NSDecimalAdd)

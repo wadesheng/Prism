@@ -1,0 +1,121 @@
+import SwiftUI
+
+struct AssetsView: View {
+    enum LedgerKind: String, CaseIterable { case assets = "资产"; case liabilities = "负债" }
+
+    let store: AppStore
+    let query: String
+    @State private var kind: LedgerKind = .assets
+    @State private var selectedAssetID: UUID?
+    @State private var selectedLiabilityID: UUID?
+    @State private var editorDraft: AssetEditorDraft?
+    @State private var archiveAsset: Asset?
+    private let formatter = MoneyFormatter()
+
+    private var snapshot: LedgerSnapshot? { store.snapshot }
+    private var assets: [Asset] {
+        snapshot?.portfolio.activeAssets.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.category.displayName.localizedCaseInsensitiveContains(query) } ?? []
+    }
+    private var liabilities: [Liability] {
+        snapshot?.portfolio.activeLiabilities.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.kind.displayName.localizedCaseInsensitiveContains(query) } ?? []
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("账本类型", selection: $kind) { ForEach(LedgerKind.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+                .pickerStyle(.segmented).frame(maxWidth: 280).padding()
+            Divider()
+            if kind == .assets { assetContent } else { liabilityContent }
+        }
+        .navigationTitle("资产与负债")
+        .sheet(item: $editorDraft) { draft in
+            AssetEditor(draft: draft, title: snapshot?.portfolio.assets.contains(where: { $0.id == draft.id }) == true ? "编辑资产" : "添加资产") { result in
+                if self.snapshot?.portfolio.assets.contains(where: { $0.id == result.asset.id }) == true {
+                    await store.updateAsset(result.asset, valuation: result.valuation)
+                } else {
+                    await store.addAsset(result.asset, initialValuation: result.valuation)
+                }
+                return store.lastError == nil
+            }
+        }
+        .confirmationDialog("归档资产？", isPresented: Binding(get: { archiveAsset != nil }, set: { if !$0 { archiveAsset = nil } })) {
+            Button("归档", role: .destructive) {
+                guard let id = archiveAsset?.id else { return }
+                Task { await store.archiveAsset(id: id); archiveAsset = nil }
+            }
+            Button("取消", role: .cancel) { archiveAsset = nil }
+        } message: { Text("归档后不会删除历史估值，但不会再计入总览。") }
+    }
+
+    private var assetContent: some View {
+        Group {
+            if assets.isEmpty {
+                VStack(spacing: 12) {
+                    ContentUnavailableView(query.isEmpty ? "还没有资产" : "没有匹配的资产", systemImage: "building.columns", description: Text(query.isEmpty ? "添加第一项资产及估值，开始建立净资产视图。" : "尝试更短的名称、类别或清空搜索。"))
+                    Button("添加资产") { editorDraft = AssetEditorDraft() }.keyboardShortcut("n", modifiers: [.command])
+                }
+            } else {
+                HSplitView {
+                    Table(assets, selection: $selectedAssetID) {
+                        TableColumn("名称", value: \.name)
+                        TableColumn("类别") { Text($0.category.displayName) }
+                        TableColumn("币种") { Text($0.currency.isoCode) }
+                        TableColumn("当前价值") { asset in
+                            if let value = snapshot?.portfolio.latestValuation(for: asset.id)?.value { Text(formatter.string(from: value)).monospacedDigit() }
+                            else { Text("不可用").foregroundStyle(.secondary) }
+                        }
+                        TableColumn("流动性") { Text($0.liquidity.displayName) }
+                    }
+                    .contextMenu(forSelectionType: UUID.self) { ids in
+                        if let id = ids.first, let asset = assets.first(where: { $0.id == id }) {
+                            Button("编辑") { edit(asset) }
+                            Button("归档", role: .destructive) { archiveAsset = asset }
+                        }
+                    }
+                    assetInspector.frame(minWidth: 220, idealWidth: 260, maxWidth: 320)
+                }
+            }
+        }
+    }
+
+    private var liabilityContent: some View {
+        Group {
+            if liabilities.isEmpty {
+                ContentUnavailableView(query.isEmpty ? "还没有负债" : "没有匹配的负债", systemImage: "creditcard", description: Text(query.isEmpty ? "负债录入将在下一阶段开放；当前总览仍会准确显示已有负债。" : "尝试调整搜索内容。"))
+            } else {
+                Table(liabilities, selection: $selectedLiabilityID) {
+                    TableColumn("名称", value: \.name)
+                    TableColumn("类型") { Text($0.kind.displayName) }
+                    TableColumn("币种") { Text($0.balance.currency.isoCode) }
+                    TableColumn("余额") { Text(formatter.string(from: $0.balance)).monospacedDigit() }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var assetInspector: some View {
+        if let id = selectedAssetID, let asset = assets.first(where: { $0.id == id }) {
+            Form {
+                LabeledContent("名称", value: asset.name)
+                LabeledContent("类别", value: asset.category.displayName)
+                LabeledContent("市场", value: asset.market.displayName)
+                LabeledContent("流动性", value: asset.liquidity.displayName)
+                if let valuation = snapshot?.portfolio.latestValuation(for: id) {
+                    LabeledContent("估值", value: formatter.string(from: valuation.value))
+                    LabeledContent("估值日期", value: valuation.asOf.formatted(date: .abbreviated, time: .omitted))
+                }
+                HStack {
+                    Button("编辑") { edit(asset) }.keyboardShortcut(.return, modifiers: [.command])
+                    Button("归档", role: .destructive) { archiveAsset = asset }
+                }
+            }
+            .formStyle(.grouped)
+        } else {
+            ContentUnavailableView("选择一项资产", systemImage: "sidebar.right", description: Text("详情和编辑操作会显示在这里。"))
+        }
+    }
+
+    private func edit(_ asset: Asset) {
+        editorDraft = AssetEditorDraft(asset: asset, valuation: snapshot?.portfolio.latestValuation(for: asset.id))
+    }
+}

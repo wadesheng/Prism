@@ -1,0 +1,44 @@
+import Foundation
+import Testing
+@testable import Prism
+
+@Suite("AssetEditorDraftTests")
+struct AssetEditorDraftTests {
+    @Test("Draft builds a currency-consistent asset and valuation without Double")
+    func builds() throws {
+        var draft = AssetEditorDraft()
+        draft.name = "沪深300"
+        draft.category = .fund
+        draft.market = .mainlandChina
+        draft.currency = .cny
+        draft.liquidity = .medium
+        draft.currentValue = "12345.67"
+        draft.costBasis = "10000"
+        draft.quantity = "12.5"
+        draft.valuationDate = Date(timeIntervalSinceReferenceDate: 123)
+
+        let result = try draft.build()
+        let expectedCost = try Money(10_000, currency: .cny)
+        let expectedValue = try Money(12_345.67, currency: .cny)
+
+        #expect(result.asset.name == "沪深300")
+        #expect(result.asset.quantity == Decimal(string: "12.5"))
+        #expect(result.asset.costBasis == expectedCost)
+        #expect(result.valuation.assetID == result.asset.id)
+        #expect(result.valuation.value == expectedValue)
+    }
+
+    @Test("Draft exposes field-specific validation failures")
+    func validation() {
+        var draft = AssetEditorDraft()
+        draft.name = " "
+        draft.currentValue = "not-a-number"
+        draft.quantity = "-"
+
+        #expect(throws: AssetEditorDraftError.invalidName) { try draft.build() }
+        draft.name = "现金"
+        #expect(throws: AssetEditorDraftError.invalidCurrentValue) { try draft.build() }
+        draft.currentValue = "100"
+        #expect(throws: AssetEditorDraftError.invalidQuantity) { try draft.build() }
+    }
+}

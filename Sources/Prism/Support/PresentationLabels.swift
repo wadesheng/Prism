@@ -1,0 +1,75 @@
+import Foundation
+
+extension Asset: Identifiable {}
+extension Liability: Identifiable {}
+
+extension AssetCategory {
+    var displayName: String {
+        switch self {
+        case .cash: "现金"
+        case .deposit: "存款"
+        case .stock: "股票"
+        case .fund: "基金"
+        case .wealthManagement: "理财"
+        case .bond: "债券"
+        case .realEstate: "不动产"
+        case .insuranceCashValue: "保险现金价值"
+        case .pension: "养老金"
+        case .other: "其他"
+        }
+    }
+}
+
+extension Market {
+    var displayName: String {
+        switch self {
+        case .mainlandChina: "中国大陆"
+        case .hongKong: "中国香港"
+        case .unitedStates: "美国"
+        case .notApplicable: "不适用"
+        }
+    }
+}
+
+extension LiquidityLevel {
+    var displayName: String {
+        switch self {
+        case .high: "高"
+        case .medium: "中"
+        case .low: "低"
+        case .illiquid: "非流动"
+        }
+    }
+}
+
+extension LiabilityKind {
+    var displayName: String {
+        switch self {
+        case .creditCard: "信用卡"
+        case .consumerLoan: "消费贷"
+        case .mortgage: "房贷"
+        case .other: "其他"
+        }
+    }
+}
+
+extension DataQualitySeverity {
+    var displayName: String {
+        switch self {
+        case .critical: "需要处理"
+        case .warning: "建议关注"
+        case .info: "提示"
+        }
+    }
+}
+
+extension DataQualityEntityType {
+    var displayName: String {
+        switch self {
+        case .asset: "资产"
+        case .liability: "负债"
+        case .valuation: "估值"
+        case .portfolio: "资产组合"
+        }
+    }
+}

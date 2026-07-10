@@ -10,6 +10,7 @@ public enum AppStoreError: Error, Equatable, Sendable {
     case missingLiability(UUID)
     case invalidPortfolio
     case invalidSnapshot
+    case valuationAssetMismatch
     case revisionOverflow
     case repository(LedgerRepositoryError)
     case repositoryFailure
@@ -75,6 +76,23 @@ public final class AppStore {
         }
     }
 
+    public func addAsset(_ asset: Asset, initialValuation: Valuation) async {
+        await mutate { current in
+            guard initialValuation.assetID == asset.id,
+                  initialValuation.value.currency == asset.currency else {
+                throw AppStoreError.valuationAssetMismatch
+            }
+            guard !current.portfolio.assets.contains(where: { $0.id == asset.id }) else {
+                throw AppStoreError.duplicateAsset(asset.id)
+            }
+            return try self.replacingPortfolio(
+                in: current,
+                assets: current.portfolio.assets + [asset],
+                valuations: current.portfolio.valuations + [initialValuation]
+            )
+        }
+    }
+
     public func updateAsset(_ asset: Asset) async {
         await mutate { current in
             guard let index = current.portfolio.assets.firstIndex(where: { $0.id == asset.id }) else {
@@ -83,6 +101,28 @@ public final class AppStore {
             var assets = current.portfolio.assets
             assets[index] = asset
             return try self.replacingPortfolio(in: current, assets: assets)
+        }
+    }
+
+    public func updateAsset(_ asset: Asset, valuation: Valuation) async {
+        await mutate { current in
+            guard valuation.assetID == asset.id,
+                  valuation.value.currency == asset.currency else {
+                throw AppStoreError.valuationAssetMismatch
+            }
+            guard let index = current.portfolio.assets.firstIndex(where: { $0.id == asset.id }) else {
+                throw AppStoreError.missingAsset(asset.id)
+            }
+            var assets = current.portfolio.assets
+            assets[index] = asset
+            let valuations = current.portfolio.valuations.filter {
+                !($0.assetID == valuation.assetID && $0.asOf == valuation.asOf)
+            } + [valuation]
+            return try self.replacingPortfolio(
+                in: current,
+                assets: assets,
+                valuations: valuations
+            )
         }
     }
 
@@ -184,12 +224,13 @@ public final class AppStore {
     private func replacingPortfolio(
         in current: LedgerSnapshot,
         assets: [Asset]? = nil,
-        liabilities: [Liability]? = nil
+        liabilities: [Liability]? = nil,
+        valuations: [Valuation]? = nil
     ) throws -> LedgerSnapshot {
         let portfolio = try Portfolio(
             assets: assets ?? current.portfolio.assets,
             liabilities: liabilities ?? current.portfolio.liabilities,
-            valuations: current.portfolio.valuations
+            valuations: valuations ?? current.portfolio.valuations
         )
         let (nextRevision, overflow) = current.revision.addingReportingOverflow(1)
         guard !overflow else {

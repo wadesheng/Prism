@@ -178,6 +178,78 @@ struct AppStoreTests {
         #expect(await repository.saveExpectations() == [3])
     }
 
+    @Test("Atomic asset and valuation add saves before one revision is published")
+    @MainActor
+    func addAssetWithValuationAtomically() async throws {
+        let original = try makeSnapshot(revision: 3)
+        let repository = ControllableRepository(loadBehavior: .succeed(original), suspendSaves: true)
+        let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
+        await store.load()
+        let asset = try makeAsset(name: "Cash")
+        let valuation = try Valuation(assetID: asset.id, value: Money(50, currency: .cny), asOf: mutationDate, source: "手动录入", method: .manual)
+
+        let task = Task { @MainActor in await store.addAsset(asset, initialValuation: valuation) }
+        await repository.waitUntilSaveSuspends()
+        #expect(store.snapshot == original)
+        await repository.resumeSave()
+        await task.value
+
+        #expect(store.snapshot?.portfolio.assets == [asset])
+        #expect(store.snapshot?.portfolio.valuations == [valuation])
+        #expect(store.snapshot?.revision == 4)
+        #expect(await repository.saves().count == 1)
+    }
+
+    @Test("Atomic asset update rejects mismatched valuation and rolls back save failure")
+    @MainActor
+    func updateAssetWithValuationValidationAndRollback() async throws {
+        let asset = try makeAsset(name: "Cash")
+        let originalValuation = try Valuation(assetID: asset.id, value: Money(20, currency: .cny), asOf: initialDate, source: "old", method: .manual)
+        let original = try LedgerSnapshot(
+            portfolio: Portfolio(assets: [asset], valuations: [originalValuation]),
+            exchangeRateBook: ExchangeRateBook(rates: [], snapshotDate: initialDate),
+            reportingCurrency: .cny, revision: 6, updatedAt: initialDate
+        )
+        let repository = ControllableRepository(loadBehavior: .succeed(original), failSaves: true)
+        let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
+        await store.load()
+        let updated = try makeAsset(id: asset.id, name: "Updated")
+        let valuation = try Valuation(assetID: asset.id, value: Money(30, currency: .cny), asOf: mutationDate, source: "new", method: .manual)
+
+        await store.updateAsset(updated, valuation: valuation)
+
+        #expect(store.snapshot == original)
+        #expect(store.lastError == .repository(.saveFailed))
+        #expect(await repository.saves().isEmpty)
+
+        let wrong = try Valuation(assetID: UUID(), value: Money(30, currency: .cny), asOf: mutationDate, source: "wrong", method: .manual)
+        await store.updateAsset(updated, valuation: wrong)
+        #expect(store.lastError == .valuationAssetMismatch)
+    }
+
+    @Test("Atomic asset update replaces a valuation at the same timestamp")
+    @MainActor
+    func updateAssetReplacesSameTimestampValuation() async throws {
+        let asset = try makeAsset(name: "Cash")
+        let old = try Valuation(assetID: asset.id, value: Money(20, currency: .cny), asOf: initialDate, source: "old", method: .manual)
+        let original = try LedgerSnapshot(
+            portfolio: Portfolio(assets: [asset], valuations: [old]),
+            exchangeRateBook: ExchangeRateBook(rates: [], snapshotDate: initialDate),
+            reportingCurrency: .cny, revision: 4, updatedAt: initialDate
+        )
+        let repository = ControllableRepository(loadBehavior: .succeed(original))
+        let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
+        await store.load()
+        let updated = try makeAsset(id: asset.id, name: "Updated")
+        let replacement = try Valuation(assetID: asset.id, value: Money(30, currency: .cny), asOf: initialDate, source: "new", method: .manual)
+
+        await store.updateAsset(updated, valuation: replacement)
+
+        #expect(store.snapshot?.portfolio.valuations == [replacement])
+        #expect(store.snapshot?.revision == 5)
+        #expect(await repository.saves().count == 1)
+    }
+
     @Test("Duplicate asset and missing asset update are rejected without saving")
     @MainActor
     func validatesAssetIdentifiers() async throws {
