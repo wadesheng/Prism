@@ -21,6 +21,7 @@ public struct Portfolio: Codable, Hashable, Sendable {
     ) throws {
         try Self.requireUniqueIdentifiers(assets.map(\.id))
         try Self.requireUniqueIdentifiers(liabilities.map(\.id))
+        try Self.requireUniqueIdentifiers(valuations.map(\.id))
 
         self.assets = assets
         self.liabilities = liabilities

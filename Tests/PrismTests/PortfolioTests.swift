@@ -17,7 +17,8 @@ struct PortfolioTests {
     @Test("Active net worth subtracts liabilities from latest asset valuations")
     func activeNetWorth() throws {
         let asset = try Asset(name: "Home", category: .realEstate, market: .mainlandChina, currency: .cny, liquidity: .illiquid)
-        let liability = try Liability(name: "Mortgage", kind: .mortgage, balance: Money(20_000, currency: .cny), annualInterestRate: Decimal(string: "0.03")!)
+        let interestRate = try #require(Decimal(string: "0.03"))
+        let liability = try Liability(name: "Mortgage", kind: .mortgage, balance: Money(20_000, currency: .cny), annualInterestRate: interestRate)
         let valuation = Valuation(assetID: asset.id, value: try Money(100_000, currency: .cny), asOf: Date(), source: "Appraiser", method: .appraisal)
         let portfolio = try Portfolio(assets: [asset], liabilities: [liability], valuations: [valuation])
 
@@ -112,10 +113,16 @@ struct PortfolioTests {
         }
     }
 
-    @Test(arguments: [Decimal(string: "-0.01")!, Decimal(string: "1.01")!])
-    func liabilityRejectsOutOfRangeInterestRate(rate: Decimal) throws {
+    @Test("Liability rejects interest rates outside zero through one")
+    func liabilityRejectsOutOfRangeInterestRate() throws {
+        let belowRange = try #require(Decimal(string: "-0.01"))
+        let aboveRange = try #require(Decimal(string: "1.01"))
+
         #expect(throws: LiabilityError.invalidAnnualInterestRate) {
-            try Liability(name: "Loan", kind: .consumerLoan, balance: Money(1, currency: .cny), annualInterestRate: rate)
+            try Liability(name: "Loan", kind: .consumerLoan, balance: Money(1, currency: .cny), annualInterestRate: belowRange)
+        }
+        #expect(throws: LiabilityError.invalidAnnualInterestRate) {
+            try Liability(name: "Loan", kind: .consumerLoan, balance: Money(1, currency: .cny), annualInterestRate: aboveRange)
         }
     }
 
@@ -148,6 +155,17 @@ struct PortfolioTests {
         }
     }
 
+    @Test("Portfolio rejects duplicate valuation identifiers")
+    func rejectsDuplicateValuationIdentifiers() throws {
+        let id = UUID()
+        let first = Valuation(id: id, assetID: UUID(), value: try Money(1, currency: .cny), asOf: Date(), source: "First", method: .manual)
+        let second = Valuation(id: id, assetID: UUID(), value: try Money(2, currency: .cny), asOf: Date(), source: "Second", method: .appraisal)
+
+        #expect(throws: PortfolioError.duplicateIdentifier(id)) {
+            try Portfolio(valuations: [first, second])
+        }
+    }
+
     @Test("Portfolio and all category enums survive a Codable round trip")
     func codableRoundTrip() throws {
         let asset = try Asset(
@@ -159,7 +177,8 @@ struct PortfolioTests {
             quantity: Decimal(string: "12.5"),
             costBasis: Money(90, currency: .hkd)
         )
-        let liability = try Liability(name: "Mortgage", kind: .mortgage, balance: Money(20, currency: .hkd), annualInterestRate: Decimal(string: "0.04")!, monthlyPayment: Money(1, currency: .hkd), dueDate: Date(timeIntervalSince1970: 500))
+        let interestRate = try #require(Decimal(string: "0.04"))
+        let liability = try Liability(name: "Mortgage", kind: .mortgage, balance: Money(20, currency: .hkd), annualInterestRate: interestRate, monthlyPayment: Money(1, currency: .hkd), dueDate: Date(timeIntervalSince1970: 500))
         let valuation = Valuation(assetID: asset.id, value: try Money(100, currency: .hkd), asOf: Date(timeIntervalSince1970: 600), source: "Manual", method: .manual)
         let original = try Portfolio(assets: [asset], liabilities: [liability], valuations: [valuation])
 
