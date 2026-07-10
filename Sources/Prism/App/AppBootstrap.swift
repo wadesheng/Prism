@@ -101,9 +101,11 @@ enum AppBootstrap {
                 return .dataTooLarge
             case .encryptionFailed:
                 return .encryptionUnavailable
-            case .transactionRecoveryFailed(let originalCode, _):
-                return classifySQLiteCode(originalCode)
+            case .transactionRecoveryFailed(let original, _):
+                return classifyTransactionFailure(original)
             case .connectionUnavailable:
+                return .storageUnavailable
+            case .storage:
                 return .storageUnavailable
             }
         }
@@ -111,6 +113,15 @@ enum AppBootstrap {
     }
 
     private static func classifySQLiteCode(_ code: Int32) -> AppBootstrapFailure {
+        let ioErrorShortRead: Int32 = SQLITE_IOERR | (2 << 8)
+        let ioErrorData: Int32 = SQLITE_IOERR | (32 << 8)
+        let ioErrorCorruptFileSystem: Int32 = SQLITE_IOERR | (33 << 8)
+        if code == ioErrorShortRead || code == ioErrorData || code == ioErrorCorruptFileSystem {
+            return .databaseCorrupt
+        }
+        if code == SQLITE_TOOBIG {
+            return .dataTooLarge
+        }
         switch code & 0xff {
         case SQLITE_BUSY, SQLITE_LOCKED, SQLITE_IOERR, SQLITE_CANTOPEN:
             return .storageUnavailable
@@ -120,6 +131,17 @@ enum AppBootstrap {
             return .databaseCorrupt
         default:
             return .databaseCorrupt
+        }
+    }
+
+    private static func classifyTransactionFailure(
+        _ failure: EncryptedSQLiteTransactionOriginalFailure
+    ) -> AppBootstrapFailure {
+        switch failure {
+        case .database(let code): return classifySQLiteCode(code)
+        case .stateTooLarge: return .dataTooLarge
+        case .encryptionFailed: return .encryptionUnavailable
+        case .corruptState, .other: return .databaseCorrupt
         }
     }
 }

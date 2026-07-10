@@ -3,6 +3,8 @@ import SQLite3
 import Testing
 @testable import Prism
 
+private let sqliteConstraintPrimaryKey: Int32 = SQLITE_CONSTRAINT | (6 << 8)
+
 @Suite("EncryptedSQLiteLedgerRepositoryTests", .serialized)
 struct EncryptedSQLiteLedgerRepositoryTests {
     @Test("First open installs and loads the initial encrypted snapshot")
@@ -170,18 +172,26 @@ struct EncryptedSQLiteLedgerRepositoryTests {
 
     @Test("Concurrent first opens with different initial states both observe the transaction winner")
     func concurrentFirstOpenDifferentSnapshots() async throws {
-        let fixture = try Fixture()
-        let alpha = try fixture.snapshot(revision: 0, name: "Alpha")
-        let beta = try fixture.snapshot(revision: 0, name: "Beta")
+        for iteration in 0..<50 {
+            let fixture = try Fixture()
+            let alpha = try fixture.snapshot(revision: 0, name: "Alpha-\(iteration)")
+            let beta = try fixture.snapshot(revision: 0, name: "Beta-\(iteration)")
 
-        async let first = fixture.open(initialSnapshot: alpha)
-        async let second = fixture.open(initialSnapshot: beta)
-        let repositories = try await (first, second)
-        let firstLoaded = try await repositories.0.load()
-        let secondLoaded = try await repositories.1.load()
+            async let first = fixture.open(initialSnapshot: alpha)
+            async let second = fixture.open(initialSnapshot: beta)
+            let repositories = try await (first, second)
+            let firstLoaded = try await repositories.0.load()
+            let secondLoaded = try await repositories.1.load()
 
-        #expect(firstLoaded == secondLoaded)
-        #expect(firstLoaded == alpha || firstLoaded == beta)
+            #expect(firstLoaded == secondLoaded)
+            #expect(firstLoaded == alpha || firstLoaded == beta)
+            let lockURL = URL(fileURLWithPath: fixture.databaseURL.path + ".lock")
+            #expect(try permissions(lockURL) == 0o600)
+            let lockBytes = try Data(contentsOf: lockURL)
+            #expect(lockBytes.isEmpty)
+            #expect(!lockBytes.contains(Data("Alpha-\(iteration)".utf8)))
+            #expect(!lockBytes.contains(Data("Beta-\(iteration)".utf8)))
+        }
     }
 
     @Test("A metadata-only database is corrupt and is not repaired")
@@ -214,6 +224,7 @@ struct EncryptedSQLiteLedgerRepositoryTests {
         #expect(after == before)
         #expect(!FileManager.default.fileExists(atPath: fixture.databaseURL.path + "-wal"))
         #expect(!FileManager.default.fileExists(atPath: fixture.databaseURL.path + "-shm"))
+        #expect(!FileManager.default.fileExists(atPath: fixture.databaseURL.path + ".lock"))
         #expect(try !tableExists(fixture.databaseURL, name: "ledger_state"))
     }
 
@@ -233,6 +244,7 @@ struct EncryptedSQLiteLedgerRepositoryTests {
         #expect(try databaseReadOnlySnapshot(fixture.databaseURL) == before)
         #expect(!FileManager.default.fileExists(atPath: fixture.databaseURL.path + "-wal"))
         #expect(!FileManager.default.fileExists(atPath: fixture.databaseURL.path + "-shm"))
+        #expect(!FileManager.default.fileExists(atPath: fixture.databaseURL.path + ".lock"))
     }
 
     @Test("Commit and rollback failure invalidates the connection")
@@ -249,7 +261,7 @@ struct EncryptedSQLiteLedgerRepositoryTests {
         faults.arm(commitCode: SQLITE_IOERR, rollbackCode: SQLITE_FULL)
         let next = try fixture.snapshot(revision: 1, name: "Next")
 
-        await #expect(throws: EncryptedSQLiteLedgerRepositoryError.transactionRecoveryFailed(originalCode: SQLITE_IOERR, rollbackCode: SQLITE_FULL)) {
+        await #expect(throws: EncryptedSQLiteLedgerRepositoryError.transactionRecoveryFailed(original: .database(code: SQLITE_IOERR), rollbackCode: SQLITE_FULL)) {
             try await repository.save(next, expectedRevision: 0)
         }
         await #expect(throws: EncryptedSQLiteLedgerRepositoryError.connectionUnavailable) {
@@ -321,6 +333,12 @@ struct EncryptedSQLiteLedgerRepositoryTests {
         #expect(store.snapshot == initial)
         #expect(store.lastError == .repository(.saveFailed))
         #expect(try await repository.load() == initial)
+
+        await store.addAsset(asset)
+
+        #expect(store.snapshot?.revision == 1)
+        #expect(store.lastError == nil)
+        #expect(try await repository.load().revision == 1)
     }
 
     @Test("An initial WAL permission failure rolls back schema and state")
@@ -339,6 +357,91 @@ struct EncryptedSQLiteLedgerRepositoryTests {
         }
         #expect(try !tableExists(fixture.databaseURL, name: "ledger_state"))
         #expect(try !tableExists(fixture.databaseURL, name: "ledger_metadata"))
+    }
+
+    @Test("SQLite step errors preserve the enabled extended result code")
+    func sqliteStepUsesExtendedErrorCode() async throws {
+        let fixture = try Fixture()
+        let repository = try await fixture.open(
+            initialSnapshot: fixture.snapshot(revision: 0, name: "Initial")
+        )
+
+        await #expect(throws: EncryptedSQLiteLedgerRepositoryError.database(
+            operation: "test duplicate metadata",
+            code: sqliteConstraintPrimaryKey
+        )) {
+            try await repository.triggerDuplicateMetadataForTesting()
+        }
+    }
+
+    @Test("State-too-large survives rollback failure and invalidates the connection")
+    func stateTooLargeRecoverySemantics() async throws {
+        let fixture = try Fixture()
+        let faults = TestConnectionFaultInjector()
+        let repository = try await EncryptedSQLiteLedgerRepository.openForTesting(
+            databaseURL: fixture.databaseURL,
+            keyProvider: FixedLedgerKeyProvider(key: fixture.key),
+            initialSnapshot: fixture.snapshot(revision: 0, name: "Initial"),
+            maximumCiphertextBytes: 2_048,
+            connectionFaultInjector: faults
+        )
+        faults.arm(rollbackCode: SQLITE_IOERR)
+        let oversized = try fixture.snapshot(revision: 1, name: String(repeating: "x", count: 4_096))
+
+        let expected = EncryptedSQLiteLedgerRepositoryError.transactionRecoveryFailed(
+            original: .stateTooLarge,
+            rollbackCode: SQLITE_IOERR
+        )
+        await #expect(throws: expected) {
+            try await repository.save(oversized, expectedRevision: 0)
+        }
+        #expect(AppBootstrap.classify(expected) == .dataTooLarge)
+        await #expect(throws: EncryptedSQLiteLedgerRepositoryError.connectionUnavailable) {
+            _ = try await repository.load()
+        }
+    }
+
+    @Test("Encryption failure survives rollback failure and invalidates the connection")
+    func encryptionRecoverySemantics() async throws {
+        let fixture = try Fixture()
+        let faults = TestConnectionFaultInjector()
+        let encryption = TestEncryptionFaultInjector()
+        let repository = try await EncryptedSQLiteLedgerRepository.openForTesting(
+            databaseURL: fixture.databaseURL,
+            keyProvider: FixedLedgerKeyProvider(key: fixture.key),
+            initialSnapshot: fixture.snapshot(revision: 0, name: "Initial"),
+            connectionFaultInjector: faults,
+            encryptionFaultInjector: encryption
+        )
+        encryption.arm()
+        faults.arm(rollbackCode: SQLITE_IOERR)
+        let next = try fixture.snapshot(revision: 1, name: "Next")
+
+        let expected = EncryptedSQLiteLedgerRepositoryError.transactionRecoveryFailed(
+            original: .encryptionFailed,
+            rollbackCode: SQLITE_IOERR
+        )
+        await #expect(throws: expected) {
+            try await repository.save(next, expectedRevision: 0)
+        }
+        #expect(AppBootstrap.classify(expected) == .encryptionUnavailable)
+        await #expect(throws: EncryptedSQLiteLedgerRepositoryError.connectionUnavailable) {
+            _ = try await repository.load()
+        }
+    }
+
+    @Test("Existing schema configures WAL full synchronization and foreign keys after validation")
+    func existingSchemaStorageConfiguration() async throws {
+        let fixture = try Fixture()
+        let initial = try fixture.snapshot(revision: 0, name: "Initial")
+        _ = try await fixture.open(initialSnapshot: initial)
+        let reopened = try await fixture.open(initialSnapshot: initial)
+
+        let configuration = try await reopened.storageConfigurationForTesting()
+
+        #expect(configuration.journalMode == "wal")
+        #expect(configuration.synchronous == 2)
+        #expect(configuration.foreignKeys == 1)
     }
 }
 
@@ -401,7 +504,7 @@ private final class TestConnectionFaultInjector: ConnectionFaultInjecting, @unch
     private var commitCode: Int32?
     private var rollbackCode: Int32?
 
-    func arm(commitCode: Int32, rollbackCode: Int32) {
+    func arm(commitCode: Int32? = nil, rollbackCode: Int32) {
         lock.withLock {
             self.commitCode = commitCode
             self.rollbackCode = rollbackCode
@@ -419,6 +522,22 @@ private final class TestConnectionFaultInjector: ConnectionFaultInjecting, @unch
                 return rollbackCode
             default:
                 return nil
+            }
+        }
+    }
+}
+
+private final class TestEncryptionFaultInjector: LedgerEncryptionFaultInjecting, @unchecked Sendable {
+    private let lock = NSLock()
+    private var isArmed = false
+
+    func arm() { lock.withLock { isArmed = true } }
+
+    func beforeSeal() throws {
+        try lock.withLock {
+            if isArmed {
+                isArmed = false
+                throw TestPermissionFailure.denied
             }
         }
     }

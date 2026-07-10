@@ -1,6 +1,18 @@
 import CryptoKit
+import Darwin
 import Foundation
 import SQLite3
+
+@_silgen_name("flock")
+private func prismFileLock(_ descriptor: Int32, _ operation: Int32) -> Int32
+
+public enum EncryptedSQLiteTransactionOriginalFailure: Equatable, Sendable {
+    case database(code: Int32)
+    case stateTooLarge
+    case encryptionFailed
+    case corruptState
+    case other
+}
 
 public enum EncryptedSQLiteLedgerRepositoryError: Error, Equatable, Sendable {
     case database(operation: String, code: Int32)
@@ -9,8 +21,12 @@ public enum EncryptedSQLiteLedgerRepositoryError: Error, Equatable, Sendable {
     case encryptionFailed
     case corruptState
     case stateTooLarge(maximumBytes: Int)
-    case transactionRecoveryFailed(originalCode: Int32, rollbackCode: Int32)
+    case transactionRecoveryFailed(
+        original: EncryptedSQLiteTransactionOriginalFailure,
+        rollbackCode: Int32
+    )
     case connectionUnavailable
+    case storage(operation: String, code: Int32)
 }
 
 enum SQLiteConnectionOperation: Sendable {
@@ -158,6 +174,31 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
         return try decrypt(state)
     }
 
+    func triggerDuplicateMetadataForTesting() throws {
+        let statement = try connection.prepare(
+            "INSERT INTO ledger_metadata (id, schema_version) VALUES (1, 2)",
+            operation: "prepare test duplicate metadata"
+        )
+        try statement.requireDone(operation: "test duplicate metadata")
+    }
+
+    func storageConfigurationForTesting() throws -> SQLiteStorageConfiguration {
+        SQLiteStorageConfiguration(
+            journalMode: try connection.scalarText(
+                "PRAGMA journal_mode",
+                operation: "read journal mode"
+            ),
+            synchronous: try connection.scalarInt(
+                "PRAGMA synchronous",
+                operation: "read synchronous"
+            ),
+            foreignKeys: try connection.scalarInt(
+                "PRAGMA foreign_keys",
+                operation: "read foreign keys"
+            )
+        )
+    }
+
     public func save(_ snapshot: LedgerSnapshot, expectedRevision: Int) async throws {
         try enforceBasePermissions()
         try withImmediateTransaction {
@@ -201,6 +242,31 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
     }
 
     private func initialize(initialSnapshot: LedgerSnapshot) throws {
+        _ = try inspectSchema()
+        try enforceBasePermissions()
+        let lock = try SQLiteAdvisoryFileLock(path: connection.databasePath + ".lock")
+        try withExtendedLifetime(lock) {
+            try initializeWhileLocked(initialSnapshot: initialSnapshot)
+        }
+    }
+
+    private func initializeWhileLocked(initialSnapshot: LedgerSnapshot) throws {
+        let schema = try inspectSchema()
+        try enforceBasePermissions()
+        try configureStorage()
+        switch schema {
+        case .current:
+            try enforceSidecarPermissions()
+        case .empty:
+            try withImmediateTransaction {
+                try createSchema()
+                try insertInitialRow(initialSnapshot)
+                try enforceSidecarPermissions()
+            }
+        }
+    }
+
+    private func inspectSchema() throws -> LedgerSchemaPreflight {
         let metadataExists = try tableExists("ledger_metadata")
         let stateTableExists = try tableExists("ledger_state")
         if metadataExists {
@@ -209,36 +275,12 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
                 throw EncryptedSQLiteLedgerRepositoryError.corruptState
             }
             _ = try decrypt(readState(operation: "validate existing state"))
-            try enforceBasePermissions()
-            try configureStorage()
-            try enforceSidecarPermissions()
-            return
+            return .current
         }
         guard !stateTableExists, try userTableCount() == 0 else {
             throw EncryptedSQLiteLedgerRepositoryError.corruptState
         }
-
-        try enforceBasePermissions()
-        try configureStorage()
-        try withImmediateTransaction {
-            let metadataAfterLock = try tableExists("ledger_metadata")
-            let stateAfterLock = try tableExists("ledger_state")
-            if metadataAfterLock {
-                try validateSchemaVersion()
-                guard stateAfterLock, try stateExists() else {
-                    throw EncryptedSQLiteLedgerRepositoryError.corruptState
-                }
-                _ = try decrypt(readState(operation: "validate concurrent initial state"))
-                try enforceSidecarPermissions()
-                return
-            }
-            guard !stateAfterLock else {
-                throw EncryptedSQLiteLedgerRepositoryError.corruptState
-            }
-            try createSchema()
-            try insertInitialRow(initialSnapshot)
-            try enforceSidecarPermissions()
-        }
+        return .empty
     }
 
     private func configureStorage() throws {
@@ -478,11 +520,10 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
                     connectionOperation: .rollback
                 )
             } catch {
-                let originalCode = databaseCode(from: originalError)
                 let rollbackCode = databaseCode(from: error)
                 connection.invalidate()
                 throw EncryptedSQLiteLedgerRepositoryError.transactionRecoveryFailed(
-                    originalCode: originalCode,
+                    original: transactionFailure(from: originalError),
                     rollbackCode: rollbackCode
                 )
             }
@@ -496,6 +537,19 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
             return code
         }
         return SQLITE_ERROR
+    }
+
+    private func transactionFailure(from error: Error) -> EncryptedSQLiteTransactionOriginalFailure {
+        guard let repositoryError = error as? EncryptedSQLiteLedgerRepositoryError else {
+            return .other
+        }
+        switch repositoryError {
+        case .database(_, let code): return .database(code: code)
+        case .stateTooLarge: return .stateTooLarge
+        case .encryptionFailed: return .encryptionFailed
+        case .corruptState, .decryptionFailed: return .corruptState
+        default: return .other
+        }
     }
 
     private func enforceBasePermissions() throws {
@@ -537,6 +591,51 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
     }
 }
 
+private enum LedgerSchemaPreflight {
+    case empty
+    case current
+}
+
+private final class SQLiteAdvisoryFileLock {
+    private let descriptor: Int32
+
+    init(path: String) throws {
+        let opened = path.withCString { pointer in
+            Darwin.open(pointer, O_CREAT | O_RDWR | O_CLOEXEC, S_IRUSR | S_IWUSR)
+        }
+        guard opened >= 0 else {
+            throw EncryptedSQLiteLedgerRepositoryError.storage(
+                operation: "open initialization lock",
+                code: errno
+            )
+        }
+        guard Darwin.fchmod(opened, S_IRUSR | S_IWUSR) == 0 else {
+            let code = errno
+            Darwin.close(opened)
+            throw EncryptedSQLiteLedgerRepositoryError.storage(
+                operation: "secure initialization lock",
+                code: code
+            )
+        }
+        while prismFileLock(opened, LOCK_EX) != 0 {
+            guard errno == EINTR else {
+                let code = errno
+                Darwin.close(opened)
+                throw EncryptedSQLiteLedgerRepositoryError.storage(
+                    operation: "acquire initialization lock",
+                    code: code
+                )
+            }
+        }
+        descriptor = opened
+    }
+
+    deinit {
+        _ = prismFileLock(descriptor, LOCK_UN)
+        Darwin.close(descriptor)
+    }
+}
+
 private struct StoredCiphertext {
     let nonce: Data
     let ciphertext: Data
@@ -551,6 +650,12 @@ private struct StoredState {
     let tag: Data
 }
 
+struct SQLiteStorageConfiguration: Equatable, Sendable {
+    let journalMode: String
+    let synchronous: Int
+    let foreignKeys: Int
+}
+
 private final class SQLiteConnection: @unchecked Sendable {
     private var handle: OpaquePointer?
     let databasePath: String
@@ -563,20 +668,34 @@ private final class SQLiteConnection: @unchecked Sendable {
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
         let result = sqlite3_open_v2(databaseURL.path, &opened, flags, nil)
         guard result == SQLITE_OK, let opened else {
+            let code = opened.map(sqlite3_extended_errcode) ?? result
             if let opened { sqlite3_close_v2(opened) }
             throw EncryptedSQLiteLedgerRepositoryError.database(
                 operation: "open database",
-                code: result
+                code: code
             )
         }
         handle = opened
+        let extendedResult = sqlite3_extended_result_codes(opened, 1)
+        guard extendedResult == SQLITE_OK else {
+            let extendedCode = sqlite3_extended_errcode(opened)
+            let code = extendedCode == SQLITE_OK ? extendedResult : extendedCode
+            sqlite3_close_v2(opened)
+            handle = nil
+            throw EncryptedSQLiteLedgerRepositoryError.database(
+                operation: "enable extended result codes",
+                code: code
+            )
+        }
         let timeoutResult = sqlite3_busy_timeout(opened, 5_000)
         guard timeoutResult == SQLITE_OK else {
+            let extendedCode = sqlite3_extended_errcode(opened)
+            let code = extendedCode == SQLITE_OK ? timeoutResult : extendedCode
             sqlite3_close_v2(opened)
             handle = nil
             throw EncryptedSQLiteLedgerRepositoryError.database(
                 operation: "configure busy timeout",
-                code: timeoutResult
+                code: code
             )
         }
     }
@@ -614,7 +733,7 @@ private final class SQLiteConnection: @unchecked Sendable {
         guard result == SQLITE_OK else {
             throw EncryptedSQLiteLedgerRepositoryError.database(
                 operation: operation,
-                code: result
+                code: sqlite3_extended_errcode(handle)
             )
         }
     }
@@ -626,13 +745,31 @@ private final class SQLiteConnection: @unchecked Sendable {
         var statement: OpaquePointer?
         let result = sqlite3_prepare_v2(handle, sql, -1, &statement, nil)
         guard result == SQLITE_OK, let statement else {
+            let code = sqlite3_extended_errcode(handle)
             if let statement { sqlite3_finalize(statement) }
             throw EncryptedSQLiteLedgerRepositoryError.database(
                 operation: operation,
-                code: result
+                code: code
             )
         }
         return SQLiteStatement(handle: statement)
+    }
+
+    func scalarText(_ sql: String, operation: String) throws -> String {
+        let statement = try prepare(sql, operation: "prepare \(operation)")
+        guard try statement.step(operation: operation) == SQLITE_ROW else {
+            throw EncryptedSQLiteLedgerRepositoryError.corruptState
+        }
+        return try statement.text(at: 0)
+    }
+
+    func scalarInt(_ sql: String, operation: String) throws -> Int {
+        let statement = try prepare(sql, operation: "prepare \(operation)")
+        guard try statement.step(operation: operation) == SQLITE_ROW,
+              let value = Int(exactly: statement.int64(at: 0)) else {
+            throw EncryptedSQLiteLedgerRepositoryError.corruptState
+        }
+        return value
     }
 }
 
@@ -683,7 +820,7 @@ private final class SQLiteStatement {
         guard result == SQLITE_ROW || result == SQLITE_DONE else {
             throw EncryptedSQLiteLedgerRepositoryError.database(
                 operation: operation,
-                code: result
+                code: extendedErrorCode()
             )
         }
         return result
@@ -697,6 +834,14 @@ private final class SQLiteStatement {
 
     func int64(at index: Int32) -> Int64 {
         sqlite3_column_int64(handle, index)
+    }
+
+    func text(at index: Int32) throws -> String {
+        guard sqlite3_column_type(handle, index) == SQLITE_TEXT,
+              let pointer = sqlite3_column_text(handle, index) else {
+            throw EncryptedSQLiteLedgerRepositoryError.corruptState
+        }
+        return String(cString: pointer)
     }
 
     func data(at index: Int32) throws -> Data {
@@ -723,8 +868,13 @@ private final class SQLiteStatement {
         guard result == SQLITE_OK else {
             throw EncryptedSQLiteLedgerRepositoryError.database(
                 operation: operation,
-                code: result
+                code: extendedErrorCode()
             )
         }
+    }
+
+    private func extendedErrorCode() -> Int32 {
+        guard let database = sqlite3_db_handle(handle) else { return SQLITE_ERROR }
+        return sqlite3_extended_errcode(database)
     }
 }

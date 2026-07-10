@@ -3,6 +3,11 @@ import SQLite3
 import Testing
 @testable import Prism
 
+private let sqliteIOErrorShortRead: Int32 = SQLITE_IOERR | (2 << 8)
+private let sqliteIOErrorWrite: Int32 = SQLITE_IOERR | (3 << 8)
+private let sqliteIOErrorData: Int32 = SQLITE_IOERR | (32 << 8)
+private let sqliteIOErrorCorruptFileSystem: Int32 = SQLITE_IOERR | (33 << 8)
+
 @Suite("AppBootstrapTests")
 struct AppBootstrapTests {
     private enum Failure: Error { case expected }
@@ -67,11 +72,18 @@ struct AppBootstrapTests {
         #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.database(operation: "read", code: SQLITE_SCHEMA)) == .databaseCorrupt)
         #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.database(operation: "open", code: SQLITE_BUSY)) == .storageUnavailable)
         #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.database(operation: "open", code: SQLITE_LOCKED)) == .storageUnavailable)
-        #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.database(operation: "write", code: SQLITE_IOERR | 0x200)) == .storageUnavailable)
+        #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.database(operation: "write", code: sqliteIOErrorWrite)) == .storageUnavailable)
         #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.database(operation: "open", code: SQLITE_CANTOPEN)) == .storageUnavailable)
         #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.database(operation: "write", code: SQLITE_FULL)) == .storageFull)
         #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.stateTooLarge(maximumBytes: 4)) == .dataTooLarge)
         #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.encryptionFailed) == .encryptionUnavailable)
+        #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.database(operation: "read", code: sqliteIOErrorData)) == .databaseCorrupt)
+        #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.database(operation: "read", code: sqliteIOErrorCorruptFileSystem)) == .databaseCorrupt)
+        #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.database(operation: "read", code: sqliteIOErrorShortRead)) == .databaseCorrupt)
+        #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.database(operation: "write", code: sqliteIOErrorWrite)) == .storageUnavailable)
+        #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.database(operation: "write", code: SQLITE_TOOBIG)) == .dataTooLarge)
+        #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.transactionRecoveryFailed(original: .stateTooLarge, rollbackCode: SQLITE_IOERR)) == .dataTooLarge)
+        #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.transactionRecoveryFailed(original: .encryptionFailed, rollbackCode: SQLITE_IOERR)) == .encryptionUnavailable)
     }
 
     @Test("Only transient bootstrap failures expose retry and messages are actionable")
