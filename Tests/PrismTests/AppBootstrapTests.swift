@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import Testing
 @testable import Prism
 
@@ -61,6 +62,16 @@ struct AppBootstrapTests {
         #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.decryptionFailed) == .decryptionFailed)
         #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.unsupportedSchema(2)) == .incompatibleSchema)
         #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.connectionUnavailable) == .storageUnavailable)
+        #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.database(operation: "read", code: SQLITE_CORRUPT | 0x100)) == .databaseCorrupt)
+        #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.database(operation: "read", code: SQLITE_NOTADB)) == .databaseCorrupt)
+        #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.database(operation: "read", code: SQLITE_SCHEMA)) == .databaseCorrupt)
+        #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.database(operation: "open", code: SQLITE_BUSY)) == .storageUnavailable)
+        #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.database(operation: "open", code: SQLITE_LOCKED)) == .storageUnavailable)
+        #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.database(operation: "write", code: SQLITE_IOERR | 0x200)) == .storageUnavailable)
+        #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.database(operation: "open", code: SQLITE_CANTOPEN)) == .storageUnavailable)
+        #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.database(operation: "write", code: SQLITE_FULL)) == .storageFull)
+        #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.stateTooLarge(maximumBytes: 4)) == .dataTooLarge)
+        #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.encryptionFailed) == .encryptionUnavailable)
     }
 
     @Test("Only transient bootstrap failures expose retry and messages are actionable")
@@ -72,9 +83,13 @@ struct AppBootstrapTests {
         #expect(!AppBootstrapFailure.databaseCorrupt.isRetryable)
         #expect(!AppBootstrapFailure.decryptionFailed.isRetryable)
         #expect(!AppBootstrapFailure.incompatibleSchema.isRetryable)
+        #expect(AppBootstrapFailure.storageFull.isRetryable)
+        #expect(!AppBootstrapFailure.dataTooLarge.isRetryable)
+        #expect(!AppBootstrapFailure.encryptionUnavailable.isRetryable)
         #expect(AppBootstrapFailure.keychainLocked.message.contains("解锁"))
         #expect(AppBootstrapFailure.incompatibleSchema.message.contains("升级"))
         #expect(AppBootstrapFailure.databaseCorrupt.message.contains("备份"))
+        #expect(AppBootstrapFailure.storageFull.message.contains("释放空间"))
     }
 
     @MainActor

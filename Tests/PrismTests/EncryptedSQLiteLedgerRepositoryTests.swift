@@ -206,10 +206,33 @@ struct EncryptedSQLiteLedgerRepositoryTests {
             sql: "CREATE TABLE ledger_metadata (id INTEGER PRIMARY KEY, schema_version INTEGER NOT NULL); INSERT INTO ledger_metadata VALUES (1, 99)"
         )
 
+        let before = try databaseReadOnlySnapshot(fixture.databaseURL)
         await #expect(throws: EncryptedSQLiteLedgerRepositoryError.unsupportedSchema(99)) {
             _ = try await fixture.open(initialSnapshot: fixture.snapshot(revision: 0, name: "Ignored"))
         }
+        let after = try databaseReadOnlySnapshot(fixture.databaseURL)
+        #expect(after == before)
+        #expect(!FileManager.default.fileExists(atPath: fixture.databaseURL.path + "-wal"))
+        #expect(!FileManager.default.fileExists(atPath: fixture.databaseURL.path + "-shm"))
         #expect(try !tableExists(fixture.databaseURL, name: "ledger_state"))
+    }
+
+    @Test("Legacy schema preflight does not change journal mode or database content")
+    func legacySchemaPreflightIsReadOnly() async throws {
+        let fixture = try Fixture()
+        try mutateDatabase(
+            fixture.databaseURL,
+            sql: "CREATE TABLE ledger_metadata (id INTEGER PRIMARY KEY, schema_version INTEGER NOT NULL); INSERT INTO ledger_metadata VALUES (1, 1)"
+        )
+        let before = try databaseReadOnlySnapshot(fixture.databaseURL)
+
+        await #expect(throws: EncryptedSQLiteLedgerRepositoryError.unsupportedSchema(1)) {
+            _ = try await fixture.open(initialSnapshot: fixture.snapshot(revision: 0, name: "Ignored"))
+        }
+
+        #expect(try databaseReadOnlySnapshot(fixture.databaseURL) == before)
+        #expect(!FileManager.default.fileExists(atPath: fixture.databaseURL.path + "-wal"))
+        #expect(!FileManager.default.fileExists(atPath: fixture.databaseURL.path + "-shm"))
     }
 
     @Test("Commit and rollback failure invalidates the connection")
@@ -267,6 +290,55 @@ struct EncryptedSQLiteLedgerRepositoryTests {
             #expect(try permissions(url) == 0o600)
             #expect(!(try Data(contentsOf: url).contains(Data(sensitiveName.utf8))))
         }
+    }
+
+    @Test("A WAL permission failure rolls back save and keeps the repository reusable")
+    @MainActor
+    func savePermissionFailureRollsBack() async throws {
+        let fixture = try Fixture()
+        let permissions = TestLedgerPermissionSetter()
+        let initial = try fixture.snapshot(revision: 0, name: "Initial")
+        let repository = try await EncryptedSQLiteLedgerRepository.openForTesting(
+            databaseURL: fixture.databaseURL,
+            keyProvider: FixedLedgerKeyProvider(key: fixture.key),
+            initialSnapshot: initial,
+            permissionSetter: permissions
+        )
+        let store = AppStore(repository: repository)
+        await store.load()
+        permissions.failNext(target: .wal)
+        let asset = try Asset(
+            id: UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2)),
+            name: "Not committed",
+            category: .cash,
+            market: .notApplicable,
+            currency: .cny,
+            liquidity: .high
+        )
+
+        await store.addAsset(asset)
+
+        #expect(store.snapshot == initial)
+        #expect(store.lastError == .repository(.saveFailed))
+        #expect(try await repository.load() == initial)
+    }
+
+    @Test("An initial WAL permission failure rolls back schema and state")
+    func initializationPermissionFailureRollsBack() async throws {
+        let fixture = try Fixture()
+        let permissions = TestLedgerPermissionSetter()
+        permissions.failNext(target: .wal)
+
+        await #expect(throws: TestPermissionFailure.denied) {
+            _ = try await EncryptedSQLiteLedgerRepository.openForTesting(
+                databaseURL: fixture.databaseURL,
+                keyProvider: FixedLedgerKeyProvider(key: fixture.key),
+                initialSnapshot: fixture.snapshot(revision: 0, name: "Initial"),
+                permissionSetter: permissions
+            )
+        }
+        #expect(try !tableExists(fixture.databaseURL, name: "ledger_state"))
+        #expect(try !tableExists(fixture.databaseURL, name: "ledger_metadata"))
     }
 }
 
@@ -357,6 +429,32 @@ private struct AlwaysFailEncryptionInjector: LedgerEncryptionFaultInjecting {
     private enum Failure: Error { case expected }
 }
 
+private enum TestPermissionFailure: Error, Equatable, Sendable {
+    case denied
+}
+
+private final class TestLedgerPermissionSetter: LedgerFilePermissionSetting, @unchecked Sendable {
+    private let lock = NSLock()
+    private var failingTarget: LedgerFilePermissionTarget?
+
+    func failNext(target: LedgerFilePermissionTarget) {
+        lock.withLock { failingTarget = target }
+    }
+
+    func setOwnerOnlyPermissions(at path: String, target: LedgerFilePermissionTarget) throws {
+        try lock.withLock {
+            if failingTarget == target {
+                failingTarget = nil
+                throw TestPermissionFailure.denied
+            }
+            try FileManager.default.setAttributes(
+                [.posixPermissions: target == .directory ? 0o700 : 0o600],
+                ofItemAtPath: path
+            )
+        }
+    }
+}
+
 private func mutateDatabase(_ url: URL, sql: String) throws {
     try FileManager.default.createDirectory(
         at: url.deletingLastPathComponent(),
@@ -397,4 +495,18 @@ private func scalarText(_ url: URL, sql: String) throws -> String? {
 private func permissions(_ url: URL) throws -> Int {
     let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
     return (attributes[.posixPermissions] as? NSNumber)?.intValue ?? -1
+}
+
+private struct DatabaseReadOnlySnapshot: Equatable {
+    let bytes: Data
+    let journalMode: String?
+    let metadataVersion: String?
+}
+
+private func databaseReadOnlySnapshot(_ url: URL) throws -> DatabaseReadOnlySnapshot {
+    DatabaseReadOnlySnapshot(
+        bytes: try Data(contentsOf: url),
+        journalMode: try scalarText(url, sql: "PRAGMA journal_mode"),
+        metadataVersion: try scalarText(url, sql: "SELECT CAST(schema_version AS TEXT) FROM ledger_metadata WHERE id = 1")
+    )
 }

@@ -28,6 +28,27 @@ protocol LedgerEncryptionFaultInjecting: Sendable {
     func beforeSeal() throws
 }
 
+enum LedgerFilePermissionTarget: Sendable, Equatable {
+    case directory
+    case database
+    case wal
+    case shm
+}
+
+protocol LedgerFilePermissionSetting: Sendable {
+    func setOwnerOnlyPermissions(at path: String, target: LedgerFilePermissionTarget) throws
+}
+
+private struct SystemLedgerFilePermissionSetter: LedgerFilePermissionSetting {
+    func setOwnerOnlyPermissions(at path: String, target: LedgerFilePermissionTarget) throws {
+        let permissions = target == .directory ? 0o700 : 0o600
+        try FileManager.default.setAttributes(
+            [.posixPermissions: permissions],
+            ofItemAtPath: path
+        )
+    }
+}
+
 public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
     private static let schemaVersion = 2
     private static let associatedDataMagic = Data("PrismEncryptedLedger".utf8)
@@ -37,17 +58,20 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
     private let encryptionKey: SymmetricKey
     private let maximumCiphertextBytes: Int
     private let encryptionFaultInjector: (any LedgerEncryptionFaultInjecting)?
+    private let permissionSetter: any LedgerFilePermissionSetting
 
     private init(
         connection: SQLiteConnection,
         key: Data,
         maximumCiphertextBytes: Int,
-        encryptionFaultInjector: (any LedgerEncryptionFaultInjecting)?
+        encryptionFaultInjector: (any LedgerEncryptionFaultInjecting)?,
+        permissionSetter: any LedgerFilePermissionSetting
     ) {
         self.connection = connection
         encryptionKey = SymmetricKey(data: key)
         self.maximumCiphertextBytes = maximumCiphertextBytes
         self.encryptionFaultInjector = encryptionFaultInjector
+        self.permissionSetter = permissionSetter
     }
 
     public static func open(
@@ -62,7 +86,8 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
             initialSnapshot: initialSnapshot,
             maximumCiphertextBytes: maximumCiphertextBytes,
             connectionFaultInjector: nil,
-            encryptionFaultInjector: nil
+            encryptionFaultInjector: nil,
+            permissionSetter: SystemLedgerFilePermissionSetter()
         )
     }
 
@@ -72,7 +97,8 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
         initialSnapshot: LedgerSnapshot,
         maximumCiphertextBytes: Int = defaultMaximumCiphertextBytes,
         connectionFaultInjector: (any ConnectionFaultInjecting)? = nil,
-        encryptionFaultInjector: (any LedgerEncryptionFaultInjecting)? = nil
+        encryptionFaultInjector: (any LedgerEncryptionFaultInjecting)? = nil,
+        permissionSetter: any LedgerFilePermissionSetting = SystemLedgerFilePermissionSetter()
     ) async throws -> EncryptedSQLiteLedgerRepository {
         try await make(
             databaseURL: databaseURL,
@@ -80,7 +106,8 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
             initialSnapshot: initialSnapshot,
             maximumCiphertextBytes: maximumCiphertextBytes,
             connectionFaultInjector: connectionFaultInjector,
-            encryptionFaultInjector: encryptionFaultInjector
+            encryptionFaultInjector: encryptionFaultInjector,
+            permissionSetter: permissionSetter
         )
     }
 
@@ -90,7 +117,8 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
         initialSnapshot: LedgerSnapshot,
         maximumCiphertextBytes: Int,
         connectionFaultInjector: (any ConnectionFaultInjecting)?,
-        encryptionFaultInjector: (any LedgerEncryptionFaultInjecting)?
+        encryptionFaultInjector: (any LedgerEncryptionFaultInjecting)?,
+        permissionSetter: any LedgerFilePermissionSetting
     ) async throws -> EncryptedSQLiteLedgerRepository {
         guard maximumCiphertextBytes > 0 else {
             throw EncryptedSQLiteLedgerRepositoryError.stateTooLarge(
@@ -105,27 +133,24 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parent.path)
         let connection = try SQLiteConnection(
             databaseURL: databaseURL,
             faultInjector: connectionFaultInjector
         )
-        try restrictPermissions(at: databaseURL, to: 0o600)
         let repository = EncryptedSQLiteLedgerRepository(
             connection: connection,
             key: key,
             maximumCiphertextBytes: maximumCiphertextBytes,
-            encryptionFaultInjector: encryptionFaultInjector
+            encryptionFaultInjector: encryptionFaultInjector,
+            permissionSetter: permissionSetter
         )
-        try await repository.initialize(initialSnapshot: initialSnapshot)
-        return repository
-    }
-
-    private static func restrictPermissions(at url: URL, to permissions: Int) throws {
-        try FileManager.default.setAttributes(
-            [.posixPermissions: permissions],
-            ofItemAtPath: url.path
-        )
+        do {
+            try await repository.initialize(initialSnapshot: initialSnapshot)
+            return repository
+        } catch {
+            connection.invalidate()
+            throw error
+        }
     }
 
     public func load() async throws -> LedgerSnapshot {
@@ -134,6 +159,7 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
     }
 
     public func save(_ snapshot: LedgerSnapshot, expectedRevision: Int) async throws {
+        try enforceBasePermissions()
         try withImmediateTransaction {
             let current = try readCurrentRevision(operation: "read current revision")
             guard current == expectedRevision else {
@@ -170,15 +196,11 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
                 let actual = try readCurrentRevision(operation: "read revision after conflict")
                 throw LedgerRepositoryError.staleRevision(current: actual, attempted: expectedRevision)
             }
+            try enforceSidecarPermissions()
         }
     }
 
     private func initialize(initialSnapshot: LedgerSnapshot) throws {
-        try connection.execute("PRAGMA journal_mode=WAL", operation: "enable WAL")
-        try connection.execute("PRAGMA synchronous=FULL", operation: "enable full sync")
-        try connection.execute("PRAGMA foreign_keys=ON", operation: "enable foreign keys")
-        try restrictDatabaseFilePermissions()
-
         let metadataExists = try tableExists("ledger_metadata")
         let stateTableExists = try tableExists("ledger_state")
         if metadataExists {
@@ -187,12 +209,17 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
                 throw EncryptedSQLiteLedgerRepositoryError.corruptState
             }
             _ = try decrypt(readState(operation: "validate existing state"))
+            try enforceBasePermissions()
+            try configureStorage()
+            try enforceSidecarPermissions()
             return
         }
-        guard !stateTableExists else {
+        guard !stateTableExists, try userTableCount() == 0 else {
             throw EncryptedSQLiteLedgerRepositoryError.corruptState
         }
 
+        try enforceBasePermissions()
+        try configureStorage()
         try withImmediateTransaction {
             let metadataAfterLock = try tableExists("ledger_metadata")
             let stateAfterLock = try tableExists("ledger_state")
@@ -202,6 +229,7 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
                     throw EncryptedSQLiteLedgerRepositoryError.corruptState
                 }
                 _ = try decrypt(readState(operation: "validate concurrent initial state"))
+                try enforceSidecarPermissions()
                 return
             }
             guard !stateAfterLock else {
@@ -209,7 +237,14 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
             }
             try createSchema()
             try insertInitialRow(initialSnapshot)
+            try enforceSidecarPermissions()
         }
+    }
+
+    private func configureStorage() throws {
+        try connection.execute("PRAGMA journal_mode=WAL", operation: "enable WAL")
+        try connection.execute("PRAGMA synchronous=FULL", operation: "enable full sync")
+        try connection.execute("PRAGMA foreign_keys=ON", operation: "enable foreign keys")
     }
 
     private func createSchema() throws {
@@ -299,6 +334,18 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
         )
         try statement.bind(name, at: 1, operation: "bind schema name")
         return try statement.step(operation: "inspect schema") == SQLITE_ROW
+    }
+
+    private func userTableCount() throws -> Int {
+        let statement = try connection.prepare(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+            operation: "prepare table count"
+        )
+        guard try statement.step(operation: "count tables") == SQLITE_ROW,
+              let count = Int(exactly: statement.int64(at: 0)) else {
+            throw EncryptedSQLiteLedgerRepositoryError.corruptState
+        }
+        return count
     }
 
     private func readCurrentRevision(operation: String) throws -> Int {
@@ -441,7 +488,6 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
             }
             throw originalError
         }
-        try restrictDatabaseFilePermissions()
         return result
     }
 
@@ -452,13 +498,28 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
         return SQLITE_ERROR
     }
 
-    private func restrictDatabaseFilePermissions() throws {
-        for path in [connection.databasePath, connection.databasePath + "-wal", connection.databasePath + "-shm"]
-        where FileManager.default.fileExists(atPath: path) {
-            try FileManager.default.setAttributes(
-                [.posixPermissions: 0o600],
-                ofItemAtPath: path
-            )
+    private func enforceBasePermissions() throws {
+        let directoryPath = URL(fileURLWithPath: connection.databasePath)
+            .deletingLastPathComponent().path
+        try permissionSetter.setOwnerOnlyPermissions(
+            at: directoryPath,
+            target: .directory
+        )
+        try permissionSetter.setOwnerOnlyPermissions(
+            at: connection.databasePath,
+            target: .database
+        )
+    }
+
+    private func enforceSidecarPermissions() throws {
+        for (suffix, target) in [
+            ("-wal", LedgerFilePermissionTarget.wal),
+            ("-shm", LedgerFilePermissionTarget.shm)
+        ] {
+            let path = connection.databasePath + suffix
+            if FileManager.default.fileExists(atPath: path) {
+                try permissionSetter.setOwnerOnlyPermissions(at: path, target: target)
+            }
         }
     }
 

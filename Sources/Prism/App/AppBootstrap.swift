@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import OSLog
+import SQLite3
 
 enum AppBootstrapFailure: String, Equatable, Sendable {
     case keychainLocked
@@ -10,9 +11,12 @@ enum AppBootstrapFailure: String, Equatable, Sendable {
     case decryptionFailed
     case incompatibleSchema
     case storageUnavailable
+    case storageFull
+    case dataTooLarge
+    case encryptionUnavailable
 
     var isRetryable: Bool {
-        self == .keychainLocked || self == .storageUnavailable
+        self == .keychainLocked || self == .storageUnavailable || self == .storageFull
     }
 
     var message: String {
@@ -29,6 +33,12 @@ enum AppBootstrapFailure: String, Equatable, Sendable {
             return "此账本需要更新版本的 Prism。请先升级应用。"
         case .storageUnavailable:
             return "本地存储暂时不可用。请检查磁盘空间与权限后重试。"
+        case .storageFull:
+            return "磁盘空间不足。请释放空间后重试。"
+        case .dataTooLarge:
+            return "账本数据超过安全大小限制。请联系支持。"
+        case .encryptionUnavailable:
+            return "系统加密服务不可用。请重启 Mac；若问题持续请联系支持。"
         }
     }
 }
@@ -85,12 +95,32 @@ enum AppBootstrap {
             case .unsupportedSchema: return .incompatibleSchema
             case .decryptionFailed: return .decryptionFailed
             case .corruptState: return .databaseCorrupt
-            case .database, .stateTooLarge, .transactionRecoveryFailed,
-                 .connectionUnavailable, .encryptionFailed:
+            case .database(_, let code):
+                return classifySQLiteCode(code)
+            case .stateTooLarge:
+                return .dataTooLarge
+            case .encryptionFailed:
+                return .encryptionUnavailable
+            case .transactionRecoveryFailed(let originalCode, _):
+                return classifySQLiteCode(originalCode)
+            case .connectionUnavailable:
                 return .storageUnavailable
             }
         }
         return .storageUnavailable
+    }
+
+    private static func classifySQLiteCode(_ code: Int32) -> AppBootstrapFailure {
+        switch code & 0xff {
+        case SQLITE_BUSY, SQLITE_LOCKED, SQLITE_IOERR, SQLITE_CANTOPEN:
+            return .storageUnavailable
+        case SQLITE_FULL:
+            return .storageFull
+        case SQLITE_CORRUPT, SQLITE_NOTADB, SQLITE_SCHEMA:
+            return .databaseCorrupt
+        default:
+            return .databaseCorrupt
+        }
     }
 }
 
