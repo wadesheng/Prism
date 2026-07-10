@@ -9,18 +9,19 @@ public actor InMemoryLedgerRepository: LedgerRepository {
         snapshot
     }
 
-    public func save(_ snapshot: LedgerSnapshot) async throws {
-        guard snapshot.revision >= self.snapshot.revision else {
+    public func save(_ snapshot: LedgerSnapshot, expectedRevision: Int) async throws {
+        guard self.snapshot.revision == expectedRevision else {
             throw LedgerRepositoryError.staleRevision(
                 current: self.snapshot.revision,
-                attempted: snapshot.revision
+                attempted: expectedRevision
             )
         }
-        if snapshot.revision == self.snapshot.revision {
-            guard snapshot == self.snapshot else {
-                throw LedgerRepositoryError.conflict(revision: snapshot.revision)
-            }
-            return
+        let (nextRevision, overflow) = expectedRevision.addingReportingOverflow(1)
+        guard !overflow, snapshot.revision == nextRevision else {
+            throw LedgerRepositoryError.invalidRevisionTransition(
+                expected: expectedRevision,
+                proposed: snapshot.revision
+            )
         }
         self.snapshot = snapshot
     }

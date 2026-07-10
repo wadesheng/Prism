@@ -10,6 +10,7 @@ public enum AppStoreError: Error, Equatable, Sendable {
     case missingLiability(UUID)
     case invalidPortfolio
     case invalidSnapshot
+    case revisionOverflow
     case repository(LedgerRepositoryError)
     case repositoryFailure
 }
@@ -21,6 +22,12 @@ public enum LoadState: Equatable, Sendable {
     case failed(AppStoreError)
 }
 
+enum AppStoreOperation: Equatable, Sendable {
+    case none
+    case loading
+    case mutating
+}
+
 @MainActor
 @Observable
 public final class AppStore {
@@ -30,7 +37,9 @@ public final class AppStore {
 
     @ObservationIgnored private let repository: any LedgerRepository
     @ObservationIgnored private let clock: any AppClock
-    @ObservationIgnored internal private(set) var isMutating = false
+    @ObservationIgnored internal private(set) var operation: AppStoreOperation = .none
+
+    internal var isMutating: Bool { operation == .mutating }
 
     public init(repository: any LedgerRepository, clock: any AppClock = SystemAppClock()) {
         self.repository = repository
@@ -38,6 +47,12 @@ public final class AppStore {
     }
 
     public func load() async {
+        guard operation == .none else {
+            recordBusy()
+            return
+        }
+        operation = .loading
+        defer { operation = .none }
         loadState = .loading
         do {
             snapshot = try await repository.load()
@@ -138,8 +153,8 @@ public final class AppStore {
     }
 
     private func mutate(_ build: (LedgerSnapshot) throws -> LedgerSnapshot) async {
-        guard !isMutating else {
-            fail(.busy)
+        guard operation == .none else {
+            recordBusy()
             return
         }
         guard let current = snapshot else {
@@ -147,11 +162,11 @@ public final class AppStore {
             return
         }
 
-        isMutating = true
-        defer { isMutating = false }
+        operation = .mutating
+        defer { operation = .none }
         do {
             let proposed = try build(current)
-            try await repository.save(proposed)
+            try await repository.save(proposed, expectedRevision: current.revision)
             snapshot = proposed
             loadState = .loaded
             lastError = nil
@@ -176,12 +191,16 @@ public final class AppStore {
             liabilities: liabilities ?? current.portfolio.liabilities,
             valuations: current.portfolio.valuations
         )
+        let (nextRevision, overflow) = current.revision.addingReportingOverflow(1)
+        guard !overflow else {
+            throw AppStoreError.revisionOverflow
+        }
         return try LedgerSnapshot(
             portfolio: portfolio,
             exchangeRateBook: current.exchangeRateBook,
             reportingCurrency: current.reportingCurrency,
-            revision: current.revision + 1,
-            updatedAt: clock.now()
+            revision: nextRevision,
+            updatedAt: max(clock.now(), current.updatedAt)
         )
     }
 
@@ -198,5 +217,9 @@ public final class AppStore {
     private func fail(_ error: AppStoreError) {
         lastError = error
         loadState = .failed(error)
+    }
+
+    private func recordBusy() {
+        lastError = .busy
     }
 }

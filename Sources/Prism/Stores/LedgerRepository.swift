@@ -52,12 +52,12 @@ public enum LedgerRepositoryError: Error, Equatable, Sendable {
     case loadFailed
     case saveFailed
     case staleRevision(current: Int, attempted: Int)
-    case conflict(revision: Int)
+    case invalidRevisionTransition(expected: Int, proposed: Int)
 }
 
 public protocol LedgerRepository: Sendable {
     func load() async throws -> LedgerSnapshot
-    func save(_ snapshot: LedgerSnapshot) async throws
+    func save(_ snapshot: LedgerSnapshot, expectedRevision: Int) async throws
 }
 
 public protocol AppClock: Sendable {

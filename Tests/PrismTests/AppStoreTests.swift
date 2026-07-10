@@ -18,22 +18,39 @@ private actor ControllableRepository: LedgerRepository {
     private var savedSnapshots: [LedgerSnapshot] = []
     private var failSaves = false
     private var suspendSaves = false
+    private var suspendLoads = false
     private var saveContinuation: CheckedContinuation<Void, Never>?
+    private var loadContinuation: CheckedContinuation<Void, Never>?
+    private var loadCount = 0
+    private var expectedRevisions: [Int] = []
 
-    init(loadBehavior: LoadBehavior, failSaves: Bool = false, suspendSaves: Bool = false) {
+    init(
+        loadBehavior: LoadBehavior,
+        failSaves: Bool = false,
+        suspendSaves: Bool = false,
+        suspendLoads: Bool = false
+    ) {
         self.loadBehavior = loadBehavior
         self.failSaves = failSaves
         self.suspendSaves = suspendSaves
+        self.suspendLoads = suspendLoads
     }
 
     func load() async throws -> LedgerSnapshot {
+        loadCount += 1
+        if suspendLoads {
+            await withCheckedContinuation { continuation in
+                loadContinuation = continuation
+            }
+        }
         switch loadBehavior {
-        case .succeed(let snapshot): snapshot
+        case .succeed(let snapshot): return snapshot
         case .fail: throw LedgerRepositoryError.loadFailed
         }
     }
 
-    func save(_ snapshot: LedgerSnapshot) async throws {
+    func save(_ snapshot: LedgerSnapshot, expectedRevision: Int) async throws {
+        expectedRevisions.append(expectedRevision)
         if suspendSaves {
             await withCheckedContinuation { continuation in
                 saveContinuation = continuation
@@ -49,13 +66,27 @@ private actor ControllableRepository: LedgerRepository {
         }
     }
 
+    func waitUntilLoadSuspends() async {
+        while loadContinuation == nil {
+            await Task.yield()
+        }
+    }
+
     func resumeSave() {
         suspendSaves = false
         saveContinuation?.resume()
         saveContinuation = nil
     }
 
+    func resumeLoad() {
+        suspendLoads = false
+        loadContinuation?.resume()
+        loadContinuation = nil
+    }
+
     func saves() -> [LedgerSnapshot] { savedSnapshots }
+    func saveExpectations() -> [Int] { expectedRevisions }
+    func loads() -> Int { loadCount }
 
     func setLoadFailureForTesting() {
         loadBehavior = .fail
@@ -144,6 +175,7 @@ struct AppStoreTests {
         #expect(store.snapshot?.revision == 4)
         #expect(store.snapshot?.updatedAt == mutationDate)
         #expect(await repository.saves().last == store.snapshot)
+        #expect(await repository.saveExpectations() == [3])
     }
 
     @Test("Duplicate asset and missing asset update are rejected without saving")
@@ -296,6 +328,134 @@ struct AppStoreTests {
         #expect(store.snapshot?.portfolio.assets == [first])
         #expect(store.snapshot?.revision == 1)
         #expect(store.isMutating == false)
+        #expect(store.loadState == .loaded)
+        #expect(store.lastError == nil)
+    }
+
+    @Test("A mutation is busy while load is suspended and load eventually publishes")
+    @MainActor
+    func mutationDuringLoadIsBusy() async throws {
+        let loaded = try makeSnapshot(revision: 4)
+        let repository = ControllableRepository(loadBehavior: .succeed(loaded), suspendLoads: true)
+        let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
+        let loadTask = Task { @MainActor in await store.load() }
+        await repository.waitUntilLoadSuspends()
+
+        #expect(store.operation == .loading)
+        #expect(store.snapshot == nil)
+        await store.addAsset(try makeAsset(name: "Busy"))
+        #expect(store.lastError == .busy)
+        #expect(store.operation == .loading)
+        #expect(await repository.saves().isEmpty)
+
+        await repository.resumeLoad()
+        await loadTask.value
+        #expect(store.snapshot == loaded)
+        #expect(store.operation == .none)
+        #expect(store.loadState == .loaded)
+        #expect(store.lastError == nil)
+    }
+
+    @Test("Load is busy while save is suspended and cannot overwrite the write")
+    @MainActor
+    func loadDuringMutationIsBusy() async throws {
+        let original = try makeSnapshot(revision: 2)
+        let repository = ControllableRepository(loadBehavior: .succeed(original), suspendSaves: true)
+        let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
+        await store.load()
+        let asset = try makeAsset(name: "Saved")
+        let mutation = Task { @MainActor in await store.addAsset(asset) }
+        await repository.waitUntilSaveSuspends()
+
+        #expect(store.operation == .mutating)
+        await store.load()
+        #expect(store.lastError == .busy)
+        #expect(store.operation == .mutating)
+        #expect(store.snapshot == original)
+        #expect(await repository.loads() == 1)
+
+        await repository.resumeSave()
+        await mutation.value
+        #expect(store.snapshot?.portfolio.assets == [asset])
+        #expect(store.snapshot?.revision == 3)
+        #expect(store.operation == .none)
+        #expect(store.loadState == .loaded)
+        #expect(store.lastError == nil)
+    }
+
+    @Test("A second load is busy while the first load is suspended")
+    @MainActor
+    func secondLoadIsBusy() async throws {
+        let loaded = try makeSnapshot()
+        let repository = ControllableRepository(loadBehavior: .succeed(loaded), suspendLoads: true)
+        let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
+        let firstLoad = Task { @MainActor in await store.load() }
+        await repository.waitUntilLoadSuspends()
+
+        await store.load()
+        #expect(store.lastError == .busy)
+        #expect(store.operation == .loading)
+        #expect(await repository.loads() == 1)
+
+        await repository.resumeLoad()
+        await firstLoad.value
+        #expect(store.snapshot == loaded)
+        #expect(store.operation == .none)
+        #expect(store.lastError == nil)
+    }
+
+    @Test("Two stores use compare-and-swap so stale writer keeps its old snapshot")
+    @MainActor
+    func staleWriterAcrossStores() async throws {
+        let initial = try makeSnapshot(revision: 5)
+        let repository = InMemoryLedgerRepository(snapshot: initial)
+        let firstStore = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
+        let secondStore = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
+        await firstStore.load()
+        await secondStore.load()
+        let firstAsset = try makeAsset(name: "First")
+        let secondAsset = try makeAsset(name: "Second")
+
+        await firstStore.addAsset(firstAsset)
+        await secondStore.addAsset(secondAsset)
+
+        #expect(firstStore.snapshot?.portfolio.assets == [firstAsset])
+        #expect(secondStore.snapshot == initial)
+        #expect(secondStore.lastError == .repository(.staleRevision(current: 6, attempted: 5)))
+        #expect(secondStore.loadState == .failed(.repository(.staleRevision(current: 6, attempted: 5))))
+        #expect(try await repository.load().portfolio.assets == [firstAsset])
+    }
+
+    @Test("Mutation at maximum revision reports overflow without saving")
+    @MainActor
+    func revisionOverflow() async throws {
+        let maximum = try makeSnapshot(revision: .max)
+        let repository = ControllableRepository(loadBehavior: .succeed(maximum))
+        let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
+        await store.load()
+
+        await store.addAsset(try makeAsset(name: "Overflow"))
+
+        #expect(store.snapshot == maximum)
+        #expect(store.lastError == .revisionOverflow)
+        #expect(store.loadState == .failed(.revisionOverflow))
+        #expect(await repository.saves().isEmpty)
+        #expect(store.operation == .none)
+    }
+
+    @Test("A clock rollback keeps updatedAt monotonic")
+    @MainActor
+    func updatedAtDoesNotMoveBackward() async throws {
+        let future = Date(timeIntervalSinceReferenceDate: 500)
+        let original = try makeSnapshot(revision: 1, updatedAt: future)
+        let repository = ControllableRepository(loadBehavior: .succeed(original))
+        let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
+        await store.load()
+
+        await store.addAsset(try makeAsset(name: "Clock rollback"))
+
+        #expect(store.snapshot?.updatedAt == future)
+        #expect(store.snapshot?.revision == 2)
     }
 
     @Test("In-memory repository rejects stale and conflicting saves")
@@ -304,11 +464,23 @@ struct AppStoreTests {
         let repository = InMemoryLedgerRepository(snapshot: initial)
         let stale = try makeSnapshot(revision: 1)
         await #expect(throws: LedgerRepositoryError.staleRevision(current: 2, attempted: 1)) {
-            try await repository.save(stale)
+            try await repository.save(stale, expectedRevision: 1)
         }
         let conflict = try makeSnapshot(reportingCurrency: .usd, revision: 2)
-        await #expect(throws: LedgerRepositoryError.conflict(revision: 2)) {
-            try await repository.save(conflict)
+        await #expect(throws: LedgerRepositoryError.invalidRevisionTransition(expected: 2, proposed: 2)) {
+            try await repository.save(conflict, expectedRevision: 2)
+        }
+        #expect(try await repository.load() == initial)
+    }
+
+    @Test("In-memory repository rejects revision jumps atomically")
+    func inMemoryRevisionTransition() async throws {
+        let initial = try makeSnapshot(revision: 2)
+        let repository = InMemoryLedgerRepository(snapshot: initial)
+        let jump = try makeSnapshot(revision: 4)
+
+        await #expect(throws: LedgerRepositoryError.invalidRevisionTransition(expected: 2, proposed: 4)) {
+            try await repository.save(jump, expectedRevision: 2)
         }
         #expect(try await repository.load() == initial)
     }
@@ -317,14 +489,15 @@ struct AppStoreTests {
         assets: [Asset] = [],
         liabilities: [Liability] = [],
         reportingCurrency: Currency = .cny,
-        revision: Int = 0
+        revision: Int = 0,
+        updatedAt: Date? = nil
     ) throws -> LedgerSnapshot {
         try LedgerSnapshot(
             portfolio: Portfolio(assets: assets, liabilities: liabilities),
             exchangeRateBook: ExchangeRateBook(rates: [], snapshotDate: initialDate),
             reportingCurrency: reportingCurrency,
             revision: revision,
-            updatedAt: initialDate
+            updatedAt: updatedAt ?? initialDate
         )
     }
 
