@@ -115,7 +115,9 @@ public struct FinancialGoal: Codable, Hashable, Sendable {
         }
     }
 
-    public func daysRemaining(relativeTo referenceDate: Date, calendar: Calendar) throws -> Int {
+    public func daysRemaining(relativeTo referenceDate: Date, timeZone: TimeZone) throws -> Int {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
         guard let referenceComponents = BusinessDateValidator.supportedComponents(
             for: referenceDate,
             calendar: calendar

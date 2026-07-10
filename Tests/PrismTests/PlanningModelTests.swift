@@ -206,12 +206,11 @@ struct PlanningModelTests {
             name: "  Emergency fund \n",
             targetDate: FinancialDate(year: 2001, month: 1, day: 11)
         )
-        let calendar = gregorianCalendar()
 
         #expect(goal.name == "Emergency fund")
         #expect(try goal.remainingAmount == Money(75_000, currency: .cny))
         #expect(try goal.progressRatio() == Decimal(string: "0.25"))
-        #expect(try goal.daysRemaining(relativeTo: referenceDate, calendar: calendar) == 10)
+        #expect(try goal.daysRemaining(relativeTo: referenceDate, timeZone: .gmt) == 10)
     }
 
     @Test("Financial goals reject empty names")
@@ -331,29 +330,29 @@ struct PlanningModelTests {
         let referenceDate = Date(timeIntervalSinceReferenceDate: 20 * 86_400)
         let goal = try financialGoal(targetDate: FinancialDate(year: 2001, month: 1, day: 16))
 
-        #expect(try goal.daysRemaining(relativeTo: referenceDate, calendar: gregorianCalendar()) == -5)
+        #expect(try goal.daysRemaining(relativeTo: referenceDate, timeZone: .gmt) == -5)
     }
 
     @Test("Days remaining is stable across a daylight-saving transition")
     func goalDaysRemainingIsDSTStable() throws {
+        let pacific = try #require(TimeZone(identifier: "America/Los_Angeles"))
         var pacificCalendar = Calendar(identifier: .gregorian)
-        pacificCalendar.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        pacificCalendar.timeZone = pacific
         let referenceDate = try #require(pacificCalendar.date(from: DateComponents(year: 2026, month: 3, day: 7, hour: 12)))
         let goal = try financialGoal(targetDate: FinancialDate(year: 2026, month: 3, day: 9))
 
-        #expect(try goal.daysRemaining(relativeTo: referenceDate, calendar: pacificCalendar) == 2)
+        #expect(try goal.daysRemaining(relativeTo: referenceDate, timeZone: pacific) == 2)
     }
 
-    @Test("Days remaining follows the caller's Shanghai civil-day boundary")
-    func goalDaysRemainingUsesCallerTimeZone() throws {
+    @Test("Financial dates stay Gregorian at the caller's Shanghai civil-day boundary")
+    func goalDaysRemainingKeepsGregorianSemantics() throws {
         let shanghai = try #require(TimeZone(identifier: "Asia/Shanghai"))
-        let calendar = gregorianCalendar(timeZone: shanghai)
         let beforeMidnight = try businessInstant(year: 2026, month: 1, day: 1, hour: 23, minute: 30, timeZone: shanghai)
         let afterMidnight = try businessInstant(year: 2026, month: 1, day: 2, hour: 0, minute: 30, timeZone: shanghai)
         let goal = try financialGoal(targetDate: FinancialDate(year: 2026, month: 1, day: 2))
 
-        #expect(try goal.daysRemaining(relativeTo: beforeMidnight, calendar: calendar) == 1)
-        #expect(try goal.daysRemaining(relativeTo: afterMidnight, calendar: calendar) == 0)
+        #expect(try goal.daysRemaining(relativeTo: beforeMidnight, timeZone: shanghai) == 1)
+        #expect(try goal.daysRemaining(relativeTo: afterMidnight, timeZone: shanghai) == 0)
     }
 
     @Test("Days remaining rejects a non-finite explicit reference date")
@@ -363,19 +362,19 @@ struct PlanningModelTests {
         #expect(throws: FinancialGoalError.invalidReferenceDate) {
             try goal.daysRemaining(
                 relativeTo: Date(timeIntervalSinceReferenceDate: .nan),
-                calendar: gregorianCalendar()
+                timeZone: .gmt
             )
         }
         #expect(throws: FinancialGoalError.invalidReferenceDate) {
             try goal.daysRemaining(
                 relativeTo: businessInstant(year: 2201, month: 1, day: 1),
-                calendar: gregorianCalendar()
+                timeZone: .gmt
             )
         }
         #expect(throws: FinancialGoalError.invalidReferenceDate) {
             try goal.daysRemaining(
                 relativeTo: Date(timeIntervalSinceReferenceDate: 1_000_000_000_000),
-                calendar: gregorianCalendar()
+                timeZone: .gmt
             )
         }
     }
