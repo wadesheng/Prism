@@ -23,14 +23,15 @@ struct MoneyTests {
     func addsSameCurrency() throws {
         let result = try Money(decimal("12.34"), currency: .cny)
             .adding(Money(decimal("0.66"), currency: .cny))
+        let expected = try Money(Decimal(13), currency: .cny)
 
-        #expect(result == Money(Decimal(13), currency: .cny))
+        #expect(result == expected)
     }
 
     @Test("Money rejects addition with mismatched currencies")
-    func rejectsMismatchedCurrencies() {
-        let cny = Money(Decimal(1), currency: .cny)
-        let usd = Money(Decimal(1), currency: .usd)
+    func rejectsMismatchedCurrencies() throws {
+        let cny = try Money(Decimal(1), currency: .cny)
+        let usd = try Money(Decimal(1), currency: .usd)
 
         #expect(throws: MoneyError.currencyMismatch) {
             try cny.adding(usd)
@@ -50,9 +51,10 @@ struct MoneyTests {
     func multipliesByDecimal() throws {
         let amount = try Money(decimal("99999999999999999999.99"), currency: .usd)
         let expected = try Money(decimal("299999999999999999999.97"), currency: .usd)
+        let zero = try Money(.zero, currency: .usd)
 
-        #expect(amount.multiplied(by: Decimal(3)) == expected)
-        #expect(Money(.zero, currency: .usd).multiplied(by: Decimal(100)) == Money(.zero, currency: .usd))
+        #expect(try amount.multiplied(by: Decimal(3)) == expected)
+        #expect(try zero.multiplied(by: Decimal(100)) == zero)
     }
 
     @Test("Money normalizes using bankers rounding")
@@ -77,5 +79,60 @@ struct MoneyTests {
         let decoded = try JSONDecoder().decode(Money.self, from: data)
 
         #expect(decoded == original)
+    }
+
+    @Test("Money rejects NaN amounts")
+    func rejectsNaN() {
+        #expect(throws: MoneyError.invalidAmount) {
+            try Money(.nan, currency: .usd)
+        }
+    }
+
+    @Test("Money reports addition overflow")
+    func reportsAdditionOverflow() throws {
+        let maximum = try Money(.greatestFiniteMagnitude, currency: .usd)
+
+        #expect(throws: MoneyError.overflow) {
+            try maximum.adding(maximum)
+        }
+    }
+
+    @Test("Money reports multiplication overflow")
+    func reportsMultiplicationOverflow() throws {
+        let maximum = try Money(.greatestFiniteMagnitude, currency: .usd)
+
+        #expect(throws: MoneyError.overflow) {
+            try maximum.multiplied(by: Decimal(10))
+        }
+    }
+
+    @Test("Money decoding normalizes the amount")
+    func decodingNormalizesAmount() throws {
+        let data = Data(#"{"amount":1.239,"currency":"USD"}"#.utf8)
+        let decoded = try JSONDecoder().decode(Money.self, from: data)
+        let expected = try Money(decimal("1.24"), currency: .usd)
+
+        #expect(decoded == expected)
+    }
+
+    @Test("Money rejects subtraction with mismatched currencies")
+    func rejectsMismatchedCurrenciesWhenSubtracting() throws {
+        let cny = try Money(Decimal(1), currency: .cny)
+        let usd = try Money(Decimal(1), currency: .usd)
+
+        #expect(throws: MoneyError.currencyMismatch) {
+            try cny.subtracting(usd)
+        }
+    }
+
+    @Test("Money multiplication uses bankers rounding")
+    func multiplicationUsesBankersRounding() throws {
+        let roundsDown = try Money(decimal("1.01"), currency: .usd)
+        let roundsUp = try Money(decimal("1.03"), currency: .usd)
+        let expectedDown = try Money(decimal("0.50"), currency: .usd)
+        let expectedUp = try Money(decimal("0.52"), currency: .usd)
+
+        #expect(try roundsDown.multiplied(by: decimal("0.5")) == expectedDown)
+        #expect(try roundsUp.multiplied(by: decimal("0.5")) == expectedUp)
     }
 }
