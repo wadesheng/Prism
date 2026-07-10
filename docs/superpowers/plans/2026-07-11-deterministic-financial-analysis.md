@@ -42,10 +42,10 @@
 - Test: `Tests/PrismTests/ReturnEngineTests.swift`
 - Test: `Tests/PrismTests/RiskEngineTests.swift`
 
-- [ ] **Step 1: Write failing golden tests for subperiod-linked TWR, dated-cash-flow XIRR, annualized volatility, maximum drawdown and HHI**
-- [ ] **Step 2: Verify missing engine failures**
-- [ ] **Step 3: Implement deterministic calculations with sorted inputs, duplicate-date policies, convergence bounds and explicit insufficient-data results**
-- [ ] **Step 4: Validate against independent fixture calculations and run full tests**
+- [x] **Step 1: Write failing golden tests for subperiod-linked TWR, dated-cash-flow XIRR, annualized volatility, maximum drawdown and HHI**
+- [x] **Step 2: Verify missing engine failures**
+- [x] **Step 3: Implement deterministic calculations with sorted inputs, duplicate-date policies, convergence bounds and explicit insufficient-data results**
+- [x] **Step 4: Validate against independent fixture calculations and run full tests**
 
 ### Task 3A: Realized and Unrealized Profit/Loss
 
@@ -58,6 +58,17 @@
 - [ ] **Step 2: Define and version a deterministic analytics-only average-cost policy, explicitly separate it from tax accounting, and verify missing transaction history remains unavailable rather than fabricated**
 - [ ] **Step 3: Implement same-currency Decimal calculations, stable transaction ordering, duplicate detection and self-validating Codable results**
 - [ ] **Step 4: Validate partial sales, fees, oversells, zero positions, current valuations and randomized input order; run focused and full tests**
+
+### Task 3B: Asset Risk Contribution
+
+**Files:**
+- Create: `Sources/Prism/Domain/Analysis/RiskContributionEngine.swift`
+- Test: `Tests/PrismTests/RiskContributionEngineTests.swift`
+
+- [ ] **Step 1: Write failing tests for aligned per-asset return series, covariance, marginal contribution and component contribution to portfolio volatility**
+- [ ] **Step 2: Define a versioned alignment policy that rejects stale, mixed-frequency or insufficient observations and keeps non-trading assets outside daily security-risk calculations**
+- [ ] **Step 3: Implement deterministic Decimal aggregation with Double limited to documented dimensionless matrix operations, explicit unavailable reasons and self-validating Codable results**
+- [ ] **Step 4: Verify contributions reconcile to portfolio risk within tolerance, zero-volatility and singular-covariance cases remain explicit, and no output becomes a security recommendation**
 
 ### Task 4: Goals, Rebalancing and Stress Tests
 
