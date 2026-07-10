@@ -145,7 +145,7 @@ private struct Fixture {
 
     func snapshot(revision: Int, name: String) throws -> LedgerSnapshot {
         let asset = try Asset(
-            id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
+            id: UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)),
             name: name,
             category: .cash,
             market: .notApplicable,
