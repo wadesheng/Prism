@@ -529,6 +529,32 @@ public struct ActionPlan: Identifiable, Codable, Equatable, Sendable {
         tasks.allSatisfy { $0.status == .completed || $0.status == .skipped }
     }
 
+    public func updatingTaskStatus(
+        taskID: UUID,
+        status: ActionPlanTaskStatus,
+        at changedAt: Date
+    ) throws -> ActionPlan {
+        guard let index = tasks.firstIndex(where: { $0.id == taskID }) else {
+            throw ActionPlanError.invalidPlan
+        }
+        var nextTasks = tasks
+        nextTasks[index] = try nextTasks[index].updatingStatus(status, at: changedAt)
+        return try replacing(tasks: nextTasks)
+    }
+
+    public func appendingReview(_ review: ActionPlanReview) throws -> ActionPlan {
+        var nextReviews = reviews
+        if nextReviews.count == Self.maximumReviewCount {
+            nextReviews.removeFirst()
+        }
+        nextReviews.append(review)
+        return try replacing(reviews: nextReviews)
+    }
+
+    public func archiving(at archivedAt: Date) throws -> ActionPlan {
+        try replacing(archivedAt: archivedAt)
+    }
+
     public init(
         id: UUID,
         title: String,
@@ -626,6 +652,30 @@ public struct ActionPlan: Identifiable, Codable, Equatable, Sendable {
 
     private static func validBoundedText(_ value: String) -> Bool {
         !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && value.utf8.count <= 512
+    }
+
+    private func replacing(
+        tasks: [ActionPlanTask]? = nil,
+        reviews: [ActionPlanReview]? = nil,
+        archivedAt: Date? = nil
+    ) throws -> ActionPlan {
+        try ActionPlan(
+            id: id,
+            title: title,
+            createdAt: createdAt,
+            targetDate: targetDate,
+            reviewDate: reviewDate,
+            sourceLedgerRevision: sourceLedgerRevision,
+            reportingCurrency: reportingCurrency,
+            formulaVersion: formulaVersion,
+            allocationPolicyID: allocationPolicyID,
+            proposalFingerprint: proposalFingerprint,
+            dataQuality: dataQuality,
+            dataGaps: dataGaps,
+            tasks: tasks ?? self.tasks,
+            reviews: reviews ?? self.reviews,
+            archivedAt: archivedAt ?? self.archivedAt
+        )
     }
 
     private static func dateKey(_ date: FinancialDate) -> Int {

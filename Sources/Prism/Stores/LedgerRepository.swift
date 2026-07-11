@@ -21,6 +21,7 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
     public let analysisInputState: AnalysisInputState
     public let importHistory: ImportHistory
     public let reportHistory: PeriodicReportHistory
+    public let actionPlanHistory: ActionPlanHistory
     public let revision: Int
     public let updatedAt: Date
     public let updatedAtMillisecondsSince1970: Int64
@@ -32,6 +33,7 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         analysisInputState: AnalysisInputState = .empty,
         importHistory: ImportHistory = .empty,
         reportHistory: PeriodicReportHistory = .empty,
+        actionPlanHistory: ActionPlanHistory = .empty,
         revision: Int,
         updatedAt: Date
     ) throws {
@@ -91,6 +93,7 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         self.analysisInputState = analysisInputState
         self.importHistory = importHistory
         self.reportHistory = reportHistory
+        self.actionPlanHistory = actionPlanHistory
         self.revision = revision
         self.updatedAt = Date(
             timeIntervalSince1970: Double(canonicalMilliseconds) / 1_000
@@ -105,6 +108,7 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         case analysisInputState
         case importHistory
         case reportHistory
+        case actionPlanHistory
         case revision
         case updatedAt
     }
@@ -135,6 +139,15 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         } else {
             reportHistory = .empty
         }
+        let actionPlanHistory: ActionPlanHistory
+        if container.contains(.actionPlanHistory) {
+            actionPlanHistory = try container.decode(
+                ActionPlanHistory.self,
+                forKey: .actionPlanHistory
+            )
+        } else {
+            actionPlanHistory = .empty
+        }
         try self.init(
             portfolio: container.decode(Portfolio.self, forKey: .portfolio),
             exchangeRateBook: container.decode(ExchangeRateBook.self, forKey: .exchangeRateBook),
@@ -142,6 +155,7 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
             analysisInputState: analysisInputState,
             importHistory: importHistory,
             reportHistory: reportHistory,
+            actionPlanHistory: actionPlanHistory,
             revision: container.decode(Int.self, forKey: .revision),
             updatedAt: container.decode(Date.self, forKey: .updatedAt)
         )

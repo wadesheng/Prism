@@ -34,6 +34,10 @@ public enum AppStoreError: Error, Equatable, Sendable {
     case importBatchHasDependencies(UUID)
     case invalidImportProposal
     case invalidPeriodicReport
+    case invalidActionPlan
+    case staleActionPlanProposal
+    case missingActionPlan(UUID)
+    case missingActionPlanTask(UUID)
     case revisionOverflow
     case repository(LedgerRepositoryError)
     case repositoryFailure
@@ -137,7 +141,129 @@ public final class AppStore {
                 reportingCurrency: imported.reportingCurrency,
                 analysisInputState: imported.analysisInputState,
                 importHistory: imported.importHistory,
-                reportHistory: imported.reportHistory
+                reportHistory: imported.reportHistory,
+                actionPlanHistory: imported.actionPlanHistory
+            )
+        }
+    }
+
+    @discardableResult
+    public func confirmActionPlan(
+        proposalFingerprint: String,
+        title: String,
+        targetDate: FinancialDate,
+        reviewDate: FinancialDate,
+        at confirmedAt: Date,
+        timeZone: TimeZone
+    ) async -> Bool {
+        await mutate { current in
+            if current.actionPlanHistory.plans.contains(where: {
+                $0.proposalFingerprint == proposalFingerprint
+            }) {
+                return current
+            }
+            let proposal = try ActionPlanProposalBuilder(timeZone: timeZone).build(
+                ledger: current,
+                referenceDate: confirmedAt
+            )
+            guard proposal.fingerprint == proposalFingerprint else {
+                throw AppStoreError.staleActionPlanProposal
+            }
+            let tasks = try proposal.tasks.map { proposed in
+                try ActionPlanTask(
+                    id: UUID(),
+                    categorySnapshot: proposed.categorySnapshot,
+                    priority: proposed.priority,
+                    status: .pending,
+                    statusUpdatedAt: confirmedAt,
+                    targetDate: targetDate,
+                    reviewDate: reviewDate
+                )
+            }
+            let plan = try ActionPlan(
+                id: UUID(),
+                title: title,
+                createdAt: confirmedAt,
+                targetDate: targetDate,
+                reviewDate: reviewDate,
+                sourceLedgerRevision: proposal.sourceLedgerRevision,
+                reportingCurrency: proposal.reportingCurrency,
+                formulaVersion: proposal.formulaVersion,
+                allocationPolicyID: proposal.allocationPolicyID,
+                proposalFingerprint: proposal.fingerprint,
+                dataQuality: proposal.dataQuality,
+                dataGaps: proposal.dataGaps,
+                tasks: tasks,
+                reviews: [],
+                archivedAt: nil
+            )
+            return try self.replacingSnapshot(
+                in: current,
+                actionPlanHistory: current.actionPlanHistory.appending(plan)
+            )
+        }
+    }
+
+    @discardableResult
+    public func updateActionPlanTaskStatus(
+        planID: UUID,
+        taskID: UUID,
+        status: ActionPlanTaskStatus,
+        at changedAt: Date
+    ) async -> Bool {
+        await mutate { current in
+            guard let plan = current.actionPlanHistory.plans.first(where: { $0.id == planID }) else {
+                throw AppStoreError.missingActionPlan(planID)
+            }
+            guard plan.tasks.contains(where: { $0.id == taskID }) else {
+                throw AppStoreError.missingActionPlanTask(taskID)
+            }
+            let updated = try plan.updatingTaskStatus(
+                taskID: taskID,
+                status: status,
+                at: changedAt
+            )
+            return try self.replacingSnapshot(
+                in: current,
+                actionPlanHistory: current.actionPlanHistory.replacing(updated)
+            )
+        }
+    }
+
+    @discardableResult
+    public func recordActionPlanReview(
+        planID: UUID,
+        at reviewedAt: Date,
+        timeZone: TimeZone
+    ) async -> Bool {
+        await mutate { current in
+            guard let plan = current.actionPlanHistory.plans.first(where: { $0.id == planID }) else {
+                throw AppStoreError.missingActionPlan(planID)
+            }
+            let review = try ActionPlanReviewBuilder(timeZone: timeZone).build(
+                plan: plan,
+                ledger: current,
+                reviewedAt: reviewedAt
+            )
+            let updated = try plan.appendingReview(review)
+            return try self.replacingSnapshot(
+                in: current,
+                actionPlanHistory: current.actionPlanHistory.replacing(updated)
+            )
+        }
+    }
+
+    @discardableResult
+    public func archiveActionPlan(id: UUID, at archivedAt: Date) async -> Bool {
+        await mutate { current in
+            guard let plan = current.actionPlanHistory.plans.first(where: { $0.id == id }) else {
+                throw AppStoreError.missingActionPlan(id)
+            }
+            guard plan.archivedAt == nil else { return current }
+            let updated = try plan.archiving(at: archivedAt)
+            return try self.replacingSnapshot(
+                in: current,
+                actionPlanHistory: current.actionPlanHistory.replacing(updated)
             )
         }
     }
@@ -973,6 +1099,8 @@ public final class AppStore {
             fail(.invalidAnalysisInput)
         } catch is PeriodicReportError, is PeriodicReportHistoryError {
             fail(.invalidPeriodicReport)
+        } catch is ActionPlanError, is ActionPlanProposalError {
+            fail(.invalidActionPlan)
         } catch {
             fail(mapRepositoryError(error, fallback: .saveFailed))
         }
@@ -1000,7 +1128,8 @@ public final class AppStore {
         reportingCurrency: Currency? = nil,
         analysisInputState: AnalysisInputState? = nil,
         importHistory: ImportHistory? = nil,
-        reportHistory: PeriodicReportHistory? = nil
+        reportHistory: PeriodicReportHistory? = nil,
+        actionPlanHistory: ActionPlanHistory? = nil
     ) throws -> LedgerSnapshot {
         let (nextRevision, overflow) = current.revision.addingReportingOverflow(1)
         guard !overflow else {
@@ -1013,6 +1142,7 @@ public final class AppStore {
             analysisInputState: analysisInputState ?? current.analysisInputState,
             importHistory: importHistory ?? current.importHistory,
             reportHistory: reportHistory ?? current.reportHistory,
+            actionPlanHistory: actionPlanHistory ?? current.actionPlanHistory,
             revision: nextRevision,
             updatedAt: max(clock.now(), current.updatedAt)
         )

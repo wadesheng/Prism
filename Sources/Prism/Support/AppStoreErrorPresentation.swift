@@ -23,6 +23,12 @@ extension AppStoreError {
             "导入资产已有后续估值、交易或历史状态，不能整批撤销。"
         case .invalidPeriodicReport:
             "当前账本证据无法生成有效周期报告，未写入任何数据。"
+        case .staleActionPlanProposal:
+            "账本已发生变化，请重新生成并确认行动计划。"
+        case .missingActionPlan, .missingActionPlanTask:
+            "找不到对应的行动计划或任务，账本未被更改。"
+        case .invalidActionPlan:
+            "当前证据无法安全保存行动计划，账本未被更改。"
         default:
             "账本数据无法安全处理。"
         }
