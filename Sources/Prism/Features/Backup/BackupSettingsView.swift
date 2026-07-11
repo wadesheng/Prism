@@ -9,6 +9,11 @@ struct BackupSettingsView: View {
     @State private var exportDocument: PrismBackupDocument?
     @State private var showExporter = false
 
+    @State private var readableJSONDocument: ReadableLedgerJSONDocument?
+    @State private var readableCSVDocument: ReadableLedgerCSVDocument?
+    @State private var showReadableJSONExporter = false
+    @State private var showReadableCSVExporter = false
+
     @State private var showImporter = false
     @State private var encryptedImportData: Data?
     @State private var showImportPassphrase = false
@@ -56,20 +61,48 @@ struct BackupSettingsView: View {
                     .disabled(context.store?.snapshot == nil || isWorking)
                 }
 
-                if isWorking {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("正在安全处理备份…")
+            }
+
+            Section("可读数据导出") {
+                Text("完整 JSON 包含财务账本、汇率、分析输入和导入历史；CSV 包含资产、全部估值和负债。")
+                    .font(.callout)
+                Label(
+                    "导出的 JSON/CSV 不加密，可能包含敏感财务信息。请只保存到可信位置。",
+                    systemImage: "lock.open.trianglebadge.exclamationmark"
+                )
+                .font(.caption)
+                .foregroundStyle(.orange)
+
+                HStack {
+                    Button("导出完整 JSON…") {
+                        createReadableExport(.json)
                     }
-                    .accessibilityElement(children: .combine)
+                    .disabled(context.store?.snapshot == nil || isWorking)
+
+                    Button("导出资产负债 CSV…") {
+                        createReadableExport(.csv)
+                    }
+                    .disabled(context.store?.snapshot == nil || isWorking)
                 }
-                if let errorMessage {
-                    Label(errorMessage, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.red)
-                }
-                if let statusMessage {
-                    Label(statusMessage, systemImage: "checkmark.circle")
-                        .foregroundStyle(.green)
+            }
+
+            if isWorking || errorMessage != nil || statusMessage != nil {
+                Section("操作状态") {
+                    if isWorking {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("正在处理本地数据…")
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                    if let errorMessage {
+                        Label(errorMessage, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.red)
+                    }
+                    if let statusMessage {
+                        Label(statusMessage, systemImage: "checkmark.circle")
+                            .foregroundStyle(.green)
+                    }
                 }
             }
         }
@@ -127,7 +160,9 @@ struct BackupSettingsView: View {
             case .success:
                 statusMessage = "加密账本备份已保存。"
             case .failure(let error):
-                errorMessage = error.localizedDescription
+                if !Self.isUserCancellation(error) {
+                    errorMessage = error.localizedDescription
+                }
             }
         }
         .fileImporter(
@@ -136,6 +171,24 @@ struct BackupSettingsView: View {
             allowsMultipleSelection: false
         ) { result in
             handleImportSelection(result)
+        }
+        .fileExporter(
+            isPresented: $showReadableJSONExporter,
+            document: readableJSONDocument,
+            contentType: .json,
+            defaultFilename: Self.defaultReadableFilename(extension: "json")
+        ) { result in
+            readableJSONDocument = nil
+            handleReadableExportResult(result, format: "JSON")
+        }
+        .fileExporter(
+            isPresented: $showReadableCSVExporter,
+            document: readableCSVDocument,
+            contentType: .commaSeparatedText,
+            defaultFilename: Self.defaultReadableFilename(extension: "csv")
+        ) { result in
+            readableCSVDocument = nil
+            handleReadableExportResult(result, format: "CSV")
         }
     }
 
@@ -171,6 +224,55 @@ struct BackupSettingsView: View {
                 showExporter = true
             } catch {
                 errorMessage = BackupWorkflowCopy.message(for: error)
+            }
+        }
+    }
+
+    private enum ReadableExportKind { case json, csv }
+
+    private func createReadableExport(_ kind: ReadableExportKind) {
+        guard let snapshot = context.store?.snapshot else {
+            errorMessage = "账本尚未载入，无法导出。"
+            return
+        }
+        resetMessages()
+        isWorking = true
+        Task { @MainActor in
+            defer { isWorking = false }
+            do {
+                let data = try await Task.detached(priority: .userInitiated) {
+                    let service = ReadableLedgerExportService()
+                    switch kind {
+                    case .json:
+                        return try service.json(snapshot: snapshot, exportedAt: Date())
+                    case .csv:
+                        return try service.csv(snapshot: snapshot)
+                    }
+                }.value
+                switch kind {
+                case .json:
+                    readableJSONDocument = ReadableLedgerJSONDocument(data: data)
+                    showReadableJSONExporter = true
+                case .csv:
+                    readableCSVDocument = ReadableLedgerCSVDocument(data: data)
+                    showReadableCSVExporter = true
+                }
+            } catch {
+                errorMessage = "可读账本导出失败，未创建文件。"
+            }
+        }
+    }
+
+    private func handleReadableExportResult(
+        _ result: Result<URL, Error>,
+        format: String
+    ) {
+        switch result {
+        case .success:
+            statusMessage = "\(format) 数据已导出。"
+        case .failure(let error):
+            if !Self.isUserCancellation(error) {
+                errorMessage = error.localizedDescription
             }
         }
     }
@@ -303,6 +405,21 @@ struct BackupSettingsView: View {
         formatter.timeZone = .current
         formatter.dateFormat = "yyyy-MM-dd"
         return "Prism-Ledger-\(formatter.string(from: Date())).prismbackup"
+    }
+
+    private static func defaultReadableFilename(extension fileExtension: String) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd"
+        return "Prism-Readable-Ledger-\(formatter.string(from: Date())).\(fileExtension)"
+    }
+
+    private static func isUserCancellation(_ error: Error) -> Bool {
+        let cocoa = error as NSError
+        return cocoa.domain == NSCocoaErrorDomain
+            && cocoa.code == NSUserCancelledError
     }
 }
 
