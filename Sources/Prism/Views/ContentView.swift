@@ -42,6 +42,9 @@ struct ContentView: View {
             referenceDate = Date()
             if store.loadState == .idle { await store.load() }
         }
+        .onChange(of: store.snapshot?.revision) { _, _ in
+            referenceDate = max(Date(), store.snapshot?.updatedAt ?? Date())
+        }
     }
 
     @ViewBuilder private var detail: some View {
@@ -68,6 +71,18 @@ struct ContentView: View {
                     switch selection {
                     case .dashboard: DashboardView(snapshot: snapshot, referenceDate: referenceDate)
                     case .assets: AssetsView(store: store, query: query)
+                    case .analysis:
+                        AnalysisView(
+                            store: store,
+                            snapshot: snapshot,
+                            referenceDate: referenceDate
+                        )
+                    case .plans:
+                        GoalsView(
+                            store: store,
+                            snapshot: snapshot,
+                            referenceDate: referenceDate
+                        )
                     case .dataQuality: DataQualityView(snapshot: snapshot, referenceDate: referenceDate)
                     default: ComingSoonView(section: selection)
                     }

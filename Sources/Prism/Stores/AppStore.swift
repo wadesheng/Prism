@@ -20,6 +20,7 @@ public enum AppStoreError: Error, Equatable, Sendable {
     case missingFinancialGoal(UUID)
     case duplicateGoalFundingPlan(UUID)
     case missingGoalFundingPlan(UUID)
+    case goalFundingPlanMismatch(goalID: UUID, planGoalID: UUID)
     case goalCurrencyChangeRequiresMigration
     case riskProfileVersionIdentityConflict(UUID)
     case invalidAnalysisInput
@@ -39,6 +40,11 @@ enum AppStoreOperation: Equatable, Sendable {
     case none
     case loading
     case mutating
+}
+
+public enum FinancialGoalSaveMode: Sendable {
+    case add
+    case update
 }
 
 @MainActor
@@ -367,6 +373,55 @@ public final class AppStore {
             var goals = current.analysisInputState.goals
             goals[index] = goal
             let state = try current.analysisInputState.replacingGoals(goals)
+            return try self.replacingSnapshot(
+                in: current,
+                analysisInputState: state
+            )
+        }
+    }
+
+    @discardableResult
+    public func saveFinancialGoal(
+        _ goal: FinancialGoal,
+        fundingPlan: GoalFundingPlan?,
+        mode: FinancialGoalSaveMode
+    ) async -> Bool {
+        await mutate { current in
+            if let fundingPlan, fundingPlan.goalID != goal.id {
+                throw AppStoreError.goalFundingPlanMismatch(
+                    goalID: goal.id,
+                    planGoalID: fundingPlan.goalID
+                )
+            }
+            var goals = current.analysisInputState.goals
+            switch mode {
+            case .add:
+                guard !goals.contains(where: { $0.id == goal.id }) else {
+                    throw AppStoreError.duplicateFinancialGoal(goal.id)
+                }
+                goals.append(goal)
+            case .update:
+                guard let index = goals.firstIndex(where: { $0.id == goal.id }) else {
+                    throw AppStoreError.missingFinancialGoal(goal.id)
+                }
+                let original = goals[index]
+                if original.targetAmount.currency != goal.targetAmount.currency,
+                   current.analysisInputState.goalFundingPlans.contains(where: {
+                       $0.goalID == goal.id
+                   }) {
+                    throw AppStoreError.goalCurrencyChangeRequiresMigration
+                }
+                goals[index] = goal
+            }
+
+            var plans = current.analysisInputState.goalFundingPlans.filter {
+                $0.goalID != goal.id
+            }
+            if let fundingPlan {
+                plans.append(fundingPlan)
+            }
+            let stateWithGoal = try current.analysisInputState.replacingGoals(goals)
+            let state = try stateWithGoal.replacingGoalFundingPlans(plans)
             return try self.replacingSnapshot(
                 in: current,
                 analysisInputState: state

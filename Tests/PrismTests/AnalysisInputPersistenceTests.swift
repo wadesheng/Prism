@@ -556,6 +556,93 @@ struct AnalysisInputPersistenceTests {
         #expect(await repository.saves().count == 5)
     }
 
+    @Test("Goal and funding plan save atomically in one ledger revision")
+    @MainActor
+    func atomicGoalAndPlanSave() async throws {
+        let original = try analysisSnapshot(revision: 20)
+        let repository = AnalysisInputRepository(snapshot: original)
+        let store = AppStore(repository: repository)
+        await store.load()
+        let risk = try analysisRiskProfile()
+        let goal = try analysisGoal()
+        let plan = try analysisFundingPlan(riskProfile: risk)
+
+        #expect(
+            await store.saveFinancialGoal(
+                goal,
+                fundingPlan: plan,
+                mode: .add
+            )
+        )
+
+        #expect(store.snapshot?.revision == 21)
+        #expect(store.snapshot?.analysisInputState.goals == [goal])
+        #expect(store.snapshot?.analysisInputState.goalFundingPlans == [plan])
+        #expect(await repository.saves().count == 1)
+    }
+
+    @Test("Atomic goal save failure leaves both goal and plan unchanged")
+    @MainActor
+    func atomicGoalAndPlanRollback() async throws {
+        let original = try analysisSnapshot(revision: 20)
+        let repository = AnalysisInputRepository(snapshot: original, failSaves: true)
+        let store = AppStore(repository: repository)
+        await store.load()
+
+        let saved = await store.saveFinancialGoal(
+            try analysisGoal(),
+            fundingPlan: try analysisFundingPlan(),
+            mode: .add
+        )
+
+        #expect(!saved)
+        #expect(store.snapshot == original)
+        #expect(store.lastError == .repository(.saveFailed))
+    }
+
+    @Test("Atomic goal save rejects a funding plan for another goal")
+    @MainActor
+    func atomicGoalPlanMismatch() async throws {
+        let otherGoal = try FinancialGoal(
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000000322")!,
+            name: "住房首付",
+            kind: .housing,
+            targetAmount: Money(500_000, currency: .cny),
+            preparedAmount: Money(50_000, currency: .cny),
+            targetDate: analysisFinancialDate(2030, 1, 1),
+            priority: .high,
+            acceptableDelayDays: 90
+        )
+        let original = try analysisSnapshot(
+            state: AnalysisInputState(goals: [otherGoal]),
+            revision: 20
+        )
+        let repository = AnalysisInputRepository(snapshot: original)
+        let store = AppStore(repository: repository)
+        await store.load()
+        let mismatchedPlan = try GoalFundingPlan(
+            goalID: otherGoal.id,
+            monthlyContribution: Money(1_000, currency: .cny),
+            startsOn: analysisFinancialDate(2026, 2, 1)
+        )
+
+        let saved = await store.saveFinancialGoal(
+            try analysisGoal(),
+            fundingPlan: mismatchedPlan,
+            mode: .add
+        )
+
+        #expect(!saved)
+        #expect(store.snapshot == original)
+        #expect(
+            store.lastError == .goalFundingPlanMismatch(
+                goalID: analysisGoalID,
+                planGoalID: otherGoal.id
+            )
+        )
+        #expect(await repository.saves().isEmpty)
+    }
+
     @Test("Assets with transactions cannot silently change currency")
     @MainActor
     func transactionCurrencyMigrationBoundary() async throws {

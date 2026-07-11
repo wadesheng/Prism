@@ -137,10 +137,10 @@
 - Modify: `Sources/Prism/Views/ContentView.swift`
 - Test: `Tests/PrismTests/AnalysisPresentationTests.swift`
 
-- [ ] **Step 1: Write failing presenter tests for available/unavailable metrics, severity, explanations and deterministic chart order**
-- [ ] **Step 2: Implement pure presentation models**
-- [ ] **Step 3: Build native sections for health, returns, realized/unrealized P&L, volatility, drawdown, concentration, risk contribution, allocation drift, stress scenarios and goal gaps with honest empty/error states**
-- [ ] **Step 3a: Add usable local editors for cash flow, goals, transactions, category target ranges and goal funding plans**
+- [x] **Step 1: Write failing presenter tests for available/unavailable metrics, severity, explanations and deterministic chart order**
+- [x] **Step 2: Implement pure presentation models**
+- [x] **Step 3: Build native sections for health, returns, realized/unrealized P&L, volatility, drawdown, concentration, risk contribution, allocation drift, stress scenarios and goal gaps with honest empty/error states**
+- [x] **Step 3a: Add usable local editors for cash flow, goals, transactions, category target ranges and goal funding plans**
 - [ ] **Step 4: Run tests, build and runtime UI verification**
 
 ### Task 7: Phase B Reliability Gate
