@@ -12,6 +12,85 @@ public enum ImportValidationError: Error, Equatable, Sendable {
     case invalidValue(field: String, value: String)
     case negativeValue(field: String)
     case duplicateFingerprint(String)
+    case mappedColumnOutOfRange(column: AssetImportColumn, index: Int)
+}
+
+public enum AssetImportColumn: String, CaseIterable, Codable, Hashable, Sendable {
+    case name, category, market, currency, liquidity
+    case currentValue, valuationDate, costBasis, quantity, externalId
+
+    public var isRequired: Bool {
+        switch self {
+        case .name, .category, .market, .currency, .liquidity,
+             .currentValue, .valuationDate:
+            true
+        case .costBasis, .quantity, .externalId:
+            false
+        }
+    }
+}
+
+public enum AssetImportMappingError: Error, Equatable, Sendable {
+    case missingRequiredColumn(AssetImportColumn)
+    case duplicateSourceColumn(Int)
+    case invalidSourceColumn(Int)
+}
+
+public struct AssetImportMapping: Codable, Equatable, Hashable, Sendable {
+    public static let currentVersion = 1
+    public static let maximumSourceColumnCount = 64
+    public static let standard = AssetImportMapping(uncheckedAssignments: Dictionary(
+        uniqueKeysWithValues: AssetImportColumn.allCases.enumerated().map { ($1, $0) }
+    ))
+
+    public let assignments: [AssetImportColumn: Int]
+
+    public init(assignments: [AssetImportColumn: Int]) throws {
+        for column in AssetImportColumn.allCases where column.isRequired {
+            guard assignments[column] != nil else {
+                throw AssetImportMappingError.missingRequiredColumn(column)
+            }
+        }
+        var used = Set<Int>()
+        for index in assignments.values {
+            guard (0..<Self.maximumSourceColumnCount).contains(index) else {
+                throw AssetImportMappingError.invalidSourceColumn(index)
+            }
+            guard used.insert(index).inserted else {
+                throw AssetImportMappingError.duplicateSourceColumn(index)
+            }
+        }
+        self.assignments = assignments
+    }
+
+    private init(uncheckedAssignments: [AssetImportColumn: Int]) {
+        assignments = uncheckedAssignments
+    }
+
+    private enum CodingKeys: String, CodingKey { case assignments }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            assignments: container.decode([AssetImportColumn: Int].self, forKey: .assignments)
+        )
+    }
+}
+
+public enum AssetImportProposalError: Error, Equatable, Sendable {
+    case previewHasGlobalErrors
+    case sourceMismatch
+    case noAcceptedRows
+    case unselectedSourceRow(Int)
+    case duplicateActiveFileFingerprint(String)
+}
+
+public struct AssetImportProposal: Equatable, Sendable {
+    public let batch: ImportBatch
+
+    public init(batch: ImportBatch) {
+        self.batch = batch
+    }
 }
 
 public struct ImportSource: Equatable, Sendable {
@@ -77,6 +156,9 @@ public struct ImportPreview: Equatable, Sendable {
     public let warnings: [ImportWarning]
     public let confirmedDuplicateFingerprints: [String]
     public let candidateDuplicateFingerprints: [String]
+    public let mapping: AssetImportMapping
+    public let sourceID: String?
+    public let sourceDisplayName: String?
 
     public init(
         validRows: [ValidImportRow] = [],
@@ -84,7 +166,10 @@ public struct ImportPreview: Equatable, Sendable {
         globalErrors: [ImportValidationError] = [],
         warnings: [ImportWarning] = [],
         confirmedDuplicateFingerprints: [String] = [],
-        candidateDuplicateFingerprints: [String] = []
+        candidateDuplicateFingerprints: [String] = [],
+        mapping: AssetImportMapping = .standard,
+        sourceID: String? = nil,
+        sourceDisplayName: String? = nil
     ) {
         self.validRows = validRows
         self.invalidRows = invalidRows
@@ -92,5 +177,8 @@ public struct ImportPreview: Equatable, Sendable {
         self.warnings = warnings
         self.confirmedDuplicateFingerprints = confirmedDuplicateFingerprints
         self.candidateDuplicateFingerprints = candidateDuplicateFingerprints
+        self.mapping = mapping
+        self.sourceID = sourceID
+        self.sourceDisplayName = sourceDisplayName
     }
 }

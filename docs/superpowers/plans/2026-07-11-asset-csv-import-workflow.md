@@ -90,19 +90,19 @@ git commit -m "feat: persist bounded asset import history"
 - Modify: `Tests/PrismTests/CSVImportTests.swift`
 - Modify: `Tests/PrismTests/AppStoreTests.swift`
 
-- [ ] **Step 1: Write failing mapping/proposal tests**
+- [x] **Step 1: Write failing mapping/proposal tests**
 
 Define `AssetImportColumn`, `AssetImportMapping` and `AssetImportProposal`. Test exact automatic header mapping, explicit renamed-column mapping, no source column reused twice, every required target mapped, optional columns omitted, stable mapping version, fixed source/file fingerprint metadata and selection of possible duplicates only by source row. Confirmed identity duplicates and duplicate active file fingerprints can never enter a proposal.
 
-- [ ] **Step 2: Implement mapped preview and proposal generation**
+- [x] **Step 2: Implement mapped preview and proposal generation**
 
 Keep the current `preview(csv:source:)` convenience API by routing it through automatic mapping. Add a header-inspection API and `preview(csv:source:mapping:existingIdentityFingerprints:existingCandidateFingerprints:)`. Add `proposal(preview:source:fileName:fileFingerprint:includedPossibleDuplicateRows:createdAt:)` that automatically includes unique rows, includes only explicitly checked possible duplicates, and stores rejected/warning counts.
 
-- [ ] **Step 3: Write failing AppStore apply/undo tests**
+- [x] **Step 3: Write failing AppStore apply/undo tests**
 
 Apply must add every accepted asset/valuation plus one `ImportBatch` in exactly one revision and one repository save. Duplicate file, asset ID, valuation ID/date or active identity fingerprint must fail before save. Undo must remove only the exact unchanged imported assets/valuations and mark that batch reverted in one revision; it must block if an imported asset/valuation changed or acquired transactions/history coverage, and never affect later unrelated data.
 
-- [ ] **Step 4: Implement atomic apply and dependency-safe undo**
+- [x] **Step 4: Implement atomic apply and dependency-safe undo**
 
 Add:
 
@@ -116,7 +116,7 @@ func revertAssetImport(batchID: UUID) async -> Bool
 
 Reuse `mutate`, `Portfolio` validation and `replacingSnapshot`; introduce typed errors for duplicate batch/file, missing/reverted batch and changed/dependent imported assets. Imported objects must match the recorded batch exactly before deletion.
 
-- [ ] **Step 5: Run tests and commit**
+- [x] **Step 5: Run tests and commit**
 
 Run: `swift test --filter 'CSVImportTests|ImportBatchTests|AppStoreTests'`
 

@@ -26,6 +26,13 @@ public enum AppStoreError: Error, Equatable, Sendable {
     case invalidAnalysisInput
     case marketDataRevisionMismatch(expected: Int, actual: Int)
     case invalidMarketDataProposal
+    case duplicateImportBatch(UUID)
+    case duplicateImportFile(String)
+    case missingImportBatch(UUID)
+    case importBatchAlreadyReverted(UUID)
+    case importBatchChanged(UUID)
+    case importBatchHasDependencies(UUID)
+    case invalidImportProposal
     case revisionOverflow
     case repository(LedgerRepositoryError)
     case repositoryFailure
@@ -92,7 +99,8 @@ public final class AppStore {
                 portfolio: imported.portfolio,
                 exchangeRateBook: imported.exchangeRateBook,
                 reportingCurrency: imported.reportingCurrency,
-                analysisInputState: imported.analysisInputState
+                analysisInputState: imported.analysisInputState,
+                importHistory: imported.importHistory
             )
         }
     }
@@ -123,6 +131,114 @@ public final class AppStore {
                 assets: current.portfolio.assets + [asset],
                 valuations: current.portfolio.valuations + [initialValuation]
             )
+        }
+    }
+
+    @discardableResult
+    public func applyAssetImport(_ proposal: AssetImportProposal) async -> Bool {
+        await mutate { current in
+            let batch = proposal.batch
+            guard !current.importHistory.batches.contains(where: {
+                !$0.isReverted && $0.fileFingerprint == batch.fileFingerprint
+            }) else {
+                throw AppStoreError.duplicateImportFile(batch.fileFingerprint)
+            }
+            guard !current.importHistory.batches.contains(where: { $0.id == batch.id }) else {
+                throw AppStoreError.duplicateImportBatch(batch.id)
+            }
+
+            let activeIdentities = Set(current.importHistory.batches.lazy
+                .filter { !$0.isReverted }
+                .flatMap(\.acceptedRows)
+                .compactMap(\.identityFingerprint))
+            for row in batch.acceptedRows {
+                guard !current.portfolio.assets.contains(where: { $0.id == row.asset.id }),
+                      !current.portfolio.valuations.contains(where: {
+                          $0.id == row.valuation.id
+                            || ($0.assetID == row.valuation.assetID
+                                && $0.asOf == row.valuation.asOf)
+                      }),
+                      row.identityFingerprint.map({ !activeIdentities.contains($0) }) ?? true
+                else {
+                    throw AppStoreError.invalidImportProposal
+                }
+            }
+
+            do {
+                let portfolio = try Portfolio(
+                    assets: current.portfolio.assets + batch.acceptedRows.map(\.asset),
+                    liabilities: current.portfolio.liabilities,
+                    valuations: current.portfolio.valuations
+                        + batch.acceptedRows.map(\.valuation)
+                )
+                let history = try ImportHistory(
+                    batches: current.importHistory.batches + [batch]
+                )
+                return try self.replacingSnapshot(
+                    in: current,
+                    portfolio: portfolio,
+                    importHistory: history
+                )
+            } catch is ImportHistoryError {
+                throw AppStoreError.invalidImportProposal
+            }
+        }
+    }
+
+    @discardableResult
+    public func revertAssetImport(batchID: UUID) async -> Bool {
+        await mutate { current in
+            guard let batchIndex = current.importHistory.batches.firstIndex(where: {
+                $0.id == batchID
+            }) else {
+                throw AppStoreError.missingImportBatch(batchID)
+            }
+            let batch = current.importHistory.batches[batchIndex]
+            guard !batch.isReverted else {
+                throw AppStoreError.importBatchAlreadyReverted(batchID)
+            }
+
+            let importedAssetIDs = Set(batch.acceptedRows.map(\.asset.id))
+            let importedValuationIDs = Set(batch.acceptedRows.map(\.valuation.id))
+            for row in batch.acceptedRows {
+                guard current.portfolio.assets.contains(row.asset),
+                      current.portfolio.valuations.contains(row.valuation) else {
+                    throw AppStoreError.importBatchChanged(batchID)
+                }
+            }
+            let hasAdditionalValuations = current.portfolio.valuations.contains {
+                importedAssetIDs.contains($0.assetID) && !importedValuationIDs.contains($0.id)
+            }
+            let hasTransactions = current.analysisInputState.transactions.contains {
+                importedAssetIDs.contains($0.assetID)
+            }
+            let hasHistoryCoverage = !importedAssetIDs.isDisjoint(
+                with: current.analysisInputState.completeTransactionHistoryAssetIDs
+            )
+            guard !hasAdditionalValuations, !hasTransactions, !hasHistoryCoverage else {
+                throw AppStoreError.importBatchHasDependencies(batchID)
+            }
+
+            var batches = current.importHistory.batches
+            batches[batchIndex] = try batch.reverting(at: self.clock.now())
+            do {
+                let portfolio = try Portfolio(
+                    assets: current.portfolio.assets.filter {
+                        !importedAssetIDs.contains($0.id)
+                    },
+                    liabilities: current.portfolio.liabilities,
+                    valuations: current.portfolio.valuations.filter {
+                        !importedValuationIDs.contains($0.id)
+                    }
+                )
+                return try self.replacingSnapshot(
+                    in: current,
+                    portfolio: portfolio,
+                    importHistory: ImportHistory(batches: batches)
+                )
+            } catch is ImportHistoryError {
+                throw AppStoreError.invalidImportProposal
+            }
         }
     }
 

@@ -48,6 +48,150 @@ public struct AssetImportService: Sendable {
             return ImportPreview(globalErrors: headerResult.errors, warnings: headerResult.warnings)
         }
 
+        let assignments = Dictionary(uniqueKeysWithValues: AssetImportColumn.allCases.compactMap {
+            column in
+            headerResult.indices[Self.normalizeHeader(column.rawValue)].map { (column, $0) }
+        })
+        guard let mapping = try? AssetImportMapping(assignments: assignments) else {
+            return ImportPreview(globalErrors: [.missingRequiredHeaders(Self.requiredHeaders)])
+        }
+        return buildPreview(
+            records: records,
+            sourceID: normalizedSourceID,
+            sourceDisplayName: normalizedDisplayName,
+            mapping: mapping,
+            warnings: headerResult.warnings,
+            existingIdentityFingerprints: existingIdentityFingerprints,
+            existingCandidateFingerprints: existingCandidateFingerprints
+        )
+    }
+
+    public func preview(
+        csv: String,
+        source: ImportSource,
+        mapping: AssetImportMapping,
+        existingIdentityFingerprints: Set<String> = [],
+        existingCandidateFingerprints: Set<String> = []
+    ) -> ImportPreview {
+        let normalizedSourceID = source.id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalizedSourceID.isEmpty else {
+            return ImportPreview(globalErrors: [.invalidSourceID], mapping: mapping)
+        }
+        let normalizedDisplayName = source.displayName.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        )
+        guard !normalizedDisplayName.isEmpty else {
+            return ImportPreview(globalErrors: [.invalidSourceDisplayName], mapping: mapping)
+        }
+
+        let records: [CSVRecord]
+        do {
+            records = try parser.parse(csv)
+        } catch let error {
+            return ImportPreview(globalErrors: [.parseFailure(error)], mapping: mapping)
+        }
+        guard let header = records.first else {
+            return ImportPreview(globalErrors: [.emptyFile], mapping: mapping)
+        }
+        for (column, index) in mapping.assignments where !header.fields.indices.contains(index) {
+            return ImportPreview(
+                globalErrors: [.mappedColumnOutOfRange(column: column, index: index)],
+                mapping: mapping
+            )
+        }
+        let usedIndices = Set(mapping.assignments.values)
+        let warnings = header.fields.enumerated().compactMap { index, value in
+            usedIndices.contains(index)
+                ? nil
+                : ImportWarning.unknownHeader(
+                    value.trimmingCharacters(in: .whitespacesAndNewlines)
+                )
+        }
+        return buildPreview(
+            records: records,
+            sourceID: normalizedSourceID,
+            sourceDisplayName: normalizedDisplayName,
+            mapping: mapping,
+            warnings: warnings,
+            existingIdentityFingerprints: existingIdentityFingerprints,
+            existingCandidateFingerprints: existingCandidateFingerprints
+        )
+    }
+
+    public func proposal(
+        preview: ImportPreview,
+        source: ImportSource,
+        fileName: String,
+        fileFingerprint: String,
+        includedPossibleDuplicateRows: Set<Int> = [],
+        existingActiveFileFingerprints: Set<String> = [],
+        createdAt: Date
+    ) throws -> AssetImportProposal {
+        guard preview.globalErrors.isEmpty else {
+            throw AssetImportProposalError.previewHasGlobalErrors
+        }
+        let normalizedSourceID = source.id.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedDisplayName = source.displayName.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        )
+        guard preview.sourceID == normalizedSourceID,
+              preview.sourceDisplayName == normalizedDisplayName else {
+            throw AssetImportProposalError.sourceMismatch
+        }
+        guard !existingActiveFileFingerprints.contains(fileFingerprint) else {
+            throw AssetImportProposalError.duplicateActiveFileFingerprint(fileFingerprint)
+        }
+        let selectableRows = Set(preview.validRows.lazy.filter {
+            $0.duplicateDisposition == .possibleDuplicate
+        }.map(\.sourceRow))
+        if let invalidSelection = includedPossibleDuplicateRows.first(where: {
+            !selectableRows.contains($0)
+        }) {
+            throw AssetImportProposalError.unselectedSourceRow(invalidSelection)
+        }
+        let selectedRows = preview.validRows.filter {
+            $0.duplicateDisposition == .unique
+                || includedPossibleDuplicateRows.contains($0.sourceRow)
+        }
+        guard !selectedRows.isEmpty else {
+            throw AssetImportProposalError.noAcceptedRows
+        }
+        let records = try selectedRows.map {
+            try ImportedAssetRecord(
+                sourceRow: $0.sourceRow,
+                asset: $0.asset,
+                valuation: $0.valuation,
+                identityFingerprint: $0.identityFingerprint,
+                candidateFingerprint: $0.candidateFingerprint
+            )
+        }
+        return AssetImportProposal(batch: try ImportBatch(
+            sourceID: source.id,
+            sourceDisplayName: source.displayName,
+            fileName: fileName,
+            fileFingerprint: fileFingerprint,
+            importedAt: createdAt,
+            mapping: preview.mapping,
+            acceptedRows: records,
+            rejectedRowCount: preview.invalidRows.count,
+            warningCount: preview.warnings.count
+                + preview.candidateDuplicateFingerprints.count
+        ))
+    }
+
+    private func buildPreview(
+        records: [CSVRecord],
+        sourceID: String,
+        sourceDisplayName: String,
+        mapping: AssetImportMapping,
+        warnings: [ImportWarning],
+        existingIdentityFingerprints: Set<String>,
+        existingCandidateFingerprints: Set<String>
+    ) -> ImportPreview {
+        guard let headerRecord = records.first else {
+            return ImportPreview(globalErrors: [.emptyFile], mapping: mapping)
+        }
+
         var validRows: [ValidImportRow] = []
         var invalidRows: [InvalidImportRow] = []
         var confirmedDuplicateFingerprints: [String] = []
@@ -65,8 +209,8 @@ public struct AssetImportService: Sendable {
                 continue
             }
 
-            let values = standardValues(from: record.fields, indices: headerResult.indices)
-            let mapped = mapRow(values: values, sourceDisplayName: normalizedDisplayName)
+            let values = standardValues(from: record.fields, mapping: mapping)
+            let mapped = mapRow(values: values, sourceDisplayName: sourceDisplayName)
             guard mapped.errors.isEmpty, let asset = mapped.asset, let valuation = mapped.valuation else {
                 invalidRows.append(InvalidImportRow(
                     sourceRow: record.physicalStartRow,
@@ -76,14 +220,14 @@ public struct AssetImportService: Sendable {
                 continue
             }
             let candidateFingerprint = candidateFingerprint(
-                sourceID: normalizedSourceID,
+                sourceID: sourceID,
                 asset: asset,
                 valuation: valuation
             )
             let externalID = values["externalId", default: ""].trimmingCharacters(in: .whitespacesAndNewlines)
             let identityFingerprint = externalID.isEmpty
                 ? nil
-                : identityFingerprint(sourceID: normalizedSourceID, externalID: externalID)
+                : identityFingerprint(sourceID: sourceID, externalID: externalID)
 
             if let identityFingerprint, seenIdentityFingerprints.contains(identityFingerprint) {
                 confirmedDuplicateFingerprints.append(identityFingerprint)
@@ -117,9 +261,12 @@ public struct AssetImportService: Sendable {
         return ImportPreview(
             validRows: validRows,
             invalidRows: invalidRows,
-            warnings: headerResult.warnings,
+            warnings: warnings,
             confirmedDuplicateFingerprints: confirmedDuplicateFingerprints,
-            candidateDuplicateFingerprints: candidateDuplicateFingerprints
+            candidateDuplicateFingerprints: candidateDuplicateFingerprints,
+            mapping: mapping,
+            sourceID: sourceID,
+            sourceDisplayName: sourceDisplayName
         )
     }
 
@@ -147,13 +294,15 @@ public struct AssetImportService: Sendable {
         return HeaderResult(indices: indices, errors: errors, warnings: warnings)
     }
 
-    private func standardValues(from fields: [String], indices: [String: Int]) -> [String: String] {
+    private func standardValues(
+        from fields: [String],
+        mapping: AssetImportMapping
+    ) -> [String: String] {
         var values: [String: String] = [:]
-        for header in Self.standardHeaders {
-            let normalized = Self.normalizeHeader(header)
-            if let index = indices[normalized], fields.indices.contains(index) {
-                values[header] = fields[index].trimmingCharacters(in: .whitespacesAndNewlines)
-            }
+        for (column, index) in mapping.assignments where fields.indices.contains(index) {
+            values[column.rawValue] = fields[index].trimmingCharacters(
+                in: .whitespacesAndNewlines
+            )
         }
         return values
     }

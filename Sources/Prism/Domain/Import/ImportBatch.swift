@@ -84,6 +84,7 @@ public struct ImportBatch: Codable, Equatable, Hashable, Sendable {
     public let fileFingerprint: String
     public let importedAt: Date
     public let mappingVersion: Int
+    public let mapping: AssetImportMapping
     public let acceptedRows: [ImportedAssetRecord]
     public let rejectedRowCount: Int
     public let warningCount: Int
@@ -97,6 +98,7 @@ public struct ImportBatch: Codable, Equatable, Hashable, Sendable {
         fileFingerprint: String,
         importedAt: Date,
         mappingVersion: Int = Self.currentMappingVersion,
+        mapping: AssetImportMapping = .standard,
         acceptedRows: [ImportedAssetRecord],
         rejectedRowCount: Int,
         warningCount: Int,
@@ -175,6 +177,7 @@ public struct ImportBatch: Codable, Equatable, Hashable, Sendable {
         self.fileFingerprint = fileFingerprint
         self.importedAt = canonicalImportedAt
         self.mappingVersion = mappingVersion
+        self.mapping = mapping
         self.acceptedRows = acceptedRows
         self.rejectedRowCount = rejectedRowCount
         self.warningCount = warningCount
@@ -183,9 +186,26 @@ public struct ImportBatch: Codable, Equatable, Hashable, Sendable {
 
     public var isReverted: Bool { revertedAt != nil }
 
+    public func reverting(at date: Date) throws -> ImportBatch {
+        try ImportBatch(
+            id: id,
+            sourceID: sourceID,
+            sourceDisplayName: sourceDisplayName,
+            fileName: fileName,
+            fileFingerprint: fileFingerprint,
+            importedAt: importedAt,
+            mappingVersion: mappingVersion,
+            mapping: mapping,
+            acceptedRows: acceptedRows,
+            rejectedRowCount: rejectedRowCount,
+            warningCount: warningCount,
+            revertedAt: date
+        )
+    }
+
     private enum CodingKeys: String, CodingKey {
         case id, sourceID, sourceDisplayName, fileName, fileFingerprint
-        case importedAt, mappingVersion, acceptedRows, rejectedRowCount, warningCount
+        case importedAt, mappingVersion, mapping, acceptedRows, rejectedRowCount, warningCount
         case revertedAt
     }
 
@@ -199,6 +219,10 @@ public struct ImportBatch: Codable, Equatable, Hashable, Sendable {
             fileFingerprint: container.decode(String.self, forKey: .fileFingerprint),
             importedAt: container.decode(Date.self, forKey: .importedAt),
             mappingVersion: container.decode(Int.self, forKey: .mappingVersion),
+            mapping: try container.decodeIfPresent(
+                AssetImportMapping.self,
+                forKey: .mapping
+            ) ?? .standard,
             acceptedRows: container.decode([ImportedAssetRecord].self, forKey: .acceptedRows),
             rejectedRowCount: container.decode(Int.self, forKey: .rejectedRowCount),
             warningCount: container.decode(Int.self, forKey: .warningCount),

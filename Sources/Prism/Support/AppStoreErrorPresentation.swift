@@ -9,6 +9,18 @@ extension AppStoreError {
             "已有历史估值的资产不能直接更改币种，请使用后续迁移流程。"
         case .valuationAssetMismatch:
             "估值与资产或币种不匹配，请检查输入。"
+        case .duplicateImportFile:
+            "这份文件已导入且仍然生效，无需重复导入。"
+        case .duplicateImportBatch, .invalidImportProposal:
+            "导入批次与现有账本冲突，未写入任何数据。"
+        case .missingImportBatch:
+            "找不到这条导入记录，账本未被更改。"
+        case .importBatchAlreadyReverted:
+            "这批导入已经撤销。"
+        case .importBatchChanged:
+            "导入后的资产或估值已被修改，不能整批撤销。"
+        case .importBatchHasDependencies:
+            "导入资产已有后续估值、交易或历史状态，不能整批撤销。"
         default:
             "账本数据无法安全处理。"
         }

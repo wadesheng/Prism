@@ -10,6 +10,131 @@ struct CSVImportTests {
         ImportSource(id: id, displayName: displayName ?? id)
     }
 
+    @Test("Explicit mapping supports renamed columns and rejects reused source columns")
+    func explicitColumnMapping() throws {
+        let csv = "Asset,Kind,Region,ISO,Liquid,Value,As Of\nCash,cash,notApplicable,CNY,high,18,2026-07-09T00:00:00Z"
+        let mapping = try AssetImportMapping(assignments: [
+            .name: 0,
+            .category: 1,
+            .market: 2,
+            .currency: 3,
+            .liquidity: 4,
+            .currentValue: 5,
+            .valuationDate: 6
+        ])
+
+        let preview = AssetImportService().preview(
+            csv: csv,
+            source: source(),
+            mapping: mapping
+        )
+
+        #expect(preview.globalErrors.isEmpty)
+        #expect(preview.validRows.first?.asset.name == "Cash")
+        #expect(preview.mapping == mapping)
+        let proposal = try AssetImportService().proposal(
+            preview: preview,
+            source: source(),
+            fileName: "renamed.csv",
+            fileFingerprint: String(repeating: "f", count: 64),
+            createdAt: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+        let decoded = try JSONDecoder().decode(
+            ImportBatch.self,
+            from: JSONEncoder().encode(proposal.batch)
+        )
+        #expect(decoded.mapping == mapping)
+        #expect(throws: AssetImportMappingError.duplicateSourceColumn(0)) {
+            try AssetImportMapping(assignments: [
+                .name: 0,
+                .category: 0,
+                .market: 2,
+                .currency: 3,
+                .liquidity: 4,
+                .currentValue: 5,
+                .valuationDate: 6
+            ])
+        }
+        #expect(throws: AssetImportMappingError.missingRequiredColumn(.valuationDate)) {
+            try AssetImportMapping(assignments: [
+                .name: 0,
+                .category: 1,
+                .market: 2,
+                .currency: 3,
+                .liquidity: 4,
+                .currentValue: 5
+            ])
+        }
+    }
+
+    @Test("Proposal includes unique rows and only explicitly selected possible duplicates")
+    func proposalSelectionAndMetadata() throws {
+        let row = "Cash,cash,notApplicable,CNY,high,1,2026-07-09T00:00:00Z,,"
+        let preview = AssetImportService().preview(
+            csv: header + "\n" + row + "\n" + row,
+            source: source("manual", displayName: "Manual snapshot")
+        )
+        let proposal = try AssetImportService().proposal(
+            preview: preview,
+            source: source("manual", displayName: "Manual snapshot"),
+            fileName: "positions.csv",
+            fileFingerprint: String(repeating: "a", count: 64),
+            includedPossibleDuplicateRows: [3],
+            createdAt: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+
+        #expect(proposal.batch.acceptedRows.map(\.sourceRow) == [2, 3])
+        #expect(proposal.batch.rejectedRowCount == 0)
+        #expect(proposal.batch.warningCount == 1)
+        #expect(proposal.batch.sourceID == "manual")
+        #expect(proposal.batch.fileName == "positions.csv")
+
+        #expect(throws: AssetImportProposalError.unselectedSourceRow(99)) {
+            try AssetImportService().proposal(
+                preview: preview,
+                source: source("manual", displayName: "Manual snapshot"),
+                fileName: "positions.csv",
+                fileFingerprint: String(repeating: "b", count: 64),
+                includedPossibleDuplicateRows: [99],
+                createdAt: Date(timeIntervalSince1970: 1_800_000_000)
+            )
+        }
+    }
+
+    @Test("Proposal rejects an already active file fingerprint")
+    func proposalBlocksRepeatedFile() {
+        let csv = header + "\nCash,cash,notApplicable,CNY,high,1,2026-07-09T00:00:00Z,,"
+        let preview = AssetImportService().preview(csv: csv, source: source())
+        let fingerprint = String(repeating: "c", count: 64)
+
+        #expect(throws: AssetImportProposalError.duplicateActiveFileFingerprint(fingerprint)) {
+            try AssetImportService().proposal(
+                preview: preview,
+                source: source(),
+                fileName: "positions.csv",
+                fileFingerprint: fingerprint,
+                existingActiveFileFingerprints: [fingerprint],
+                createdAt: Date(timeIntervalSince1970: 1_800_000_000)
+            )
+        }
+    }
+
+    @Test("Proposal cannot substitute a different source after preview")
+    func proposalSourceMustMatchPreview() {
+        let csv = header + "\nCash,cash,notApplicable,CNY,high,1,2026-07-09T00:00:00Z,,"
+        let preview = AssetImportService().preview(csv: csv, source: source("original"))
+
+        #expect(throws: AssetImportProposalError.sourceMismatch) {
+            try AssetImportService().proposal(
+                preview: preview,
+                source: source("substituted"),
+                fileName: "positions.csv",
+                fileFingerprint: String(repeating: "e", count: 64),
+                createdAt: Date(timeIntervalSince1970: 1_800_000_000)
+            )
+        }
+    }
+
     @Test("Parser supports quoted commas, escaped quotes, and multiline fields")
     func parserSupportsRFC4180QuotedFields() throws {
         let csv = "name,notes\r\n\"Fund, A\",\"said \"\"hello\"\"\nand more\"\r\n"
