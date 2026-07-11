@@ -5,10 +5,17 @@ struct SettingsView: View {
     let preferences: AppPreferences
     let providerPreferences: MarketDataProviderPreferences
     let intelligencePreferences: IntelligencePreferences
+    let reminderPreferences: ReminderPreferences
+    let reminderNotificationController: ReminderNotificationController
+    let launchAtLoginController: LaunchAtLoginController
 
     var body: some View {
         TabView {
-            GeneralSettingsView(context: context, preferences: preferences)
+            GeneralSettingsView(
+                context: context,
+                preferences: preferences,
+                launchAtLoginController: launchAtLoginController
+            )
                 .tabItem { Label("常规", systemImage: "gearshape") }
 
             PrivacySettingsView()
@@ -28,6 +35,12 @@ struct SettingsView: View {
                 preferences: intelligencePreferences
             )
             .tabItem { Label("资讯", systemImage: "newspaper") }
+
+            ReminderSettingsView(
+                preferences: reminderPreferences,
+                controller: reminderNotificationController
+            )
+            .tabItem { Label("提醒", systemImage: "bell") }
         }
         .frame(width: 720, height: 600)
     }

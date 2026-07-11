@@ -6,6 +6,7 @@ enum AppSection: String, CaseIterable, Hashable, Identifiable {
     case analysis
     case intelligence
     case plans
+    case reminders
     case reports
     case dataQuality
     case settings
@@ -17,6 +18,7 @@ enum AppSection: String, CaseIterable, Hashable, Identifiable {
         .analysis,
         .intelligence,
         .plans,
+        .reminders,
         .dataQuality,
     ]
 
@@ -27,11 +29,11 @@ enum AppSection: String, CaseIterable, Hashable, Identifiable {
     }
 
     var showsGlobalRefresh: Bool {
-        self != .intelligence
+        self != .intelligence && self != .reminders
     }
 
     var showsGlobalAddAsset: Bool {
-        self != .assets && self != .intelligence
+        self != .assets && self != .intelligence && self != .reminders
     }
 
     var title: String {
@@ -41,6 +43,7 @@ enum AppSection: String, CaseIterable, Hashable, Identifiable {
         case .analysis: "分析"
         case .intelligence: "情报"
         case .plans: "计划"
+        case .reminders: "提醒"
         case .reports: "报告"
         case .dataQuality: "数据质量"
         case .settings: "设置"
@@ -54,6 +57,7 @@ enum AppSection: String, CaseIterable, Hashable, Identifiable {
         case .analysis: "chart.xyaxis.line"
         case .intelligence: "newspaper"
         case .plans: "checklist"
+        case .reminders: "bell.badge"
         case .reports: "doc.text"
         case .dataQuality: "checkmark.shield"
         case .settings: "gearshape"

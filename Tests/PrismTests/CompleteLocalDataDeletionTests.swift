@@ -13,18 +13,23 @@ struct CompleteLocalDataDeletionTests {
         let storage = RecordingDeletionComponent(error: Failure.expected)
         let keychain = RecordingDeletionComponent()
         let preferences = RecordingDeletionComponent(error: Failure.expected)
+        let systemRegistrations = RecordingDeletionComponent(error: Failure.expected)
         let service = CompleteLocalDataDeletionService(
             storage: storage,
             keychain: keychain,
-            preferences: preferences
+            preferences: preferences,
+            systemRegistrations: systemRegistrations
         )
 
-        await #expect(throws: LocalDataDeletionError.incomplete([.storage, .preferences])) {
+        await #expect(throws: LocalDataDeletionError.incomplete([
+            .storage, .preferences, .systemRegistrations
+        ])) {
             try await service.deleteAll()
         }
         #expect(await storage.callCount == 1)
         #expect(await keychain.callCount == 1)
         #expect(await preferences.callCount == 1)
+        #expect(await systemRegistrations.callCount == 1)
     }
 
     @Test("Storage deletion is exact, sibling-safe, and idempotent")

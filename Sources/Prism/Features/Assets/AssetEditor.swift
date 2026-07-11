@@ -4,6 +4,7 @@ import SwiftUI
 public enum AssetEditorDraftError: Error, Equatable, Sendable {
     case invalidName, invalidCurrentValue, invalidCostBasis, invalidQuantity
     case invalidInstrument
+    case invalidReminderDate
     case currencyChangeRequiresMigration
 }
 
@@ -40,11 +41,24 @@ public struct AssetEditorDraft: Identifiable, Sendable {
     public var valuationDate = Date()
     public var tradingVenue: TradingVenue?
     public var instrumentSymbol = ""
+    public var hasMaturityDate = false
+    public var maturityDate = Date()
+    public var hasRenewalDate = false
+    public var renewalDate = Date()
     private var originalCurrency: Currency?
     public var isCurrencyLocked: Bool { originalCurrency != nil }
     public var supportsInstrumentMapping: Bool {
         category == .stock || category == .fund || category == .bond
     }
+    public var supportsMaturityDate: Bool {
+        switch category {
+        case .deposit, .wealthManagement, .bond, .insuranceCashValue, .pension, .other:
+            true
+        case .cash, .stock, .fund, .realEstate:
+            false
+        }
+    }
+    public var supportsRenewalDate: Bool { category == .insuranceCashValue }
 
     public init() {}
 
@@ -62,6 +76,16 @@ public struct AssetEditorDraft: Identifiable, Sendable {
         valuationDate = valuation?.asOf ?? Date()
         tradingVenue = asset.instrumentIdentifier?.venue
         instrumentSymbol = asset.instrumentIdentifier?.symbol ?? ""
+        if let date = asset.maturityDate,
+           let resolved = Self.date(from: date) {
+            hasMaturityDate = true
+            maturityDate = resolved
+        }
+        if let date = asset.renewalDate,
+           let resolved = Self.date(from: date) {
+            hasRenewalDate = true
+            renewalDate = resolved
+        }
     }
 
     public func build() throws -> AssetEditorBuildResult {
@@ -107,7 +131,12 @@ public struct AssetEditorDraft: Identifiable, Sendable {
         let asset = try Asset(
             id: id, name: name, category: category, market: market, currency: currency, liquidity: liquidity,
             instrumentIdentifier: instrumentIdentifier,
-            quantity: parsedQuantity, costBasis: try parsedCost.map { try Money($0, currency: currency) }
+            quantity: parsedQuantity,
+            costBasis: try parsedCost.map { try Money($0, currency: currency) },
+            maturityDate: hasMaturityDate && supportsMaturityDate
+                ? try Self.financialDate(from: maturityDate) : nil,
+            renewalDate: hasRenewalDate && supportsRenewalDate
+                ? try Self.financialDate(from: renewalDate) : nil
         )
         let valuation = try Valuation(assetID: id, value: Money(value, currency: currency), asOf: valuationDate, source: "手动录入", method: .manual)
         return AssetEditorBuildResult(asset: asset, valuation: valuation)
@@ -125,6 +154,25 @@ public struct AssetEditorDraft: Identifiable, Sendable {
             return nil
         }
         return Decimal(string: value, locale: Locale(identifier: "en_US_POSIX"))
+    }
+
+    private static func financialDate(from date: Date) throws -> FinancialDate {
+        let components = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        guard let year = components.year,
+              let month = components.month,
+              let day = components.day else {
+            throw AssetEditorDraftError.invalidReminderDate
+        }
+        return try FinancialDate(year: year, month: month, day: day)
+    }
+
+    private static func date(from date: FinancialDate) -> Date? {
+        Calendar.current.date(from: DateComponents(
+            year: date.year,
+            month: date.month,
+            day: date.day,
+            hour: 12
+        ))
     }
 }
 
@@ -161,6 +209,33 @@ struct AssetEditor: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                if draft.supportsMaturityDate || draft.supportsRenewalDate {
+                    Section("提醒日期（可选）") {
+                        if draft.supportsMaturityDate {
+                            Toggle("设置到期日", isOn: $draft.hasMaturityDate)
+                            if draft.hasMaturityDate {
+                                DatePicker(
+                                    "到期日",
+                                    selection: $draft.maturityDate,
+                                    displayedComponents: .date
+                                )
+                            }
+                        }
+                        if draft.supportsRenewalDate {
+                            Toggle("设置续期日", isOn: $draft.hasRenewalDate)
+                            if draft.hasRenewalDate {
+                                DatePicker(
+                                    "续期日",
+                                    selection: $draft.renewalDate,
+                                    displayedComponents: .date
+                                )
+                            }
+                        }
+                        Text("Prism 只提醒你复核，不会自动赎回、续期或执行交易。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 TextField("当前价值", text: $draft.currentValue).accessibilityLabel("当前价值")
                 TextField("成本基础（可选）", text: $draft.costBasis)
                 TextField("数量（可选）", text: $draft.quantity)
@@ -177,18 +252,19 @@ struct AssetEditor: View {
             }
             .padding()
         }
-        .frame(width: 520, height: 560)
+        .frame(width: 540, height: 680)
         .navigationTitle(title)
         .interactiveDismissDisabled(state.isSaving)
         .onChange(of: draft.tradingVenue) { _, _ in
             draft.applyVenueDefaults()
         }
         .onChange(of: draft.category) { _, category in
-            guard category != .stock, category != .fund, category != .bond else {
-                return
+            if category != .stock, category != .fund, category != .bond {
+                draft.tradingVenue = nil
+                draft.instrumentSymbol = ""
             }
-            draft.tradingVenue = nil
-            draft.instrumentSymbol = ""
+            if !draft.supportsMaturityDate { draft.hasMaturityDate = false }
+            if !draft.supportsRenewalDate { draft.hasRenewalDate = false }
         }
     }
 
@@ -209,6 +285,7 @@ struct AssetEditor: View {
             case .invalidCostBasis: "成本基础必须是非负数字。"
             case .invalidQuantity: "数量必须是非负数字。"
             case .invalidInstrument: "请选择匹配市场和币种的交易场所，并输入有效证券代码。"
+            case .invalidReminderDate: "到期日或续期日无效，请重新选择。"
             case .currencyChangeRequiresMigration: "已有估值的资产不能直接更改币种，请使用后续迁移流程。"
             }
         } catch { errorText = "输入无法创建有效资产。" }

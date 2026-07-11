@@ -8,7 +8,7 @@ func initialSectionIsDashboard() {
 
 @Test("Every primary section has a stable title and symbol")
 func sectionsHavePresentationMetadata() {
-    #expect(AppSection.allCases.count == 8)
+    #expect(AppSection.allCases.count == 9)
     #expect(AppSection.allCases.allSatisfy { !$0.title.isEmpty })
     #expect(AppSection.allCases.allSatisfy { !$0.systemImage.isEmpty })
 }
@@ -21,7 +21,7 @@ func searchScopeIsExplicit() {
 @Test("Sidebar exposes only implemented workspaces")
 func sidebarExcludesPlaceholderDestinations() {
     #expect(AppSection.sidebarSections == [
-        .dashboard, .assets, .analysis, .intelligence, .plans, .dataQuality,
+        .dashboard, .assets, .analysis, .intelligence, .plans, .reminders, .dataQuality,
     ])
     #expect(!AppSection.sidebarSections.contains(.reports))
     #expect(!AppSection.sidebarSections.contains(.settings))
@@ -30,8 +30,10 @@ func sidebarExcludesPlaceholderDestinations() {
 @Test("Global toolbar does not duplicate workspace actions")
 func globalToolbarScopeIsExplicit() {
     #expect(!AppSection.intelligence.showsGlobalRefresh)
+    #expect(!AppSection.reminders.showsGlobalRefresh)
     #expect(AppSection.dashboard.showsGlobalRefresh)
     #expect(!AppSection.assets.showsGlobalAddAsset)
     #expect(!AppSection.intelligence.showsGlobalAddAsset)
+    #expect(!AppSection.reminders.showsGlobalAddAsset)
     #expect(AppSection.dashboard.showsGlobalAddAsset)
 }

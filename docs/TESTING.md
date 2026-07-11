@@ -102,6 +102,23 @@ swift test --filter EncryptedSQLiteLedgerRepositoryTests
 swift test --filter PhaseCMarketBenchmarkTests
 ```
 
+## 本地提醒与系统投递门禁
+
+| 类别 | 要求 |
+| --- | --- |
+| Evidence | 到期/续期日期向后兼容；目标、应急金、配置和过期提醒必须来自现有账本或确定性引擎，无证据不生成 |
+| Boundaries | 30 天窗口按本地日历计算；归档实体排除；最多 500 项且排序和稳定 ID 可复现 |
+| Product scope | 短期涨跌不触发交易导向提醒；文案只要求复核，不提出具体证券或自动执行动作 |
+| Notification privacy | 默认关闭且只在显式操作后请求权限；系统通知只包含待复核数量，不含名称、金额或财务状态 |
+| Runtime | 运行时按账本 revision、本地日期和偏好替换下一次通知；退出后不承诺后台更新；登录项状态以 `SMAppService` 为准 |
+| Deletion | 彻底删除同时移除摘要通知和登录项；任一系统注册清理失败不得宣称全部成功 |
+
+专项命令：
+
+```bash
+swift test --filter 'FinancialReminderEngineTests|ReminderNotificationTests|LaunchAtLoginControllerTests|CompleteLocalDataDeletionTests'
+```
+
 ## Phase B 必过类别
 
 | 类别 | 要求 |
@@ -112,7 +129,7 @@ swift test --filter PhaseCMarketBenchmarkTests
 | Codable | 输入和派生结果往返编码不变；任何公式版本或派生字段篡改必须失败 |
 | Migration | schema 2 且无分析输入的旧密文延迟迁移；更旧、未知或损坏 schema 失败关闭 |
 | Privacy | 数据文件 owner-only，无明文 sidecar，Keychain 密钥为 when-unlocked device-only |
-| Complete deletion | 输入精确短语后停止调度并释放存储；只删除构建隔离的 Application Support 目录、Prism 偏好域和四个精确 Keychain 服务；外部导出不受影响；部分失败必须可见且可重试 |
+| Complete deletion | 输入精确短语后停止调度并释放存储；只删除构建隔离的 Application Support 目录、Prism 偏好域、四个精确 Keychain 服务及 Prism 通知/登录项；外部导出不受影响；部分失败必须可见且可重试 |
 | Product scope | 不得生成银行/券商直连、自动交易、具体证券推荐、税务申报或家庭多成员能力 |
 
 ## 性能基准
@@ -149,5 +166,7 @@ Phase C 基准同样使用已缓存的 Release 测试包。刷新路径覆盖 Pr
 9. 在“设置 → 数据”创建 `.prismbackup`，用错误口令确认失败后以正确口令打开；核对摘要，再确认恢复只增加一个本地 revision。取消、错误口令和保存失败均不得改变现有账本。
 10. 在资产工作区以标准列与重命名列各导入一个 CSV；确认错误行可导出、可能重复默认不选、重复文件被阻止，且无后续依赖的批次可从“导入历史”整批撤销。
 11. 在“设置 → 数据”分别导出 JSON 与 CSV；确认系统保存面板默认扩展名正确、取消不显示错误、界面明确提示文件未加密，并用文本编辑器或电子表格检查内容。
+12. 为理财和保险资产录入到期/续期日，建立临近目标、低应急金、越界配置与过期估值；确认提醒中心数量、分组、证据文案和侧边栏徽标同步，短期价格变化不生成交易提示。
+13. 在“设置 → 提醒”显式启用通知，确认系统权限只请求一次、通知正文不含名称和金额；修改提醒时间后只保留下一次摘要。再在“设置 → 常规”启用/关闭登录项并核对系统状态。彻底删除应同时清除通知与登录项。
 
 若机器锁屏或自动化无法读取窗口，只能记录“构建/启动进程验证通过”，不得把视觉和交互步骤标记完成。

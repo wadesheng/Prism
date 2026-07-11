@@ -8,6 +8,9 @@ struct PrismApp: App {
     @State private var preferences = AppPreferences()
     @State private var providerPreferences = MarketDataProviderPreferences()
     @State private var intelligencePreferences = IntelligencePreferences()
+    @State private var reminderPreferences = ReminderPreferences()
+    @State private var reminderNotificationController = ReminderNotificationController()
+    @State private var launchAtLoginController = LaunchAtLoginController()
 
     var body: some Scene {
         WindowGroup("Prism", id: "main") {
@@ -15,7 +18,9 @@ struct PrismApp: App {
                 context: context,
                 preferences: preferences,
                 providerPreferences: providerPreferences,
-                intelligencePreferences: intelligencePreferences
+                intelligencePreferences: intelligencePreferences,
+                reminderPreferences: reminderPreferences,
+                reminderNotificationController: reminderNotificationController
             )
                 .frame(minWidth: 980, minHeight: 640)
         }
@@ -29,7 +34,10 @@ struct PrismApp: App {
                 context: context,
                 preferences: preferences,
                 providerPreferences: providerPreferences,
-                intelligencePreferences: intelligencePreferences
+                intelligencePreferences: intelligencePreferences,
+                reminderPreferences: reminderPreferences,
+                reminderNotificationController: reminderNotificationController,
+                launchAtLoginController: launchAtLoginController
             )
         }
     }
@@ -40,6 +48,8 @@ private struct BootstrapView: View {
     let preferences: AppPreferences
     let providerPreferences: MarketDataProviderPreferences
     let intelligencePreferences: IntelligencePreferences
+    let reminderPreferences: ReminderPreferences
+    let reminderNotificationController: ReminderNotificationController
     @Environment(\.scenePhase) private var scenePhase
     @State private var showOnboarding = false
 
@@ -79,7 +89,9 @@ private struct BootstrapView: View {
                     if scenePhase == .active {
                         context.intelligenceController?.startScheduling()
                     }
-                }
+                },
+                reminderPreferences: reminderPreferences,
+                reminderNotificationController: reminderNotificationController
             )
             .sheet(isPresented: $showOnboarding) {
                 OnboardingView(
@@ -165,6 +177,7 @@ private struct BootstrapView: View {
             case .storage: "本地数据库与缓存"
             case .keychain: "钥匙串密钥"
             case .preferences: "应用偏好"
+            case .systemRegistrations: "系统通知与登录项"
             }
         }.joined(separator: "、")
     }

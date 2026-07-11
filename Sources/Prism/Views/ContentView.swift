@@ -8,15 +8,19 @@ struct ContentView: View {
     let intelligenceController: HoldingsIntelligenceController?
     let intelligenceFailureMessage: String?
     let retryIntelligence: (() async -> Void)?
+    let reminderPreferences: ReminderPreferences
+    let reminderNotificationController: ReminderNotificationController
     @State private var selection = AppSection.initial
     @State private var query = ""
     @State private var showAssetEditor = false
     @State private var showAssetImport = false
     @State private var referenceDate = Date()
+    @State private var financialReminders: [FinancialReminder] = []
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         NavigationSplitView {
-            SidebarView(selection: $selection)
+            SidebarView(selection: $selection, reminderCount: financialReminders.count)
         } detail: {
             detail
                 .modifier(SectionSearchModifier(section: selection, query: $query))
@@ -56,13 +60,31 @@ struct ContentView: View {
             AssetImportView(store: store)
         }
         .onAppear {
-            referenceDate = Date()
+            let nextReference = max(Date(), store.snapshot?.updatedAt ?? Date())
+            referenceDate = nextReference
+            refreshReminders(referenceDate: nextReference)
         }
         .onChange(of: store.snapshot?.revision) { _, _ in
-            referenceDate = max(Date(), store.snapshot?.updatedAt ?? Date())
+            let nextReference = max(Date(), store.snapshot?.updatedAt ?? Date())
+            referenceDate = nextReference
+            refreshReminders(referenceDate: nextReference)
         }
         .onChange(of: selection) { _, _ in
             query = ""
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                let nextReference = max(Date(), store.snapshot?.updatedAt ?? Date())
+                referenceDate = nextReference
+                refreshReminders(referenceDate: nextReference)
+            }
+        }
+        .task(id: reminderSynchronizationID) {
+            await reminderNotificationController.synchronize(
+                reminderCount: financialReminders.count,
+                preferences: reminderPreferences,
+                now: referenceDate
+            )
         }
     }
 
@@ -116,6 +138,11 @@ struct ContentView: View {
                             snapshot: snapshot,
                             referenceDate: referenceDate
                         )
+                    case .reminders:
+                        FinancialReminderCenterView(
+                            reminders: financialReminders,
+                            referenceDate: referenceDate
+                        )
                     case .intelligence:
                         HoldingsIntelligenceView(
                             controller: intelligenceController,
@@ -137,6 +164,24 @@ struct ContentView: View {
                 ContentUnavailableView("账本不可用", systemImage: "tray")
             }
         }
+    }
+
+    private func refreshReminders(referenceDate: Date) {
+        guard let snapshot = store.snapshot else {
+            financialReminders = []
+            return
+        }
+        financialReminders = FinancialReminderEngine().evaluate(
+            ledger: snapshot,
+            referenceDate: referenceDate,
+            timeZone: .current
+        )
+    }
+
+    private var reminderSynchronizationID: String {
+        let revision = store.snapshot?.revision ?? -1
+        let day = Calendar.current.ordinality(of: .day, in: .era, for: referenceDate) ?? 0
+        return "\(revision):\(day):\(reminderPreferences.systemNotificationsEnabled):\(reminderPreferences.deliveryHour):\(financialReminders.count)"
     }
 
     private func refresh() {

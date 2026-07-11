@@ -3,14 +3,20 @@ import SwiftUI
 struct GeneralSettingsView: View {
     let context: SharedAppContext
     let preferences: AppPreferences
+    let launchAtLoginController: LaunchAtLoginController
 
     @State private var selectedCurrency: Currency
     @State private var isSavingCurrency = false
     @State private var saveError: String?
 
-    init(context: SharedAppContext, preferences: AppPreferences) {
+    init(
+        context: SharedAppContext,
+        preferences: AppPreferences,
+        launchAtLoginController: LaunchAtLoginController
+    ) {
         self.context = context
         self.preferences = preferences
+        self.launchAtLoginController = launchAtLoginController
         _selectedCurrency = State(
             initialValue: context.store?.snapshot?.reportingCurrency
                 ?? preferences.preferredReportCurrency
@@ -60,15 +66,52 @@ struct GeneralSettingsView: View {
 
             Section("启动") {
                 LabeledContent("登录时启动", value: launchPreferenceStatus)
-                Text("当前版本没有接入 macOS 登录项服务；这里只读显示已记录的偏好，不会更改系统登录项。")
+                Text("启用后，macOS 会在你登录时打开 Prism，以便应用运行期间更新日报、资讯和提醒。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                HStack {
+                    if launchAtLoginController.status == .enabled
+                        || launchAtLoginController.status == .requiresApproval {
+                        Button("关闭登录时启动", role: .destructive) {
+                            Task {
+                                await launchAtLoginController.disable(
+                                    preferences: preferences
+                                )
+                            }
+                        }
+                    } else {
+                        Button("启用登录时启动…") {
+                            Task {
+                                await launchAtLoginController.enable(
+                                    preferences: preferences
+                                )
+                            }
+                        }
+                    }
+                    if launchAtLoginController.status == .requiresApproval {
+                        Button("打开系统登录项设置") {
+                            launchAtLoginController.openSystemSettings()
+                        }
+                    }
+                    if launchAtLoginController.isWorking {
+                        ProgressView().controlSize(.small)
+                            .accessibilityLabel("正在更新登录项")
+                    }
+                }
+                .disabled(launchAtLoginController.isWorking)
+                if let error = launchAtLoginController.errorMessage {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                }
             }
         }
         .formStyle(.grouped)
         .onChange(of: activeReportingCurrency, initial: true) { _, currency in
             guard !isSavingCurrency, let currency else { return }
             selectedCurrency = currency
+        }
+        .task {
+            await launchAtLoginController.refresh(preferences: preferences)
         }
     }
 
@@ -101,9 +144,13 @@ struct GeneralSettingsView: View {
     }
 
     private var launchPreferenceStatus: String {
-        preferences.launchAtLoginPreference
-            ? "偏好已记录为开启（未应用）"
-            : "关闭（只读）"
+        switch launchAtLoginController.status {
+        case .unknown: "正在检查"
+        case .disabled: "关闭"
+        case .enabled: "已启用"
+        case .requiresApproval: "等待 macOS 批准"
+        case .unavailable: "当前应用包不可用"
+        }
     }
 
     private func updateReportingCurrency(_ currency: Currency) {

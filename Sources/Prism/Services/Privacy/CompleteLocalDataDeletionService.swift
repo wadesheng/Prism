@@ -1,6 +1,8 @@
 import Foundation
 import LocalAuthentication
 import Security
+import ServiceManagement
+import UserNotifications
 
 enum LocalDataDeletionConfirmation {
     static let requiredPhrase = "永久删除"
@@ -14,6 +16,7 @@ enum LocalDataDeletionComponent: String, CaseIterable, Hashable, Sendable {
     case storage
     case keychain
     case preferences
+    case systemRegistrations
 }
 
 enum LocalDataDeletionError: Error, Equatable, Sendable {
@@ -28,15 +31,18 @@ struct CompleteLocalDataDeletionService: Sendable {
     private let storage: any LocalDataComponentDeleting
     private let keychain: any LocalDataComponentDeleting
     private let preferences: any LocalDataComponentDeleting
+    private let systemRegistrations: any LocalDataComponentDeleting
 
     init(
         storage: any LocalDataComponentDeleting,
         keychain: any LocalDataComponentDeleting,
-        preferences: any LocalDataComponentDeleting
+        preferences: any LocalDataComponentDeleting,
+        systemRegistrations: any LocalDataComponentDeleting = NoopLocalDataComponentPurger()
     ) {
         self.storage = storage
         self.keychain = keychain
         self.preferences = preferences
+        self.systemRegistrations = systemRegistrations
     }
 
     static func live(
@@ -56,7 +62,8 @@ struct CompleteLocalDataDeletionService: Sendable {
             preferences: PrismPreferencesPurger(
                 defaults: defaults,
                 domainName: bundleIdentifier
-            )
+            ),
+            systemRegistrations: PrismSystemRegistrationPurger()
         )
     }
 
@@ -65,7 +72,8 @@ struct CompleteLocalDataDeletionService: Sendable {
         for (component, purger) in [
             (LocalDataDeletionComponent.storage, storage),
             (.keychain, keychain),
-            (.preferences, preferences)
+            (.preferences, preferences),
+            (.systemRegistrations, systemRegistrations)
         ] {
             do {
                 try await purger.delete()
@@ -75,6 +83,30 @@ struct CompleteLocalDataDeletionService: Sendable {
         }
         guard incomplete.isEmpty else {
             throw LocalDataDeletionError.incomplete(incomplete)
+        }
+    }
+}
+
+struct NoopLocalDataComponentPurger: LocalDataComponentDeleting {
+    func delete() async throws {}
+}
+
+struct PrismSystemRegistrationPurger: LocalDataComponentDeleting {
+    func delete() async throws {
+        let identifiers = [ReminderNotificationPlan.summaryIdentifier]
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: identifiers)
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
+        try await MainActor.run {
+            let service = SMAppService.mainApp
+            switch service.status {
+            case .enabled, .requiresApproval:
+                try service.unregister()
+            case .notRegistered, .notFound:
+                break
+            @unknown default:
+                try service.unregister()
+            }
         }
     }
 }

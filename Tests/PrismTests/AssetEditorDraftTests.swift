@@ -68,6 +68,29 @@ struct AssetEditorDraftTests {
         #expect(try draft.build().asset.instrumentIdentifier == identifier)
     }
 
+    @Test("Draft preserves maturity and renewal evidence for reminders")
+    func reminderDates() throws {
+        let maturity = try FinancialDate(year: 2027, month: 1, day: 15)
+        let renewal = try FinancialDate(year: 2026, month: 12, day: 1)
+        let asset = try Asset(
+            name: "储蓄保险",
+            category: .insuranceCashValue,
+            market: .notApplicable,
+            currency: .cny,
+            liquidity: .low,
+            maturityDate: maturity,
+            renewalDate: renewal
+        )
+        var draft = AssetEditorDraft(asset: asset, valuation: nil)
+        draft.currentValue = "80000"
+
+        let rebuilt = try draft.build().asset
+        #expect(rebuilt.maturityDate == maturity)
+        #expect(rebuilt.renewalDate == renewal)
+        #expect(draft.supportsMaturityDate)
+        #expect(draft.supportsRenewalDate)
+    }
+
     @Test("Draft exposes field-specific validation failures")
     func validation() {
         var draft = AssetEditorDraft()

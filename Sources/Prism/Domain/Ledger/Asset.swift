@@ -46,6 +46,8 @@ public struct Asset: Codable, Hashable, Sendable {
     public let instrumentIdentifier: InstrumentIdentifier?
     public let quantity: Decimal?
     public let costBasis: Money?
+    public let maturityDate: FinancialDate?
+    public let renewalDate: FinancialDate?
     public let isArchived: Bool
 
     public init(
@@ -58,6 +60,8 @@ public struct Asset: Codable, Hashable, Sendable {
         instrumentIdentifier: InstrumentIdentifier? = nil,
         quantity: Decimal? = nil,
         costBasis: Money? = nil,
+        maturityDate: FinancialDate? = nil,
+        renewalDate: FinancialDate? = nil,
         isArchived: Bool = false
     ) throws {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -91,12 +95,14 @@ public struct Asset: Codable, Hashable, Sendable {
         self.instrumentIdentifier = instrumentIdentifier
         self.quantity = quantity
         self.costBasis = costBasis
+        self.maturityDate = maturityDate
+        self.renewalDate = renewalDate
         self.isArchived = isArchived
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, category, market, currency, liquidity, instrumentIdentifier
-        case quantity, costBasis, isArchived
+        case quantity, costBasis, maturityDate, renewalDate, isArchived
     }
 
     public init(from decoder: Decoder) throws {
@@ -114,6 +120,8 @@ public struct Asset: Codable, Hashable, Sendable {
             ),
             quantity: container.decodeIfPresent(Decimal.self, forKey: .quantity),
             costBasis: container.decodeIfPresent(Money.self, forKey: .costBasis),
+            maturityDate: container.decodeIfPresent(FinancialDate.self, forKey: .maturityDate),
+            renewalDate: container.decodeIfPresent(FinancialDate.self, forKey: .renewalDate),
             isArchived: container.decode(Bool.self, forKey: .isArchived)
         )
     }
