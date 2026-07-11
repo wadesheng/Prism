@@ -132,7 +132,7 @@ Bound all strings to 256 UTF-8 bytes, require HTTPS terms/source URLs, supported
 - Create: `Sources/Prism/Services/MarketData/ProviderContract.swift`
 - Test: `Tests/PrismTests/MarketDataProviderContractTests.swift`
 
-- [ ] **Step 1: Write failing fake-provider contract tests for success, timeout, 429, malformed data, cancellation, and oversized batches**
+- [x] **Step 1: Write failing fake-provider contract tests for success, timeout, 429, malformed data, cancellation, and oversized batches**
 
 ```swift
 public protocol QuoteProvider: Sendable {
@@ -148,13 +148,13 @@ public protocol FXRateProvider: Sendable {
 
 Expected typed errors: `.timeout`, `.rateLimited(retryAfter:)`, `.unauthorized`, `.licenseNotPermitted`, `.malformedResponse`, `.unsupportedInstrument`, `.cancelled`, and `.batchTooLarge`.
 
-- [ ] **Step 2: Run `swift test --filter MarketDataProviderContractTests` and verify missing protocols**
+- [x] **Step 2: Run `swift test --filter MarketDataProviderContractTests` and verify missing protocols**
 
-- [ ] **Step 3: Implement descriptors, requests capped at 100 instruments/pairs, and reusable contract assertions**
+- [x] **Step 3: Implement descriptors, requests capped at 100 instruments/pairs, and reusable contract assertions**
 
-- [ ] **Step 4: Run focused and full tests**
+- [x] **Step 4: Run focused and full tests**
 
-- [ ] **Step 5: Commit `feat: define bounded market data provider contracts`**
+- [x] **Step 5: Commit `feat: define bounded market data provider contracts`**
 
 ### Task 4: Separate Encrypted Market Cache and Stale Policy
 
