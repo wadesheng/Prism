@@ -20,6 +20,6 @@
 
 ### Task 3: Beta gate
 
-- [ ] Run focused and complete test suites plus distribution-key compilation.
-- [ ] Rebuild and verify the Universal 2 local package and process startup.
-- [ ] Document first-run behavior and privacy boundary.
+- [x] Run focused and complete test suites plus distribution-key compilation.
+- [x] Rebuild and verify the Universal 2 local package and process startup.
+- [x] Document first-run behavior and privacy boundary.
