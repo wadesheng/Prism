@@ -633,9 +633,26 @@ public struct ActionPlan: Identifiable, Codable, Equatable, Sendable {
     }
 
     private static func canonicalTasks(_ tasks: [ActionPlanTask]) -> Bool {
-        let keys = tasks.map { "\($0.categorySnapshot.category.rawValue)|\($0.id.uuidString)" }
-        return keys == keys.sorted() && Set(tasks.map(\.id)).count == tasks.count &&
+        let sorted = tasks.sorted {
+            let lhsRank = priorityRank($0.priority)
+            let rhsRank = priorityRank($1.priority)
+            if lhsRank != rhsRank { return lhsRank < rhsRank }
+            if $0.categorySnapshot.category != $1.categorySnapshot.category {
+                return $0.categorySnapshot.category.rawValue < $1.categorySnapshot.category.rawValue
+            }
+            return $0.id.uuidString < $1.id.uuidString
+        }
+        return tasks == sorted && Set(tasks.map(\.id)).count == tasks.count &&
             Set(tasks.map { $0.categorySnapshot.category }).count == tasks.count
+    }
+
+    private static func priorityRank(_ priority: ActionPlanPriority) -> Int {
+        switch priority {
+        case .critical: 0
+        case .high: 1
+        case .medium: 2
+        case .low: 3
+        }
     }
 
     private static func canonicalReviews(_ reviews: [ActionPlanReview]) -> Bool {
