@@ -84,6 +84,19 @@ public final class AppStore {
         }
     }
 
+    @discardableResult
+    public func restoreLedger(from imported: LedgerSnapshot) async -> Bool {
+        await mutate { current in
+            try self.replacingSnapshot(
+                in: current,
+                portfolio: imported.portfolio,
+                exchangeRateBook: imported.exchangeRateBook,
+                reportingCurrency: imported.reportingCurrency,
+                analysisInputState: imported.analysisInputState
+            )
+        }
+    }
+
     public func addAsset(_ asset: Asset) async {
         await mutate { current in
             guard !current.portfolio.assets.contains(where: { $0.id == asset.id }) else {

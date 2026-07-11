@@ -99,7 +99,7 @@ git commit -m "feat: add encrypted ledger backup codec"
 - Create: `Sources/Prism/Features/Backup/BackupRestorePreview.swift`
 - Create: `Tests/PrismTests/BackupRestorePreviewTests.swift`
 
-- [ ] **Step 1: Write failing atomic restore tests**
+- [x] **Step 1: Write failing atomic restore tests**
 
 Test `restoreLedger(from:)` with an imported revision older, equal and newer than the current revision. It must preserve imported portfolio/rates/reporting currency/analysis inputs, use exactly `current.revision + 1`, use the monotonic local clock, save with `expectedRevision: current.revision`, and publish only after repository success. Save failure, concurrent mutation and maximum revision must leave the current snapshot unchanged.
 
@@ -111,13 +111,13 @@ let succeeded = await store.restoreLedger(from: imported)
 #expect(store.snapshot?.revision == current.revision + 1)
 ```
 
-- [ ] **Step 2: Run the restore tests and verify RED**
+- [x] **Step 2: Run the restore tests and verify RED**
 
 Run: `swift test --filter 'AppStoreTests.restore|BackupRestorePreviewTests'`
 
 Expected: compilation fails because the restore method and preview do not exist.
 
-- [ ] **Step 3: Implement one-CAS ledger restore**
+- [x] **Step 3: Implement one-CAS ledger restore**
 
 Add:
 
@@ -138,11 +138,11 @@ public func restoreLedger(from imported: LedgerSnapshot) async -> Bool {
 
 Do not accept imported revision or timestamp as the local CAS identity. Reuse existing mutation error mapping and add no destructive database/file operation.
 
-- [ ] **Step 4: Implement deterministic restore preview**
+- [x] **Step 4: Implement deterministic restore preview**
 
 `BackupRestorePreview` must expose exported date, source revision/timestamp, reporting currency, active/archived asset count, active/archived liability count, valuation count, transaction count and goal count. Build it only from a validated decrypted payload and give every count a stable localized label.
 
-- [ ] **Step 5: Run tests and commit the restore boundary**
+- [x] **Step 5: Run tests and commit the restore boundary**
 
 Run: `swift test --filter 'AppStoreTests|BackupRestorePreviewTests'`
 

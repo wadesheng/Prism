@@ -697,6 +697,105 @@ struct AppStoreTests {
         #expect(try await repository.load() == initial)
     }
 
+    @Test("Restore rebases imported ledger data onto one local CAS revision")
+    @MainActor
+    func restoreRebasesImportedLedger() async throws {
+        let current = try makeSnapshot(revision: 4, updatedAt: initialDate)
+        let importedAsset = try makeAsset(name: "Imported asset")
+        let importedLiability = try makeLiability(name: "Imported debt", balance: 500)
+        let imported = try makeSnapshot(
+            assets: [importedAsset],
+            liabilities: [importedLiability],
+            reportingCurrency: .usd,
+            revision: 99,
+            updatedAt: Date(timeIntervalSinceReferenceDate: 1_000)
+        )
+        let repository = ControllableRepository(loadBehavior: .succeed(current))
+        let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
+        await store.load()
+
+        let succeeded = await store.restoreLedger(from: imported)
+
+        #expect(succeeded)
+        #expect(store.snapshot?.portfolio == imported.portfolio)
+        #expect(store.snapshot?.exchangeRateBook == imported.exchangeRateBook)
+        #expect(store.snapshot?.reportingCurrency == imported.reportingCurrency)
+        #expect(store.snapshot?.analysisInputState == imported.analysisInputState)
+        #expect(store.snapshot?.revision == 5)
+        #expect(store.snapshot?.updatedAt == mutationDate)
+        #expect(await repository.saveExpectations() == [4])
+        #expect(await repository.saves() == [store.snapshot])
+    }
+
+    @Test("Restore failure and revision overflow preserve the current ledger")
+    @MainActor
+    func restoreFailsAtomically() async throws {
+        let current = try makeSnapshot(revision: 4)
+        let imported = try makeSnapshot(
+            assets: [makeAsset(name: "Imported")],
+            revision: 99
+        )
+        let failingRepository = ControllableRepository(
+            loadBehavior: .succeed(current),
+            failSaves: true
+        )
+        let failingStore = AppStore(
+            repository: failingRepository,
+            clock: FixedClock(date: mutationDate)
+        )
+        await failingStore.load()
+
+        #expect(await failingStore.restoreLedger(from: imported) == false)
+        #expect(failingStore.snapshot == current)
+        #expect(failingStore.lastError == .repository(.saveFailed))
+
+        let maximum = try makeSnapshot(revision: .max)
+        let maximumRepository = ControllableRepository(loadBehavior: .succeed(maximum))
+        let maximumStore = AppStore(
+            repository: maximumRepository,
+            clock: FixedClock(date: mutationDate)
+        )
+        await maximumStore.load()
+        #expect(await maximumStore.restoreLedger(from: imported) == false)
+        #expect(maximumStore.snapshot == maximum)
+        #expect(maximumStore.lastError == .revisionOverflow)
+        #expect(await maximumRepository.saves().isEmpty)
+    }
+
+    @Test("Concurrent restore is rejected while the first atomic save is pending")
+    @MainActor
+    func concurrentRestoreIsBusy() async throws {
+        let current = try makeSnapshot(revision: 2)
+        let firstImported = try makeSnapshot(
+            assets: [makeAsset(name: "First import")],
+            revision: 40
+        )
+        let secondImported = try makeSnapshot(
+            assets: [makeAsset(name: "Second import")],
+            revision: 50
+        )
+        let repository = ControllableRepository(
+            loadBehavior: .succeed(current),
+            suspendSaves: true
+        )
+        let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
+        await store.load()
+
+        let first = Task { @MainActor in
+            await store.restoreLedger(from: firstImported)
+        }
+        await repository.waitUntilSaveSuspends()
+
+        #expect(await store.restoreLedger(from: secondImported) == false)
+        #expect(store.lastError == .busy)
+        #expect(store.snapshot == current)
+
+        await repository.resumeSave()
+        #expect(await first.value)
+        #expect(store.snapshot?.portfolio == firstImported.portfolio)
+        #expect(store.snapshot?.revision == 3)
+    }
+
     private func makeSnapshot(
         assets: [Asset] = [],
         liabilities: [Liability] = [],
