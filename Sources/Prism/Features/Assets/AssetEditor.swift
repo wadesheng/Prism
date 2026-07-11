@@ -3,6 +3,7 @@ import SwiftUI
 
 public enum AssetEditorDraftError: Error, Equatable, Sendable {
     case invalidName, invalidCurrentValue, invalidCostBasis, invalidQuantity
+    case invalidInstrument
     case currencyChangeRequiresMigration
 }
 
@@ -37,8 +38,13 @@ public struct AssetEditorDraft: Identifiable, Sendable {
     public var costBasis = ""
     public var quantity = ""
     public var valuationDate = Date()
+    public var tradingVenue: TradingVenue?
+    public var instrumentSymbol = ""
     private var originalCurrency: Currency?
     public var isCurrencyLocked: Bool { originalCurrency != nil }
+    public var supportsInstrumentMapping: Bool {
+        category == .stock || category == .fund || category == .bond
+    }
 
     public init() {}
 
@@ -54,6 +60,8 @@ public struct AssetEditorDraft: Identifiable, Sendable {
         costBasis = asset.costBasis.map { NSDecimalNumber(decimal: $0.amount).stringValue } ?? ""
         quantity = asset.quantity.map { NSDecimalNumber(decimal: $0).stringValue } ?? ""
         valuationDate = valuation?.asOf ?? Date()
+        tradingVenue = asset.instrumentIdentifier?.venue
+        instrumentSymbol = asset.instrumentIdentifier?.symbol ?? ""
     }
 
     public func build() throws -> AssetEditorBuildResult {
@@ -71,12 +79,44 @@ public struct AssetEditorDraft: Identifiable, Sendable {
         else if let value = decimal(quantity), value >= 0 { parsedQuantity = value }
         else { throw AssetEditorDraftError.invalidQuantity }
 
+        let normalizedSymbol = instrumentSymbol.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        )
+        let instrumentIdentifier: InstrumentIdentifier?
+        switch (tradingVenue, normalizedSymbol.isEmpty) {
+        case (nil, true):
+            instrumentIdentifier = nil
+        case let (venue?, false):
+            guard supportsInstrumentMapping,
+                  venue.market == market,
+                  venue.currency == currency else {
+                throw AssetEditorDraftError.invalidInstrument
+            }
+            do {
+                instrumentIdentifier = try InstrumentIdentifier(
+                    venue: venue,
+                    symbol: normalizedSymbol
+                )
+            } catch {
+                throw AssetEditorDraftError.invalidInstrument
+            }
+        case (nil, false), (.some, true):
+            throw AssetEditorDraftError.invalidInstrument
+        }
+
         let asset = try Asset(
             id: id, name: name, category: category, market: market, currency: currency, liquidity: liquidity,
+            instrumentIdentifier: instrumentIdentifier,
             quantity: parsedQuantity, costBasis: try parsedCost.map { try Money($0, currency: currency) }
         )
         let valuation = try Valuation(assetID: id, value: Money(value, currency: currency), asOf: valuationDate, source: "手动录入", method: .manual)
         return AssetEditorBuildResult(asset: asset, valuation: valuation)
+    }
+
+    public mutating func applyVenueDefaults() {
+        guard let tradingVenue else { return }
+        market = tradingVenue.market
+        currency = tradingVenue.currency
     }
 
     private func decimal(_ text: String) -> Decimal? {
@@ -106,6 +146,21 @@ struct AssetEditor: View {
                     .disabled(draft.isCurrencyLocked)
                     .help(draft.isCurrencyLocked ? "已有估值的资产需要迁移流程才能更改币种" : "选择资产及估值使用的币种")
                 Picker("流动性", selection: $draft.liquidity) { ForEach(LiquidityLevel.allCases, id: \.self) { Text($0.displayName).tag($0) } }
+                if draft.supportsInstrumentMapping {
+                    Section("行情标识（可选）") {
+                        Picker("交易场所", selection: $draft.tradingVenue) {
+                            Text("不关联行情").tag(Optional<TradingVenue>.none)
+                            ForEach(TradingVenue.allCases, id: \.self) { venue in
+                                Text(venue.displayName).tag(Optional(venue))
+                            }
+                        }
+                        TextField("证券代码", text: $draft.instrumentSymbol)
+                            .textCase(.uppercase)
+                        Text("交易场所命名空间用于区分 A 股、港股和美股同名代码。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 TextField("当前价值", text: $draft.currentValue).accessibilityLabel("当前价值")
                 TextField("成本基础（可选）", text: $draft.costBasis)
                 TextField("数量（可选）", text: $draft.quantity)
@@ -125,6 +180,16 @@ struct AssetEditor: View {
         .frame(width: 520, height: 560)
         .navigationTitle(title)
         .interactiveDismissDisabled(state.isSaving)
+        .onChange(of: draft.tradingVenue) { _, _ in
+            draft.applyVenueDefaults()
+        }
+        .onChange(of: draft.category) { _, category in
+            guard category != .stock, category != .fund, category != .bond else {
+                return
+            }
+            draft.tradingVenue = nil
+            draft.instrumentSymbol = ""
+        }
     }
 
     private func save() {
@@ -143,6 +208,7 @@ struct AssetEditor: View {
             case .invalidCurrentValue: "当前价值必须是非负数字。"
             case .invalidCostBasis: "成本基础必须是非负数字。"
             case .invalidQuantity: "数量必须是非负数字。"
+            case .invalidInstrument: "请选择匹配市场和币种的交易场所，并输入有效证券代码。"
             case .currencyChangeRequiresMigration: "已有估值的资产不能直接更改币种，请使用后续迁移流程。"
             }
         } catch { errorText = "输入无法创建有效资产。" }

@@ -174,6 +174,7 @@ public final class AppStore {
                 market: asset.market,
                 currency: asset.currency,
                 liquidity: asset.liquidity,
+                instrumentIdentifier: asset.instrumentIdentifier,
                 quantity: asset.quantity,
                 costBasis: asset.costBasis,
                 isArchived: true

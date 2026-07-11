@@ -31,6 +31,9 @@ public enum AssetError: Error, Equatable, Sendable {
     case emptyName
     case invalidQuantity
     case costBasisCurrencyMismatch
+    case instrumentMarketMismatch
+    case instrumentCurrencyMismatch
+    case instrumentCategoryMismatch
 }
 
 public struct Asset: Codable, Hashable, Sendable {
@@ -40,6 +43,7 @@ public struct Asset: Codable, Hashable, Sendable {
     public let market: Market
     public let currency: Currency
     public let liquidity: LiquidityLevel
+    public let instrumentIdentifier: InstrumentIdentifier?
     public let quantity: Decimal?
     public let costBasis: Money?
     public let isArchived: Bool
@@ -51,6 +55,7 @@ public struct Asset: Codable, Hashable, Sendable {
         market: Market,
         currency: Currency,
         liquidity: LiquidityLevel,
+        instrumentIdentifier: InstrumentIdentifier? = nil,
         quantity: Decimal? = nil,
         costBasis: Money? = nil,
         isArchived: Bool = false
@@ -64,6 +69,18 @@ public struct Asset: Codable, Hashable, Sendable {
         if let costBasis, costBasis.currency != currency {
             throw AssetError.costBasisCurrencyMismatch
         }
+        if let instrumentIdentifier, instrumentIdentifier.market != market {
+            throw AssetError.instrumentMarketMismatch
+        }
+        if let instrumentIdentifier, instrumentIdentifier.currency != currency {
+            throw AssetError.instrumentCurrencyMismatch
+        }
+        if instrumentIdentifier != nil,
+           category != .stock,
+           category != .fund,
+           category != .bond {
+            throw AssetError.instrumentCategoryMismatch
+        }
 
         self.id = id
         self.name = name
@@ -71,13 +88,15 @@ public struct Asset: Codable, Hashable, Sendable {
         self.market = market
         self.currency = currency
         self.liquidity = liquidity
+        self.instrumentIdentifier = instrumentIdentifier
         self.quantity = quantity
         self.costBasis = costBasis
         self.isArchived = isArchived
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, category, market, currency, liquidity, quantity, costBasis, isArchived
+        case id, name, category, market, currency, liquidity, instrumentIdentifier
+        case quantity, costBasis, isArchived
     }
 
     public init(from decoder: Decoder) throws {
@@ -89,6 +108,10 @@ public struct Asset: Codable, Hashable, Sendable {
             market: container.decode(Market.self, forKey: .market),
             currency: container.decode(Currency.self, forKey: .currency),
             liquidity: container.decode(LiquidityLevel.self, forKey: .liquidity),
+            instrumentIdentifier: container.decodeIfPresent(
+                InstrumentIdentifier.self,
+                forKey: .instrumentIdentifier
+            ),
             quantity: container.decodeIfPresent(Decimal.self, forKey: .quantity),
             costBasis: container.decodeIfPresent(Money.self, forKey: .costBasis),
             isArchived: container.decode(Bool.self, forKey: .isArchived)

@@ -22,7 +22,7 @@
 - Test: `Tests/PrismTests/InstrumentIdentifierTests.swift`
 - Test: `Tests/PrismTests/AssetEditorDraftTests.swift`
 
-- [ ] **Step 1: Write failing identity and legacy-decoding tests**
+- [x] **Step 1: Write failing identity and legacy-decoding tests**
 
 ```swift
 @Test func namespacesPreventTickerCollisions() throws {
@@ -38,9 +38,9 @@
 }
 ```
 
-- [ ] **Step 2: Run `swift test --filter InstrumentIdentifierTests` and verify missing-type failures**
+- [x] **Step 2: Run `swift test --filter InstrumentIdentifierTests` and verify missing-type failures**
 
-- [ ] **Step 3: Implement bounded identity and optional Asset field**
+- [x] **Step 3: Implement bounded identity and optional Asset field**
 
 ```swift
 public enum TradingVenue: String, Codable, CaseIterable, Sendable {
@@ -70,7 +70,7 @@ public struct InstrumentIdentifier: Codable, Hashable, Sendable {
 
 Add `instrumentIdentifier: InstrumentIdentifier? = nil` to `Asset`, use `decodeIfPresent` for schema compatibility, preserve it in every AppStore archive/update reconstruction, and add venue/symbol controls only for stock/fund assets.
 
-- [ ] **Step 4: Run identity, asset, AppStore, encrypted legacy migration, and full tests**
+- [x] **Step 4: Run identity, asset, AppStore, encrypted legacy migration, and full tests**
 
 - [ ] **Step 5: Commit `feat: add namespaced market instrument identity`**
 

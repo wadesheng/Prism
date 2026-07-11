@@ -16,6 +16,8 @@ struct AssetEditorDraftTests {
         draft.costBasis = "10000"
         draft.quantity = "12.5"
         draft.valuationDate = Date(timeIntervalSinceReferenceDate: 123)
+        draft.tradingVenue = .shanghai
+        draft.instrumentSymbol = "510300"
 
         let result = try draft.build()
         let expectedCost = try Money(10_000, currency: .cny)
@@ -24,8 +26,46 @@ struct AssetEditorDraftTests {
         #expect(result.asset.name == "沪深300")
         #expect(result.asset.quantity == Decimal(string: "12.5"))
         #expect(result.asset.costBasis == expectedCost)
+        #expect(
+            result.asset.instrumentIdentifier
+                == (try InstrumentIdentifier(venue: .shanghai, symbol: "510300"))
+        )
         #expect(result.valuation.assetID == result.asset.id)
         #expect(result.valuation.value == expectedValue)
+    }
+
+    @Test("Draft requires a complete venue and symbol pair")
+    func instrumentPairValidation() throws {
+        var draft = AssetEditorDraft()
+        draft.name = "股票"
+        draft.category = .stock
+        draft.market = .unitedStates
+        draft.currency = .usd
+        draft.currentValue = "100"
+        draft.tradingVenue = .nasdaq
+
+        #expect(throws: AssetEditorDraftError.invalidInstrument) { try draft.build() }
+        draft.instrumentSymbol = "AAPL"
+        #expect(try draft.build().asset.instrumentIdentifier?.canonical == "XNAS:AAPL")
+    }
+
+    @Test("Existing draft preserves its instrument mapping")
+    func existingInstrumentMapping() throws {
+        let identifier = try InstrumentIdentifier(venue: .hongKong, symbol: "0700")
+        let asset = try Asset(
+            name: "腾讯控股",
+            category: .stock,
+            market: .hongKong,
+            currency: .hkd,
+            liquidity: .medium,
+            instrumentIdentifier: identifier
+        )
+        var draft = AssetEditorDraft(asset: asset, valuation: nil)
+        draft.currentValue = "50000"
+
+        #expect(draft.tradingVenue == .hongKong)
+        #expect(draft.instrumentSymbol == "0700")
+        #expect(try draft.build().asset.instrumentIdentifier == identifier)
     }
 
     @Test("Draft exposes field-specific validation failures")
