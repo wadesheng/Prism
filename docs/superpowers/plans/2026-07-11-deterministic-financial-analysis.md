@@ -149,7 +149,7 @@
 - Create: `docs/ANALYSIS_FORMULAS.md`
 - Modify: `docs/TESTING.md`
 
-- [ ] **Step 1: Document every formula, unit, unavailable condition, observation window and rounding point**
-- [ ] **Step 2: Run all golden, boundary, random-order, Codable and legacy-ledger migration tests**
-- [ ] **Step 3: Benchmark 10,000 transactions and 5,000 valuations; record latency and memory**
+- [x] **Step 1: Document every formula, unit, unavailable condition, observation window and rounding point**
+- [x] **Step 2: Run all golden, boundary, random-order, Codable and legacy-ledger migration tests**
+- [x] **Step 3: Benchmark 10,000 transactions and 5,000 valuations; record latency and memory**
 - [ ] **Step 4: Run full tests, independent build, complete input-to-report UI smoke test and `git diff --check`**
