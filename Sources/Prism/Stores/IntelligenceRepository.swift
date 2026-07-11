@@ -60,9 +60,11 @@ public struct IntelligenceState: Codable, Equatable, Sendable {
         }
         self.revision = revision
         self.updatedAt = updatedAt
-        self.sources = sources.sorted { $0.sourceID < $1.sourceID }
+        self.sources = canonicalizedIntelligenceStateValues(sources) {
+            $0.sourceID < $1.sourceID
+        }
         self.snapshot = snapshot
-        self.briefs = briefs.sorted {
+        self.briefs = canonicalizedIntelligenceStateValues(briefs) {
             if $0.date != $1.date { return Self.dateKey($0.date) < Self.dateKey($1.date) }
             if $0.timeZoneID != $1.timeZoneID { return $0.timeZoneID < $1.timeZoneID }
             return $0.revision < $1.revision
@@ -89,6 +91,18 @@ public struct IntelligenceState: Codable, Equatable, Sendable {
             conditionalStates: values.decode([String: NewsConditionalState].self, forKey: .conditionalStates)
         )
     }
+}
+
+private func canonicalizedIntelligenceStateValues<Element>(
+    _ values: [Element],
+    by areInIncreasingOrder: (Element, Element) -> Bool
+) -> [Element] {
+    guard values.count > 1 else { return values }
+    for index in 1..<values.count
+    where areInIncreasingOrder(values[index], values[index - 1]) {
+        return values.sorted(by: areInIncreasingOrder)
+    }
+    return values
 }
 
 public enum IntelligenceRepositoryError: Error, Equatable, Sendable {

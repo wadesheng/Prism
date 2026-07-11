@@ -754,7 +754,7 @@ git commit -m "feat: add holdings intelligence workspace"
 - Create: `docs/release/phase-d-intelligence-gate.md`
 - Modify: `README.md`
 
-- [ ] **Step 1: Write the failing full-size Release benchmark**
+- [x] **Step 1: Write the failing full-size Release benchmark**
 
 ```swift
 @Suite(.serialized) struct PhaseDIntelligenceBenchmarkTests {
@@ -769,17 +769,17 @@ git commit -m "feat: add holdings intelligence workspace"
 }
 ```
 
-- [ ] **Step 2: Run the benchmark in Release and verify the initial gate failure**
+- [x] **Step 2: Run the benchmark in Release and verify the initial gate failure**
 
 Run: `swift test -c release --filter PhaseDIntelligenceBenchmarkTests`
 
 Expected: FAIL until fixture, runner and measured limits are implemented.
 
-- [ ] **Step 3: Implement deterministic fixture/runner and document measured evidence**
+- [x] **Step 3: Implement deterministic fixture/runner and document measured evidence**
 
 Measure provider normalization, deduplication, relationship construction, brief generation, 32 MiB encrypted CAS save/load and maximum RSS. Use a fixed seed and dates, five cached Release runs, record median/max, hardware `Apple M4 / 48 GB`, macOS and Swift versions in `docs/release/phase-d-intelligence-gate.md`.
 
-- [ ] **Step 4: Run the complete commercial gate**
+- [x] **Step 4: Run the complete commercial gate**
 
 Run: `swift test && swift test -c release --filter PhaseDIntelligenceBenchmarkTests && swift build -c release && git diff --check`
 
@@ -789,7 +789,7 @@ Expected: all tests PASS, benchmark within documented limits, Release build succ
 
 In `docs/release/phase-d-intelligence-gate.md`, check off official-source terms review, absence of hard-coded secrets/scraping/cloud fallback, unlocked-window visual QA, keyboard/VoiceOver QA, corruption recovery, offline/partial/stale behavior, and independent review with no Critical or Important findings. Leave any item unchecked unless directly observed.
 
-- [ ] **Step 6: Update product documentation and commit the gate**
+- [x] **Step 6: Update product documentation and commit the gate**
 
 ```bash
 git add Tests/PrismTests/PhaseDIntelligenceBenchmarkTests.swift docs/release/phase-d-intelligence-gate.md README.md

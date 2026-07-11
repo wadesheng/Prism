@@ -60,6 +60,57 @@ struct EncryptedIntelligenceRepositoryTests {
         }
     }
 
+    @Test("Cached plaintext is invalidated even when ciphertext metadata is restored")
+    func authenticatedCacheFingerprintCannotBeSpoofed() async throws {
+        let location = temporaryLocation()
+        let repository = try await EncryptedIntelligenceRepository.open(
+            fileURL: location.file,
+            keyProvider: FixedIntelligenceCacheKeyProvider(key: key)
+        )
+        let state = try makeState(revision: 0)
+        try await repository.save(state, expectedRevision: nil)
+        let fixedModificationDate = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes(
+            [.modificationDate: fixedModificationDate],
+            ofItemAtPath: location.file.path
+        )
+        #expect(try await repository.load() == state)
+
+        let originalAttributes = try FileManager.default.attributesOfItem(
+            atPath: location.file.path
+        )
+        let originalModificationDate = try #require(
+            originalAttributes[.modificationDate] as? Date
+        )
+        let originalInode = try #require(
+            (originalAttributes[.systemFileNumber] as? NSNumber)?.uint64Value
+        )
+        let originalSize = try #require(
+            (originalAttributes[.size] as? NSNumber)?.intValue
+        )
+        let handle = try FileHandle(forUpdating: location.file)
+        defer { try? handle.close() }
+        try handle.seek(toOffset: UInt64(originalSize - 1))
+        let originalByte = try #require(try handle.read(upToCount: 1)?.first)
+        try handle.seek(toOffset: UInt64(originalSize - 1))
+        try handle.write(contentsOf: Data([originalByte ^ 1]))
+        try handle.synchronize()
+        try FileManager.default.setAttributes(
+            [.modificationDate: originalModificationDate],
+            ofItemAtPath: location.file.path
+        )
+        let restoredAttributes = try FileManager.default.attributesOfItem(
+            atPath: location.file.path
+        )
+        #expect((restoredAttributes[.systemFileNumber] as? NSNumber)?.uint64Value == originalInode)
+        #expect((restoredAttributes[.size] as? NSNumber)?.intValue == originalSize)
+        #expect(restoredAttributes[.modificationDate] as? Date == originalModificationDate)
+
+        await #expect(throws: EncryptedIntelligenceRepositoryError.decryptionFailed) {
+            try await repository.load()
+        }
+    }
+
     @Test("CAS and atomic writer failure preserve the prior state")
     func revisionAndAtomicity() async throws {
         let location = temporaryLocation()
@@ -88,6 +139,53 @@ struct EncryptedIntelligenceRepositoryTests {
             try await failing.save(try makeState(revision: 1), expectedRevision: 0)
         }
         #expect(try await repository.load() == initial)
+    }
+
+    @Test("A cache removed after atomic write is never published from memory")
+    func disappearingWrittenCacheIsNotPublished() async throws {
+        let location = temporaryLocation()
+        let repository = try EncryptedIntelligenceRepository.openForTesting(
+            fileURL: location.file,
+            keyProvider: FixedIntelligenceCacheKeyProvider(key: key),
+            writer: RemovingIntelligenceWriter()
+        )
+
+        try await repository.save(try makeState(revision: 0), expectedRevision: nil)
+        #expect(try await repository.load() == nil)
+    }
+
+    @Test("Concurrent repositories enforce one cross-instance CAS winner")
+    func concurrentRepositoriesHaveOneCASWinner() async throws {
+        let location = temporaryLocation()
+        let initialRepository = try await EncryptedIntelligenceRepository.open(
+            fileURL: location.file,
+            keyProvider: FixedIntelligenceCacheKeyProvider(key: key)
+        )
+        try await initialRepository.save(makeState(revision: 0), expectedRevision: nil)
+
+        let writer = RendezvousIntelligenceWriter()
+        let first = try EncryptedIntelligenceRepository.openForTesting(
+            fileURL: location.file,
+            keyProvider: FixedIntelligenceCacheKeyProvider(key: key),
+            writer: writer
+        )
+        let second = try EncryptedIntelligenceRepository.openForTesting(
+            fileURL: location.file,
+            keyProvider: FixedIntelligenceCacheKeyProvider(key: key),
+            writer: writer
+        )
+        let proposed = try makeState(revision: 1)
+        let outcomes = await withTaskGroup(of: ConcurrentSaveOutcome.self) { group in
+            group.addTask { await saveOutcome(repository: first, state: proposed) }
+            group.addTask { await saveOutcome(repository: second, state: proposed) }
+            var values: [ConcurrentSaveOutcome] = []
+            for await value in group { values.append(value) }
+            return values
+        }
+
+        #expect(outcomes.filter { $0 == .success }.count == 1)
+        #expect(outcomes.filter { $0 == .staleRevision }.count == 1)
+        #expect(outcomes.filter { $0 == .otherFailure }.isEmpty)
     }
 
     @Test("Corrupt state must be surfaced before explicit reset")
@@ -307,6 +405,50 @@ private struct FailingIntelligenceWriter: IntelligenceAtomicWriting {
         throw EncryptedIntelligenceRepositoryError.storage(
             operation: "injected intelligence write", code: EIO
         )
+    }
+}
+
+private struct RemovingIntelligenceWriter: IntelligenceAtomicWriting {
+    func write(_ data: Data, to url: URL) throws {
+        try SystemIntelligenceAtomicWriter().write(data, to: url)
+        try FileManager.default.removeItem(at: url)
+    }
+}
+
+private final class RendezvousIntelligenceWriter: IntelligenceAtomicWriting, @unchecked Sendable {
+    private let condition = NSCondition()
+    private var arrivals = 0
+
+    func write(_ data: Data, to url: URL) throws {
+        condition.lock()
+        arrivals += 1
+        if arrivals == 2 {
+            condition.broadcast()
+        } else {
+            _ = condition.wait(until: Date().addingTimeInterval(0.25))
+        }
+        condition.unlock()
+        try SystemIntelligenceAtomicWriter().write(data, to: url)
+    }
+}
+
+private enum ConcurrentSaveOutcome: Equatable, Sendable {
+    case success
+    case staleRevision
+    case otherFailure
+}
+
+private func saveOutcome(
+    repository: EncryptedIntelligenceRepository,
+    state: IntelligenceState
+) async -> ConcurrentSaveOutcome {
+    do {
+        try await repository.save(state, expectedRevision: 0)
+        return .success
+    } catch is IntelligenceRepositoryError {
+        return .staleRevision
+    } catch {
+        return .otherFailure
     }
 }
 

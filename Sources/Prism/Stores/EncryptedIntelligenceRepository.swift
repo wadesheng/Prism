@@ -2,6 +2,9 @@ import CryptoKit
 import Darwin
 import Foundation
 
+@_silgen_name("flock")
+private func prismIntelligenceFileLock(_ descriptor: Int32, _ operation: Int32) -> Int32
+
 public enum EncryptedIntelligenceRepositoryError: Error, Equatable, Sendable {
     case unsupportedSchema(Int)
     case decryptionFailed
@@ -92,6 +95,9 @@ public actor EncryptedIntelligenceRepository: IntelligenceRepository {
     private let maximumCiphertextBytes: Int
     private let writer: any IntelligenceAtomicWriting
     private var surfacedCorruption = false
+    private var cacheInitialized = false
+    private var cachedState: IntelligenceState?
+    private var cachedCiphertextDigest: Data?
 
     private init(
         fileURL: URL,
@@ -168,8 +174,17 @@ public actor EncryptedIntelligenceRepository: IntelligenceRepository {
     }
 
     public func load() async throws -> IntelligenceState? {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
+        try loadFromDisk()
+    }
+
+    private func loadFromDisk() throws -> IntelligenceState? {
         do {
+            guard FileManager.default.fileExists(atPath: fileURL.path) else {
+                cacheInitialized = true
+                cachedState = nil
+                cachedCiphertextDigest = nil
+                return nil
+            }
             let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
             if let size = (attributes[.size] as? NSNumber)?.intValue,
                size > maximumCiphertextBytes + Self.header.count {
@@ -179,7 +194,15 @@ public actor EncryptedIntelligenceRepository: IntelligenceRepository {
             guard data.count <= maximumCiphertextBytes + Self.header.count else {
                 throw EncryptedIntelligenceRepositoryError.stateTooLarge(maximumBytes: maximumCiphertextBytes)
             }
-            return try decrypt(data)
+            let ciphertextDigest = Data(SHA256.hash(data: data))
+            if cacheInitialized, ciphertextDigest == cachedCiphertextDigest {
+                return cachedState
+            }
+            let state = try decrypt(data)
+            cacheInitialized = true
+            cachedState = state
+            cachedCiphertextDigest = ciphertextDigest
+            return state
         } catch let error as EncryptedIntelligenceRepositoryError {
             if error == .decryptionFailed || error == .corruptState { surfacedCorruption = true }
             throw error
@@ -191,7 +214,14 @@ public actor EncryptedIntelligenceRepository: IntelligenceRepository {
     }
 
     public func save(_ state: IntelligenceState, expectedRevision: Int?) async throws {
-        let current = try await load()
+        let lock = try IntelligenceAdvisoryFileLock(path: fileURL.path + ".lock")
+        try withExtendedLifetime(lock) {
+            try saveWhileLocked(state, expectedRevision: expectedRevision)
+        }
+    }
+
+    private func saveWhileLocked(_ state: IntelligenceState, expectedRevision: Int?) throws {
+        let current = try loadFromDisk()
         guard current?.revision == expectedRevision else {
             throw IntelligenceRepositoryError.staleRevision(
                 current: current?.revision, attempted: expectedRevision
@@ -212,8 +242,12 @@ public actor EncryptedIntelligenceRepository: IntelligenceRepository {
                 expected: expectedRevision, proposed: state.revision
             )
         }
-        try writer.write(try encrypt(state), to: fileURL)
+        let ciphertext = try encrypt(state)
+        try writer.write(ciphertext, to: fileURL)
         surfacedCorruption = false
+        cacheInitialized = true
+        cachedState = state
+        cachedCiphertextDigest = Data(SHA256.hash(data: ciphertext))
     }
 
     public func resetAfterCorruption() async throws {
@@ -223,6 +257,9 @@ public actor EncryptedIntelligenceRepository: IntelligenceRepository {
                 try FileManager.default.removeItem(at: fileURL)
             }
             surfacedCorruption = false
+            cacheInitialized = true
+            cachedState = nil
+            cachedCiphertextDigest = nil
         } catch {
             throw EncryptedIntelligenceRepositoryError.storage(
                 operation: "remove corrupt intelligence cache", code: errno
@@ -236,6 +273,9 @@ public actor EncryptedIntelligenceRepository: IntelligenceRepository {
                 try FileManager.default.removeItem(at: fileURL)
             }
             surfacedCorruption = false
+            cacheInitialized = true
+            cachedState = nil
+            cachedCiphertextDigest = nil
         } catch {
             throw EncryptedIntelligenceRepositoryError.storage(
                 operation: "clear intelligence cache", code: errno
@@ -245,18 +285,19 @@ public actor EncryptedIntelligenceRepository: IntelligenceRepository {
 
     private func encrypt(_ state: IntelligenceState) throws -> Data {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
         let plaintext: Data
         do { plaintext = try encoder.encode(state) }
         catch { throw EncryptedIntelligenceRepositoryError.corruptState }
         do {
             let sealed = try ChaChaPoly.seal(
-                plaintext, using: encryptionKey, authenticating: Self.header
+                plaintext,
+                using: encryptionKey,
+                authenticating: Self.header(for: Self.schemaVersion)
             )
             guard sealed.combined.count <= maximumCiphertextBytes else {
                 throw EncryptedIntelligenceRepositoryError.stateTooLarge(maximumBytes: maximumCiphertextBytes)
             }
-            return Self.header + sealed.combined
+            return Self.header(for: Self.schemaVersion) + sealed.combined
         } catch let error as EncryptedIntelligenceRepositoryError { throw error }
         catch { throw EncryptedIntelligenceRepositoryError.encryptionFailed }
     }
@@ -271,16 +312,69 @@ public actor EncryptedIntelligenceRepository: IntelligenceRepository {
         guard version == Self.schemaVersion else {
             throw EncryptedIntelligenceRepositoryError.unsupportedSchema(version)
         }
+        let authenticatedHeader = Self.header(for: version)
         let plaintext: Data
         do {
-            let box = try ChaChaPoly.SealedBox(combined: data.dropFirst(Self.header.count))
-            plaintext = try ChaChaPoly.open(box, using: encryptionKey, authenticating: Self.header)
+            let box = try ChaChaPoly.SealedBox(combined: data.dropFirst(authenticatedHeader.count))
+            plaintext = try ChaChaPoly.open(
+                box,
+                using: encryptionKey,
+                authenticating: authenticatedHeader
+            )
         } catch { throw EncryptedIntelligenceRepositoryError.decryptionFailed }
-        do { return try JSONDecoder().decode(IntelligenceState.self, from: plaintext) }
+        do {
+            return try JSONDecoder().decode(IntelligenceState.self, from: plaintext)
+        }
         catch { throw EncryptedIntelligenceRepositoryError.corruptState }
     }
 
     private static var header: Data {
-        magic + Data([0, 0, 0, UInt8(schemaVersion)])
+        header(for: schemaVersion)
+    }
+
+    private static func header(for version: Int) -> Data {
+        magic + Data([
+            UInt8((version >> 24) & 0xff),
+            UInt8((version >> 16) & 0xff),
+            UInt8((version >> 8) & 0xff),
+            UInt8(version & 0xff)
+        ])
+    }
+}
+
+private final class IntelligenceAdvisoryFileLock {
+    private let descriptor: Int32
+
+    init(path: String) throws {
+        let opened = path.withCString { pointer in
+            Darwin.open(pointer, O_CREAT | O_RDWR | O_CLOEXEC, S_IRUSR | S_IWUSR)
+        }
+        guard opened >= 0 else {
+            throw EncryptedIntelligenceRepositoryError.storage(
+                operation: "open intelligence cache lock", code: errno
+            )
+        }
+        guard Darwin.fchmod(opened, S_IRUSR | S_IWUSR) == 0 else {
+            let code = errno
+            Darwin.close(opened)
+            throw EncryptedIntelligenceRepositoryError.storage(
+                operation: "secure intelligence cache lock", code: code
+            )
+        }
+        while prismIntelligenceFileLock(opened, LOCK_EX) != 0 {
+            guard errno == EINTR else {
+                let code = errno
+                Darwin.close(opened)
+                throw EncryptedIntelligenceRepositoryError.storage(
+                    operation: "acquire intelligence cache lock", code: code
+                )
+            }
+        }
+        descriptor = opened
+    }
+
+    deinit {
+        _ = prismIntelligenceFileLock(descriptor, LOCK_UN)
+        Darwin.close(descriptor)
     }
 }

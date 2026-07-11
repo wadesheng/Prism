@@ -191,12 +191,14 @@ public struct NewsSnapshot: Codable, Hashable, Sendable {
 
         self.revision = revision
         self.generatedAt = generatedAt
-        self.sourceResults = sourceResults.sorted { $0.sourceID < $1.sourceID }
-        self.items = items.sorted { $0.id < $1.id }
-        self.deduplicationDecisions = deduplicationDecisions.sorted {
+        self.sourceResults = intelligenceCanonicalized(sourceResults) {
+            $0.sourceID < $1.sourceID
+        }
+        self.items = intelligenceCanonicalized(items) { $0.id < $1.id }
+        self.deduplicationDecisions = intelligenceCanonicalized(deduplicationDecisions) {
             ($0.retainedItemID, $0.mergedItemID) < ($1.retainedItemID, $1.mergedItemID)
         }
-        self.relationships = relationships.sorted { $0.id < $1.id }
+        self.relationships = intelligenceCanonicalized(relationships) { $0.id < $1.id }
         self.ledgerRevision = ledgerRevision
         self.exposureDigest = exposureDigest
         let relatedIDs = Set(relationships.map(\.newsItemID))
@@ -234,4 +236,16 @@ public struct NewsSnapshot: Codable, Hashable, Sendable {
             throw NewsSnapshotValidationError.coverageMismatch
         }
     }
+}
+
+private func intelligenceCanonicalized<Element>(
+    _ values: [Element],
+    by areInIncreasingOrder: (Element, Element) -> Bool
+) -> [Element] {
+    guard values.count > 1 else { return values }
+    for index in 1..<values.count
+    where areInIncreasingOrder(values[index], values[index - 1]) {
+        return values.sorted(by: areInIncreasingOrder)
+    }
+    return values
 }
