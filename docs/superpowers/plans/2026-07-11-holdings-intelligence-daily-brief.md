@@ -389,7 +389,7 @@ git commit -m "feat: derive deterministic news exposure inputs"
 - Test: `Tests/PrismTests/NewsRelationshipEngineTests.swift`
 - Test: `Tests/PrismTests/DailyBriefEngineTests.swift`
 
-- [ ] **Step 1: Write golden relationship and diversity tests**
+- [x] **Step 1: Write golden relationship and diversity tests**
 
 ```swift
 @Test func matchesOnlyVersionedEvidence() throws {
@@ -412,13 +412,13 @@ git commit -m "feat: derive deterministic news exposure inputs"
 }
 ```
 
-- [ ] **Step 2: Verify engine tests fail**
+- [x] **Step 2: Verify engine tests fail**
 
 Run: `swift test --filter 'NewsRelationshipEngineTests|DailyBriefEngineTests'`
 
 Expected: FAIL because engines are absent.
 
-- [ ] **Step 3: Implement four relationship rules and stable brief selection**
+- [x] **Step 3: Implement four relationship rules and stable brief selection**
 
 ```swift
 public struct NewsRelationshipEngine: Sendable {
@@ -438,13 +438,13 @@ public struct DailyBriefEngine: Sendable {
 
 Rank by strength, direct-holding flag, publication descending, source ID and item ID. Enforce source share <= 50% and direct-holding cap <= 5 while filling, then expose skipped relevant items separately. Compute coverage and gaps without AI; never derive a price direction or action.
 
-- [ ] **Step 4: Run engine and full suites**
+- [x] **Step 4: Run engine and full suites**
 
 Run: `swift test --filter 'NewsRelationshipEngineTests|DailyBriefEngineTests' && swift test`
 
 Expected: focused and full suites PASS.
 
-- [ ] **Step 5: Commit facts-only intelligence**
+- [x] **Step 5: Commit facts-only intelligence**
 
 ```bash
 git add Sources/Prism/Services/Intelligence/NewsRelationshipEngine.swift Sources/Prism/Services/Intelligence/DailyBriefEngine.swift Tests/PrismTests/NewsRelationshipEngineTests.swift Tests/PrismTests/DailyBriefEngineTests.swift
