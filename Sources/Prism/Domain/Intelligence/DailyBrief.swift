@@ -4,6 +4,10 @@ public enum BriefNarrativeValidationError: Error, Equatable, Sendable {
     case invalidStatement
     case unknownCitation
     case unknownExposure
+    case unknownMetric
+    case unsupportedSchemaVersion
+    case unsupportedNumericClaim
+    case prohibitedInvestmentInstruction
     case invalidConfidence
     case confidenceExceedsMaximum
     case invalidModelID

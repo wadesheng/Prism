@@ -548,12 +548,13 @@ git commit -m "feat: add reviewed official intelligence sources"
 ### Task 7: Loopback-only Ollama and narrative gates
 
 **Files:**
+- Modify: `Sources/Prism/Domain/Intelligence/DailyBrief.swift`
 - Create: `Sources/Prism/Services/Intelligence/OllamaBriefProvider.swift`
 - Create: `Sources/Prism/Services/Intelligence/BriefNarrativeValidator.swift`
 - Test: `Tests/PrismTests/OllamaBriefProviderTests.swift`
 - Test: `Tests/PrismTests/BriefNarrativeValidatorTests.swift`
 
-- [ ] **Step 1: Write endpoint, schema, citation and prohibited-advice tests**
+- [x] **Step 1: Write endpoint, schema, citation and prohibited-advice tests**
 
 ```swift
 @Test func rejectsLANAndAllowsLoopback() throws {
@@ -573,13 +574,13 @@ git commit -m "feat: add reviewed official intelligence sources"
 }
 ```
 
-- [ ] **Step 2: Verify Ollama suites fail**
+- [x] **Step 2: Verify Ollama suites fail**
 
 Run: `swift test --filter 'OllamaBriefProviderTests|BriefNarrativeValidatorTests'`
 
 Expected: FAIL because provider and validator are absent.
 
-- [ ] **Step 3: Implement bounded structured generation and three independent gates**
+- [x] **Step 3: Implement bounded structured generation and three independent gates**
 
 ```swift
 public protocol BriefNarrativeProviding: Sendable {
@@ -596,13 +597,13 @@ public struct BriefNarrativeValidator: Sendable {
 
 Allow exactly `localhost`, `127.0.0.1`, and `[::1]` over HTTP. Encode at most 20 entries and 64 KiB sorted JSON; use versioned JSON schema and a 90-second timeout; reject non-JSON and oversized responses. Gate 1 validates schema and bounds, gate 2 resolves every citation/exposure/metric to input, gate 3 rejects buy/sell/position-size/target-price/guaranteed-return instructions in Chinese and English. Store only categorized diagnostics for rejected output and never call a cloud provider.
 
-- [ ] **Step 4: Run injection, cancellation and no-cloud-fallback tests**
+- [x] **Step 4: Run injection, cancellation and no-cloud-fallback tests**
 
 Run: `swift test --filter 'OllamaBriefProviderTests|BriefNarrativeValidatorTests'`
 
 Expected: PASS for prompt injection text, hallucinated IDs, unauthorized metrics, missing fields, timeout, cancellation, response cap and prohibited advice.
 
-- [ ] **Step 5: Commit validated local explanations**
+- [x] **Step 5: Commit validated local explanations**
 
 ```bash
 git add Sources/Prism/Services/Intelligence/OllamaBriefProvider.swift Sources/Prism/Services/Intelligence/BriefNarrativeValidator.swift Tests/PrismTests/OllamaBriefProviderTests.swift Tests/PrismTests/BriefNarrativeValidatorTests.swift
