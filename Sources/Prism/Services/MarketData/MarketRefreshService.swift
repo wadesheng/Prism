@@ -26,6 +26,21 @@ public struct StaleQuoteFallback: Equatable, Sendable {
     public let quote: MarketQuote
     public let age: TimeInterval
     public let failure: ProviderError
+    public let licenseValidThrough: Date?
+
+    init(
+        assetID: UUID,
+        quote: MarketQuote,
+        age: TimeInterval,
+        failure: ProviderError,
+        licenseValidThrough: Date? = nil
+    ) {
+        self.assetID = assetID
+        self.quote = quote
+        self.age = age
+        self.failure = failure
+        self.licenseValidThrough = licenseValidThrough
+    }
 }
 
 public struct StaleFXFallback: Equatable, Sendable {
@@ -33,6 +48,21 @@ public struct StaleFXFallback: Equatable, Sendable {
     public let rate: ExternalFXRate
     public let age: TimeInterval
     public let failure: ProviderError
+    public let licenseValidThrough: Date?
+
+    init(
+        pair: CurrencyPair,
+        rate: ExternalFXRate,
+        age: TimeInterval,
+        failure: ProviderError,
+        licenseValidThrough: Date? = nil
+    ) {
+        self.pair = pair
+        self.rate = rate
+        self.age = age
+        self.failure = failure
+        self.licenseValidThrough = licenseValidThrough
+    }
 }
 
 public struct MarketValuationUpdate: Equatable, Sendable {
@@ -256,6 +286,7 @@ public struct MarketRefreshService: Sendable {
                         assetsByInstrument: assetsByInstrument,
                         now: now,
                         failure: error,
+                        licenseValidThrough: licenseValidThrough,
                         to: &staleQuoteFallbacks
                     )
                 } catch is CancellationError {
@@ -268,6 +299,7 @@ public struct MarketRefreshService: Sendable {
                         assetsByInstrument: assetsByInstrument,
                         now: now,
                         failure: .malformedResponse,
+                        licenseValidThrough: licenseValidThrough,
                         to: &staleQuoteFallbacks
                     )
                 }
@@ -409,6 +441,7 @@ public struct MarketRefreshService: Sendable {
                         cached: staleRatesByPair,
                         now: now,
                         failure: error,
+                        licenseValidThrough: licenseValidThrough,
                         to: &staleFXFallbacks
                     )
                 } catch is CancellationError {
@@ -420,6 +453,7 @@ public struct MarketRefreshService: Sendable {
                         cached: staleRatesByPair,
                         now: now,
                         failure: .malformedResponse,
+                        licenseValidThrough: licenseValidThrough,
                         to: &staleFXFallbacks
                     )
                 }
@@ -571,6 +605,7 @@ public struct MarketRefreshService: Sendable {
         assetsByInstrument: [InstrumentIdentifier: [Asset]],
         now: Date,
         failure: ProviderError,
+        licenseValidThrough: Date?,
         to fallbacks: inout [StaleQuoteFallback]
     ) {
         for instrument in instruments {
@@ -582,7 +617,8 @@ public struct MarketRefreshService: Sendable {
                         assetID: asset.id,
                         quote: quote,
                         age: age,
-                        failure: failure
+                        failure: failure,
+                        licenseValidThrough: licenseValidThrough
                     )
                 )
             }
@@ -594,6 +630,7 @@ public struct MarketRefreshService: Sendable {
         cached: [CurrencyPair: ExternalFXRate],
         now: Date,
         failure: ProviderError,
+        licenseValidThrough: Date?,
         to fallbacks: inout [StaleFXFallback]
     ) {
         for pair in pairs {
@@ -603,7 +640,8 @@ public struct MarketRefreshService: Sendable {
                     pair: pair,
                     rate: rate,
                     age: now.timeIntervalSince(rate.provenance.retrievedAt),
-                    failure: failure
+                    failure: failure,
+                    licenseValidThrough: licenseValidThrough
                 )
             )
         }

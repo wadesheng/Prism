@@ -207,16 +207,28 @@ final class SharedAppContext {
     )
 
     private(set) var store: AppStore?
+    private(set) var marketDataController: MarketDataController?
+    private(set) var marketDataFailureMessage: String?
+    private(set) var isPreparingMarketData = false
     private(set) var failure: AppBootstrapFailure?
     private(set) var isLoading = false
     @ObservationIgnored private let makeStore: @MainActor () async throws -> AppStore
+    @ObservationIgnored private let makeMarketDataRuntime: @Sendable () async throws
+        -> AppBootstrap.MarketDataRuntime
+    @ObservationIgnored private var marketDataRuntime: AppBootstrap.MarketDataRuntime?
+    @ObservationIgnored private var marketDataPreparationGeneration: UInt64 = 0
 
     init(
         makeStore: @escaping @MainActor () async throws -> AppStore = {
             try await AppBootstrap.makeStore()
+        },
+        makeMarketDataRuntime: @escaping @Sendable () async throws
+            -> AppBootstrap.MarketDataRuntime = {
+                try await AppBootstrap.makeMarketDataRuntime()
         }
     ) {
         self.makeStore = makeStore
+        self.makeMarketDataRuntime = makeMarketDataRuntime
     }
 
     func retry() async {
@@ -224,12 +236,91 @@ final class SharedAppContext {
         isLoading = true
         defer { isLoading = false }
         do {
-            store = try await makeStore()
+            let resolvedStore = try await makeStore()
+            if store !== resolvedStore {
+                marketDataPreparationGeneration &+= 1
+                isPreparingMarketData = false
+                await marketDataController?.stopScheduling()
+                marketDataController = nil
+                marketDataRuntime = nil
+            }
+            store = resolvedStore
             failure = nil
         } catch {
             store = nil
             failure = AppBootstrap.classify(error)
             Self.logger.error("Bootstrap failed: \(self.failure?.rawValue ?? "unknown", privacy: .public)")
+        }
+    }
+
+    func prepareMarketData(
+        providerPreferences: MarketDataProviderPreferences,
+        keyStore: any ProviderAPIKeyManaging = KeychainProviderAPIKeyStore(),
+        httpClient: any HTTPClient = URLSessionHTTPClient()
+    ) async {
+        guard let store else { return }
+        marketDataPreparationGeneration &+= 1
+        let generation = marketDataPreparationGeneration
+        isPreparingMarketData = true
+        defer {
+            if generation == marketDataPreparationGeneration {
+                isPreparingMarketData = false
+            }
+        }
+        do {
+            let runtime: AppBootstrap.MarketDataRuntime
+            if let marketDataRuntime {
+                runtime = marketDataRuntime
+            } else {
+                runtime = try await makeMarketDataRuntime()
+                guard generation == marketDataPreparationGeneration,
+                      self.store === store else { return }
+                marketDataRuntime = runtime
+            }
+            guard generation == marketDataPreparationGeneration,
+                  self.store === store else { return }
+            let fxProvider = try ECBReferenceFXProvider(httpClient: httpClient)
+            let quoteProvider: (any QuoteProvider)?
+            let quoteAccess: MarketQuoteAccess
+            if let entitlement = providerPreferences.entitlement {
+                quoteProvider = try TwelveDataQuoteProvider(
+                    httpClient: httpClient,
+                    keyStore: keyStore,
+                    entitlement: entitlement
+                )
+                quoteAccess = .configured
+            } else {
+                quoteProvider = nil
+                quoteAccess = .unlicensed
+            }
+            let service = runtime.makeRefreshService(
+                quoteProvider: quoteProvider,
+                fxProvider: fxProvider
+            )
+            if let marketDataController {
+                let applied = await marketDataController.replaceService(
+                    service,
+                    quoteAccess: quoteAccess,
+                    if: {
+                        generation == self.marketDataPreparationGeneration
+                            && self.store === store
+                    }
+                )
+                guard applied else { return }
+            } else {
+                guard generation == marketDataPreparationGeneration,
+                      self.store === store else { return }
+                marketDataController = MarketDataController(
+                    store: store,
+                    service: service,
+                    quoteAccess: quoteAccess
+                )
+            }
+            marketDataFailureMessage = nil
+        } catch {
+            if generation == marketDataPreparationGeneration {
+                marketDataFailureMessage = "行情缓存或 Provider 初始化失败；本地账本仍可正常使用。"
+            }
         }
     }
 }

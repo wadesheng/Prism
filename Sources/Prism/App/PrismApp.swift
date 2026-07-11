@@ -6,10 +6,14 @@ struct PrismApp: App {
     @NSApplicationDelegateAdaptor(PrismAppDelegate.self) private var appDelegate
     @State private var context = SharedAppContext()
     @State private var preferences = AppPreferences()
+    @State private var providerPreferences = MarketDataProviderPreferences()
 
     var body: some Scene {
         WindowGroup("Prism", id: "main") {
-            BootstrapView(context: context)
+            BootstrapView(
+                context: context,
+                providerPreferences: providerPreferences
+            )
                 .frame(minWidth: 980, minHeight: 640)
         }
         .defaultSize(width: 1180, height: 760)
@@ -18,17 +22,71 @@ struct PrismApp: App {
         }
 
         Settings {
-            SettingsView(context: context, preferences: preferences)
+            SettingsView(
+                context: context,
+                preferences: preferences,
+                providerPreferences: providerPreferences
+            )
         }
     }
 }
 
 private struct BootstrapView: View {
     let context: SharedAppContext
+    let providerPreferences: MarketDataProviderPreferences
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         if let store = context.store {
-            ContentView(store: store)
+            ContentView(
+                store: store,
+                marketDataController: context.marketDataController,
+                marketDataFailureMessage: context.marketDataFailureMessage,
+                retryMarketData: {
+                    await context.prepareMarketData(
+                        providerPreferences: providerPreferences
+                    )
+                    if scenePhase == .active {
+                        context.marketDataController?.startScheduling()
+                    }
+                }
+            )
+            .task(id: ObjectIdentifier(store)) {
+                if store.loadState == .idle {
+                    await store.load()
+                }
+                guard case .loaded = store.loadState else { return }
+                await context.prepareMarketData(
+                    providerPreferences: providerPreferences
+                )
+                if scenePhase == .active {
+                    context.marketDataController?.startScheduling()
+                }
+            }
+            .onChange(of: store.loadState) { _, state in
+                guard case .loaded = state,
+                      context.marketDataController == nil else { return }
+                Task {
+                    await context.prepareMarketData(
+                        providerPreferences: providerPreferences
+                    )
+                    if scenePhase == .active {
+                        context.marketDataController?.startScheduling()
+                    }
+                }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    context.marketDataController?.startScheduling()
+                } else {
+                    Task {
+                        await context.marketDataController?.stopScheduling()
+                        if scenePhase == .active {
+                            context.marketDataController?.startScheduling()
+                        }
+                    }
+                }
+            }
         } else if context.isLoading || context.failure == nil {
             ProgressView("正在初始化加密账本…")
                 .task {

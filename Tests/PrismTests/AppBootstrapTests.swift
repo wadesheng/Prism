@@ -28,6 +28,60 @@ struct AppBootstrapTests {
         #expect(first === expectedStore)
     }
 
+    @Test("Concurrent market setup is latest-wins for entitlement revocation")
+    @MainActor
+    func marketSetupLatestWins() async throws {
+        let expectedStore = try makeStore()
+        await expectedStore.load()
+        #expect(await expectedStore.updateReportingCurrency(.usd))
+        let asset = try Asset(
+            name: "Apple",
+            category: .stock,
+            market: .unitedStates,
+            currency: .usd,
+            liquidity: .high,
+            instrumentIdentifier: InstrumentIdentifier(venue: .nasdaq, symbol: "AAPL"),
+            quantity: 1
+        )
+        await expectedStore.addAsset(asset)
+        let runtime = AppBootstrap.MarketDataRuntime(
+            cacheRepository: BootstrapMarketCacheRepository()
+        )
+        let factory = BootstrapRuntimeFactory(runtime: runtime)
+        let context = SharedAppContext(
+            makeStore: { expectedStore },
+            makeMarketDataRuntime: { await factory.make() }
+        )
+        await context.retry()
+
+        let suite = "prism-bootstrap-market-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = MarketDataProviderPreferences(defaults: defaults)
+        preferences.save(
+            try TwelveDataProviderConfiguration(
+                licenseID: "commercial-test",
+                approvedVenues: [.nasdaq],
+                expiresAt: Date().addingTimeInterval(3_600),
+                commercialDisplayConfirmed: true
+            )
+        )
+
+        let first = Task { await context.prepareMarketData(providerPreferences: preferences) }
+        await factory.waitUntilFirstStarted()
+        preferences.clear()
+        let latest = Task { await context.prepareMarketData(providerPreferences: preferences) }
+        await latest.value
+        await factory.releaseFirst()
+        await first.value
+
+        let controller = try #require(context.marketDataController)
+        await controller.refresh()
+        #expect(controller.presentation?.overallStatus == .unlicensed)
+        #expect(context.marketDataFailureMessage == nil)
+        #expect(!context.isPreparingMarketData)
+    }
+
     @Test("Failed bootstrap can retry with the same safe factory boundary")
     @MainActor
     func retryAfterFailure() async throws {
@@ -144,5 +198,53 @@ struct AppBootstrapTests {
             updatedAt: now
         )
         return AppStore(repository: InMemoryLedgerRepository(snapshot: snapshot))
+    }
+}
+
+private actor BootstrapMarketCacheRepository: MarketCacheRepository {
+    private var snapshot: MarketCacheSnapshot?
+
+    func load() async throws -> MarketCacheSnapshot? { snapshot }
+
+    func save(_ snapshot: MarketCacheSnapshot, expectedRevision: Int?) async throws {
+        self.snapshot = snapshot
+    }
+}
+
+private actor BootstrapRuntimeFactory {
+    private let runtime: AppBootstrap.MarketDataRuntime
+    private var callCount = 0
+    private var firstStarted = false
+    private var firstStartWaiters: [CheckedContinuation<Void, Never>] = []
+    private var firstReleaseWaiters: [CheckedContinuation<Void, Never>] = []
+    private var firstReleased = false
+
+    init(runtime: AppBootstrap.MarketDataRuntime) {
+        self.runtime = runtime
+    }
+
+    func make() async -> AppBootstrap.MarketDataRuntime {
+        callCount += 1
+        guard callCount == 1 else { return runtime }
+        firstStarted = true
+        let waiters = firstStartWaiters
+        firstStartWaiters.removeAll()
+        waiters.forEach { $0.resume() }
+        if !firstReleased {
+            await withCheckedContinuation { firstReleaseWaiters.append($0) }
+        }
+        return runtime
+    }
+
+    func waitUntilFirstStarted() async {
+        guard !firstStarted else { return }
+        await withCheckedContinuation { firstStartWaiters.append($0) }
+    }
+
+    func releaseFirst() {
+        firstReleased = true
+        let waiters = firstReleaseWaiters
+        firstReleaseWaiters.removeAll()
+        waiters.forEach { $0.resume() }
     }
 }

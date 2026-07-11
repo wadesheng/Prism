@@ -290,21 +290,21 @@ For a mapped asset with quantity, `valuation = unitPrice × quantity`; retain pr
 - Modify: `Sources/Prism/Features/Quality/DataQualityView.swift`
 - Test: `Tests/PrismTests/MarketDataPresentationTests.swift`
 
-- [ ] **Step 1: Write presenter tests for fresh, delayed, stale, unavailable, unlicensed, and partial results**
+- [x] **Step 1: Write presenter tests for fresh, delayed, stale, unavailable, unlicensed, and partial results**
 
-- [ ] **Step 2: Implement pure presentation models with source, market time, retrieval time, delay, age, license ID, and relation to each asset**
+- [x] **Step 2: Implement pure presentation models with source, market time, retrieval time, delay, age, license ID, and relation to each asset**
 
-- [ ] **Step 3: Build native status/settings surfaces**
+- [x] **Step 3: Build native status/settings surfaces**
 
 Show no generic ticker feed. Each row is tied to a mapped active asset or required currency pair. Provide manual refresh, explicit stale fallback, Keychain-backed key entry, entitlement status, source terms link, and a development-only badge when commercial display is not permitted.
 
-- [ ] **Step 4: Add runtime-only scheduling**
+- [x] **Step 4: Add runtime-only scheduling**
 
 Refresh on launch when stale and while the app remains open at a bounded interval no shorter than provider limits. Do not promise work while the app is closed; cancel tasks on shutdown and app deactivation.
 
-- [ ] **Step 5: Run tests, Release build, unlocked UI smoke test, provider license review, and `git diff --check`**
+- [x] **Step 5: Run tests, Release build, unlocked UI smoke test, provider license review, and `git diff --check`**
 
-- [ ] **Step 6: Commit `feat: add market data status workspace`**
+- [x] **Step 6: Commit `feat: add market data status workspace`**
 
 ### Task 9: Phase C Market Foundation Gate
 

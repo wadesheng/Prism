@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     let context: SharedAppContext
     let preferences: AppPreferences
+    let providerPreferences: MarketDataProviderPreferences
 
     var body: some View {
         TabView {
@@ -15,10 +16,16 @@ struct SettingsView: View {
             DataSettingsView()
                 .tabItem { Label("数据", systemImage: "externaldrive") }
 
+            DataProviderSettingsView(
+                context: context,
+                preferences: providerPreferences
+            )
+            .tabItem { Label("行情", systemImage: "chart.line.uptrend.xyaxis") }
+
             AISettingsView(preferences: preferences)
                 .tabItem { Label("AI", systemImage: "sparkles") }
         }
-        .frame(width: 640, height: 440)
+        .frame(width: 720, height: 600)
     }
 }
 

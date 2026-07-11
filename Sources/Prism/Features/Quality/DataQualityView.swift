@@ -3,11 +3,29 @@ import SwiftUI
 struct DataQualityView: View {
     let snapshot: LedgerSnapshot
     let referenceDate: Date
+    let marketData: MarketDataPresentation?
     @State private var issues: [DataQualityIssue]?
     @State private var errorText: String?
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
+            if let marketData {
+                HStack(spacing: 10) {
+                    Image(systemName: marketData.overallStatus.systemImage)
+                        .foregroundStyle(marketData.overallStatus.color)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("行情数据")
+                            .font(.headline)
+                        Text(marketData.summary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                .padding(12)
+                .background(.regularMaterial)
+            }
+            Group {
             if let errorText {
                 ContentUnavailableView("无法检查数据质量", systemImage: "exclamationmark.triangle", description: Text(errorText))
             } else if let issues, issues.isEmpty {
@@ -34,6 +52,7 @@ struct DataQualityView: View {
                     }
                 }
             } else { ProgressView("正在检查账本…") }
+            }
         }
         .navigationTitle("数据质量")
         .task(id: EvaluationID(revision: snapshot.revision, referenceDate: referenceDate)) { evaluate() }
@@ -47,6 +66,27 @@ struct DataQualityView: View {
         } catch {
             errorText = "检查过程遇到无效数据。请刷新账本后重试。"
             issues = nil
+        }
+    }
+}
+
+extension MarketDataOverallStatus {
+    var systemImage: String {
+        switch self {
+        case .available: "checkmark.circle.fill"
+        case .partial: "circle.lefthalf.filled"
+        case .stale: "clock.badge.exclamationmark"
+        case .unavailable: "wifi.slash"
+        case .unlicensed: "lock.trianglebadge.exclamationmark"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .available: .green
+        case .partial, .stale: .orange
+        case .unavailable: .secondary
+        case .unlicensed: .red
         }
     }
 }

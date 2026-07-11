@@ -176,6 +176,59 @@ struct SettingsTests {
         #expect(refresh.modifiers == [.command])
         #expect(importAssets.modifiers == [.command, .shift])
     }
+
+    @Test("Market provider entitlement defaults off and round-trips validated metadata")
+    @MainActor
+    func marketProviderEntitlementRoundTrip() throws {
+        let fixture = try DefaultsFixture()
+        defer { fixture.remove() }
+        let settings = MarketDataProviderPreferences(defaults: fixture.defaults)
+        #expect(settings.twelveDataConfiguration == nil)
+
+        let expiry = Date().addingTimeInterval(365 * 24 * 3_600)
+        let configuration = try TwelveDataProviderConfiguration(
+            licenseID: "commercial-license",
+            approvedVenues: [.nasdaq, .newYork],
+            expiresAt: expiry,
+            commercialDisplayConfirmed: true
+        )
+        settings.save(configuration)
+
+        let reloaded = MarketDataProviderPreferences(defaults: fixture.defaults)
+        #expect(reloaded.twelveDataConfiguration == configuration)
+        let entitlement = try #require(reloaded.entitlement)
+        #expect(entitlement.providerID == TwelveDataQuoteProvider.providerID)
+        #expect(entitlement.permitsCommercialDisplay)
+        #expect(entitlement.approvedVenues == [.nasdaq, .newYork])
+        #expect(entitlement.expiresAt == expiry)
+    }
+
+    @Test("Malformed or unconfirmed provider metadata fails closed")
+    @MainActor
+    func marketProviderMetadataFailsClosed() throws {
+        let fixture = try DefaultsFixture()
+        defer { fixture.remove() }
+        fixture.defaults.set(
+            Data("not-json".utf8),
+            forKey: MarketDataProviderPreferences.StorageKey.twelveDataConfiguration
+        )
+        let repaired = MarketDataProviderPreferences(defaults: fixture.defaults)
+        #expect(repaired.twelveDataConfiguration == nil)
+        #expect(
+            fixture.defaults.data(
+                forKey: MarketDataProviderPreferences.StorageKey.twelveDataConfiguration
+            ) == nil
+        )
+
+        let unconfirmed = try TwelveDataProviderConfiguration(
+            licenseID: "commercial-license",
+            approvedVenues: [.nasdaq],
+            expiresAt: nil,
+            commercialDisplayConfirmed: false
+        )
+        repaired.save(unconfirmed)
+        #expect(repaired.entitlement == nil)
+    }
 }
 
 private struct DefaultsFixture {

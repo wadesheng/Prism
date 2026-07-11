@@ -14,6 +14,11 @@ public protocol ProviderAPIKeyReading: Sendable {
     func apiKey(for providerID: String) throws -> String
 }
 
+public protocol ProviderAPIKeyManaging: ProviderAPIKeyReading {
+    func saveAPIKey(_ apiKey: String, for providerID: String) throws
+    func deleteAPIKey(for providerID: String) throws
+}
+
 enum ProviderAPIKeychainRead: Sendable {
     case found(Data)
     case missing
@@ -22,6 +27,8 @@ enum ProviderAPIKeychainRead: Sendable {
 
 protocol ProviderAPIKeychainClient: Sendable {
     func read(service: String, account: String) -> ProviderAPIKeychainRead
+    func upsert(data: Data, service: String, account: String) -> OSStatus
+    func delete(service: String, account: String) -> OSStatus
 }
 
 private struct SecurityProviderAPIKeychainClient: ProviderAPIKeychainClient {
@@ -44,6 +51,30 @@ private struct SecurityProviderAPIKeychainClient: ProviderAPIKeychainClient {
         default:
             return .failure(status)
         }
+    }
+
+    func upsert(data: Data, service: String, account: String) -> OSStatus {
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: service,
+            kSecAttrAccount: account
+        ]
+        let update: [CFString: Any] = [kSecValueData: data]
+        let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+        guard status == errSecItemNotFound else { return status }
+        var add = query
+        add[kSecValueData] = data
+        add[kSecAttrAccessible] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        return SecItemAdd(add as CFDictionary, nil)
+    }
+
+    func delete(service: String, account: String) -> OSStatus {
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: service,
+            kSecAttrAccount: account
+        ]
+        return SecItemDelete(query as CFDictionary)
     }
 }
 
@@ -78,7 +109,7 @@ public struct FixedProviderAPIKeyStore: ProviderAPIKeyReading, CustomStringConve
     }
 }
 
-public struct KeychainProviderAPIKeyStore: ProviderAPIKeyReading, CustomStringConvertible {
+public struct KeychainProviderAPIKeyStore: ProviderAPIKeyManaging, CustomStringConvertible {
     public static let defaultService = "com.wadesheng.Prism.provider-api-keys"
     private let service: String
     private let client: any ProviderAPIKeychainClient
@@ -122,6 +153,42 @@ public struct KeychainProviderAPIKeyStore: ProviderAPIKeyReading, CustomStringCo
             default:
                 throw ProviderAPIKeyStoreError.osStatus(status)
             }
+        }
+    }
+
+    public func saveAPIKey(_ apiKey: String, for providerID: String) throws {
+        guard FixedProviderAPIKeyStore.validProviderID(providerID) else {
+            throw ProviderAPIKeyStoreError.invalidProviderID
+        }
+        let normalized = try FixedProviderAPIKeyStore.validate(apiKey)
+        let status = client.upsert(
+            data: Data(normalized.utf8),
+            service: service,
+            account: providerID
+        )
+        guard status == errSecSuccess else { throw Self.mapped(status) }
+    }
+
+    public func deleteAPIKey(for providerID: String) throws {
+        guard FixedProviderAPIKeyStore.validProviderID(providerID) else {
+            throw ProviderAPIKeyStoreError.invalidProviderID
+        }
+        let status = client.delete(service: service, account: providerID)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw Self.mapped(status)
+        }
+    }
+
+    private static func mapped(_ status: OSStatus) -> ProviderAPIKeyStoreError {
+        switch status {
+        case errSecInteractionNotAllowed:
+            .keychainLocked
+        case errSecAuthFailed, errSecUserCanceled:
+            .accessDenied
+        case errSecDecode:
+            .malformed
+        default:
+            .osStatus(status)
         }
     }
 }
