@@ -51,7 +51,7 @@
 - Create: `Sources/Prism/Domain/Intelligence/DailyBrief.swift`
 - Test: `Tests/PrismTests/IntelligenceDomainModelTests.swift`
 
-- [ ] **Step 1: Write validation and Codable-tamper tests**
+- [x] **Step 1: Write validation and Codable-tamper tests**
 
 ```swift
 @testable import Prism
@@ -99,13 +99,13 @@ import Testing
 }
 ```
 
-- [ ] **Step 2: Run the focused suite and verify the missing types fail compilation**
+- [x] **Step 2: Run the focused suite and verify the missing types fail compilation**
 
 Run: `swift test --filter IntelligenceDomainModelTests`
 
 Expected: FAIL with `cannot find 'NewsSourceDescriptor' in scope`.
 
-- [ ] **Step 3: Implement validated immutable models with decoding through public initializers**
+- [x] **Step 3: Implement validated immutable models with decoding through public initializers**
 
 ```swift
 public enum NewsSourceKind: String, Codable, Sendable { case officialBuiltIn, userSupplied, licensedProvider }
@@ -154,13 +154,13 @@ public struct NewsItem: Codable, Hashable, Sendable {
 
 Use SHA-256 over sorted, length-prefixed UTF-8 fields for `id`, `contentFingerprint`, snapshot input digests, and brief input digests. Enforce every byte/count/date bound from the approved design in both initializers and `init(from:)`.
 
-- [ ] **Step 4: Run model tests and the full suite**
+- [x] **Step 4: Run model tests and the full suite**
 
 Run: `swift test --filter IntelligenceDomainModelTests && swift test`
 
 Expected: focused suite PASS; existing suites PASS.
 
-- [ ] **Step 5: Commit the model boundary**
+- [x] **Step 5: Commit the model boundary**
 
 ```bash
 git add Sources/Prism/Domain/Intelligence Tests/PrismTests/IntelligenceDomainModelTests.swift
