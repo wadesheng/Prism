@@ -97,10 +97,10 @@
 - Test: `Tests/PrismTests/StressTestTests.swift`
 - Test: `Tests/PrismTests/PortfolioAnalysisEngineTests.swift`
 
-- [ ] **Step 1: Write failing tests for goal gap/monthly contribution, target-range drift, category-only adjustment amounts, net-worth/allocation history and combined market/FX/income/expense/interest-rate/real-estate shocks**
-- [ ] **Step 2: Verify failures because engines are missing**
-- [ ] **Step 3: Implement pure engines with no security-level recommendations and no implicit rates; unsupported debt-term or industry data remains explicitly unavailable**
-- [ ] **Step 4: Verify stress outputs include goal gaps, debt pressure and sustainable-duration effects; run focused and full tests**
+- [x] **Step 1: Write failing tests for goal gap/monthly contribution, target-range drift, category-only adjustment amounts, net-worth/allocation history and combined market/FX/income/expense/interest-rate/real-estate shocks**
+- [x] **Step 2: Verify failures because engines are missing**
+- [x] **Step 3: Implement pure engines with no security-level recommendations and no implicit rates; unsupported debt-term or industry data remains explicitly unavailable**
+- [x] **Step 4: Verify stress outputs include goal gaps, debt pressure and sustainable-duration effects; run focused and full tests**
 
 ### Task 5: Versioned Analysis Snapshot and Report
 
