@@ -458,7 +458,7 @@ git commit -m "feat: generate holdings relevant daily briefs"
 - Create: `docs/compliance/intelligence-sources.md`
 - Test: `Tests/PrismTests/OfficialNewsSourcesTests.swift`
 
-- [ ] **Step 1: Write catalog validation tests**
+- [x] **Step 1: Write catalog validation tests**
 
 ```swift
 @Test func everyBuiltInSourceHasReviewableCommercialMetadata() throws {
@@ -472,13 +472,13 @@ git commit -m "feat: generate holdings relevant daily briefs"
 }
 ```
 
-- [ ] **Step 2: Verify catalog test fails**
+- [x] **Step 2: Verify catalog test fails**
 
 Run: `swift test --filter OfficialNewsSourcesTests`
 
 Expected: FAIL because the catalog is absent.
 
-- [ ] **Step 3: Add reviewed SEC, Federal Reserve, ECB and HKMA descriptors**
+- [x] **Step 3: Add reviewed SEC, Federal Reserve, ECB and HKMA descriptors**
 
 ```swift
 public enum OfficialNewsSources {
@@ -506,9 +506,9 @@ public enum OfficialNewsSources {
         ),
         make(
             id: "official.hkma.press-releases", name: "HKMA Press Releases",
-            feed: "https://www.hkma.gov.hk/eng/news-and-media/press-releases/rss.xml",
+            feed: "https://www.hkma.gov.hk/eng/other-information/rss/rss_press-release.xml",
             home: "https://www.hkma.gov.hk/eng/news-and-media/press-releases/",
-            terms: "https://www.hkma.gov.hk/eng/other-information/important-notices/",
+            terms: "https://www.hkma.gov.hk/eng/other-information/terms-and-conditions-of-use/",
             language: "en-HK", attribution: "Hong Kong Monetary Authority"
         )
     ]
@@ -532,13 +532,13 @@ public enum OfficialNewsSources {
 
 Before enabling each descriptor, make one conditional GET using the source-specific Prism User-Agent, confirm the response is RSS/Atom and re-read its official terms. In `docs/compliance/intelligence-sources.md`, record each URL, owner, permitted stored fields, attribution, request policy, terms URL, review date `2026-07-11`, and a release-day recheck checkbox. If a feed URL has moved, update it only to a machine-readable URL linked by the same official host. If current official terms do not support commercial display, set `permittedUse` to a non-display use and keep the source disabled.
 
-- [ ] **Step 4: Test catalog and perform live contract checks behind an opt-in environment variable**
+- [x] **Step 4: Test catalog and perform live contract checks behind an opt-in environment variable**
 
 Run: `swift test --filter OfficialNewsSourcesTests`
 
 Expected: PASS without network; `PRISM_LIVE_PROVIDER_TESTS=1 swift test --filter OfficialNewsSourcesLiveTests` is separately documented for release review.
 
-- [ ] **Step 5: Commit source catalog and compliance record**
+- [x] **Step 5: Commit source catalog and compliance record**
 
 ```bash
 git add Sources/Prism/Services/Intelligence/OfficialNewsSources.swift Tests/PrismTests/OfficialNewsSourcesTests.swift docs/compliance/intelligence-sources.md
