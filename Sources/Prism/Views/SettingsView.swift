@@ -4,6 +4,7 @@ struct SettingsView: View {
     let context: SharedAppContext
     let preferences: AppPreferences
     let providerPreferences: MarketDataProviderPreferences
+    let intelligencePreferences: IntelligencePreferences
 
     var body: some View {
         TabView {
@@ -24,6 +25,12 @@ struct SettingsView: View {
 
             AISettingsView(preferences: preferences)
                 .tabItem { Label("AI", systemImage: "sparkles") }
+
+            IntelligenceSettingsView(
+                context: context,
+                preferences: intelligencePreferences
+            )
+            .tabItem { Label("资讯", systemImage: "newspaper") }
         }
         .frame(width: 720, height: 600)
     }
@@ -58,9 +65,9 @@ private struct AISettingsView: View {
     var body: some View {
         Form {
             Section("Provider 状态") {
-                LabeledContent("本地模型", value: "未配置")
+                LabeledContent("本地模型", value: "请在“资讯”中配置 Ollama")
                 LabeledContent("OpenAI Provider", value: "未配置")
-                Text("Prism 当前不会调用本地模型或 OpenAI API，也不会模拟已经执行的 AI 分析。")
+                Text("持仓情报可调用仅限回环地址的本地 Ollama。Prism 不会把失败请求回退到 OpenAI 或其他云端模型。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

@@ -687,7 +687,7 @@ git commit -m "feat: orchestrate holdings intelligence refresh"
 - Test: `Tests/PrismTests/IntelligencePresentationTests.swift`
 - Test: `Tests/PrismTests/IntelligenceSettingsTests.swift`
 
-- [ ] **Step 1: Write presentation tests for every degraded state and semantic section**
+- [x] **Step 1: Write presentation tests for every degraded state and semantic section**
 
 ```swift
 @Test func separatesFactsOpinionsAndInferences() throws {
@@ -704,13 +704,13 @@ git commit -m "feat: orchestrate holdings intelligence refresh"
 }
 ```
 
-- [ ] **Step 2: Verify presentation tests fail**
+- [x] **Step 2: Verify presentation tests fail**
 
 Run: `swift test --filter 'IntelligencePresentationTests|IntelligenceSettingsTests'`
 
 Expected: FAIL because presentation types are absent.
 
-- [ ] **Step 3: Implement the native three-layer workspace**
+- [x] **Step 3: Implement the native three-layer workspace**
 
 ```swift
 struct HoldingsIntelligenceView: View {
@@ -730,7 +730,7 @@ struct HoldingsIntelligenceView: View {
 
 Build “今日与你有关” metrics and refresh actions, visually independent facts/opinions/inferences, bounded date-grouped related-event cards that state “为什么与你有关”, and a native detail view with relationship evidence, attribution and `Link` to the original. Use semantic materials/colors, keyboard selection, stable focus order, text+icon statuses and explicit VoiceOver categories. Keep primary actions visible at 980x640 and 1180x760.
 
-- [ ] **Step 4: Implement sources/Ollama/cache settings with safe destructive confirmation**
+- [x] **Step 4: Implement sources/Ollama/cache settings with safe destructive confirmation**
 
 Add official/user groups, connection test before saving a custom HTTPS feed, status and terms links, loopback Ollama endpoint/model test, explicit no-cloud-fallback copy, retention controls and a confirmation dialog that clears only intelligence state. Wire `.intelligence` in `ContentView` to the new workspace while retaining market reliability status as a compact supporting section.
 
@@ -740,7 +740,7 @@ Run: `swift test && swift build -c release && ./script/build_and_run.sh --verify
 
 Expected: all tests PASS, Release build succeeds, process verification succeeds. Then inspect unlocked main and Settings windows at 980x640 and 1180x760 in light, dark and increased-contrast appearances; verify keyboard traversal and VoiceOver labels, and record screenshots/checks in the Phase D gate.
 
-- [ ] **Step 6: Commit the commercial UI slice**
+- [x] **Step 6: Commit the commercial UI slice**
 
 ```bash
 git add Sources/Prism/Features/Intelligence Sources/Prism/Features/Settings/IntelligenceSettingsView.swift Sources/Prism/Views/ContentView.swift Sources/Prism/Views/SettingsView.swift Tests/PrismTests/IntelligencePresentationTests.swift Tests/PrismTests/IntelligenceSettingsTests.swift

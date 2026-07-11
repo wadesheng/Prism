@@ -7,12 +7,14 @@ struct PrismApp: App {
     @State private var context = SharedAppContext()
     @State private var preferences = AppPreferences()
     @State private var providerPreferences = MarketDataProviderPreferences()
+    @State private var intelligencePreferences = IntelligencePreferences()
 
     var body: some Scene {
         WindowGroup("Prism", id: "main") {
             BootstrapView(
                 context: context,
-                providerPreferences: providerPreferences
+                providerPreferences: providerPreferences,
+                intelligencePreferences: intelligencePreferences
             )
                 .frame(minWidth: 980, minHeight: 640)
         }
@@ -25,7 +27,8 @@ struct PrismApp: App {
             SettingsView(
                 context: context,
                 preferences: preferences,
-                providerPreferences: providerPreferences
+                providerPreferences: providerPreferences,
+                intelligencePreferences: intelligencePreferences
             )
         }
     }
@@ -34,6 +37,7 @@ struct PrismApp: App {
 private struct BootstrapView: View {
     let context: SharedAppContext
     let providerPreferences: MarketDataProviderPreferences
+    let intelligencePreferences: IntelligencePreferences
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -49,6 +53,14 @@ private struct BootstrapView: View {
                     if scenePhase == .active {
                         context.marketDataController?.startScheduling()
                     }
+                },
+                intelligenceController: context.intelligenceController,
+                intelligenceFailureMessage: context.intelligenceFailureMessage,
+                retryIntelligence: {
+                    await prepareIntelligence()
+                    if scenePhase == .active {
+                        context.intelligenceController?.startScheduling()
+                    }
                 }
             )
             .task(id: ObjectIdentifier(store)) {
@@ -59,7 +71,7 @@ private struct BootstrapView: View {
                 await context.prepareMarketData(
                     providerPreferences: providerPreferences
                 )
-                await context.prepareIntelligence()
+                await prepareIntelligence()
                 if scenePhase == .active {
                     context.marketDataController?.startScheduling()
                     context.intelligenceController?.startScheduling()
@@ -74,7 +86,7 @@ private struct BootstrapView: View {
                         )
                     }
                     if context.intelligenceController == nil {
-                        await context.prepareIntelligence()
+                        await prepareIntelligence()
                     }
                     if scenePhase == .active {
                         context.marketDataController?.startScheduling()
@@ -119,6 +131,18 @@ private struct BootstrapView: View {
                 }
             }
         }
+    }
+
+    private func prepareIntelligence() async {
+        let retention = (try? IntelligenceRetentionPolicy(
+            metadataRetentionDays: intelligencePreferences.metadataRetentionDays,
+            briefRetentionDays: intelligencePreferences.briefRetentionDays
+        )) ?? .standard
+        await context.prepareIntelligence(
+            sources: intelligencePreferences.configuredSources,
+            ollamaConfiguration: intelligencePreferences.ollamaConfiguration,
+            retentionPolicy: retention
+        )
     }
 }
 

@@ -65,15 +65,23 @@ enum AppBootstrap {
         func makeRefreshService(
             sources: [NewsSourceDescriptor],
             httpClient: any HTTPClient = URLSessionHTTPClient(),
-            narrativeProvider: (any BriefNarrativeProviding)? = nil
+            ollamaConfiguration: OllamaConfiguration? = nil,
+            retentionPolicy: IntelligenceRetentionPolicy = .standard
         ) -> HoldingsIntelligenceService {
-            HoldingsIntelligenceService(
+            let narrativeProvider = ollamaConfiguration.map {
+                OllamaBriefProvider(
+                    httpClient: httpClient,
+                    configuration: $0
+                ) as any BriefNarrativeProviding
+            }
+            return HoldingsIntelligenceService(
                 repository: repository,
                 provider: RSSAtomNewsProvider(
                     httpClient: httpClient,
                     userAgent: AppBootstrap.intelligenceUserAgent
                 ),
                 narrativeProvider: narrativeProvider,
+                retentionPolicy: retentionPolicy,
                 configuredSources: sources
             )
         }
@@ -407,6 +415,8 @@ final class SharedAppContext {
 
     func prepareIntelligence(
         sources: [NewsSourceDescriptor] = OfficialNewsSources.all,
+        ollamaConfiguration: OllamaConfiguration? = nil,
+        retentionPolicy: IntelligenceRetentionPolicy = .standard,
         httpClient: any HTTPClient = URLSessionHTTPClient()
     ) async {
         guard let store else { return }
@@ -434,7 +444,9 @@ final class SharedAppContext {
                 -> any HoldingsIntelligenceRefreshing = { configuredSources in
                     runtime.makeRefreshService(
                         sources: configuredSources,
-                        httpClient: httpClient
+                        httpClient: httpClient,
+                        ollamaConfiguration: ollamaConfiguration,
+                        retentionPolicy: retentionPolicy
                     )
             }
             let service = factory(sources)
@@ -453,6 +465,24 @@ final class SharedAppContext {
             if generation == intelligencePreparationGeneration {
                 intelligenceFailureMessage = "持仓情报初始化失败；本地账本仍可正常使用。"
             }
+        }
+    }
+
+    func clearIntelligenceCache() async -> Bool {
+        intelligencePreparationGeneration &+= 1
+        await intelligenceController?.stopScheduling()
+        intelligenceController = nil
+        guard let intelligenceRuntime else {
+            intelligenceFailureMessage = "资讯缓存尚未初始化。"
+            return false
+        }
+        do {
+            try await intelligenceRuntime.repository.clear()
+            intelligenceFailureMessage = nil
+            return true
+        } catch {
+            intelligenceFailureMessage = "无法清除资讯缓存；财务账本未受影响。"
+            return false
         }
     }
 }

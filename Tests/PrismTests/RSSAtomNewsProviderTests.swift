@@ -33,6 +33,34 @@ struct RSSAtomNewsProviderTests {
         #expect(sent.value(forHTTPHeaderField: "User-Agent") == "Prism/1.0 support@example.com")
     }
 
+    @Test("A user-supplied personal feed is allowed only through the validated local-use path")
+    func userSuppliedPersonalFeed() async throws {
+        let source = try NewsSourceDescriptor(
+            sourceID: "user.rss.fixture", displayName: "User Feed",
+            feedURL: URL(string: "https://example.gov/feed.xml")!,
+            homepageURL: URL(string: "https://example.gov")!,
+            termsURL: URL(string: "https://example.gov/terms")!,
+            sourceKind: .userSupplied, languages: ["en-US"],
+            licenseID: "USER-SUPPLIED-RIGHTS-UNVERIFIED",
+            permittedUse: .personalOnly,
+            attributionText: "User supplied", minimumRefreshSeconds: 3_600,
+            maximumEntriesPerResponse: 100, isEnabled: true
+        )
+        let client = StubNewsHTTPClient(response: HTTPResponse(
+            statusCode: 200,
+            headers: ["Content-Type": "application/rss+xml"],
+            body: validRSS
+        ))
+        let provider = makeProvider(client: client)
+        let response = try await provider.fetch(NewsProviderRequest(
+            source: source, conditionalState: nil,
+            cutoff: now.addingTimeInterval(-86_400), maximumEntries: 100,
+            requestedAt: now
+        ))
+        #expect(response.entries.count == 1)
+        #expect(await client.requestCount == 1)
+    }
+
     @Test("Maps 304 to a successful not-modified response")
     func notModified() async throws {
         let client = StubNewsHTTPClient(response: HTTPResponse(statusCode: 304, headers: [:], body: Data()))

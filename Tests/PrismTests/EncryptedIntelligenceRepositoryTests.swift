@@ -111,6 +111,25 @@ struct EncryptedIntelligenceRepositoryTests {
         #expect(try await repository.load() == nil)
     }
 
+    @Test("User clear removes only the intelligence ciphertext and repository remains reusable")
+    func userClear() async throws {
+        let location = temporaryLocation()
+        let repository = try await EncryptedIntelligenceRepository.open(
+            fileURL: location.file,
+            keyProvider: FixedIntelligenceCacheKeyProvider(key: key)
+        )
+        try await repository.save(makeState(revision: 0), expectedRevision: nil)
+        #expect(FileManager.default.fileExists(atPath: location.file.path))
+
+        try await repository.clear()
+        #expect(!FileManager.default.fileExists(atPath: location.file.path))
+        #expect(try await repository.load() == nil)
+
+        let replacement = try makeState(revision: 0)
+        try await repository.save(replacement, expectedRevision: nil)
+        #expect(try await repository.load() == replacement)
+    }
+
     @Test("Intelligence cache uses a third independent Keychain service")
     func independentKeychainService() throws {
         let client = IntelligenceKeychainClient()

@@ -88,6 +88,7 @@ public struct HoldingsIntelligenceService: HoldingsIntelligenceRefreshing {
     private let classifier: any NewsClassifying
     private let narrativeProvider: (any BriefNarrativeProviding)?
     private let narrativeValidator: BriefNarrativeValidator
+    private let retentionPolicy: IntelligenceRetentionPolicy
     private let configuredSources: [NewsSourceDescriptor]
     private let deduplicator = NewsDeduplicator()
     private let relationshipEngine = NewsRelationshipEngine()
@@ -99,6 +100,7 @@ public struct HoldingsIntelligenceService: HoldingsIntelligenceRefreshing {
         classifier: any NewsClassifying = OfficialNewsClassifier(),
         narrativeProvider: (any BriefNarrativeProviding)? = nil,
         narrativeValidator: BriefNarrativeValidator = BriefNarrativeValidator(),
+        retentionPolicy: IntelligenceRetentionPolicy = .standard,
         configuredSources: [NewsSourceDescriptor] = OfficialNewsSources.all
     ) {
         self.repository = repository
@@ -106,6 +108,7 @@ public struct HoldingsIntelligenceService: HoldingsIntelligenceRefreshing {
         self.classifier = classifier
         self.narrativeProvider = narrativeProvider
         self.narrativeValidator = narrativeValidator
+        self.retentionPolicy = retentionPolicy
         self.configuredSources = configuredSources.sorted { $0.sourceID < $1.sourceID }
     }
 
@@ -123,7 +126,18 @@ public struct HoldingsIntelligenceService: HoldingsIntelligenceRefreshing {
             throw NewsProviderError.malformedResponse
         }
         let sources = current?.sources ?? configuredSources
-        let previousRawItems = rawItems(from: current?.snapshot)
+        let retainedBriefs = (current?.briefs ?? []).filter {
+            $0.generatedAt >= now.addingTimeInterval(
+                -TimeInterval(retentionPolicy.briefRetentionDays) * 86_400
+            )
+        }
+        let referencedItemIDs = Set(retainedBriefs.flatMap(\.selectedItemIDs))
+        let metadataCutoff = now.addingTimeInterval(
+            -TimeInterval(retentionPolicy.metadataRetentionDays) * 86_400
+        )
+        let previousRawItems = rawItems(from: current?.snapshot).filter {
+            $0.publishedAt >= metadataCutoff || referencedItemIDs.contains($0.id)
+        }
         let previousBySource = Dictionary(grouping: previousRawItems, by: \.sourceID)
         let previousResults = Dictionary(uniqueKeysWithValues:
             (current?.snapshot?.sourceResults ?? []).map { ($0.sourceID, $0) }
@@ -133,7 +147,7 @@ public struct HoldingsIntelligenceService: HoldingsIntelligenceRefreshing {
         var dueSources: [NewsSourceDescriptor] = []
         for source in sources {
             let priorItems = previousBySource[source.sourceID] ?? []
-            if !source.isEnabled || source.permittedUse != .commercialDisplay {
+            if !source.isEnabled || !isSourcePermitted(source) {
                 outcomes.append(try disabledOutcome(source: source, itemCount: priorItems.count, now: now))
             } else if isRetryLimited(previousResults[source.sourceID], at: now)
                 || (!force && !isDue(
@@ -193,7 +207,7 @@ public struct HoldingsIntelligenceService: HoldingsIntelligenceRefreshing {
             generatedAt: now
         )
         let brief = try withNextRevision(draftBrief, existing: current?.briefs ?? [])
-        var briefs = current?.briefs ?? []
+        var briefs = retainedBriefs
         if briefs.count >= IntelligenceState.maximumBriefRevisions {
             briefs.removeFirst(briefs.count - IntelligenceState.maximumBriefRevisions + 1)
         }
@@ -512,6 +526,11 @@ public struct HoldingsIntelligenceService: HoldingsIntelligenceRefreshing {
 
     private func isRetryLimited(_ previous: NewsSourceRefreshResult?, at now: Date) -> Bool {
         previous?.retryAfter.map { $0 > now } ?? false
+    }
+
+    private func isSourcePermitted(_ source: NewsSourceDescriptor) -> Bool {
+        source.permittedUse == .commercialDisplay
+            || (source.sourceKind == .userSupplied && source.permittedUse == .personalOnly)
     }
 
     private func rawItems(from snapshot: NewsSnapshot?) -> [NewsItem] {

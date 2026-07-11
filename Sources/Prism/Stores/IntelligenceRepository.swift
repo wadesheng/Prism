@@ -94,12 +94,18 @@ public struct IntelligenceState: Codable, Equatable, Sendable {
 public enum IntelligenceRepositoryError: Error, Equatable, Sendable {
     case staleRevision(current: Int?, attempted: Int?)
     case invalidRevisionTransition(expected: Int?, proposed: Int)
+    case clearUnsupported
 }
 
 public protocol IntelligenceRepository: Sendable {
     func load() async throws -> IntelligenceState?
     func save(_ state: IntelligenceState, expectedRevision: Int?) async throws
     func resetAfterCorruption() async throws
+    func clear() async throws
+}
+
+public extension IntelligenceRepository {
+    func clear() async throws { throw IntelligenceRepositoryError.clearUnsupported }
 }
 
 public enum IntelligenceRetentionPolicyError: Error, Equatable, Sendable {
@@ -109,6 +115,10 @@ public enum IntelligenceRetentionPolicyError: Error, Equatable, Sendable {
 }
 
 public struct IntelligenceRetentionPolicy: Sendable {
+    public static let standard = IntelligenceRetentionPolicy(
+        validatedMetadataRetentionDays: 180,
+        briefRetentionDays: 365
+    )
     public let metadataRetentionDays: Int
     public let briefRetentionDays: Int
 
@@ -118,6 +128,11 @@ public struct IntelligenceRetentionPolicy: Sendable {
             throw IntelligenceRetentionPolicyError.invalidRetentionDays
         }
         self.metadataRetentionDays = metadataRetentionDays
+        self.briefRetentionDays = briefRetentionDays
+    }
+
+    private init(validatedMetadataRetentionDays: Int, briefRetentionDays: Int) {
+        metadataRetentionDays = validatedMetadataRetentionDays
         self.briefRetentionDays = briefRetentionDays
     }
 

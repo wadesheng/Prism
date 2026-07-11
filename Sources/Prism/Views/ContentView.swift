@@ -5,6 +5,9 @@ struct ContentView: View {
     let marketDataController: MarketDataController?
     let marketDataFailureMessage: String?
     let retryMarketData: (() async -> Void)?
+    let intelligenceController: HoldingsIntelligenceController?
+    let intelligenceFailureMessage: String?
+    let retryIntelligence: (() async -> Void)?
     @State private var selection = AppSection.initial
     @State private var query = ""
     @State private var showAssetEditor = false
@@ -96,10 +99,12 @@ struct ContentView: View {
                             referenceDate: referenceDate
                         )
                     case .intelligence:
-                        MarketDataStatusView(
-                            controller: marketDataController,
-                            failureMessage: marketDataFailureMessage,
-                            retry: retryMarketData
+                        HoldingsIntelligenceView(
+                            controller: intelligenceController,
+                            failureMessage: intelligenceFailureMessage,
+                            retry: retryIntelligence,
+                            marketDataController: marketDataController,
+                            query: query
                         )
                     case .dataQuality:
                         DataQualityView(
@@ -124,6 +129,7 @@ struct ContentView: View {
             } else {
                 await store.load()
             }
+            await intelligenceController?.refresh()
         }
     }
 

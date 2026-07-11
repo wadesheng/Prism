@@ -230,6 +230,19 @@ public actor EncryptedIntelligenceRepository: IntelligenceRepository {
         }
     }
 
+    public func clear() async throws {
+        do {
+            if FileManager.default.fileExists(atPath: fileURL.path) {
+                try FileManager.default.removeItem(at: fileURL)
+            }
+            surfacedCorruption = false
+        } catch {
+            throw EncryptedIntelligenceRepositoryError.storage(
+                operation: "clear intelligence cache", code: errno
+            )
+        }
+    }
+
     private func encrypt(_ state: IntelligenceState) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
