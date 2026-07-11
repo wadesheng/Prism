@@ -166,7 +166,7 @@ Expected typed errors: `.timeout`, `.rateLimited(retryAfter:)`, `.unauthorized`,
 - Test: `Tests/PrismTests/EncryptedMarketCacheRepositoryTests.swift`
 - Test: `Tests/PrismTests/MarketCachePolicyTests.swift`
 
-- [ ] **Step 1: Write failing encryption, permission, corruption, atomic-save, size-limit, and stale-fallback tests**
+- [x] **Step 1: Write failing encryption, permission, corruption, atomic-save, size-limit, and stale-fallback tests**
 
 ```swift
 @Test func providerFailureReturnsExplicitStaleCache() async throws {
@@ -175,9 +175,9 @@ Expected typed errors: `.timeout`, `.rateLimited(retryAfter:)`, `.unauthorized`,
 }
 ```
 
-- [ ] **Step 2: Verify failures before repository/policy exist**
+- [x] **Step 2: Verify failures before repository/policy exist**
 
-- [ ] **Step 3: Implement an independent cache snapshot and repository**
+- [x] **Step 3: Implement an independent cache snapshot and repository**
 
 ```swift
 public struct MarketCacheSnapshot: Codable, Equatable, Sendable {
@@ -192,11 +192,11 @@ public struct MarketCacheSnapshot: Codable, Equatable, Sendable {
 
 Persist canonical JSON sealed with ChaChaPoly to `Application Support/Prism/market-cache.enc`; use a distinct 32-byte Keychain item, owner-only directory/file permissions, a 32 MiB ciphertext cap, atomic replacement, and fail-closed decode. Cache corruption must not affect the financial ledger and may be reset only after surfacing the error.
 
-- [ ] **Step 4: Implement freshness**
+- [x] **Step 4: Implement freshness**
 
 Quotes and FX have provider-declared TTLs capped at 36 hours. `.fresh` requires `now >= retrievedAt` and `age <= ttl`; `.stale` always includes exact age and last failure; no cached value yields `.unavailable`. Never replace a newer market timestamp with an older response.
 
-- [ ] **Step 5: Run focused/full tests and commit `feat: add encrypted market data cache`**
+- [x] **Step 5: Run focused/full tests and commit `feat: add encrypted market data cache`**
 
 ### Task 5: Licensed Twelve Data Quote Adapter
 
