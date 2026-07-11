@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 public enum ActionPlanProposalError: Error, Equatable, Sendable {
@@ -91,13 +90,18 @@ public struct ActionPlanProposalBuilder: Sendable {
             gaps.insert(.criticalDataQuality)
         }
         let canonicalGaps = gaps.sorted { $0.rawValue < $1.rawValue }
-        let fingerprint = try Self.fingerprint(
-            revision: ledger.revision,
-            currency: ledger.reportingCurrency,
-            policyID: policy.id,
-            formulaVersion: report.formulaVersion,
-            tasks: tasks
-        )
+        let fingerprint: String
+        do {
+            fingerprint = try ActionPlanFingerprint.make(
+                revision: ledger.revision,
+                currency: ledger.reportingCurrency,
+                policyID: policy.id,
+                formulaVersion: report.formulaVersion,
+                tasks: tasks.map { ($0.categorySnapshot, $0.priority) }
+            )
+        } catch {
+            throw ActionPlanProposalError.fingerprintFailed
+        }
         _ = timeZone
 
         return ActionPlanProposal(
@@ -150,41 +154,4 @@ public struct ActionPlanProposalBuilder: Sendable {
         }
     }
 
-    private struct FingerprintPayload: Codable {
-        let sourceLedgerRevision: Int
-        let reportingCurrency: Currency
-        let allocationPolicyID: UUID
-        let formulaVersion: String
-        let tasks: [FingerprintTask]
-    }
-
-    private struct FingerprintTask: Codable {
-        let snapshot: ActionPlanCategorySnapshot
-        let priority: ActionPlanPriority
-    }
-
-    private static func fingerprint(
-        revision: Int,
-        currency: Currency,
-        policyID: UUID,
-        formulaVersion: String,
-        tasks: [ActionPlanProposalTask]
-    ) throws -> String {
-        do {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-            let data = try encoder.encode(FingerprintPayload(
-                sourceLedgerRevision: revision,
-                reportingCurrency: currency,
-                allocationPolicyID: policyID,
-                formulaVersion: formulaVersion,
-                tasks: tasks.map {
-                    FingerprintTask(snapshot: $0.categorySnapshot, priority: $0.priority)
-                }
-            ))
-            return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        } catch {
-            throw ActionPlanProposalError.fingerprintFailed
-        }
-    }
 }

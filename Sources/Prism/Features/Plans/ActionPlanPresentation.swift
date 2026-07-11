@@ -60,6 +60,7 @@ public struct ActionPlanConfirmationDraft: Equatable, Sendable {
     public var title: String
     public var reviewDate: FinancialDate
     public var targetDate: FinancialDate
+    private let confirmationDate: FinancialDate
 
     public init(referenceDate: Date, timeZone: TimeZone) throws {
         var calendar = Calendar(identifier: .gregorian)
@@ -69,6 +70,7 @@ public struct ActionPlanConfirmationDraft: Equatable, Sendable {
             throw ActionPlanError.invalidDateOrder
         }
         title = "资产配置复核"
+        confirmationDate = try Self.financialDate(referenceDate, calendar: calendar)
         reviewDate = try Self.financialDate(review, calendar: calendar)
         targetDate = try Self.financialDate(target, calendar: calendar)
     }
@@ -79,6 +81,10 @@ public struct ActionPlanConfirmationDraft: Equatable, Sendable {
         }
         guard title.utf8.count <= 512 else {
             return "计划名称过长。"
+        }
+        guard Self.dateKey(reviewDate) >= Self.dateKey(confirmationDate),
+              Self.dateKey(targetDate) >= Self.dateKey(confirmationDate) else {
+            return "复盘日和目标日不能早于确认日。"
         }
         guard Self.dateKey(reviewDate) <= Self.dateKey(targetDate) else {
             return "复盘日不能晚于目标日。"
@@ -189,8 +195,8 @@ public struct ActionPlanPresenter: Sendable {
         requiresReconfirmation: Bool
     ) -> ActionPlanPresentationStatus {
         if archived { return .archived }
-        if requiresReconfirmation { return .reconfirmationRequired }
         if complete { return .completed }
+        if requiresReconfirmation { return .reconfirmationRequired }
         return .active
     }
 

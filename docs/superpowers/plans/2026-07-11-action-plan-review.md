@@ -493,7 +493,7 @@ Use a segmented picker at the top and keep stable selection. `ContentView` route
 
 - [ ] **Step 5: Build the history/detail experience**
 
-`ActionPlansView` uses `HSplitView`: a 240–330 point native sidebar list and a scrollable detail pane. Include honest empty state, progress, task status `Picker`, source metadata, category evidence, latest review, gaps, archive confirmation, loading/error state and VoiceOver combined labels. Do not use custom opaque sidebar cards.
+`ActionPlansView` uses `HSplitView`: a 240–330 point native sidebar list and a scrollable detail pane. Include honest empty state, progress, task status `Picker`, source metadata, category evidence, latest review, gaps, archive confirmation and loading/error state. Do not use custom opaque sidebar cards. VoiceOver is not a product requirement.
 
 - [ ] **Step 6: Add analysis confirmation flow**
 
@@ -535,7 +535,7 @@ Expected: scope-copy assertion fails before copy/docs update; round trips pass o
 
 - [ ] **Step 3: Update product/privacy/testing documentation**
 
-Document local encrypted plan history, manual status, no execution inference, review reminders, backup/export inclusion, deletion, limits and Beta background boundary. Mark only automated evidence actually run; preserve visual/VoiceOver and credentialed notarization as open gates.
+Document local encrypted plan history, manual status, no execution inference, review reminders, backup/export inclusion, deletion, limits and Beta background boundary. Mark only automated evidence actually run; preserve visual and credentialed notarization as open gates. VoiceOver is out of scope.
 
 - [ ] **Step 4: Run full verification**
 
@@ -557,7 +557,7 @@ Expected: zero test failures; Release build succeeds; verifier passes; `file` re
 
 - [ ] **Step 5: Process smoke test**
 
-Open `dist/release/Prism.app`, verify `pgrep -x Prism` returns a PID, then close the test process. Do not claim visual or VoiceOver state from a process-only check.
+Open `dist/release/Prism.app`, verify `pgrep -x Prism` returns a PID, then close the test process. Do not claim visual state from a process-only check.
 
 - [ ] **Step 6: Request independent review and commit**
 

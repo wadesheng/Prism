@@ -297,7 +297,7 @@ struct FinancialReminderEngineTests {
         ).contains { $0.kind == .actionPlanReconfirmation })
 
         let archived = try makeActionPlanLedger(
-            reviewDate: FinancialDate(year: 2026, month: 7, day: 10),
+            reviewDate: FinancialDate(year: 2026, month: 7, day: 11),
             archivedAt: referenceDate
         )
         #expect(!FinancialReminderEngine().evaluate(
@@ -322,7 +322,7 @@ struct FinancialReminderEngineTests {
             analysisInputState: analysisInputState,
             actionPlanHistory: actionPlanHistory,
             revision: 1,
-            updatedAt: referenceDate.addingTimeInterval(-60)
+            updatedAt: referenceDate
         )
     }
 

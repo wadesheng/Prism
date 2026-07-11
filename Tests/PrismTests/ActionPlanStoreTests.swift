@@ -79,6 +79,146 @@ struct ActionPlanStoreTests {
         ))
         #expect(store.snapshot?.actionPlanHistory.plans.count == 1)
         #expect(await repository.saveCount() == 1)
+        let withPlan = try #require(store.snapshot)
+        #expect(throws: LedgerSnapshotError.invalidActionPlanHistory) {
+            try LedgerSnapshot(
+                portfolio: withPlan.portfolio,
+                exchangeRateBook: withPlan.exchangeRateBook,
+                reportingCurrency: withPlan.reportingCurrency,
+                analysisInputState: withPlan.analysisInputState,
+                importHistory: withPlan.importHistory,
+                reportHistory: withPlan.reportHistory,
+                actionPlanHistory: withPlan.actionPlanHistory,
+                revision: 0,
+                updatedAt: withPlan.updatedAt
+            )
+        }
+        #expect(throws: LedgerSnapshotError.invalidActionPlanHistory) {
+            try LedgerSnapshot(
+                portfolio: withPlan.portfolio,
+                exchangeRateBook: withPlan.exchangeRateBook,
+                reportingCurrency: withPlan.reportingCurrency,
+                analysisInputState: withPlan.analysisInputState,
+                importHistory: withPlan.importHistory,
+                reportHistory: withPlan.reportHistory,
+                actionPlanHistory: withPlan.actionPlanHistory,
+                revision: withPlan.revision,
+                updatedAt: referenceDate.addingTimeInterval(-1)
+            )
+        }
+        let backup = PrismBackupService(iterations: 100_000)
+        let sealed = try backup.seal(
+            snapshot: withPlan,
+            passphrase: "correct horse battery staple",
+            exportedAt: referenceDate
+        )
+        #expect(try backup.open(
+            sealed,
+            passphrase: "correct horse battery staple"
+        ).snapshot.actionPlanHistory == withPlan.actionPlanHistory)
+        let readable = ReadableLedgerExportService()
+        #expect(try readable.decodeJSON(readable.json(
+            snapshot: withPlan,
+            exportedAt: referenceDate
+        )).snapshot.actionPlanHistory == withPlan.actionPlanHistory)
+        let csvText = try #require(String(
+            data: readable.csv(snapshot: withPlan),
+            encoding: .utf8
+        ))
+        let completeRow = try #require(
+            CSVParser().parse(csvText).first { $0.fields.first == "completeSnapshot" }
+        )
+        #expect(try readable.decodeSnapshotJSON(
+            Data(completeRow.fields[18].utf8)
+        ).actionPlanHistory == withPlan.actionPlanHistory)
+
+        let lowRevision = try LedgerSnapshot(
+            portfolio: ledger.portfolio,
+            exchangeRateBook: ledger.exchangeRateBook,
+            reportingCurrency: ledger.reportingCurrency,
+            analysisInputState: ledger.analysisInputState,
+            revision: 0,
+            updatedAt: referenceDate
+        )
+        let restoreRepository = ActionPlanRepository(lowRevision)
+        let restoreStore = AppStore(
+            repository: restoreRepository,
+            clock: ActionPlanFixedClock(date: referenceDate.addingTimeInterval(300))
+        )
+        await restoreStore.load()
+        #expect(await restoreStore.restoreLedger(from: withPlan))
+        #expect(restoreStore.snapshot?.revision == 1)
+        let restoredSnapshot = try #require(restoreStore.snapshot)
+        let restoredPlan = try #require(restoredSnapshot.actionPlanHistory.plans.first)
+        #expect(restoredPlan.sourceLedgerRevision == 12)
+        #expect(restoredPlan.restoredAtLedgerRevision == 1)
+        #expect(restoredPlan.proposalFingerprint == proposal.fingerprint)
+        let restoredProposal = try ActionPlanProposalBuilder(timeZone: utc).build(
+            ledger: restoredSnapshot,
+            referenceDate: restoredSnapshot.updatedAt
+        )
+        #expect(restoredPlan.proposalFingerprint != restoredProposal.fingerprint)
+        #expect(await restoreStore.confirmActionPlan(
+            proposalFingerprint: restoredProposal.fingerprint,
+            title: "不能重复",
+            targetDate: targetDate,
+            reviewDate: reviewDate,
+            at: restoredSnapshot.updatedAt,
+            timeZone: utc
+        ))
+        #expect(await restoreRepository.saveCount() == 1)
+        #expect(await restoreStore.recordActionPlanReview(
+            planID: restoredPlan.id,
+            at: restoredSnapshot.updatedAt,
+            timeZone: utc
+        ))
+        #expect(await restoreRepository.saveCount() == 2)
+        #expect(restoreStore.snapshot?.actionPlanHistory.plans.first?.reviews.last?.sourceLedgerRevision == 1)
+
+        let reviewedRestoredSnapshot = try #require(restoreStore.snapshot)
+        let highRevision = try LedgerSnapshot(
+            portfolio: ledger.portfolio,
+            exchangeRateBook: ledger.exchangeRateBook,
+            reportingCurrency: ledger.reportingCurrency,
+            analysisInputState: ledger.analysisInputState,
+            revision: 100,
+            updatedAt: referenceDate.addingTimeInterval(600)
+        )
+        let highRevisionRepository = ActionPlanRepository(highRevision)
+        let highRevisionStore = AppStore(
+            repository: highRevisionRepository,
+            clock: ActionPlanFixedClock(date: referenceDate.addingTimeInterval(900))
+        )
+        await highRevisionStore.load()
+        #expect(await highRevisionStore.restoreLedger(from: reviewedRestoredSnapshot))
+        #expect(highRevisionStore.snapshot?.revision == 101)
+        let twiceRestoredPlan = try #require(
+            highRevisionStore.snapshot?.actionPlanHistory.plans.first
+        )
+        let twiceRestoredReview = try #require(twiceRestoredPlan.reviews.last)
+        #expect(twiceRestoredPlan.sourceLedgerRevision == 12)
+        #expect(twiceRestoredPlan.restoredAtLedgerRevision == 101)
+        #expect(twiceRestoredReview.sourceLedgerRevision == 1)
+        #expect(twiceRestoredReview.restoredAtLedgerRevision == 101)
+        #expect(await highRevisionRepository.saveCount() == 1)
+
+        let submillisecond = withPlan.updatedAt.addingTimeInterval(0.000_9)
+        let archived = try #require(withPlan.actionPlanHistory.plans.first).archiving(
+            at: submillisecond
+        )
+        #expect(throws: Never.self) {
+            try LedgerSnapshot(
+                portfolio: withPlan.portfolio,
+                exchangeRateBook: withPlan.exchangeRateBook,
+                reportingCurrency: withPlan.reportingCurrency,
+                analysisInputState: withPlan.analysisInputState,
+                importHistory: withPlan.importHistory,
+                reportHistory: withPlan.reportHistory,
+                actionPlanHistory: withPlan.actionPlanHistory.replacing(archived),
+                revision: withPlan.revision,
+                updatedAt: submillisecond
+            )
+        }
         #expect(await store.confirmActionPlan(
             proposalFingerprint: proposal.fingerprint,
             title: "不会重复保存",

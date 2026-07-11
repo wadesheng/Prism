@@ -134,7 +134,9 @@ public final class AppStore {
     @discardableResult
     public func restoreLedger(from imported: LedgerSnapshot) async -> Bool {
         await mutate { current in
-            try self.replacingSnapshot(
+            let (restoredRevision, overflow) = current.revision.addingReportingOverflow(1)
+            guard !overflow else { throw AppStoreError.revisionOverflow }
+            return try self.replacingSnapshot(
                 in: current,
                 portfolio: imported.portfolio,
                 exchangeRateBook: imported.exchangeRateBook,
@@ -142,7 +144,9 @@ public final class AppStore {
                 analysisInputState: imported.analysisInputState,
                 importHistory: imported.importHistory,
                 reportHistory: imported.reportHistory,
-                actionPlanHistory: imported.actionPlanHistory
+                actionPlanHistory: imported.actionPlanHistory.markingRestored(
+                    at: restoredRevision
+                )
             )
         }
     }
@@ -162,10 +166,37 @@ public final class AppStore {
             }) {
                 return current
             }
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
+            guard let confirmed = BusinessDateValidator.supportedComponents(
+                for: confirmedAt,
+                calendar: calendar
+            ) else {
+                throw AppStoreError.invalidActionPlan
+            }
+            let confirmedKey = confirmed.year * 10_000 + confirmed.month * 100 + confirmed.day
+            let reviewKey = reviewDate.year * 10_000 + reviewDate.month * 100 + reviewDate.day
+            let targetKey = targetDate.year * 10_000 + targetDate.month * 100 + targetDate.day
+            guard confirmedKey <= reviewKey,
+                  reviewKey <= targetKey else {
+                throw AppStoreError.invalidActionPlan
+            }
             let proposal = try ActionPlanProposalBuilder(timeZone: timeZone).build(
                 ledger: current,
                 referenceDate: confirmedAt
             )
+            if current.actionPlanHistory.plans.contains(where: { plan in
+                plan.reportingCurrency == proposal.reportingCurrency &&
+                    plan.formulaVersion == proposal.formulaVersion &&
+                    plan.allocationPolicyID == proposal.allocationPolicyID &&
+                    plan.tasks.map { ($0.categorySnapshot, $0.priority) }
+                        .elementsEqual(
+                            proposal.tasks.map { ($0.categorySnapshot, $0.priority) },
+                            by: { lhs, rhs in lhs.0 == rhs.0 && lhs.1 == rhs.1 }
+                        )
+            }) {
+                return current
+            }
             guard proposal.fingerprint == proposalFingerprint else {
                 throw AppStoreError.staleActionPlanProposal
             }
@@ -1092,7 +1123,7 @@ public final class AppStore {
                  .missingAssetForImportBatch,
                  .missingValuationForImportBatch:
                 fail(.invalidAnalysisInput)
-            case .invalidRevision, .invalidUpdatedAt:
+            case .invalidRevision, .invalidUpdatedAt, .invalidActionPlanHistory:
                 fail(.invalidSnapshot)
             }
         } catch is AnalysisInputStateError {

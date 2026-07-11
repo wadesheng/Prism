@@ -12,6 +12,7 @@ public enum LedgerSnapshotError: Error, Equatable, Sendable {
     case missingAssetForHistoryCoverage(UUID)
     case missingAssetForImportBatch(batchID: UUID, assetID: UUID)
     case missingValuationForImportBatch(batchID: UUID, valuationID: UUID)
+    case invalidActionPlanHistory
 }
 
 public struct LedgerSnapshot: Codable, Equatable, Sendable {
@@ -87,6 +88,29 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
               let canonicalMilliseconds = Int64(exactly: milliseconds) else {
             throw LedgerSnapshotError.invalidUpdatedAt
         }
+        let canonicalUpdatedAt = Date(
+            timeIntervalSince1970: Double(canonicalMilliseconds) / 1_000
+        )
+        for plan in actionPlanHistory.plans {
+            let sourceBelongsToSnapshot = plan.restoredAtLedgerRevision.map {
+                $0 <= revision
+            } ?? (plan.sourceLedgerRevision <= revision)
+            guard sourceBelongsToSnapshot,
+                  ledgerInstant(plan.createdAt, isNotAfter: canonicalMilliseconds),
+                  plan.tasks.allSatisfy({
+                      ledgerInstant($0.statusUpdatedAt, isNotAfter: canonicalMilliseconds)
+                  }),
+                  plan.reviews.allSatisfy({
+                      (plan.restoredAtLedgerRevision != nil ||
+                          $0.sourceLedgerRevision <= revision) &&
+                          ledgerInstant($0.reviewedAt, isNotAfter: canonicalMilliseconds)
+                  }),
+                  plan.archivedAt.map({
+                      ledgerInstant($0, isNotAfter: canonicalMilliseconds)
+                  }) ?? true else {
+                throw LedgerSnapshotError.invalidActionPlanHistory
+            }
+        }
         self.portfolio = portfolio
         self.exchangeRateBook = exchangeRateBook
         self.reportingCurrency = reportingCurrency
@@ -95,9 +119,7 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         self.reportHistory = reportHistory
         self.actionPlanHistory = actionPlanHistory
         self.revision = revision
-        self.updatedAt = Date(
-            timeIntervalSince1970: Double(canonicalMilliseconds) / 1_000
-        )
+        self.updatedAt = canonicalUpdatedAt
         updatedAtMillisecondsSince1970 = canonicalMilliseconds
     }
 
@@ -160,6 +182,13 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
             updatedAt: container.decode(Date.self, forKey: .updatedAt)
         )
     }
+}
+
+private func ledgerInstant(_ date: Date, isNotAfter limit: Int64) -> Bool {
+    let milliseconds = (date.timeIntervalSince1970 * 1_000).rounded(.towardZero)
+    guard milliseconds.isFinite,
+          let value = Int64(exactly: milliseconds) else { return false }
+    return value <= limit
 }
 
 public enum LedgerRepositoryError: Error, Equatable, Sendable {

@@ -24,6 +24,9 @@ struct ActionPlanPresentationTests {
         draft.title = "配置复核"
         draft.reviewDate = try FinancialDate(year: 2026, month: 8, day: 11)
         #expect(draft.validationMessage == "复盘日不能晚于目标日。")
+        draft.reviewDate = try FinancialDate(year: 2026, month: 7, day: 10)
+        draft.targetDate = try FinancialDate(year: 2026, month: 7, day: 10)
+        #expect(draft.validationMessage == "复盘日和目标日不能早于确认日。")
     }
 
     @Test("Status and unavailable copy stay explicit and honest")
@@ -48,6 +51,11 @@ struct ActionPlanPresentationTests {
             complete: false,
             requiresReconfirmation: true
         ) == .reconfirmationRequired)
+        #expect(ActionPlanPresenter.status(
+            archived: false,
+            complete: true,
+            requiresReconfirmation: true
+        ) == .completed)
         #expect(ActionPlanPresenter.unavailableReason(
             for: .allocationPolicyMissing
         ) == "请先设置类别配置区间。")

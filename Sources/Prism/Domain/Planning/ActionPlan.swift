@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public enum ActionPlanError: Error, Equatable, Sendable {
@@ -29,6 +30,40 @@ public enum ActionPlanPriority: String, CaseIterable, Codable, Hashable, Sendabl
 public enum ActionPlanDirection: String, CaseIterable, Codable, Hashable, Sendable {
     case increase
     case decrease
+}
+
+enum ActionPlanFingerprint {
+    private struct Payload: Codable {
+        let sourceLedgerRevision: Int
+        let reportingCurrency: Currency
+        let allocationPolicyID: UUID
+        let formulaVersion: String
+        let tasks: [TaskPayload]
+    }
+
+    private struct TaskPayload: Codable {
+        let snapshot: ActionPlanCategorySnapshot
+        let priority: ActionPlanPriority
+    }
+
+    static func make(
+        revision: Int,
+        currency: Currency,
+        policyID: UUID,
+        formulaVersion: String,
+        tasks: [(ActionPlanCategorySnapshot, ActionPlanPriority)]
+    ) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let data = try encoder.encode(Payload(
+            sourceLedgerRevision: revision,
+            reportingCurrency: currency,
+            allocationPolicyID: policyID,
+            formulaVersion: formulaVersion,
+            tasks: tasks.map { TaskPayload(snapshot: $0.0, priority: $0.1) }
+        ))
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
 }
 
 public struct ActionPlanCategorySnapshot: Codable, Equatable, Sendable {
@@ -382,6 +417,7 @@ public struct ActionPlanReview: Identifiable, Codable, Equatable, Sendable {
     public let id: UUID
     public let reviewedAt: Date
     public let sourceLedgerRevision: Int
+    public let restoredAtLedgerRevision: Int?
     public let taskStatuses: [ActionPlanTaskStatusFact]
     public let currentCategories: [ActionPlanCategorySnapshot]
     public let changes: [ActionPlanCategoryChange]
@@ -395,7 +431,8 @@ public struct ActionPlanReview: Identifiable, Codable, Equatable, Sendable {
         currentCategories: [ActionPlanCategorySnapshot],
         changes: [ActionPlanCategoryChange],
         gaps: [ActionPlanReviewGap],
-        originalTasks: [ActionPlanTask]
+        originalTasks: [ActionPlanTask],
+        restoredAtLedgerRevision: Int? = nil
     ) throws {
         try self.init(
             id: id,
@@ -404,7 +441,8 @@ public struct ActionPlanReview: Identifiable, Codable, Equatable, Sendable {
             taskStatuses: taskStatuses,
             currentCategories: currentCategories,
             changes: changes,
-            gaps: gaps
+            gaps: gaps,
+            restoredAtLedgerRevision: restoredAtLedgerRevision
         )
         try validate(against: originalTasks)
     }
@@ -416,10 +454,27 @@ public struct ActionPlanReview: Identifiable, Codable, Equatable, Sendable {
         taskStatuses: [ActionPlanTaskStatusFact],
         currentCategories: [ActionPlanCategorySnapshot],
         changes: [ActionPlanCategoryChange],
-        gaps: [ActionPlanReviewGap]
+        gaps: [ActionPlanReviewGap],
+        restoredAtLedgerRevision: Int?
     ) throws {
+        guard gaps.contains(.attributionUnavailable) else {
+            throw ActionPlanError.invalidReview
+        }
+        let hasCompatibilityGap = gaps.contains(.reportingCurrencyChanged)
+            || gaps.contains(.allocationPolicyChanged)
+        if hasCompatibilityGap,
+           (!currentCategories.isEmpty || !changes.isEmpty || gaps.contains(.categoryUnavailable)) {
+            throw ActionPlanError.invalidReview
+        }
+        if currentCategories.isEmpty,
+           !gaps.contains(.categoryUnavailable),
+           !gaps.contains(.reportingCurrencyChanged),
+           !gaps.contains(.allocationPolicyChanged) {
+            throw ActionPlanError.invalidReview
+        }
         guard BusinessDateValidator.isSupportedUTCInstant(reviewedAt),
               sourceLedgerRevision >= 0,
+              restoredAtLedgerRevision.map({ $0 >= 0 }) ?? true,
               Self.isCanonicalUnique(taskStatuses, key: { $0.taskID.uuidString }),
               Self.isCanonicalUnique(currentCategories, key: { $0.category.rawValue }),
               Self.isCanonicalUnique(changes, key: { $0.category.rawValue }),
@@ -429,10 +484,28 @@ public struct ActionPlanReview: Identifiable, Codable, Equatable, Sendable {
         self.id = id
         self.reviewedAt = reviewedAt
         self.sourceLedgerRevision = sourceLedgerRevision
+        self.restoredAtLedgerRevision = restoredAtLedgerRevision
         self.taskStatuses = taskStatuses
         self.currentCategories = currentCategories
         self.changes = changes
         self.gaps = gaps
+    }
+
+    fileprivate func markingRestored(
+        at revision: Int,
+        originalTasks: [ActionPlanTask]
+    ) throws -> ActionPlanReview {
+        try ActionPlanReview(
+            id: id,
+            reviewedAt: reviewedAt,
+            sourceLedgerRevision: sourceLedgerRevision,
+            taskStatuses: taskStatuses,
+            currentCategories: currentCategories,
+            changes: changes,
+            gaps: gaps,
+            originalTasks: originalTasks,
+            restoredAtLedgerRevision: revision
+        )
     }
 
     fileprivate func validate(against originalTasks: [ActionPlanTask]) throws {
@@ -450,6 +523,18 @@ public struct ActionPlanReview: Identifiable, Codable, Equatable, Sendable {
         let currentByCategory = Dictionary(
             uniqueKeysWithValues: currentCategories.map { ($0.category, $0) }
         )
+        let hasCompatibilityGap = gaps.contains(.reportingCurrencyChanged)
+            || gaps.contains(.allocationPolicyChanged)
+        if hasCompatibilityGap {
+            guard currentCategories.isEmpty, changes.isEmpty else {
+                throw ActionPlanError.invalidReview
+            }
+            return
+        }
+        let isMissingCategory = currentCategories.count < originalTasks.count
+        guard gaps.contains(.categoryUnavailable) == isMissingCategory else {
+            throw ActionPlanError.invalidReview
+        }
         guard changes.count == currentCategories.count,
               changes.allSatisfy({ currentByCategory[$0.category] != nil }) else {
             throw ActionPlanError.invalidReview
@@ -470,6 +555,7 @@ public struct ActionPlanReview: Identifiable, Codable, Equatable, Sendable {
         case id
         case reviewedAt
         case sourceLedgerRevision
+        case restoredAtLedgerRevision
         case taskStatuses
         case currentCategories
         case changes
@@ -491,7 +577,11 @@ public struct ActionPlanReview: Identifiable, Codable, Equatable, Sendable {
                 forKey: .currentCategories
             ),
             changes: container.decode([ActionPlanCategoryChange].self, forKey: .changes),
-            gaps: container.decode([ActionPlanReviewGap].self, forKey: .gaps)
+            gaps: container.decode([ActionPlanReviewGap].self, forKey: .gaps),
+            restoredAtLedgerRevision: container.decodeIfPresent(
+                Int.self,
+                forKey: .restoredAtLedgerRevision
+            )
         )
     }
 
@@ -509,12 +599,14 @@ public struct ActionPlan: Identifiable, Codable, Equatable, Sendable {
     public static let maximumTaskCount = AssetCategory.allCases.count
     public static let maximumReviewCount = 24
 
+    public let formatVersion: Int
     public let id: UUID
     public let title: String
     public let createdAt: Date
     public let targetDate: FinancialDate
     public let reviewDate: FinancialDate
     public let sourceLedgerRevision: Int
+    public let restoredAtLedgerRevision: Int?
     public let reportingCurrency: Currency
     public let formulaVersion: String
     public let allocationPolicyID: UUID
@@ -555,6 +647,31 @@ public struct ActionPlan: Identifiable, Codable, Equatable, Sendable {
         try replacing(archivedAt: archivedAt)
     }
 
+    public func markingRestored(at revision: Int) throws -> ActionPlan {
+        guard revision >= 0 else { throw ActionPlanError.invalidPlan }
+        let restoredReviews = try reviews.map {
+            try $0.markingRestored(at: revision, originalTasks: tasks)
+        }
+        return try ActionPlan(
+            id: id,
+            title: title,
+            createdAt: createdAt,
+            targetDate: targetDate,
+            reviewDate: reviewDate,
+            sourceLedgerRevision: sourceLedgerRevision,
+            reportingCurrency: reportingCurrency,
+            formulaVersion: formulaVersion,
+            allocationPolicyID: allocationPolicyID,
+            proposalFingerprint: proposalFingerprint,
+            dataQuality: dataQuality,
+            dataGaps: dataGaps,
+            tasks: tasks,
+            reviews: restoredReviews,
+            archivedAt: archivedAt,
+            restoredAtLedgerRevision: revision
+        )
+    }
+
     public init(
         id: UUID,
         title: String,
@@ -570,16 +687,32 @@ public struct ActionPlan: Identifiable, Codable, Equatable, Sendable {
         dataGaps: [ActionPlanDataGap],
         tasks: [ActionPlanTask],
         reviews: [ActionPlanReview],
-        archivedAt: Date?
+        archivedAt: Date?,
+        restoredAtLedgerRevision: Int? = nil
     ) throws {
         let normalizedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let createdComponents = BusinessDateValidator.supportedComponents(
+            for: createdAt,
+            calendar: BusinessDateValidator.utcGregorianCalendar()
+        ) else {
+            throw ActionPlanError.invalidPlan
+        }
+        let createdDateKey = createdComponents.year * 10_000
+            + createdComponents.month * 100
+            + createdComponents.day
+        guard createdDateKey <= Self.dateKey(reviewDate),
+              createdDateKey <= Self.dateKey(targetDate),
+              Self.dateKey(reviewDate) <= Self.dateKey(targetDate) else {
+            throw ActionPlanError.invalidDateOrder
+        }
         guard !normalizedTitle.isEmpty,
               normalizedTitle.utf8.count <= 512,
               Self.validBoundedText(formulaVersion),
               Self.validBoundedText(proposalFingerprint),
+              restoredAtLedgerRevision.map({ $0 >= 0 }) ?? true,
               BusinessDateValidator.isSupportedUTCInstant(createdAt),
               sourceLedgerRevision >= 0,
-              Self.dateKey(reviewDate) <= Self.dateKey(targetDate),
+              dataGaps.contains(.executionEvidenceMissing),
               (1...Self.maximumTaskCount).contains(tasks.count),
               Self.canonicalTasks(tasks),
               tasks.allSatisfy({
@@ -599,19 +732,39 @@ public struct ActionPlan: Identifiable, Codable, Equatable, Sendable {
             }
         }
         for review in reviews {
+            let revisionIsValid: Bool
+            if let restoredAtLedgerRevision {
+                revisionIsValid = review.restoredAtLedgerRevision == restoredAtLedgerRevision
+                    || (review.restoredAtLedgerRevision == nil
+                        && review.sourceLedgerRevision >= restoredAtLedgerRevision)
+            } else {
+                revisionIsValid = review.restoredAtLedgerRevision == nil
+                    && review.sourceLedgerRevision >= sourceLedgerRevision
+            }
             guard review.reviewedAt >= createdAt,
-                  review.sourceLedgerRevision >= sourceLedgerRevision else {
+                  revisionIsValid else {
                 throw ActionPlanError.invalidReview
             }
             try review.validate(against: tasks)
         }
+        guard proposalFingerprint == (try? ActionPlanFingerprint.make(
+            revision: sourceLedgerRevision,
+            currency: reportingCurrency,
+            policyID: allocationPolicyID,
+            formulaVersion: formulaVersion,
+            tasks: tasks.map { ($0.categorySnapshot, $0.priority) }
+        )) else {
+            throw ActionPlanError.invalidPlan
+        }
 
+        formatVersion = Self.formatVersion
         self.id = id
         self.title = normalizedTitle
         self.createdAt = createdAt
         self.targetDate = targetDate
         self.reviewDate = reviewDate
         self.sourceLedgerRevision = sourceLedgerRevision
+        self.restoredAtLedgerRevision = restoredAtLedgerRevision
         self.reportingCurrency = reportingCurrency
         self.formulaVersion = formulaVersion
         self.allocationPolicyID = allocationPolicyID
@@ -624,13 +777,18 @@ public struct ActionPlan: Identifiable, Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
+        case formatVersion
         case id, title, createdAt, targetDate, reviewDate, sourceLedgerRevision
+        case restoredAtLedgerRevision
         case reportingCurrency, formulaVersion, allocationPolicyID, proposalFingerprint
         case dataQuality, dataGaps, tasks, reviews, archivedAt
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        guard try container.decode(Int.self, forKey: .formatVersion) == Self.formatVersion else {
+            throw ActionPlanError.invalidPlan
+        }
         try self.init(
             id: container.decode(UUID.self, forKey: .id),
             title: container.decode(String.self, forKey: .title),
@@ -646,7 +804,11 @@ public struct ActionPlan: Identifiable, Codable, Equatable, Sendable {
             dataGaps: container.decode([ActionPlanDataGap].self, forKey: .dataGaps),
             tasks: container.decode([ActionPlanTask].self, forKey: .tasks),
             reviews: container.decode([ActionPlanReview].self, forKey: .reviews),
-            archivedAt: container.decodeIfPresent(Date.self, forKey: .archivedAt)
+            archivedAt: container.decodeIfPresent(Date.self, forKey: .archivedAt),
+            restoredAtLedgerRevision: container.decodeIfPresent(
+                Int.self,
+                forKey: .restoredAtLedgerRevision
+            )
         )
     }
 
@@ -674,7 +836,8 @@ public struct ActionPlan: Identifiable, Codable, Equatable, Sendable {
             dataGaps: dataGaps,
             tasks: tasks ?? self.tasks,
             reviews: reviews ?? self.reviews,
-            archivedAt: archivedAt ?? self.archivedAt
+            archivedAt: archivedAt ?? self.archivedAt,
+            restoredAtLedgerRevision: restoredAtLedgerRevision
         )
     }
 
@@ -776,6 +939,12 @@ public struct ActionPlanHistory: Codable, Equatable, Sendable {
         var next = plans
         next[index] = plan
         return try ActionPlanHistory(plans: Self.sorted(next))
+    }
+
+    public func markingRestored(at revision: Int) throws -> ActionPlanHistory {
+        try ActionPlanHistory(plans: plans.map {
+            try $0.markingRestored(at: revision)
+        })
     }
 
     private enum CodingKeys: String, CodingKey {

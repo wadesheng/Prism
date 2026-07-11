@@ -4,6 +4,7 @@ struct ActionPlanConfirmationView: View {
     let store: AppStore
     let proposal: ActionPlanProposal
     let referenceDate: Date
+    private let minimumDate: Date
 
     @Environment(\.dismiss) private var dismiss
     @State private var title = "资产配置复核"
@@ -17,6 +18,7 @@ struct ActionPlanConfirmationView: View {
         self.proposal = proposal
         self.referenceDate = referenceDate
         let calendar = Calendar.current
+        minimumDate = calendar.startOfDay(for: referenceDate)
         _reviewDate = State(initialValue: calendar.date(
             byAdding: .day,
             value: 14,
@@ -116,6 +118,14 @@ struct ActionPlanConfirmationView: View {
             return "请输入计划名称。"
         }
         if title.utf8.count > 512 { return "计划名称过长。" }
+        let liveMinimumDate = max(
+            minimumDate,
+            Calendar.current.startOfDay(for: max(Date(), store.snapshot?.updatedAt ?? Date()))
+        )
+        if Calendar.current.startOfDay(for: reviewDate) < liveMinimumDate ||
+            Calendar.current.startOfDay(for: targetDate) < liveMinimumDate {
+            return "复盘日和目标日不能早于确认日。"
+        }
         if Calendar.current.startOfDay(for: reviewDate) > Calendar.current.startOfDay(for: targetDate) {
             return "复盘日不能晚于目标日。"
         }
@@ -129,12 +139,13 @@ struct ActionPlanConfirmationView: View {
         isSaving = true
         errorText = nil
         Task {
+            let confirmedAt = max(Date(), store.snapshot?.updatedAt ?? Date())
             let saved = await store.confirmActionPlan(
                 proposalFingerprint: proposal.fingerprint,
                 title: title,
                 targetDate: target,
                 reviewDate: review,
-                at: referenceDate,
+                at: confirmedAt,
                 timeZone: .current
             )
             isSaving = false

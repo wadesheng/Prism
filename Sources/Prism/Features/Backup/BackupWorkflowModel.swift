@@ -43,7 +43,7 @@ struct PendingBackupRestore: Equatable, Sendable {
 
 enum BackupWorkflowCopy {
     static let scope =
-        "包含财务账本、汇率、分析输入、导入审计与周期报告历史；不含缓存、API Key、资讯和应用偏好。"
+        "包含财务账本、汇率、分析输入、导入审计、周期报告历史与行动计划历史；不含缓存、API Key、资讯和应用偏好。"
     static let passphraseWarning =
         "备份口令至少 12 个 UTF-8 字节。Prism 不保存口令，遗失后无法找回或恢复备份。"
 

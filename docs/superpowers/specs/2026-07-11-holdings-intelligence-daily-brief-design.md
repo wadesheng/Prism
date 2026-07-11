@@ -352,7 +352,7 @@ Settings 新增“资讯”标签：
 
 - `available`、`partial`、`stale`、`unavailable`、`unlicensed`、`aiUnavailable` 使用文字+图标，不只靠颜色。
 - 每个来源失败可展开，但不遮挡成功内容。
-- 事实、观点、推断的 VoiceOver label 明确包含类别。
+- 事实、观点、推断始终有可见文字类别；VoiceOver 不属于产品要求。
 - 全键盘导航，卡片顺序稳定；980×640 和 1180×760 不截断主操作。
 - 浅色/深色和提高对比度模式使用系统语义色与材质。
 
@@ -414,7 +414,7 @@ Settings 新增“资讯”标签：
 
 - 事实、观点、推断、partial/stale/AI unavailable 的展示模型测试。
 - Settings 添加/验证/禁用来源与清理确认。
-- 980×640、1180×760、浅色、深色、提高对比度、VoiceOver 和键盘 smoke test。
+- 980×640、1180×760、浅色、深色、提高对比度和键盘 smoke test；VoiceOver 不在验收范围。
 - 不得把测试/进程验证替代真实解锁窗口的视觉和交互验收。
 
 发布门：全量测试与 Release 构建通过；独立审查无 Critical/Important；官方来源许可复核；解锁主窗口完成持仓情报与 Settings 可视验收；不存在硬编码密钥、网页抓取、个人套餐商业声明或通用新闻流。

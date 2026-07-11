@@ -9,7 +9,7 @@ swift build -c release
 git diff --check
 ```
 
-`swift test` 覆盖金额与汇率、加密 SQLite 账本、CAS 并发写入、旧账本迁移、PBKDF2 + ChaChaPoly 加密备份/恢复、财务健康、持仓盈亏、收益率、风险、目标投影、再平衡、压力测试、版本化报告和展示模型。
+`swift test` 覆盖金额与汇率、加密 SQLite 账本、CAS 并发写入、旧账本迁移、PBKDF2 + ChaChaPoly 加密备份/恢复、财务健康、持仓盈亏、收益率、风险、目标投影、再平衡、压力测试、版本化报告、行动计划/复盘和展示模型。
 
 ## CSV 资产快照导入门禁
 
@@ -53,7 +53,7 @@ swift test --filter 'SettingsTests|AppStoreTests.onboardingConfigurationIsAtomic
 | Integrity | header 作为 associated data；口令错误、header/ciphertext/tag 任一篡改均不能得到 payload |
 | Import boundary | 只接受普通非符号链接文件，读取上限 64 MiB；解密后先展示摘要，显式确认前不可得到可恢复 snapshot |
 | Atomic restore | 导入 revision/timestamp 不成为本地 CAS 身份；恢复只生成 `current + 1`，保存失败、并发和溢出保持当前账本不变 |
-| Scope | 包含账本、汇率、分析输入、导入审计和周期报告历史；不包含缓存、Provider API Key、资讯或应用偏好 |
+| Scope | 包含账本、汇率、分析输入、导入审计、周期报告历史和行动计划历史；不包含缓存、Provider API Key、资讯或应用偏好 |
 
 专项命令：
 
@@ -96,6 +96,26 @@ swift test --filter ReadableLedgerExportTests
 ```bash
 swift test --filter PeriodicReportTests
 swift test --filter 'PeriodicReportTests|PrismBackupServiceTests|ReadableLedgerExportTests'
+```
+
+## 行动计划与复盘门禁
+
+| 类别 | 要求 |
+| --- | --- |
+| Proposal | 只接受确定性再平衡中的越界类别；15/10/5 个百分点优先级边界、排序和 SHA-256 提案指纹可复现 |
+| Confirmation | 用户明确确认后才保存；实时重建提案并比较指纹；过期提案、重复指纹和失败保存不产生额外修订 |
+| Manual state | 任务状态仅由用户手动选择；状态时间单调且计划最多包含一个类别一项任务 |
+| Review truth | 只比较创建时与当前类别事实；无执行证据时必须显示不能归因，不得声称计划收益或交易完成 |
+| Bounds | 最多 100 个计划、每个最多 24 次复盘；只淘汰最早归档计划，全为活跃计划时拒绝静默删除 |
+| Compatibility | 报告币种或配置策略变化时保留原计划并要求重新确认；归档或已结束计划不再提醒 |
+| Persistence | 确认、状态、复盘和归档各一个 CAS 保存；加密备份、恢复及完整 JSON/CSV 保留历史；旧账本缺字段迁移为空历史 |
+| UI/privacy | 原生分栏保留稳定选择、状态同时使用文字与语义色；系统通知只包含数量，不含计划标题、类别或金额；VoiceOver 不属于验收范围 |
+
+专项命令：
+
+```bash
+swift test --filter 'ActionPlanDomainTests|ActionPlanProposalTests|ActionPlanStoreTests|ActionPlanPresentationTests'
+swift test --filter 'FinancialReminderEngineTests|ReminderNotificationTests|PrismBackupServiceTests|ReadableLedgerExportTests'
 ```
 
 ## Phase C 市场数据基础门禁
@@ -186,5 +206,6 @@ Phase C 基准同样使用已缓存的 Release 测试包。刷新路径覆盖 Pr
 11. 在“设置 → 数据”分别导出 JSON 与 CSV；确认系统保存面板默认扩展名正确、取消不显示错误、界面明确提示文件未加密，并用文本编辑器或电子表格检查内容。
 12. 为理财和保险资产录入到期/续期日，建立临近目标、低应急金、越界配置与过期估值；确认提醒中心数量、分组、证据文案和侧边栏徽标同步，短期价格变化不生成交易提示。
 13. 在“设置 → 提醒”显式启用通知，确认系统权限只请求一次、通知正文不含名称和金额；修改提醒时间后只保留下一次摘要。再在“设置 → 常规”启用/关闭登录项并核对系统状态。彻底删除应同时清除通知与登录项。
+14. 建立类别越界配置，在“分析”确认行动计划；检查计划侧栏选择、任务状态、复盘、策略变更重新确认、归档与空状态。确认复盘明确显示不能归因。VoiceOver 不属于验收范围。
 
 若机器锁屏或自动化无法读取窗口，只能记录“构建/启动进程验证通过”，不得把视觉和交互步骤标记完成。

@@ -728,7 +728,7 @@ struct HoldingsIntelligenceView: View {
 }
 ```
 
-Build “今日与你有关” metrics and refresh actions, visually independent facts/opinions/inferences, bounded date-grouped related-event cards that state “为什么与你有关”, and a native detail view with relationship evidence, attribution and `Link` to the original. Use semantic materials/colors, keyboard selection, stable focus order, text+icon statuses and explicit VoiceOver categories. Keep primary actions visible at 980x640 and 1180x760.
+Build “今日与你有关” metrics and refresh actions, visually independent facts/opinions/inferences, bounded date-grouped related-event cards that state “为什么与你有关”, and a native detail view with relationship evidence, attribution and `Link` to the original. Use semantic materials/colors, keyboard selection, stable focus order and text+icon statuses. VoiceOver is out of scope. Keep primary actions visible at 980x640 and 1180x760.
 
 - [x] **Step 4: Implement sources/Ollama/cache settings with safe destructive confirmation**
 
@@ -738,7 +738,7 @@ Add official/user groups, connection test before saving a custom HTTPS feed, sta
 
 Run: `swift test && swift build -c release && ./script/build_and_run.sh --verify`
 
-Expected: all tests PASS, Release build succeeds, process verification succeeds. Then inspect unlocked main and Settings windows at 980x640 and 1180x760 in light, dark and increased-contrast appearances; verify keyboard traversal and VoiceOver labels, and record screenshots/checks in the Phase D gate.
+Expected: all tests PASS, Release build succeeds, process verification succeeds. Then inspect unlocked main and Settings windows at 980x640 and 1180x760 in light, dark and increased-contrast appearances; verify keyboard traversal and record screenshots/checks in the Phase D gate. VoiceOver is not an acceptance item.
 
 - [x] **Step 6: Commit the commercial UI slice**
 
@@ -787,7 +787,7 @@ Expected: all tests PASS, benchmark within documented limits, Release build succ
 
 - [ ] **Step 5: Complete non-automated release evidence**
 
-In `docs/release/phase-d-intelligence-gate.md`, check off official-source terms review, absence of hard-coded secrets/scraping/cloud fallback, unlocked-window visual QA, keyboard/VoiceOver QA, corruption recovery, offline/partial/stale behavior, and independent review with no Critical or Important findings. Leave any item unchecked unless directly observed.
+In `docs/release/phase-d-intelligence-gate.md`, check off official-source terms review, absence of hard-coded secrets/scraping/cloud fallback, unlocked-window visual QA, keyboard QA, corruption recovery, offline/partial/stale behavior, and independent review with no Critical or Important findings. VoiceOver is out of scope. Leave any item unchecked unless directly observed.
 
 - [x] **Step 6: Update product documentation and commit the gate**
 

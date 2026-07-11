@@ -160,28 +160,152 @@ struct ActionPlanDomainTests {
                 from: JSONSerialization.data(withJSONObject: object)
             )
         }
+
+
+        var partialComparison = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(plan)) as? [String: Any]
+        )
+        var partialReviews = try #require(partialComparison["reviews"] as? [[String: Any]])
+        partialReviews[0]["currentCategories"] = []
+        partialReviews[0]["changes"] = []
+        partialComparison["reviews"] = partialReviews
+        #expect(throws: ActionPlanError.invalidReview) {
+            try JSONDecoder().decode(
+                ActionPlan.self,
+                from: JSONSerialization.data(withJSONObject: partialComparison)
+            )
+        }
+
+        var incompatibleComparison = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(plan)) as? [String: Any]
+        )
+        var incompatibleReviews = try #require(
+            incompatibleComparison["reviews"] as? [[String: Any]]
+        )
+        incompatibleReviews[0]["gaps"] = [
+            ActionPlanReviewGap.attributionUnavailable.rawValue,
+            ActionPlanReviewGap.reportingCurrencyChanged.rawValue,
+        ]
+        incompatibleComparison["reviews"] = incompatibleReviews
+        #expect(throws: ActionPlanError.invalidReview) {
+            try JSONDecoder().decode(
+                ActionPlan.self,
+                from: JSONSerialization.data(withJSONObject: incompatibleComparison)
+            )
+        }
+
+        var missingAttribution = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(plan)) as? [String: Any]
+        )
+        var attributionReviews = try #require(
+            missingAttribution["reviews"] as? [[String: Any]]
+        )
+        attributionReviews[0]["gaps"] = []
+        missingAttribution["reviews"] = attributionReviews
+        #expect(throws: ActionPlanError.invalidReview) {
+            try JSONDecoder().decode(
+                ActionPlan.self,
+                from: JSONSerialization.data(withJSONObject: missingAttribution)
+            )
+        }
+    }
+
+    @Test("Plans fail closed for unknown versions, missing execution gaps, and past dates")
+    func planTruthBoundary() throws {
+        let plan = try makePlan()
+        var unknownVersion = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(plan)) as? [String: Any]
+        )
+        unknownVersion["formatVersion"] = 99
+        #expect(throws: ActionPlanError.invalidPlan) {
+            try JSONDecoder().decode(
+                ActionPlan.self,
+                from: JSONSerialization.data(withJSONObject: unknownVersion)
+            )
+        }
+
+        var missingGap = unknownVersion
+        missingGap["formatVersion"] = ActionPlan.formatVersion
+        missingGap["dataGaps"] = []
+        #expect(throws: ActionPlanError.invalidPlan) {
+            try JSONDecoder().decode(
+                ActionPlan.self,
+                from: JSONSerialization.data(withJSONObject: missingGap)
+            )
+        }
+
+        var forgedFingerprint = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(plan)) as? [String: Any]
+        )
+        forgedFingerprint["proposalFingerprint"] = String(repeating: "0", count: 64)
+        #expect(throws: ActionPlanError.invalidPlan) {
+            try JSONDecoder().decode(
+                ActionPlan.self,
+                from: JSONSerialization.data(withJSONObject: forgedFingerprint)
+            )
+        }
+
+        let pastReview = try FinancialDate(year: 2025, month: 7, day: 1)
+        let pastTarget = try FinancialDate(year: 2025, month: 8, day: 1)
+        let pastTask = try ActionPlanTask(
+            id: UUID(),
+            categorySnapshot: ActionPlanCategorySnapshot(metric: cashMetric()),
+            priority: .high,
+            status: .pending,
+            statusUpdatedAt: createdAt,
+            targetDate: pastTarget,
+            reviewDate: pastReview
+        )
+        #expect(throws: ActionPlanError.invalidDateOrder) {
+            try ActionPlan(
+                id: UUID(),
+                title: "过去的计划",
+                createdAt: createdAt,
+                targetDate: pastTarget,
+                reviewDate: pastReview,
+                sourceLedgerRevision: 12,
+                reportingCurrency: .cny,
+                formulaVersion: "1",
+                allocationPolicyID: UUID(),
+                proposalFingerprint: "past-plan",
+                dataQuality: ActionPlanDataQualitySummary(
+                    criticalCount: 0,
+                    warningCount: 0,
+                    infoCount: 0
+                ),
+                dataGaps: [.executionEvidenceMissing],
+                tasks: [pastTask],
+                reviews: [],
+                archivedAt: nil
+            )
+        }
     }
 
     @Test("History keeps canonical order, rejects fingerprints, and evicts oldest archived plan")
     func boundedHistory() throws {
         let first = try makePlan(
             id: UUID(uuidString: "50000000-0000-0000-0000-000000000001")!,
-            fingerprint: "proposal-1",
+            sourceLedgerRevision: 1,
             createdAt: createdAt,
             archivedAt: createdAt.addingTimeInterval(100)
         )
         let second = try makePlan(
             id: UUID(uuidString: "50000000-0000-0000-0000-000000000002")!,
-            fingerprint: "proposal-2",
+            sourceLedgerRevision: 2,
             createdAt: createdAt.addingTimeInterval(1)
         )
         var history = try ActionPlanHistory.empty.appending(second)
         history = try history.appending(first)
         #expect(history.plans.map(\.id) == [second.id, first.id])
+        let restoredHistory = try history.markingRestored(at: 1)
+        #expect(restoredHistory.plans.count == 2)
+        #expect(Set(restoredHistory.plans.map(\.proposalFingerprint)).count == 2)
+        #expect(restoredHistory.plans.allSatisfy { $0.restoredAtLedgerRevision == 1 })
+        #expect(Set(restoredHistory.plans.map(\.sourceLedgerRevision)) == [1, 2])
         #expect(throws: ActionPlanError.duplicateProposalFingerprint) {
             try history.appending(try makePlan(
                 id: UUID(),
-                fingerprint: second.proposalFingerprint,
+                sourceLedgerRevision: second.sourceLedgerRevision,
                 createdAt: createdAt.addingTimeInterval(2)
             ))
         }
@@ -190,14 +314,14 @@ struct ActionPlanDomainTests {
         for index in 1..<ActionPlanHistory.maximumPlanCount {
             plans.append(try makePlan(
                 id: UUID(),
-                fingerprint: "full-\(index)",
+                sourceLedgerRevision: index + 20,
                 createdAt: createdAt.addingTimeInterval(TimeInterval(index + 10))
             ))
         }
         let full = try ActionPlanHistory(plans: plans)
         let newest = try makePlan(
             id: UUID(),
-            fingerprint: "newest",
+            sourceLedgerRevision: 1_000,
             createdAt: createdAt.addingTimeInterval(1_000)
         )
         let evicted = try full.appending(newest)
@@ -211,7 +335,7 @@ struct ActionPlanDomainTests {
         let plans = try (0..<ActionPlanHistory.maximumPlanCount).map { index in
             try makePlan(
                 id: UUID(),
-                fingerprint: "active-\(index)",
+                sourceLedgerRevision: index,
                 createdAt: createdAt.addingTimeInterval(TimeInterval(index))
             )
         }
@@ -219,7 +343,7 @@ struct ActionPlanDomainTests {
         #expect(throws: ActionPlanError.historyFull) {
             try history.appending(try makePlan(
                 id: UUID(),
-                fingerprint: "overflow",
+                sourceLedgerRevision: 1_000,
                 createdAt: createdAt.addingTimeInterval(1_000)
             ))
         }
@@ -242,7 +366,7 @@ struct ActionPlanDomainTests {
 
     private func makePlan(
         id: UUID = UUID(uuidString: "50000000-0000-0000-0000-000000000010")!,
-        fingerprint: String = "proposal-default",
+        sourceLedgerRevision: Int = 12,
         createdAt: Date? = nil,
         tasks: [ActionPlanTask]? = nil,
         reviews: [ActionPlanReview] = [],
@@ -250,16 +374,25 @@ struct ActionPlanDomainTests {
     ) throws -> ActionPlan {
         let planCreatedAt = createdAt ?? self.createdAt
         let task = try makeTask(statusUpdatedAt: planCreatedAt)
+        let planTasks = tasks ?? [task]
+        let policyID = UUID(uuidString: "60000000-0000-0000-0000-000000000001")!
+        let fingerprint = try ActionPlanFingerprint.make(
+            revision: sourceLedgerRevision,
+            currency: .cny,
+            policyID: policyID,
+            formulaVersion: "1",
+            tasks: planTasks.map { ($0.categorySnapshot, $0.priority) }
+        )
         return try ActionPlan(
             id: id,
             title: "复核资产配置",
             createdAt: planCreatedAt,
             targetDate: FinancialDate(year: 2026, month: 8, day: 10),
             reviewDate: FinancialDate(year: 2026, month: 7, day: 25),
-            sourceLedgerRevision: 12,
+            sourceLedgerRevision: sourceLedgerRevision,
             reportingCurrency: .cny,
             formulaVersion: "1",
-            allocationPolicyID: UUID(uuidString: "60000000-0000-0000-0000-000000000001")!,
+            allocationPolicyID: policyID,
             proposalFingerprint: fingerprint,
             dataQuality: try ActionPlanDataQualitySummary(
                 criticalCount: 0,
@@ -267,7 +400,7 @@ struct ActionPlanDomainTests {
                 infoCount: 2
             ),
             dataGaps: [.executionEvidenceMissing],
-            tasks: tasks ?? [task],
+            tasks: planTasks,
             reviews: reviews,
             archivedAt: archivedAt
         )
