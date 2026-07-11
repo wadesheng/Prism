@@ -133,7 +133,7 @@ struct ContentView: View {
                             referenceDate: referenceDate
                         )
                     case .plans:
-                        GoalsView(
+                        PlansWorkspaceView(
                             store: store,
                             snapshot: snapshot,
                             referenceDate: referenceDate

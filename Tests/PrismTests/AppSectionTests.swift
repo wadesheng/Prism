@@ -39,3 +39,10 @@ func globalToolbarScopeIsExplicit() {
     #expect(!AppSection.reports.showsGlobalAddAsset)
     #expect(AppSection.dashboard.showsGlobalAddAsset)
 }
+
+@Test("Plans workspace keeps goals and manual action plans as explicit modes")
+func plansWorkspaceModesAreStable() {
+    #expect(PlansWorkspaceMode.allCases == [.goals, .actions])
+    #expect(PlansWorkspaceMode.goals.rawValue == "财务目标")
+    #expect(PlansWorkspaceMode.actions.rawValue == "行动计划")
+}

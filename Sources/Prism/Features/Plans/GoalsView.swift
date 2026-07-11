@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct GoalsView: View {
+struct FinancialGoalsView: View {
     let store: AppStore
     let snapshot: LedgerSnapshot
     let referenceDate: Date

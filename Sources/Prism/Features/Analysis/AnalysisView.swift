@@ -12,6 +12,7 @@ struct AnalysisView: View {
     @State private var errorText: String?
     @State private var showInputEditor = false
     @State private var showStressEditor = false
+    @State private var showActionPlanConfirmation = false
 
     private let moneyFormatter = MoneyFormatter()
 
@@ -50,6 +51,22 @@ struct AnalysisView: View {
             ) { input in
                 applyStressInput(input)
                 showStressEditor = false
+            }
+        }
+        .sheet(isPresented: $showActionPlanConfirmation) {
+            if let proposal = actionPlanProposal {
+                ActionPlanConfirmationView(
+                    store: store,
+                    proposal: proposal,
+                    referenceDate: referenceDate
+                )
+            } else {
+                ContentUnavailableView(
+                    "提案已失效",
+                    systemImage: "arrow.clockwise",
+                    description: Text("账本已变化，请关闭后重新生成分析。")
+                )
+                .frame(minWidth: 520, minHeight: 360)
             }
         }
         .task(
@@ -179,8 +196,20 @@ struct AnalysisView: View {
 
     private func allocationSection(_ presentation: AnalysisPresentation) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label("集中度与配置偏差", systemImage: "chart.pie")
-                .font(.title3.weight(.semibold))
+            HStack {
+                Label("集中度与配置偏差", systemImage: "chart.pie")
+                    .font(.title3.weight(.semibold))
+                Spacer()
+                if actionPlanProposal != nil {
+                    Button {
+                        showActionPlanConfirmation = true
+                    } label: {
+                        Label("创建行动计划", systemImage: "checklist")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .help("根据当前类别配置偏差创建手动复核计划")
+                }
+            }
             if presentation.concentration.isEmpty {
                 unavailableBlock("集中度暂不可用", detail: "请先补齐当前估值与换算汇率。")
             } else {
@@ -250,6 +279,16 @@ struct AnalysisView: View {
         }
         .padding(18)
         .analysisSurface()
+    }
+
+    private var actionPlanProposal: ActionPlanProposal? {
+        guard let proposal = try? ActionPlanProposalBuilder(timeZone: .current).build(
+            ledger: snapshot,
+            referenceDate: referenceDate
+        ), !snapshot.actionPlanHistory.plans.contains(where: {
+            $0.proposalFingerprint == proposal.fingerprint
+        }) else { return nil }
+        return proposal
     }
 
     private func gapSection(_ gaps: [AnalysisGapPresentation]) -> some View {
