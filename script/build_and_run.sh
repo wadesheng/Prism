@@ -16,6 +16,12 @@ INFO_PLIST="$APP_CONTENTS/Info.plist"
 
 pkill -x "$APP_NAME" >/dev/null 2>&1 || true
 
+if [[ "$MODE" == "--release" || "$MODE" == "release" ]]; then
+  "$ROOT_DIR/script/package_release.sh" --local
+  /usr/bin/open -n "$ROOT_DIR/dist/release/$APP_NAME.app"
+  exit 0
+fi
+
 swift build
 BUILD_BINARY="$(swift build --show-bin-path)/$APP_NAME"
 
@@ -70,7 +76,7 @@ case "$MODE" in
     pgrep -x "$APP_NAME" >/dev/null
     ;;
   *)
-    echo "usage: $0 [run|--debug|--logs|--telemetry|--verify]" >&2
+    echo "usage: $0 [run|--debug|--logs|--telemetry|--verify|--release]" >&2
     exit 2
     ;;
 esac

@@ -99,6 +99,25 @@ enum AppBootstrap {
         fileManager: FileManager = .default,
         keyProvider: (any LedgerKeyProvider)? = nil
     ) async throws -> AppStore {
+        guard let applicationSupportURL = fileManager.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        return try await makeStore(
+            applicationSupportURL: applicationSupportURL,
+            keyProvider: keyProvider,
+            fileManager: fileManager
+        )
+    }
+
+    @MainActor
+    static func makeStore(
+        applicationSupportURL: URL,
+        keyProvider: (any LedgerKeyProvider)? = nil,
+        fileManager: FileManager = .default
+    ) async throws -> AppStore {
         let now = Date()
         let snapshot = try LedgerSnapshot(
             portfolio: Portfolio(),
@@ -107,21 +126,17 @@ enum AppBootstrap {
             revision: 0,
             updatedAt: now
         )
-        guard let applicationSupportURL = fileManager.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        ).first else {
-            throw CocoaError(.fileNoSuchFile)
-        }
         let ledgerURL = databaseURL(applicationSupportURL: applicationSupportURL)
         let resolvedKeyProvider = keyProvider ?? KeychainLedgerKeyProvider(
             createIfMissing: !fileManager.fileExists(atPath: ledgerURL.path)
         )
-        let repository = try await EncryptedSQLiteLedgerRepository.open(
-            databaseURL: ledgerURL,
-            keyProvider: resolvedKeyProvider,
-            initialSnapshot: snapshot
-        )
+        let repository = try await Task.detached(priority: .userInitiated) {
+            try await EncryptedSQLiteLedgerRepository.open(
+                databaseURL: ledgerURL,
+                keyProvider: resolvedKeyProvider,
+                initialSnapshot: snapshot
+            )
+        }.value
         return AppStore(repository: repository)
     }
 

@@ -37,7 +37,7 @@
 
 ## 自动化发布检查
 
-- [x] 基准加入后的 Debug 全量测试通过（583 tests / 56 suites）。
+- [x] Debug 全量测试通过（587 tests / 56 suites）。
 - [x] `swift build -c release` 成功。
 - [x] `./script/build_and_run.sh --verify` 成功启动 `Prism.app` 前台进程。
 - [x] Phase D Release 最大负载基准通过。
@@ -63,9 +63,13 @@
 - [x] 缓存损坏先显示错误，只有显式操作才允许重建；用户清除后仓库可继续保存。
 - [x] 离线、部分失败、过期关系、未授权来源与本地 AI 不可用均有显式降级状态。
 - [x] 独立代码审查无 Critical 或 Important 发现。
-- [ ] App 图标、版本号、支持联系方式、隐私政策与最终用户许可文本已就绪。
-- [ ] Developer ID 签名、Hardened Runtime、notarization、stapling 与干净 Mac Gatekeeper 验证完成。
+- [x] 原创 App 图标、版本号、公开支持入口、隐私政策与 EULA 草案已纳入仓库。
+- [x] 本地 Universal 2 ad-hoc Release 包已验证 Hardened Runtime、严格签名、空 entitlement、精确包内容和完整版本元数据；该模式使用开发专用传统 Keychain，不作为正式安全验收。
+- [x] 正式代码路径的 Data Protection Keychain 查询禁止隐式交互并在后台执行；API Key 与账本/缓存密钥采用相同策略。
+- [ ] Developer ID profile 已嵌入且授权 application/team identifier，并在干净 Mac 完成 Data Protection Keychain 新建、重启读取与删除 smoke test。
+- [ ] 发行方已完成隐私政策、EULA、法律主体和公开 URL 的最终法律审阅。
+- [ ] Developer ID 签名、安全时间戳、notarization、stapling 与干净 Mac Gatekeeper 验证完成。
 
 ## 当前结论
 
-**未达到商业发布放行状态。** 自动化功能、安全基础、独立代码审查和 Release 最大负载实测已具备，但视觉/辅助功能验收、独立安全审查、发行材料及签名公证仍未完成。所有未勾选项完成前不得描述为可商业发布。
+**未达到商业发布放行状态。** 自动化功能、安全基础、独立代码审查、Release 最大负载实测和本地发行包基线已具备，但视觉/辅助功能验收、独立安全审查、法律审阅、真实签名公证与干净 Mac 验收仍未完成。所有未勾选项完成前不得描述为可商业发布。

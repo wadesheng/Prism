@@ -1,0 +1,118 @@
+# Prism Developer ID 发行手册
+
+本手册面向发行负责人。普通开发运行不需要 Developer ID 或公证；只有准备向其他 Mac 分发时才执行真实签名流程。
+
+## 1. 三种产物状态
+
+| 状态 | 命令 | 可否对外发布 |
+| --- | --- | --- |
+| 本地结构验证 | `./script/package_release.sh --local` | 否；ad-hoc 签名，仅用于验证包结构和 Hardened Runtime |
+| Developer ID 已签名 | `./script/package_release.sh --sign "$IDENTITY" "$PROVISIONING_PROFILE"` | 否；尚无公证 ticket |
+| 已签名并公证 | `./script/package_release.sh --notarize "$IDENTITY" "$PROVISIONING_PROFILE" "$NOTARY_PROFILE"` | 仍需干净 Mac 验收后才可发布 |
+
+所有产物位于 `dist/release/`，主二进制同时包含 `arm64` 与 `x86_64`。脚本不会读取或保存 Apple ID、密码、私钥或 API key。
+
+当前 `0.1.0` 是首个商业发行格式。`--local` 和早期开发包把密钥写入传统本机 Keychain；Developer ID 发行包使用 Apple 推荐的 Data Protection Keychain。后者要求签名中的 application/team identifier 由嵌入的 Developer ID provisioning profile 授权。若本机存在旧开发账本但没有对应的新 Keychain 项，发行包会快速显示“账本密钥缺失或无效”，不会删除或覆盖旧数据。不得通过清空目录伪造迁移成功；需要保留开发数据时，应先使用创建该数据的开发包完成受控导出。
+
+## 2. 准备签名 identity
+
+在登录发行证书的 Keychain 环境中运行：
+
+```bash
+security find-identity -p codesigning -v
+```
+
+选择完整的 `Developer ID Application: ...` 名称并只保存在当前 shell：
+
+```bash
+read -r "IDENTITY?Developer ID Application identity: "
+```
+
+脚本会确认 identity 前缀和 Keychain 中的精确匹配；个人开发、Apple Development 或 ad-hoc identity 都会被拒绝。
+
+## 3. 准备 Developer ID provisioning profile
+
+在 Apple Developer 的 Certificates, Identifiers & Profiles 中为显式 App ID `com.wadesheng.Prism` 创建 Developer ID provisioning profile，并选择与发行 identity 相同团队的 Developer ID Application 证书。下载后将路径只保存在当前 shell：
+
+```bash
+read -r "PROVISIONING_PROFILE?Developer ID provisioning profile path: "
+security cms -D -i "$PROVISIONING_PROFILE" -o /tmp/prism-profile.plist
+/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.application-identifier' /tmp/prism-profile.plist
+/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.developer.team-identifier' /tmp/prism-profile.plist
+/usr/libexec/PlistBuddy -c 'Print :ProvisionsAllDevices' /tmp/prism-profile.plist
+plutil -extract ExpirationDate raw -o - /tmp/prism-profile.plist
+plutil -extract Platform xml1 -o - /tmp/prism-profile.plist
+rm /tmp/prism-profile.plist
+```
+
+结果必须对应 `com.wadesheng.Prism`，包含非空 Team ID、未来的有效期、macOS/`OSX` Platform，且 `ProvisionsAllDevices` 为 `true`。打包脚本会再次检查这些条件；签名后还会从 app 提取实际 leaf certificate，确认它逐字节匹配 profile 的一个 `DeveloperCertificates` 项。通过后脚本只保留 application/team identifier entitlement，并把 profile 复制为 `Contents/embedded.provisionprofile`。不要提交下载的 profile。
+
+## 4. 创建 notarytool Keychain profile
+
+Apple ID 方式应使用 app-specific password，并在终端交互读取；不要把值写进命令历史、`.env`、CI 日志或仓库：
+
+```bash
+read -r "APPLE_ID?Apple ID: "
+read -r "TEAM_ID?Apple Developer Team ID: "
+read -rs "APP_PASSWORD?App-specific password: "
+echo
+xcrun notarytool store-credentials "Prism-Notary" \
+  --apple-id "$APPLE_ID" \
+  --team-id "$TEAM_ID" \
+  --password "$APP_PASSWORD"
+unset APP_PASSWORD APPLE_ID TEAM_ID
+```
+
+验证 profile 可用性：
+
+```bash
+xcrun notarytool history --keychain-profile "Prism-Notary"
+```
+
+CI 应使用专用临时 Keychain 或 App Store Connect API key，并通过 CI secret store 注入；仓库不提供凭据文件模板。
+
+## 5. 本地与签名验证
+
+```bash
+./script/generate_app_icon.sh
+./script/package_release.sh --local
+./script/verify_release_bundle.sh --local dist/release/Prism.app
+
+./script/package_release.sh --sign "$IDENTITY" "$PROVISIONING_PROFILE"
+codesign -dvvv --entitlements - --xml dist/release/Prism.app
+./script/verify_release_bundle.sh --signed dist/release/Prism.app
+```
+
+签名模式会生成 `dist/release/Prism-0.1.0-1.zip`，但没有公证 ticket，不能作为最终下载文件。
+
+## 6. 公证、stapling 与最终归档
+
+```bash
+NOTARY_PROFILE="Prism-Notary"
+./script/package_release.sh --notarize \
+  "$IDENTITY" "$PROVISIONING_PROFILE" "$NOTARY_PROFILE"
+./script/verify_release_bundle.sh --distribution dist/release/Prism.app
+xcrun stapler validate dist/release/Prism.app
+spctl -a -vv --type execute dist/release/Prism.app
+```
+
+脚本在 stapling 后重新创建 ZIP，确保最终归档包含 ticket。若提交失败，从 `notarytool` 输出复制 submission ID，并读取 Apple 的详细日志：
+
+```bash
+read -r "SUBMISSION_ID?Notary submission ID: "
+xcrun notarytool log "$SUBMISSION_ID" --keychain-profile "Prism-Notary"
+```
+
+修复问题后必须重新签名、重新归档和重新提交，不得复用失败归档。
+
+## 7. 干净 Mac 验收
+
+在未安装开发证书、未运行过该 build 的受支持 Mac 上：
+
+1. 从真实发布地址下载最终 ZIP，不使用 AirDrop 或本地文件共享替代下载路径。
+2. 解压后检查 `xattr -l Prism.app`，确认下载隔离属性存在。
+3. 双击启动并确认 Gatekeeper 没有“开发者无法验证”或“应用已损坏”提示。
+4. 完成新建账本、退出后重开并读取账本、API Key 新建/读取/删除、CSV 选择、官方来源失败降级和 loopback Ollama 不可用状态 smoke test；任一 Keychain 操作出现 `errSecMissingEntitlement` 都必须停止发布。
+5. 退出并重新打开，确认本地加密数据仍可读取。
+
+只有签名、公证、stapling、Gatekeeper 和上述 smoke test 均有当次发行证据时，才可勾选商业发布门禁。

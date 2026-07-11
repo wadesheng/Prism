@@ -1,10 +1,62 @@
 import Foundation
+import LocalAuthentication
 import Security
 import Testing
 @testable import Prism
 
 @Suite("Provider API Keychain store")
 struct ProviderAPIKeyStoreTests {
+    @Test("Queries select the build's non-synchronizing Keychain policy")
+    func queryPolicy() {
+        let read = SecurityProviderAPIKeychainClient.readQuery(
+            service: KeychainProviderAPIKeyStore.defaultService,
+            account: "twelve-data"
+        )
+        let context = read[kSecUseAuthenticationContext] as? LAContext
+        #expect(context?.interactionNotAllowed == true)
+#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
+        #expect(read[kSecUseDataProtectionKeychain] as? Bool == true)
+#else
+        #expect(read[kSecUseDataProtectionKeychain] == nil)
+#endif
+        #expect(read[kSecAttrSynchronizable] as? Bool == false)
+
+        let add = SecurityProviderAPIKeychainClient.addAttributes(
+            data: Data("secret".utf8),
+            service: KeychainProviderAPIKeyStore.defaultService,
+            account: "twelve-data"
+        )
+#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
+        #expect(add[kSecUseDataProtectionKeychain] as? Bool == true)
+#else
+        #expect(add[kSecUseDataProtectionKeychain] == nil)
+#endif
+        #expect(add[kSecAttrSynchronizable] as? Bool == false)
+        #expect(add[kSecAttrAccessible] as? String == kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String)
+    }
+
+    @Test("UI-facing API key operations leave the main thread")
+    @MainActor
+    func backgroundAccess() async throws {
+        let store = ThreadRecordingProviderAPIKeyStore()
+
+        #expect(try await ProviderAPIKeyBackgroundAccess.apiKey(
+            in: store,
+            for: "twelve-data"
+        ) == "secret")
+        try await ProviderAPIKeyBackgroundAccess.saveAPIKey(
+            "replacement",
+            in: store,
+            for: "twelve-data"
+        )
+        try await ProviderAPIKeyBackgroundAccess.deleteAPIKey(
+            in: store,
+            for: "twelve-data"
+        )
+
+        #expect(store.allOperationsWereOffMainThread)
+    }
+
     @Test("Reads the provider-specific Keychain item and validates its UTF-8 secret")
     func readsExistingKey() throws {
         let client = FakeProviderAPIKeychainClient(
@@ -65,6 +117,32 @@ struct ProviderAPIKeyStoreTests {
             try denied.deleteAPIKey(for: "twelve-data")
         }
         #expect(!String(describing: denied).contains("top-secret"))
+    }
+}
+
+private final class ThreadRecordingProviderAPIKeyStore: ProviderAPIKeyManaging, @unchecked Sendable {
+    private let lock = NSLock()
+    private var mainThreadResults: [Bool] = []
+
+    var allOperationsWereOffMainThread: Bool {
+        lock.withLock { mainThreadResults == [false, false, false] }
+    }
+
+    func apiKey(for providerID: String) throws -> String {
+        recordThread()
+        return "secret"
+    }
+
+    func saveAPIKey(_ apiKey: String, for providerID: String) throws {
+        recordThread()
+    }
+
+    func deleteAPIKey(for providerID: String) throws {
+        recordThread()
+    }
+
+    private func recordThread() {
+        lock.withLock { mainThreadResults.append(Thread.isMainThread) }
     }
 }
 

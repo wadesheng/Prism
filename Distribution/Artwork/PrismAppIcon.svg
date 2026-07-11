@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="background" x1="0.12" y1="0.08" x2="0.88" y2="0.94">
+      <stop offset="0" stop-color="#171B4B"/>
+      <stop offset="0.5" stop-color="#25205E"/>
+      <stop offset="1" stop-color="#0B3148"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.58" cy="0.42" r="0.62">
+      <stop offset="0" stop-color="#62E6E0" stop-opacity="0.24"/>
+      <stop offset="0.62" stop-color="#6D5CE7" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#050A28" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="leftFacet" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#B7FFF5" stop-opacity="0.94"/>
+      <stop offset="1" stop-color="#39BFD0" stop-opacity="0.68"/>
+    </linearGradient>
+    <linearGradient id="rightFacet" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#B9B6FF" stop-opacity="0.94"/>
+      <stop offset="1" stop-color="#6B55D9" stop-opacity="0.7"/>
+    </linearGradient>
+    <linearGradient id="lowerFacet" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#4AD7CD" stop-opacity="0.74"/>
+      <stop offset="1" stop-color="#293D8F" stop-opacity="0.86"/>
+    </linearGradient>
+    <linearGradient id="incoming" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#FFF4CF" stop-opacity="0"/>
+      <stop offset="0.58" stop-color="#FFF4CF" stop-opacity="0.76"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.96"/>
+    </linearGradient>
+    <linearGradient id="cyanRay" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#71FFF0" stop-opacity="0.76"/>
+      <stop offset="1" stop-color="#71FFF0" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="blueRay" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#78A7FF" stop-opacity="0.72"/>
+      <stop offset="1" stop-color="#78A7FF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="violetRay" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#C08BFF" stop-opacity="0.72"/>
+      <stop offset="1" stop-color="#C08BFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="58" y="58" width="908" height="908" rx="224" fill="url(#background)"/>
+  <rect x="58" y="58" width="908" height="908" rx="224" fill="url(#glow)"/>
+  <rect x="76" y="76" width="872" height="872" rx="207" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="4"/>
+
+  <path d="M126 536 L430 488 L444 532 L126 586 Z" fill="url(#incoming)"/>
+  <path d="M640 475 L915 324 L915 374 L648 508 Z" fill="url(#cyanRay)"/>
+  <path d="M649 511 L930 475 L930 526 L650 541 Z" fill="url(#blueRay)"/>
+  <path d="M646 544 L912 650 L912 704 L636 579 Z" fill="url(#violetRay)"/>
+
+  <path d="M512 252 L716 742 L512 652 Z" fill="url(#rightFacet)"/>
+  <path d="M512 252 L512 652 L327 742 Z" fill="url(#leftFacet)"/>
+  <path d="M327 742 L512 652 L716 742 Z" fill="url(#lowerFacet)"/>
+  <path d="M512 252 L716 742 L327 742 Z" fill="none" stroke="#E9FFFF" stroke-opacity="0.52" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M512 252 L512 652" stroke="#F6FFFF" stroke-opacity="0.42" stroke-width="6"/>
+  <path d="M327 742 L512 652 L716 742" fill="none" stroke="#E6FFFF" stroke-opacity="0.34" stroke-width="6" stroke-linejoin="round"/>
+  <circle cx="512" cy="652" r="18" fill="#F5FFFF" fill-opacity="0.8"/>
+</svg>

@@ -1,4 +1,5 @@
 import Foundation
+import LocalAuthentication
 import Security
 
 public enum ProviderAPIKeyStoreError: Error, Equatable, Sendable {
@@ -31,15 +32,9 @@ protocol ProviderAPIKeychainClient: Sendable {
     func delete(service: String, account: String) -> OSStatus
 }
 
-private struct SecurityProviderAPIKeychainClient: ProviderAPIKeychainClient {
+struct SecurityProviderAPIKeychainClient: ProviderAPIKeychainClient {
     func read(service: String, account: String) -> ProviderAPIKeychainRead {
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: service,
-            kSecAttrAccount: account,
-            kSecReturnData: true,
-            kSecMatchLimit: kSecMatchLimitOne
-        ]
+        let query = Self.readQuery(service: service, account: account)
         var value: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &value)
         switch status {
@@ -53,28 +48,100 @@ private struct SecurityProviderAPIKeychainClient: ProviderAPIKeychainClient {
         }
     }
 
-    func upsert(data: Data, service: String, account: String) -> OSStatus {
-        let query: [CFString: Any] = [
+    static func readQuery(service: String, account: String) -> [CFString: Any] {
+        var query = matchingQuery(service: service, account: account)
+        query[kSecReturnData] = true
+        query[kSecMatchLimit] = kSecMatchLimitOne
+        return query
+    }
+
+    private static func matchingQuery(service: String, account: String) -> [CFString: Any] {
+        let authenticationContext = LAContext()
+        authenticationContext.interactionNotAllowed = true
+        var query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
-            kSecAttrAccount: account
+            kSecAttrAccount: account,
+            kSecAttrSynchronizable: false,
+            kSecUseAuthenticationContext: authenticationContext
         ]
+        if usesDataProtectionKeychain {
+            query[kSecUseDataProtectionKeychain] = true
+        }
+        return query
+    }
+
+    func upsert(data: Data, service: String, account: String) -> OSStatus {
+        let query = Self.matchingQuery(service: service, account: account)
         let update: [CFString: Any] = [kSecValueData: data]
         let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
         guard status == errSecItemNotFound else { return status }
-        var add = query
-        add[kSecValueData] = data
-        add[kSecAttrAccessible] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        return SecItemAdd(add as CFDictionary, nil)
+        return SecItemAdd(
+            Self.addAttributes(data: data, service: service, account: account) as CFDictionary,
+            nil
+        )
+    }
+
+    static func addAttributes(
+        data: Data,
+        service: String,
+        account: String
+    ) -> [CFString: Any] {
+        var attributes: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: service,
+            kSecAttrAccount: account,
+            kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+            kSecAttrSynchronizable: false,
+            kSecValueData: data
+        ]
+        if usesDataProtectionKeychain {
+            attributes[kSecUseDataProtectionKeychain] = true
+        }
+        return attributes
     }
 
     func delete(service: String, account: String) -> OSStatus {
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: service,
-            kSecAttrAccount: account
-        ]
+        let query = Self.matchingQuery(service: service, account: account)
         return SecItemDelete(query as CFDictionary)
+    }
+
+    static var usesDataProtectionKeychain: Bool {
+#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
+        true
+#else
+        false
+#endif
+    }
+}
+
+enum ProviderAPIKeyBackgroundAccess {
+    static func apiKey(
+        in store: any ProviderAPIKeyReading,
+        for providerID: String
+    ) async throws -> String {
+        try await Task.detached(priority: .userInitiated) {
+            try store.apiKey(for: providerID)
+        }.value
+    }
+
+    static func saveAPIKey(
+        _ apiKey: String,
+        in store: any ProviderAPIKeyManaging,
+        for providerID: String
+    ) async throws {
+        try await Task.detached(priority: .userInitiated) {
+            try store.saveAPIKey(apiKey, for: providerID)
+        }.value
+    }
+
+    static func deleteAPIKey(
+        in store: any ProviderAPIKeyManaging,
+        for providerID: String
+    ) async throws {
+        try await Task.detached(priority: .userInitiated) {
+            try store.deleteAPIKey(for: providerID)
+        }.value
     }
 }
 

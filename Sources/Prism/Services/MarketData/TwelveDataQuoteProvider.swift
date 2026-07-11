@@ -121,7 +121,10 @@ public struct TwelveDataQuoteProvider: QuoteProvider, CustomStringConvertible {
         try validateEntitlement(for: requested, now: now)
         let apiKey: String
         do {
-            apiKey = try keyStore.apiKey(for: Self.providerID)
+            apiKey = try await ProviderAPIKeyBackgroundAccess.apiKey(
+                in: keyStore,
+                for: Self.providerID
+            )
         } catch {
             throw ProviderError.unauthorized
         }

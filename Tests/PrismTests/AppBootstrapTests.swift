@@ -111,6 +111,25 @@ struct AppBootstrapTests {
         #expect(url.path == "/Library/Application Support/Prism/prism.sqlite3")
     }
 
+    @Test("Production repository opening never performs Keychain work on the main thread")
+    @MainActor
+    func productionRepositoryOpenLeavesMainActorResponsive() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("prism-bootstrap-thread-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let keyProvider = ThreadRecordingLedgerKeyProvider()
+
+        let store = try await AppBootstrap.makeStore(
+            applicationSupportURL: base,
+            keyProvider: keyProvider
+        )
+
+        #expect(keyProvider.wasCalled)
+        #expect(!keyProvider.wasCalledOnMainThread)
+        await store.load()
+        #expect(store.loadState == .loaded)
+    }
+
     @Test("Market data runtime uses an independent encrypted Application Support cache")
     func marketDataRuntimeComposition() async throws {
         let base = FileManager.default.temporaryDirectory
@@ -238,6 +257,19 @@ struct AppBootstrapTests {
             updatedAt: now
         )
         return AppStore(repository: InMemoryLedgerRepository(snapshot: snapshot))
+    }
+}
+
+private final class ThreadRecordingLedgerKeyProvider: LedgerKeyProvider, @unchecked Sendable {
+    private let lock = NSLock()
+    private var callThreadWasMain: Bool?
+
+    var wasCalled: Bool { lock.withLock { callThreadWasMain != nil } }
+    var wasCalledOnMainThread: Bool { lock.withLock { callThreadWasMain == true } }
+
+    func key() throws -> Data {
+        lock.withLock { callThreadWasMain = Thread.isMainThread }
+        return Data(repeating: 0x73, count: 32)
     }
 }
 

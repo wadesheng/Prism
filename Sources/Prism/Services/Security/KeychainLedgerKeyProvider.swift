@@ -1,4 +1,5 @@
 import Foundation
+import LocalAuthentication
 import Security
 
 enum LedgerKeychainRead: Sendable {
@@ -23,13 +24,7 @@ protocol LedgerKeychainClient: Sendable {
 
 struct SecurityLedgerKeychainClient: LedgerKeychainClient {
     func read(service: String, account: String) -> LedgerKeychainRead {
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: service,
-            kSecAttrAccount: account,
-            kSecReturnData: true,
-            kSecMatchLimit: kSecMatchLimitOne
-        ]
+        let query = Self.readQuery(service: service, account: account)
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         switch status {
@@ -43,25 +38,72 @@ struct SecurityLedgerKeychainClient: LedgerKeychainClient {
         }
     }
 
+    static func readQuery(service: String, account: String) -> [CFString: Any] {
+        let authenticationContext = LAContext()
+        authenticationContext.interactionNotAllowed = true
+        var query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: service,
+            kSecAttrAccount: account,
+            kSecAttrSynchronizable: false,
+            kSecReturnData: true,
+            kSecMatchLimit: kSecMatchLimitOne,
+            kSecUseAuthenticationContext: authenticationContext
+        ]
+        if usesDataProtectionKeychain {
+            query[kSecUseDataProtectionKeychain] = true
+        }
+        return query
+    }
+
     func add(
         key: Data,
         service: String,
         account: String,
         accessibility: LedgerKeyAccessibility
     ) -> OSStatus {
+        SecItemAdd(
+            Self.addAttributes(
+                key: key,
+                service: service,
+                account: account,
+                accessibility: accessibility
+            ) as CFDictionary,
+            nil
+        )
+    }
+
+    static func addAttributes(
+        key: Data,
+        service: String,
+        account: String,
+        accessibility: LedgerKeyAccessibility
+    ) -> [CFString: Any] {
         let securityAccessibility: CFString
         switch accessibility {
         case .whenUnlockedThisDeviceOnly:
             securityAccessibility = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         }
-        let attributes: [CFString: Any] = [
+        var attributes: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
             kSecAttrAccount: account,
             kSecAttrAccessible: securityAccessibility,
+            kSecAttrSynchronizable: false,
             kSecValueData: key
         ]
-        return SecItemAdd(attributes as CFDictionary, nil)
+        if usesDataProtectionKeychain {
+            attributes[kSecUseDataProtectionKeychain] = true
+        }
+        return attributes
+    }
+
+    static var usesDataProtectionKeychain: Bool {
+#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
+        true
+#else
+        false
+#endif
     }
 }
 

@@ -20,7 +20,7 @@ Prism 永远不提供银行或券商直连、自动交易、具体证券推荐�
 - 财务账本：`Application Support/Prism/prism.sqlite3`，本地加密 SQLite；
 - 行情缓存：`Application Support/Prism/market-cache.enc`，独立密钥；
 - 资讯缓存：`Application Support/Prism/intelligence-cache.enc`，独立密钥与 ChaChaPoly；
-- 密钥保存在 macOS 钥匙串；产品不包含 OpenAI 或其他云端 AI 回退。
+- 正式签名发行包的密钥保存在 macOS Data Protection Keychain 且不通过 iCloud 同步；产品不包含 OpenAI 或其他云端 AI 回退。
 
 数据来源许可记录见 [行情来源](docs/DATA_PROVIDER_LICENSES.md) 与 [资讯来源](docs/compliance/intelligence-sources.md)。
 
@@ -43,5 +43,16 @@ swift build -c release
 ./script/build_and_run.sh
 ./script/build_and_run.sh --verify
 ```
+
+## 本地发行包验证
+
+```bash
+./script/generate_app_icon.sh
+./script/package_release.sh --local
+./script/verify_release_bundle.sh --local dist/release/Prism.app
+./script/build_and_run.sh --release
+```
+
+`--local` 生成带版本、图标和 Hardened Runtime 的 ad-hoc 签名包，并使用仅限开发验证的传统本机 Keychain 路径；它不能对外分发，也不能替代真实 Data Protection Keychain 验收。Developer ID 签名、公证和干净 Mac 验收流程见 [发行手册](docs/release/developer-id-runbook.md)。隐私政策与 EULA 草案位于 [docs/legal](docs/legal)，正式发布前仍需发行方法律审阅。
 
 详细产品需求见 [Prism 个人财务决策系统需求设计](docs/superpowers/specs/2026-07-10-prism-personal-finance-design.md)。Phase D 发布状态见 [持仓情报商业发布门禁](docs/release/phase-d-intelligence-gate.md)。

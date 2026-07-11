@@ -12,6 +12,7 @@ struct DataProviderSettingsView: View {
     @State private var expiresAt = Date().addingTimeInterval(365 * 24 * 3_600)
     @State private var keyStatus = "未检查"
     @State private var feedback: String?
+    @State private var isUpdatingKey = false
     @State private var isSavingConfiguration = false
     private let keyStore = KeychainProviderAPIKeyStore()
 
@@ -21,9 +22,13 @@ struct DataProviderSettingsView: View {
                 LabeledContent("API Key", value: keyStatus)
                 SecureField("输入后保存到 macOS 钥匙串", text: $apiKey)
                 HStack {
-                    Button("保存 API Key") { saveKey() }
-                        .disabled(apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Button("移除", role: .destructive) { deleteKey() }
+                    Button("保存 API Key") { Task { await saveKey() } }
+                        .disabled(
+                            isUpdatingKey
+                                || apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        )
+                    Button("移除", role: .destructive) { Task { await deleteKey() } }
+                        .disabled(isUpdatingKey)
                     Spacer()
                 }
                 Text("API Key 只保存在钥匙串，不写入偏好设置、账本、缓存或日志。")
@@ -102,7 +107,7 @@ struct DataProviderSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .task { load() }
+        .task { await load() }
     }
 
     private func venueBinding(_ venue: TradingVenue) -> Binding<Bool> {
@@ -118,7 +123,7 @@ struct DataProviderSettingsView: View {
         )
     }
 
-    private func load() {
+    private func load() async {
         if let configuration = preferences.twelveDataConfiguration {
             licenseID = configuration.licenseID
             approvedVenues = configuration.approvedVenues
@@ -127,7 +132,10 @@ struct DataProviderSettingsView: View {
             expiresAt = configuration.expiresAt ?? expiresAt
         }
         do {
-            _ = try keyStore.apiKey(for: TwelveDataQuoteProvider.providerID)
+            _ = try await ProviderAPIKeyBackgroundAccess.apiKey(
+                in: keyStore,
+                for: TwelveDataQuoteProvider.providerID
+            )
             keyStatus = "已保存在钥匙串"
         } catch ProviderAPIKeyStoreError.missing {
             keyStatus = "未配置"
@@ -136,9 +144,16 @@ struct DataProviderSettingsView: View {
         }
     }
 
-    private func saveKey() {
+    private func saveKey() async {
+        guard !isUpdatingKey else { return }
+        isUpdatingKey = true
+        defer { isUpdatingKey = false }
         do {
-            try keyStore.saveAPIKey(apiKey, for: TwelveDataQuoteProvider.providerID)
+            try await ProviderAPIKeyBackgroundAccess.saveAPIKey(
+                apiKey,
+                in: keyStore,
+                for: TwelveDataQuoteProvider.providerID
+            )
             apiKey = ""
             keyStatus = "已保存在钥匙串"
             feedback = "已安全保存 API Key。"
@@ -147,9 +162,15 @@ struct DataProviderSettingsView: View {
         }
     }
 
-    private func deleteKey() {
+    private func deleteKey() async {
+        guard !isUpdatingKey else { return }
+        isUpdatingKey = true
+        defer { isUpdatingKey = false }
         do {
-            try keyStore.deleteAPIKey(for: TwelveDataQuoteProvider.providerID)
+            try await ProviderAPIKeyBackgroundAccess.deleteAPIKey(
+                in: keyStore,
+                for: TwelveDataQuoteProvider.providerID
+            )
             apiKey = ""
             keyStatus = "未配置"
             feedback = "已从钥匙串移除 API Key。"
