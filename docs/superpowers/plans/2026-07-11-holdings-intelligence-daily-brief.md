@@ -178,7 +178,7 @@ git commit -m "feat: add validated intelligence models"
 - Test: `Tests/PrismTests/RSSAtomNewsProviderTests.swift`
 - Test: `Tests/PrismTests/SecureFeedURLPolicyTests.swift`
 
-- [ ] **Step 1: Add fixtures and failing parser/security contract tests**
+- [x] **Step 1: Add fixtures and failing parser/security contract tests**
 
 ```swift
 @Test func parsesAtomEntryIntoPureText() throws {
@@ -206,13 +206,13 @@ git commit -m "feat: add validated intelligence models"
 }
 ```
 
-- [ ] **Step 2: Verify the parser/security tests fail**
+- [x] **Step 2: Verify the parser/security tests fail**
 
 Run: `swift test --filter RSSAtomParserTests && swift test --filter SecureFeedURLPolicyTests`
 
 Expected: FAIL because parser and URL policy are absent.
 
-- [ ] **Step 3: Implement bounded parser, request/response contracts, and conditional provider**
+- [x] **Step 3: Implement bounded parser, request/response contracts, and conditional provider**
 
 ```swift
 public struct NewsProviderRequest: Sendable {
@@ -236,13 +236,13 @@ public enum NewsProviderError: Error, Equatable, Sendable {
 
 Configure `XMLParser.shouldResolveExternalEntities = false`; pre-scan and reject `<!DOCTYPE`/`<!ENTITY`; count depth, elements, attributes and accumulated UTF-8 bytes in delegate callbacks; remove tags, controls and bidi overrides before model construction. Require HTTPS, no user-info, default port, no IP literal/local suffix, and inject a resolver abstraction that rejects any loopback/private/link-local/reserved result before each request. Send `If-None-Match` and `If-Modified-Since`; map 304/401/403/429/5xx and transport errors to stable cases.
 
-- [ ] **Step 4: Add provider tests for 304, Retry-After, cross-origin redirect, limits, cancellation and malformed XML**
+- [x] **Step 4: Add provider tests for 304, Retry-After, cross-origin redirect, limits, cancellation and malformed XML**
 
 Run: `swift test --filter RSSAtom && swift test --filter SecureFeedURLPolicyTests`
 
 Expected: PASS with at least one assertion for every stable provider error and every parser limit.
 
-- [ ] **Step 5: Commit the safe feed boundary**
+- [x] **Step 5: Commit the safe feed boundary**
 
 ```bash
 git add Sources/Prism/Services/Intelligence Tests/PrismTests/RSSAtomParserTests.swift Tests/PrismTests/RSSAtomNewsProviderTests.swift Tests/PrismTests/SecureFeedURLPolicyTests.swift

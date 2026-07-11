@@ -12,11 +12,18 @@ public struct HTTPResponse: Sendable {
     public let statusCode: Int
     public let headers: [String: String]
     public let body: Data
+    public let finalURL: URL?
 
-    public init(statusCode: Int, headers: [String: String], body: Data) {
+    public init(
+        statusCode: Int,
+        headers: [String: String],
+        body: Data,
+        finalURL: URL? = nil
+    ) {
         self.statusCode = statusCode
         self.headers = headers
         self.body = body
+        self.finalURL = finalURL
     }
 
     public func header(named name: String) -> String? {
@@ -82,7 +89,8 @@ public struct URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
             return HTTPResponse(
                 statusCode: response.statusCode,
                 headers: headers,
-                body: body
+                body: body,
+                finalURL: response.url
             )
         } catch let error as HTTPClientError {
             if redirectDelegate.blockedRedirect { throw HTTPClientError.invalidResponse }
@@ -111,19 +119,46 @@ public struct URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
     }
 }
 
-private final class SameOriginRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+struct SameOriginHTTPRedirectPolicy: Sendable {
     private let scheme: String?
     private let host: String?
     private let port: Int?
+    private var didFollowRedirect = false
+
+    init(origin: URL?) {
+        scheme = origin?.scheme?.lowercased()
+        host = origin?.host?.lowercased()
+        port = Self.effectivePort(origin)
+    }
+
+    mutating func shouldFollow(_ destination: URL?) -> Bool {
+        guard !didFollowRedirect,
+              destination?.scheme?.lowercased() == scheme,
+              destination?.host?.lowercased() == host,
+              Self.effectivePort(destination) == port else { return false }
+        didFollowRedirect = true
+        return true
+    }
+
+    private static func effectivePort(_ url: URL?) -> Int? {
+        if let port = url?.port { return port }
+        switch url?.scheme?.lowercased() {
+        case "https": return 443
+        case "http": return 80
+        default: return nil
+        }
+    }
+}
+
+private final class SameOriginRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let lock = NSLock()
+    private var policy: SameOriginHTTPRedirectPolicy
     private var didBlockRedirect = false
 
     var blockedRedirect: Bool { lock.withLock { didBlockRedirect } }
 
     init(origin: URL?) {
-        scheme = origin?.scheme?.lowercased()
-        host = origin?.host?.lowercased()
-        port = origin?.port
+        policy = SameOriginHTTPRedirectPolicy(origin: origin)
     }
 
     func urlSession(
@@ -133,10 +168,12 @@ private final class SameOriginRedirectDelegate: NSObject, URLSessionTaskDelegate
         newRequest request: URLRequest,
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
-        guard request.url?.scheme?.lowercased() == scheme,
-              request.url?.host?.lowercased() == host,
-              request.url?.port == port else {
-            lock.withLock { didBlockRedirect = true }
+        let shouldFollow = lock.withLock {
+            let allowed = policy.shouldFollow(request.url)
+            if !allowed { didBlockRedirect = true }
+            return allowed
+        }
+        guard shouldFollow else {
             completionHandler(nil)
             task.cancel()
             return
