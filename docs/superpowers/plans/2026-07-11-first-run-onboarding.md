@@ -21,5 +21,5 @@
 ### Task 3: Beta gate
 
 - [x] Run focused and complete test suites plus distribution-key compilation.
-- [x] Rebuild and verify the Universal 2 local package and process startup.
+- [x] Rebuild and verify the arm64-only local package and process startup.
 - [x] Document first-run behavior and privacy boundary.

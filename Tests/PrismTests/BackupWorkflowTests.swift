@@ -60,6 +60,7 @@ struct BackupWorkflowTests {
     @Test("Scope and error copy are explicit and never reveal secrets")
     func copyAndErrors() {
         #expect(BackupWorkflowCopy.scope.contains("账本"))
+        #expect(BackupWorkflowCopy.scope.contains("周期报告历史"))
         #expect(BackupWorkflowCopy.scope.contains("不含缓存"))
         #expect(BackupWorkflowCopy.scope.contains("API Key"))
         #expect(BackupWorkflowCopy.passphraseWarning.contains("无法找回"))

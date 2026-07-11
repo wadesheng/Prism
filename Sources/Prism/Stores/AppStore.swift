@@ -33,6 +33,7 @@ public enum AppStoreError: Error, Equatable, Sendable {
     case importBatchChanged(UUID)
     case importBatchHasDependencies(UUID)
     case invalidImportProposal
+    case invalidPeriodicReport
     case revisionOverflow
     case repository(LedgerRepositoryError)
     case repositoryFailure
@@ -92,6 +93,41 @@ public final class AppStore {
     }
 
     @discardableResult
+    public func generatePeriodicReport(
+        kind: PeriodicReportKind,
+        at generatedAt: Date = Date(),
+        timeZone: TimeZone = .current
+    ) async -> Bool {
+        await mutate { current in
+            let latest = current.reportHistory.reports.reversed().first {
+                $0.kind == kind
+                    && $0.reportingCurrency == current.reportingCurrency
+            }
+            let baseline = current.reportHistory.reports.reversed().first {
+                $0.kind == kind
+                    && $0.reportingCurrency == current.reportingCurrency
+                    && $0.generatedAt < generatedAt
+            }
+            let report = try PeriodicReportGenerator(timeZone: timeZone).generate(
+                kind: kind,
+                ledger: current,
+                generatedAt: generatedAt,
+                baseline: baseline
+            )
+            if let latest,
+               latest.period == report.period,
+               latest.snapshot == report.snapshot,
+               latest.intrinsicDataGaps == report.intrinsicDataGaps {
+                return current
+            }
+            return try self.replacingSnapshot(
+                in: current,
+                reportHistory: current.reportHistory.appending(report)
+            )
+        }
+    }
+
+    @discardableResult
     public func restoreLedger(from imported: LedgerSnapshot) async -> Bool {
         await mutate { current in
             try self.replacingSnapshot(
@@ -100,7 +136,8 @@ public final class AppStore {
                 exchangeRateBook: imported.exchangeRateBook,
                 reportingCurrency: imported.reportingCurrency,
                 analysisInputState: imported.analysisInputState,
-                importHistory: imported.importHistory
+                importHistory: imported.importHistory,
+                reportHistory: imported.reportHistory
             )
         }
     }
@@ -934,6 +971,8 @@ public final class AppStore {
             }
         } catch is AnalysisInputStateError {
             fail(.invalidAnalysisInput)
+        } catch is PeriodicReportError, is PeriodicReportHistoryError {
+            fail(.invalidPeriodicReport)
         } catch {
             fail(mapRepositoryError(error, fallback: .saveFailed))
         }
@@ -960,7 +999,8 @@ public final class AppStore {
         exchangeRateBook: ExchangeRateBook? = nil,
         reportingCurrency: Currency? = nil,
         analysisInputState: AnalysisInputState? = nil,
-        importHistory: ImportHistory? = nil
+        importHistory: ImportHistory? = nil,
+        reportHistory: PeriodicReportHistory? = nil
     ) throws -> LedgerSnapshot {
         let (nextRevision, overflow) = current.revision.addingReportingOverflow(1)
         guard !overflow else {
@@ -972,6 +1012,7 @@ public final class AppStore {
             reportingCurrency: reportingCurrency ?? current.reportingCurrency,
             analysisInputState: analysisInputState ?? current.analysisInputState,
             importHistory: importHistory ?? current.importHistory,
+            reportHistory: reportHistory ?? current.reportHistory,
             revision: nextRevision,
             updatedAt: max(clock.now(), current.updatedAt)
         )

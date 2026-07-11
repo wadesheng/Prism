@@ -143,6 +143,12 @@ struct ContentView: View {
                             reminders: financialReminders,
                             referenceDate: referenceDate
                         )
+                    case .reports:
+                        PeriodicReportsView(
+                            store: store,
+                            snapshot: snapshot,
+                            referenceDate: referenceDate
+                        )
                     case .intelligence:
                         HoldingsIntelligenceView(
                             controller: intelligenceController,

@@ -56,10 +56,8 @@ cmp -s "$ICON" "$CANONICAL_ICON" || fail "icon must match the reviewed canonical
 
 ARCHITECTURES="$(/usr/bin/lipo -archs "$EXECUTABLE" 2>/dev/null)" \
   || fail "unable to inspect executable architectures"
-for required_architecture in arm64 x86_64; do
-  grep -Eq "(^| )$required_architecture( |$)" <<<"$ARCHITECTURES" \
-    || fail "missing required architecture: $required_architecture"
-done
+[[ "$ARCHITECTURES" == "arm64" ]] \
+  || fail "executable must contain only arm64, found: $ARCHITECTURES"
 
 ICON_WIDTH="$(sips -g pixelWidth "$ICON" 2>/dev/null | awk '/pixelWidth:/ {print $2}')"
 ICON_HEIGHT="$(sips -g pixelHeight "$ICON" 2>/dev/null | awk '/pixelHeight:/ {print $2}')"

@@ -21,9 +21,9 @@ func searchScopeIsExplicit() {
 @Test("Sidebar exposes only implemented workspaces")
 func sidebarExcludesPlaceholderDestinations() {
     #expect(AppSection.sidebarSections == [
-        .dashboard, .assets, .analysis, .intelligence, .plans, .reminders, .dataQuality,
+        .dashboard, .assets, .analysis, .intelligence, .plans, .reports,
+        .reminders, .dataQuality,
     ])
-    #expect(!AppSection.sidebarSections.contains(.reports))
     #expect(!AppSection.sidebarSections.contains(.settings))
 }
 
@@ -31,9 +31,11 @@ func sidebarExcludesPlaceholderDestinations() {
 func globalToolbarScopeIsExplicit() {
     #expect(!AppSection.intelligence.showsGlobalRefresh)
     #expect(!AppSection.reminders.showsGlobalRefresh)
+    #expect(!AppSection.reports.showsGlobalRefresh)
     #expect(AppSection.dashboard.showsGlobalRefresh)
     #expect(!AppSection.assets.showsGlobalAddAsset)
     #expect(!AppSection.intelligence.showsGlobalAddAsset)
     #expect(!AppSection.reminders.showsGlobalAddAsset)
+    #expect(!AppSection.reports.showsGlobalAddAsset)
     #expect(AppSection.dashboard.showsGlobalAddAsset)
 }

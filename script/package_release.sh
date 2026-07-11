@@ -128,7 +128,7 @@ if [[ "$MODE" != "--local" ]]; then
 fi
 
 cd "$ROOT_DIR"
-SWIFT_BUILD_ARGUMENTS=(-c release --arch arm64 --arch x86_64)
+SWIFT_BUILD_ARGUMENTS=(-c release --arch arm64)
 if [[ "$MODE" == "--local" ]]; then
   BUILD_SCRATCH="$ROOT_DIR/.build-distribution-local"
 else

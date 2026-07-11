@@ -18,6 +18,7 @@ enum AppSection: String, CaseIterable, Hashable, Identifiable {
         .analysis,
         .intelligence,
         .plans,
+        .reports,
         .reminders,
         .dataQuality,
     ]
@@ -29,11 +30,12 @@ enum AppSection: String, CaseIterable, Hashable, Identifiable {
     }
 
     var showsGlobalRefresh: Bool {
-        self != .intelligence && self != .reminders
+        self != .intelligence && self != .reminders && self != .reports
     }
 
     var showsGlobalAddAsset: Bool {
         self != .assets && self != .intelligence && self != .reminders
+            && self != .reports
     }
 
     var title: String {

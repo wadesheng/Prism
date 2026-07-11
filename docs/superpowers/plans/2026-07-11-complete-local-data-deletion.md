@@ -21,4 +21,4 @@
 
 - [x] Run focused and complete tests plus distribution-key compilation.
 - [x] Update privacy, testing, and user documentation with exact scope and limitations.
-- [x] Rebuild and verify the Universal 2 package and process startup.
+- [x] Rebuild and verify the arm64-only package and process startup.

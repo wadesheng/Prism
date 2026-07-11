@@ -20,6 +20,7 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
     public let reportingCurrency: Currency
     public let analysisInputState: AnalysisInputState
     public let importHistory: ImportHistory
+    public let reportHistory: PeriodicReportHistory
     public let revision: Int
     public let updatedAt: Date
     public let updatedAtMillisecondsSince1970: Int64
@@ -30,6 +31,7 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         reportingCurrency: Currency,
         analysisInputState: AnalysisInputState = .empty,
         importHistory: ImportHistory = .empty,
+        reportHistory: PeriodicReportHistory = .empty,
         revision: Int,
         updatedAt: Date
     ) throws {
@@ -88,6 +90,7 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         self.reportingCurrency = reportingCurrency
         self.analysisInputState = analysisInputState
         self.importHistory = importHistory
+        self.reportHistory = reportHistory
         self.revision = revision
         self.updatedAt = Date(
             timeIntervalSince1970: Double(canonicalMilliseconds) / 1_000
@@ -101,6 +104,7 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         case reportingCurrency
         case analysisInputState
         case importHistory
+        case reportHistory
         case revision
         case updatedAt
     }
@@ -122,12 +126,22 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         } else {
             importHistory = .empty
         }
+        let reportHistory: PeriodicReportHistory
+        if container.contains(.reportHistory) {
+            reportHistory = try container.decode(
+                PeriodicReportHistory.self,
+                forKey: .reportHistory
+            )
+        } else {
+            reportHistory = .empty
+        }
         try self.init(
             portfolio: container.decode(Portfolio.self, forKey: .portfolio),
             exchangeRateBook: container.decode(ExchangeRateBook.self, forKey: .exchangeRateBook),
             reportingCurrency: container.decode(Currency.self, forKey: .reportingCurrency),
             analysisInputState: analysisInputState,
             importHistory: importHistory,
+            reportHistory: reportHistory,
             revision: container.decode(Int.self, forKey: .revision),
             updatedAt: container.decode(Date.self, forKey: .updatedAt)
         )

@@ -207,7 +207,7 @@ swift build -c release
 git diff --check
 ```
 
-Expected: all tests/builds pass and the Universal 2 local package verifier succeeds.
+Expected: all tests/builds pass and the arm64-only local package verifier succeeds.
 
 - [x] **Step 3: Document the exact snapshot CSV contract**
 

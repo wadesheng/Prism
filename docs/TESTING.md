@@ -53,7 +53,7 @@ swift test --filter 'SettingsTests|AppStoreTests.onboardingConfigurationIsAtomic
 | Integrity | header 作为 associated data；口令错误、header/ciphertext/tag 任一篡改均不能得到 payload |
 | Import boundary | 只接受普通非符号链接文件，读取上限 64 MiB；解密后先展示摘要，显式确认前不可得到可恢复 snapshot |
 | Atomic restore | 导入 revision/timestamp 不成为本地 CAS 身份；恢复只生成 `current + 1`，保存失败、并发和溢出保持当前账本不变 |
-| Scope | 包含账本、汇率和分析输入；不包含缓存、Provider API Key、资讯或应用偏好 |
+| Scope | 包含账本、汇率、分析输入、导入审计和周期报告历史；不包含缓存、Provider API Key、资讯或应用偏好 |
 
 专项命令：
 
@@ -78,6 +78,24 @@ swift test --filter 'AppStoreTests.restore|AppStoreTests.concurrentRestore'
 
 ```bash
 swift test --filter ReadableLedgerExportTests
+```
+
+## 周期报告中心门禁
+
+| 类别 | 要求 |
+| --- | --- |
+| Periods | 月报、季报和年度回顾使用本地日历的精确起止日期与稳定类型标识 |
+| Evidence | 只归档净资产、现金流、应急金、目标、类别配置、数据质量与风险画像等有界事实；最多 120 份 |
+| Truthfulness | 第一份同类报告明确缺少基线；只比较已有同类归档事实；无执行记录时不做市场、现金流或操作归因 |
+| Persistence | 生成只增加一个 CAS 修订；相同期间和相同事实不重复写入；历史随加密备份、完整 JSON/CSV 和恢复保留 |
+| Tamper resistance | 未知公式版本、伪造派生状态、跨类型比较基线和超限集合解码失败 |
+| Export privacy | 单份 Markdown 只含报告证据、公式/修订和缺口，不含缓存、密钥或完整路径，并明确标示未加密 |
+
+专项命令：
+
+```bash
+swift test --filter PeriodicReportTests
+swift test --filter 'PeriodicReportTests|PrismBackupServiceTests|ReadableLedgerExportTests'
 ```
 
 ## Phase C 市场数据基础门禁

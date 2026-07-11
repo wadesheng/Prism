@@ -91,12 +91,12 @@ Expected: `pixelWidth: 1024`, `pixelHeight: 1024`; `iconutil -c iconset` must re
 
 - [x] **Step 1: Implement local packaging mode**
 
-`./script/package_release.sh --local` must run a Universal 2 `swift build -c release --arch arm64 --arch x86_64` in a distribution-only scratch directory, assemble `dist/release/Prism.app`, copy the static plist and icon, install the executable as mode `0755`, sign with identity `-` plus `--options runtime`, and call the local verifier. Data Protection Keychain is disabled by default and enabled only by signed/notarized modes with `PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN`, preventing any unprovisioned ad-hoc or Debug build from claiming restricted access.
+`./script/package_release.sh --local` must run an arm64-only `swift build -c release --arch arm64` in a distribution-only scratch directory, assemble `dist/release/Prism.app`, copy the static plist and icon, install the executable as mode `0755`, sign with identity `-` plus `--options runtime`, and call the local verifier. Data Protection Keychain is disabled by default and enabled only by signed/notarized modes with `PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN`, preventing any unprovisioned ad-hoc or Debug build from claiming restricted access.
 
 ```bash
-swift build -c release --arch arm64 --arch x86_64 \
+swift build -c release --arch arm64 \
   --scratch-path .build-distribution
-BUILD_BINARY="$(swift build -c release --arch arm64 --arch x86_64 \
+BUILD_BINARY="$(swift build -c release --arch arm64 \
   --scratch-path .build-distribution --show-bin-path)/Prism"
 /usr/bin/codesign --force --sign - --options runtime \
   --entitlements "$ENTITLEMENTS" "$APP_BUNDLE"

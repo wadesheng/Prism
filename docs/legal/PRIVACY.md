@@ -9,6 +9,7 @@ Prism 是 macOS 个人财务决策支持工具。应用不要求创建 Prism 账
 以下数据默认只保存在用户 Mac：
 
 - 财务账本：`Application Support/Prism/prism.sqlite3`，加密 SQLite；
+- 周期报告历史：作为有界的派生事实保存在加密财务账本中；
 - 行情缓存：`Application Support/Prism/market-cache.enc`，独立加密文件；
 - 持仓情报与简报：`Application Support/Prism/intelligence-cache.enc`，独立 ChaChaPoly 加密文件；
 - 设置：macOS `UserDefaults` 中的非秘密偏好。
@@ -43,9 +44,11 @@ Ollama 是用户独立安装和控制的软件，其数据处理取决于用户�
 
 账本数据在用户删除或清除应用数据前保留。行情和持仓情报使用独立保留策略；用户可以清除情报缓存而不影响账本。
 
-用户可以主动创建带独立口令的 `.prismbackup`。该文件包含完整财务账本、汇率、分析输入和导入审计历史，不包含行情/资讯缓存、Provider API Key 或应用偏好；文件由 PBKDF2-HMAC-SHA256 派生密钥并使用 ChaChaPoly 加密。Prism 不保存或上传备份口令，遗失后无法恢复。备份只写入用户在系统文件面板中选择的位置；恢复会先解密验证并展示摘要，显式确认后才以一个新的本地账本修订保存。
+用户可以主动创建带独立口令的 `.prismbackup`。该文件包含完整财务账本、汇率、分析输入、导入审计和周期报告历史，不包含行情/资讯缓存、Provider API Key 或应用偏好；文件由 PBKDF2-HMAC-SHA256 派生密钥并使用 ChaChaPoly 加密。Prism 不保存或上传备份口令，遗失后无法恢复。备份只写入用户在系统文件面板中选择的位置；恢复会先解密验证并展示摘要，显式确认后才以一个新的本地账本修订保存。
 
 用户也可以主动导出完整 JSON 或 CSV，以便在不依赖 Prism 的情况下查看和迁移数据。此类可读导出仅从财务账本构造，不包含缓存、Provider API Key、应用偏好或完整本地路径；但文件本身不加密，可能包含敏感财务信息。Prism 只写入用户在系统文件面板中选择的位置，不上传或自动共享导出文件。
+
+用户还可以把单份周期报告导出为 Markdown。该文件只包含所选报告的派生事实、来源账本修订、公式版本和已识别的数据缺口，不包含缓存、密钥或完整路径；它同样不加密，并只写入用户选择的位置。
 
 卸载应用不会自动删除 `Application Support`、`UserDefaults` 或 Keychain 数据。需要彻底删除时，可在“设置 → 数据 → 删除 Prism 本地数据”输入“永久删除”。Prism 会停止后台刷新并释放存储，然后尝试删除当前构建的完整 Application Support 数据目录、Prism 应用偏好域、账本/行情缓存/资讯缓存/Provider API Key 的 Data Protection Keychain 项目，以及 Prism 摘要通知和登录项；全部成功后应用退出。任一部分失败时，界面会显示仍需重试的范围，不会把部分完成描述为成功。
 

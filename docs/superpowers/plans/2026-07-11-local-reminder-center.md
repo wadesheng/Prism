@@ -28,4 +28,4 @@
 
 - [x] Run focused, complete, and distribution-key tests.
 - [x] Update README, privacy, testing, and product specification evidence.
-- [x] Rebuild and verify the Universal 2 package and process startup.
+- [x] Rebuild and verify the arm64-only package and process startup.

@@ -21,6 +21,8 @@ extension AppStoreError {
             "导入后的资产或估值已被修改，不能整批撤销。"
         case .importBatchHasDependencies:
             "导入资产已有后续估值、交易或历史状态，不能整批撤销。"
+        case .invalidPeriodicReport:
+            "当前账本证据无法生成有效周期报告，未写入任何数据。"
         default:
             "账本数据无法安全处理。"
         }

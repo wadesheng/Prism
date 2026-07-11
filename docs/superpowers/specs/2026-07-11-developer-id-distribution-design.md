@@ -22,7 +22,7 @@ Prism 首发采用 Developer ID Application 签名、公证和 stapling，通过
 - `LSApplicationCategoryType`：`public.app-category.finance`
 - `CFBundleIconFile`：`Prism.icns`
 
-发行包固定为 `dist/release/Prism.app`，包含 `Contents/MacOS/Prism`、`Contents/Resources/Prism.icns`、`Contents/Info.plist`、代码签名资源，以及真实发行模式下的 `Contents/embedded.provisionprofile`；stapling 后允许额外的 `Contents/CodeResources` ticket。主二进制必须是同时包含 `arm64` 与 `x86_64` 的 Universal 2，覆盖 macOS 15 支持的 Apple Silicon 与 Intel Mac。可上传公证的归档固定为 `dist/release/Prism-0.1.0-1.zip`。
+发行包固定为 `dist/release/Prism.app`，包含 `Contents/MacOS/Prism`、`Contents/Resources/Prism.icns`、`Contents/Info.plist`、代码签名资源，以及真实发行模式下的 `Contents/embedded.provisionprofile`；stapling 后允许额外的 `Contents/CodeResources` ticket。主二进制只包含 `arm64`，商业版本仅支持 Apple Silicon Mac，不提供 Intel `x86_64` 构建。可上传公证的归档固定为 `dist/release/Prism-0.1.0-1.zip`。
 
 ## 3. 图标方向
 
@@ -60,7 +60,7 @@ Developer ID 发行包只签入 `com.apple.application-identifier` 与 `com.appl
 发行验证器必须证明：
 
 - 版本、build、bundle ID、最低系统和分类完整；
-- 主二进制为 Universal 2 Release 构建，图标存在且包含 1024 px 表示；
+- 主二进制为仅含 `arm64` 的 Release 构建，图标存在且包含 1024 px 表示；
 - app 使用 Hardened Runtime；本地包 entitlement 必须为空，发行包只能有 profile 授权且匹配的 application/team identifier；
 - 包内文件与目录必须完全匹配模式白名单，任何节点都不可由 group/world 写入，且不允许符号链接或其他节点类型；
 - 本地包通过 `codesign --verify --strict --deep`；

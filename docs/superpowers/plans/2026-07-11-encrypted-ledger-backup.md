@@ -228,7 +228,7 @@ swift build -c release
 git diff --check
 ```
 
-Expected: every test and build passes, the local Universal 2 package verifier passes and diff check is silent.
+Expected: every test and build passes, the local arm64-only package verifier passes and diff check is silent.
 
 - [x] **Step 3: Update user and test documentation**
 
