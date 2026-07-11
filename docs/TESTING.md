@@ -11,6 +11,28 @@ git diff --check
 
 `swift test` 覆盖金额与汇率、加密 SQLite 账本、CAS 并发写入、旧账本迁移、财务健康、持仓盈亏、收益率、风险、目标投影、再平衡、压力测试、版本化报告和展示模型。
 
+## Phase C 市场数据基础门禁
+
+| 类别 | 要求 |
+| --- | --- |
+| Provider contract | 成功、超时、HTTP 401/403/429/5xx、畸形响应、取消、批次和响应体上限均返回稳定类型结果 |
+| Identity/provenance | MIC 命名空间、币种、市场时间、获取时间、延迟、来源 URL、许可 ID 和用途不可被 Codable 绕过 |
+| License | 未配置、个人用途、市场未获准、撤销及精确到期边界全部 fail closed；stale fallback 不得绕过许可 |
+| Cache | 行情缓存与财务账本分离加密；损坏、错误密钥、大小上限、CAS 失败和原子替换均不破坏账本 |
+| Atomic application | Provider 只接收值快照；revision、标的、数量、币种、TTL 或许可不匹配时整批拒绝，仓库失败完整回滚 |
+| Lifecycle | 启动、Cmd-R、手动刷新、场景停用、服务切换和并发授权变更不得产生晚到写入或旧配置覆盖 |
+| Product truth | 行情不可用、过期或未授权时，所有估值驱动入口必须说明使用本地历史记录而非当前可交易价格 |
+
+专项命令：
+
+```bash
+swift test --filter Market
+swift test --filter TwelveDataQuoteProviderTests
+swift test --filter ECBReferenceFXProviderTests
+swift test --filter EncryptedSQLiteLedgerRepositoryTests
+swift test --filter PhaseCMarketBenchmarkTests
+```
+
 ## Phase B 必过类别
 
 | 类别 | 要求 |
@@ -36,8 +58,11 @@ Phase B 固定负载：
 | 日期 | 硬件 | 负载 | 延迟 | 峰值内存 | 命令 |
 | --- | --- | --- | --- | --- | --- |
 | 2026-07-11 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 10k 交易（买/卖/费用）+ 5k 估值，Release，5 次 | 中位 22.476 ms；最慢 22.907 ms | max RSS 69.0 MiB；peak footprint 15.4 MiB | `/usr/bin/time -l swift test -c release --filter PhaseBBenchmarkTests` |
+| 2026-07-11 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 1k 映射持仓提案 + AppStore/加密 SQLite 原子应用；10k 行情缓存规范化 + 加密 CAS 保存/解密加载，Release，5 次 | 应用刷新中位 20.558 ms、最慢 21.008 ms；加密缓存中位 351.089 ms、最慢 353.525 ms；密文 4,439,002 bytes | max RSS 123.5 MiB；peak footprint 17.2 MiB | `/usr/bin/time -l swift test -c release --filter PhaseCMarketBenchmarkTests` |
 
 内存数据来自已缓存 Release 构建的第二次运行，避免把 Swift 编译器的峰值计入应用基准。首次含编译运行的引擎中位延迟为 22.172 ms，与缓存运行一致。
+
+Phase C 基准同样使用已缓存的 Release 测试包。刷新路径覆盖 Provider 分批、提案验证、AppStore 和加密 SQLite 原子写入；缓存路径覆盖生产 ChaChaPoly 密文、CAS、原子文件替换和解密加载。RSS 是整个测试进程的保守上界；`peak footprint` 和测试内部墙钟指标用于比较后续回归，不代表 Provider 网络延迟。
 
 ## macOS 运行时验收
 
@@ -46,5 +71,7 @@ Phase B 固定负载：
 3. 验证分析页的可用/不可用状态、图表顺序、不可逆操作确认和保存后修订刷新。
 4. 运行市场、外汇、房产、收支和可选浮动利率压力情景，确认净资产、流动性、缺口、缓冲期和偿债率。
 5. 退出并重新打开，确认所有输入仍在本地账本中且没有明文财务数据。
+6. 在设置中验证 API Key 仅进入 Keychain，未确认/过期许可显示未授权；持仓情报逐项显示来源、市场时间、获取时间、延迟和许可。
+7. 切换前后台、连续 Cmd-R、保存及撤销 Provider 配置，确认旧请求不会覆盖新配置，行情不可用时所有分析入口显示历史估值提示。
 
 若机器锁屏或自动化无法读取窗口，只能记录“构建/启动进程验证通过”，不得把视觉和交互步骤标记完成。

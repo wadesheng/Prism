@@ -302,7 +302,9 @@ Show no generic ticker feed. Each row is tied to a mapped active asset or requir
 
 Refresh on launch when stale and while the app remains open at a bounded interval no shorter than provider limits. Do not promise work while the app is closed; cancel tasks on shutdown and app deactivation.
 
-- [x] **Step 5: Run tests, Release build, unlocked UI smoke test, provider license review, and `git diff --check`**
+- [ ] **Step 5: Run tests, Release build, unlocked UI smoke test, provider license review, and `git diff --check`**
+
+  测试、Release、Settings 可视验收、许可复核和 diff check 已通过；本机 Keychain locked 仍阻止持仓情报主界面的可视验收。
 
 - [x] **Step 6: Commit `feat: add market data status workspace`**
 
@@ -313,15 +315,17 @@ Refresh on launch when stale and while the app remains open at a bounded interva
 - Modify: `docs/COMMERCIAL_ROADMAP.md`
 - Test: all market Provider/cache/application tests
 
-- [ ] **Step 1: Run success, timeout, 429, malformed, cancellation, stale, license-expiry, and response-size contract tests**
+- [x] **Step 1: Run success, timeout, 429, malformed, cancellation, stale, license-expiry, and response-size contract tests**
 
-- [ ] **Step 2: Run legacy-ledger, encrypted-cache corruption, CAS rollback, random-order, Codable-tamper, and full tests**
+- [x] **Step 2: Run legacy-ledger, encrypted-cache corruption, CAS rollback, random-order, Codable-tamper, and full tests**
 
-- [ ] **Step 3: Benchmark 1,000 mapped instruments and 10,000 cached observations; record latency and memory**
+- [x] **Step 3: Benchmark 1,000 mapped instruments and 10,000 cached observations; record latency and memory**
 
 - [ ] **Step 4: Run `swift build -c release`, `./script/build_and_run.sh --verify`, unlocked market status/settings smoke test, and `git diff --check`**
 
-- [ ] **Step 5: Independent review must report no Critical or Important findings before Phase C foundation is marked complete**
+  Release 构建、`.app` 启动进程、Settings 可视验收和 diff check 已通过；本机 Keychain locked 使主账本停在初始化，尚不能把持仓情报页标记为已完成可视验收。
+
+- [x] **Step 5: Independent review must report no Critical or Important findings before Phase C foundation is marked complete**
 
 ## Self-review
 
