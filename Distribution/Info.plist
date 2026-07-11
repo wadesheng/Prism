@@ -28,7 +28,42 @@
     <string>15.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
-    <key>NSPrincipalClass</key>
-    <string>NSApplication</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Prism Encrypted Ledger Backup</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.wadesheng.prism.backup</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>prismbackup</string>
+				</array>
+				<key>public.mime-type</key>
+				<string>application/vnd.wadesheng.prism.backup</string>
+			</dict>
+		</dict>
+	</array>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Prism Encrypted Ledger Backup</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.wadesheng.prism.backup</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

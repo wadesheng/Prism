@@ -1,0 +1,423 @@
+import SwiftUI
+
+struct BackupSettingsView: View {
+    let context: SharedAppContext
+
+    @State private var showExportPassphrase = false
+    @State private var exportPassphrase = ""
+    @State private var exportConfirmation = ""
+    @State private var exportDocument: PrismBackupDocument?
+    @State private var showExporter = false
+
+    @State private var showImporter = false
+    @State private var encryptedImportData: Data?
+    @State private var showImportPassphrase = false
+    @State private var importPassphrase = ""
+    @State private var pendingRestore: PendingBackupRestore?
+    @State private var showRestorePreview = false
+    @State private var showRestoreConfirmation = false
+
+    @State private var isWorking = false
+    @State private var errorMessage: String?
+    @State private var statusMessage: String?
+
+    var body: some View {
+        Form {
+            Section("本地账本") {
+                LabeledContent(
+                    "存储目录",
+                    value: AppBootstrap.storageDirectoryDisplayName
+                )
+                .help("为保护隐私，设置中不显示完整用户主目录路径。")
+                LabeledContent("存储方式", value: "本地加密 SQLite")
+                Text("完整用户主目录不会显示在这里。\(AppBootstrap.keyProtectionDisplayName)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("加密备份与恢复") {
+                Text(BackupWorkflowCopy.scope)
+                    .font(.callout)
+                Text(BackupWorkflowCopy.passphraseWarning)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                HStack {
+                    Button("创建加密备份…") {
+                        resetMessages()
+                        showExportPassphrase = true
+                    }
+                    .disabled(context.store?.snapshot == nil || isWorking)
+
+                    Button("恢复加密备份…") {
+                        resetMessages()
+                        showImporter = true
+                    }
+                    .disabled(context.store?.snapshot == nil || isWorking)
+                }
+
+                if isWorking {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("正在安全处理备份…")
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                if let errorMessage {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.red)
+                }
+                if let statusMessage {
+                    Label(statusMessage, systemImage: "checkmark.circle")
+                        .foregroundStyle(.green)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .sheet(isPresented: $showExportPassphrase) {
+            BackupExportPassphraseView(
+                passphrase: $exportPassphrase,
+                confirmation: $exportConfirmation,
+                isWorking: isWorking,
+                errorMessage: errorMessage,
+                cancel: cancelExport,
+                create: createBackup
+            )
+        }
+        .sheet(isPresented: $showImportPassphrase) {
+            BackupImportPassphraseView(
+                passphrase: $importPassphrase,
+                isWorking: isWorking,
+                errorMessage: errorMessage,
+                cancel: cancelImport,
+                open: openImportedBackup
+            )
+        }
+        .sheet(isPresented: $showRestorePreview) {
+            if let pendingRestore {
+                BackupRestorePreviewView(
+                    pending: pendingRestore,
+                    isWorking: isWorking,
+                    errorMessage: errorMessage,
+                    cancel: cancelRestore,
+                    requestRestore: { showRestoreConfirmation = true }
+                )
+            }
+        }
+        .confirmationDialog(
+            "替换当前账本？",
+            isPresented: $showRestoreConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("替换当前账本", role: .destructive) {
+                restorePendingBackup()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("恢复会保留备份中的财务数据，并在当前账本上创建一个新的本地修订。保存失败时现有账本不会改变。")
+        }
+        .fileExporter(
+            isPresented: $showExporter,
+            document: exportDocument,
+            contentType: .prismBackup,
+            defaultFilename: Self.defaultBackupFilename
+        ) { result in
+            exportDocument = nil
+            switch result {
+            case .success:
+                statusMessage = "加密账本备份已保存。"
+            case .failure(let error):
+                errorMessage = error.localizedDescription
+            }
+        }
+        .fileImporter(
+            isPresented: $showImporter,
+            allowedContentTypes: [.prismBackup],
+            allowsMultipleSelection: false
+        ) { result in
+            handleImportSelection(result)
+        }
+    }
+
+    private func createBackup() {
+        let validation = BackupPassphraseRules.exportError(
+            hasSnapshot: context.store?.snapshot != nil,
+            passphrase: exportPassphrase,
+            confirmation: exportConfirmation
+        )
+        guard validation == nil, let snapshot = context.store?.snapshot else {
+            errorMessage = BackupWorkflowCopy.message(
+                for: validation ?? BackupWorkflowValidationError.ledgerUnavailable
+            )
+            return
+        }
+
+        let passphrase = exportPassphrase
+        isWorking = true
+        errorMessage = nil
+        Task { @MainActor in
+            defer { isWorking = false }
+            do {
+                let data = try await Task.detached(priority: .userInitiated) {
+                    try PrismBackupService().seal(
+                        snapshot: snapshot,
+                        passphrase: passphrase,
+                        exportedAt: Date()
+                    )
+                }.value
+                clearExportPassphrases()
+                showExportPassphrase = false
+                exportDocument = PrismBackupDocument(encryptedData: data)
+                showExporter = true
+            } catch {
+                errorMessage = BackupWorkflowCopy.message(for: error)
+            }
+        }
+    }
+
+    private func handleImportSelection(_ result: Result<[URL], Error>) {
+        guard case .success(let urls) = result, let url = urls.first else {
+            if case .failure(let error) = result {
+                errorMessage = error.localizedDescription
+            }
+            return
+        }
+        isWorking = true
+        Task { @MainActor in
+            defer { isWorking = false }
+            do {
+                encryptedImportData = try await Task.detached(priority: .userInitiated) {
+                    try PrismBackupFileReader().read(from: url)
+                }.value
+                importPassphrase = ""
+                errorMessage = nil
+                showImportPassphrase = true
+            } catch {
+                errorMessage = BackupWorkflowCopy.message(for: error)
+            }
+        }
+    }
+
+    private func openImportedBackup() {
+        guard let encryptedImportData else {
+            errorMessage = BackupWorkflowCopy.message(
+                for: PrismBackupError.invalidEnvelope
+            )
+            return
+        }
+        guard BackupPassphraseRules.isValid(importPassphrase) else {
+            errorMessage = BackupWorkflowCopy.message(
+                for: BackupWorkflowValidationError.invalidPassphrase
+            )
+            return
+        }
+        let passphrase = importPassphrase
+        isWorking = true
+        errorMessage = nil
+        Task { @MainActor in
+            defer { isWorking = false }
+            do {
+                let payload = try await Task.detached(priority: .userInitiated) {
+                    try PrismBackupService().open(
+                        encryptedImportData,
+                        passphrase: passphrase
+                    )
+                }.value
+                self.encryptedImportData = nil
+                importPassphrase = ""
+                pendingRestore = PendingBackupRestore(payload: payload)
+                showImportPassphrase = false
+                showRestorePreview = true
+            } catch {
+                importPassphrase = ""
+                errorMessage = BackupWorkflowCopy.message(for: error)
+            }
+        }
+    }
+
+    private func restorePendingBackup() {
+        guard var pendingRestore, let store = context.store else {
+            errorMessage = BackupWorkflowCopy.message(
+                for: BackupWorkflowValidationError.ledgerUnavailable
+            )
+            return
+        }
+        pendingRestore.confirm()
+        self.pendingRestore = pendingRestore
+        guard let snapshot = pendingRestore.confirmedSnapshot else { return }
+
+        isWorking = true
+        errorMessage = nil
+        Task { @MainActor in
+            defer { isWorking = false }
+            if await store.restoreLedger(from: snapshot) {
+                let sourceRevision = pendingRestore.payload.snapshot.revision
+                self.pendingRestore = nil
+                showRestorePreview = false
+                statusMessage = "账本已从备份修订 \(sourceRevision) 恢复，并创建新的本地修订。"
+                await context.marketDataController?.reloadLedgerAndRefresh()
+                await context.intelligenceController?.refresh()
+            } else {
+                errorMessage = store.lastError?.userFacingDescription
+                    ?? "恢复失败，现有账本未被更改。"
+            }
+        }
+    }
+
+    private func cancelExport() {
+        guard !isWorking else { return }
+        clearExportPassphrases()
+        errorMessage = nil
+        showExportPassphrase = false
+    }
+
+    private func cancelImport() {
+        guard !isWorking else { return }
+        importPassphrase = ""
+        encryptedImportData = nil
+        errorMessage = nil
+        showImportPassphrase = false
+    }
+
+    private func cancelRestore() {
+        guard !isWorking else { return }
+        pendingRestore = nil
+        errorMessage = nil
+        showRestorePreview = false
+    }
+
+    private func clearExportPassphrases() {
+        exportPassphrase = ""
+        exportConfirmation = ""
+    }
+
+    private func resetMessages() {
+        errorMessage = nil
+        statusMessage = nil
+    }
+
+    private static var defaultBackupFilename: String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd"
+        return "Prism-Ledger-\(formatter.string(from: Date())).prismbackup"
+    }
+}
+
+private struct BackupExportPassphraseView: View {
+    @Binding var passphrase: String
+    @Binding var confirmation: String
+    let isWorking: Bool
+    let errorMessage: String?
+    let cancel: () -> Void
+    let create: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("创建加密账本备份").font(.title2.weight(.semibold))
+            Text(BackupWorkflowCopy.scope).foregroundStyle(.secondary)
+            SecureField("备份口令", text: $passphrase)
+            SecureField("再次输入口令", text: $confirmation)
+            Text(BackupWorkflowCopy.passphraseWarning)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let errorMessage {
+                Label(errorMessage, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.red)
+            }
+            Spacer()
+            HStack {
+                Spacer()
+                if isWorking { ProgressView().controlSize(.small) }
+                Button("取消", role: .cancel, action: cancel)
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(isWorking)
+                Button("创建备份", action: create)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(isWorking)
+            }
+        }
+        .padding(24)
+        .frame(width: 500, height: 330)
+        .interactiveDismissDisabled(isWorking)
+    }
+}
+
+private struct BackupImportPassphraseView: View {
+    @Binding var passphrase: String
+    let isWorking: Bool
+    let errorMessage: String?
+    let cancel: () -> Void
+    let open: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("打开加密账本备份").font(.title2.weight(.semibold))
+            Text("输入创建此备份时使用的口令。解密成功后会先显示内容摘要，不会立即修改账本。")
+                .foregroundStyle(.secondary)
+            SecureField("备份口令", text: $passphrase)
+            if let errorMessage {
+                Label(errorMessage, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.red)
+            }
+            Spacer()
+            HStack {
+                Spacer()
+                if isWorking { ProgressView().controlSize(.small) }
+                Button("取消", role: .cancel, action: cancel)
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(isWorking)
+                Button("验证备份", action: open)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(isWorking)
+            }
+        }
+        .padding(24)
+        .frame(width: 500, height: 270)
+        .interactiveDismissDisabled(isWorking)
+    }
+}
+
+private struct BackupRestorePreviewView: View {
+    let pending: PendingBackupRestore
+    let isWorking: Bool
+    let errorMessage: String?
+    let cancel: () -> Void
+    let requestRestore: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("确认恢复内容").font(.title2.weight(.semibold))
+            Text("备份创建于 \(pending.preview.exportedAt.formatted(date: .abbreviated, time: .shortened))，来源修订 \(pending.preview.sourceRevision)。")
+                .foregroundStyle(.secondary)
+            Grid(alignment: .leading, horizontalSpacing: 28, verticalSpacing: 8) {
+                ForEach(pending.preview.rows) { row in
+                    GridRow {
+                        Text(row.label).foregroundStyle(.secondary)
+                        Text(row.value).monospacedDigit()
+                    }
+                }
+            }
+            if let errorMessage {
+                Label(errorMessage, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.red)
+            }
+            Spacer()
+            HStack {
+                Spacer()
+                if isWorking { ProgressView().controlSize(.small) }
+                Button("取消", role: .cancel, action: cancel)
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(isWorking)
+                Button("继续恢复…", role: .destructive, action: requestRestore)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(isWorking)
+            }
+        }
+        .padding(24)
+        .frame(width: 520, height: 420)
+        .interactiveDismissDisabled(isWorking)
+    }
+}

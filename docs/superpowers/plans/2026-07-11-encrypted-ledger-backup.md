@@ -161,35 +161,37 @@ git commit -m "feat: add atomic ledger restore boundary"
 - Create: `Sources/Prism/Features/Backup/PrismBackupDocument.swift`
 - Create: `Sources/Prism/Features/Backup/BackupSettingsView.swift`
 - Modify: `Sources/Prism/Views/SettingsView.swift`
+- Modify: `Distribution/Info.plist`
+- Modify: `script/build_and_run.sh`
 - Modify: `Tests/PrismTests/SettingsTests.swift`
 
-- [ ] **Step 1: Write failing presentation/state tests**
+- [x] **Step 1: Write failing presentation/state tests**
 
 Extract pure copy/state decisions so tests prove: export requires matching valid passphrases and a loaded ledger; import accepts only the Prism backup content type; decrypted data never restores until explicit confirmation; success clears passphrase/document state; cancel and decode failure never mutate the store.
 
-- [ ] **Step 2: Run focused settings tests and verify RED**
+- [x] **Step 2: Run focused settings tests and verify RED**
 
 Run: `swift test --filter 'SettingsTests|BackupWorkflowTests'`
 
 Expected: compilation fails because backup workflow types do not exist.
 
-- [ ] **Step 3: Add the FileDocument boundary**
+- [x] **Step 3: Add the FileDocument boundary**
 
 Define `UTType.prismBackup = UTType(exportedAs: "com.wadesheng.prism.backup")` and a read/write `PrismBackupDocument` containing only encrypted bytes. Reject non-regular input, read at most 64 MiB, and use the default filename `Prism-Ledger-YYYY-MM-DD.prismbackup`.
 
-- [ ] **Step 4: Implement export UI**
+- [x] **Step 4: Implement export UI**
 
 In the Data settings tab, add “创建加密备份…”. Present a sheet with two `SecureField`s, the exact scope (“账本、汇率、分析输入；不含缓存、API Key 和偏好”), password rules, inline mismatch/error state and Cancel/Create buttons. Run PBKDF2/sealing in `Task.detached`, disable dismissal while working, then invoke `fileExporter` with the encrypted document.
 
-- [ ] **Step 5: Implement import and confirmation UI**
+- [x] **Step 5: Implement import and confirmation UI**
 
 Add “恢复加密备份…”, use `fileImporter` restricted to `.prismBackup`, balance security-scoped resource access with `defer`, cap reads before allocation, request the password in a sheet, decrypt off the main actor, and show `BackupRestorePreview`. The final “替换当前账本” button must use destructive styling and an explicit confirmation dialog stating that the operation creates one new local revision. On success call `context.marketDataController?.reloadLedgerAndRefresh()` and `context.intelligenceController?.refresh()`; on failure retain the existing ledger and show the typed message.
 
-- [ ] **Step 6: Remove the unavailable placeholder and document manual limits**
+- [x] **Step 6: Remove the unavailable placeholder and document manual limits**
 
 Replace “即将推出（当前不可用）” in `DataSettingsView`. State that restore replaces the ledger only, caches are rebuilt, and a lost backup passphrase cannot be recovered. Do not expose raw Application Support paths or any Keychain secret.
 
-- [ ] **Step 7: Run focused tests and commit UI**
+- [x] **Step 7: Run focused tests and commit UI**
 
 Run: `swift test --filter 'SettingsTests|BackupWorkflowTests|PrismBackupServiceTests|BackupRestorePreviewTests'`
 
