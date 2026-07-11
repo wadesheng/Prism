@@ -144,9 +144,13 @@ public struct NewsItem: Codable, Hashable, Sendable {
         contentFingerprint = Self.digest([
             title, normalizedExcerpt ?? "", Self.stableDate(updatedAt ?? publishedAt)
         ])
-        id = Self.digest([
-            sourceID, normalizedSourceItemID ?? "", canonicalURL.absoluteString, contentFingerprint
-        ])
+        if let normalizedSourceItemID {
+            id = Self.digest([sourceID, normalizedSourceItemID])
+        } else {
+            id = Self.digest([
+                sourceID, canonicalURL.absoluteString, Self.stableDate(publishedAt), title
+            ])
+        }
     }
 
     private enum CodingKeys: String, CodingKey {

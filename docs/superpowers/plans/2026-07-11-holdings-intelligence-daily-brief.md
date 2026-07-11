@@ -324,7 +324,7 @@ git commit -m "feat: encrypt holdings intelligence state"
 - Test: `Tests/PrismTests/NewsDeduplicatorTests.swift`
 - Test: `Tests/PrismTests/ExposureIndexTests.swift`
 
-- [ ] **Step 1: Write input-order, URL, source-ID and alias ambiguity tests**
+- [x] **Step 1: Write input-order, URL, source-ID and alias ambiguity tests**
 
 ```swift
 @Test(arguments: [0, 1, 2, 3, 4])
@@ -341,13 +341,13 @@ func deduplicationIsStableAcrossShuffles(seed: Int) throws {
 }
 ```
 
-- [ ] **Step 2: Run and verify missing engines fail**
+- [x] **Step 2: Run and verify missing engines fail**
 
 Run: `swift test --filter NewsDeduplicatorTests && swift test --filter ExposureIndexTests`
 
 Expected: FAIL because engines are absent.
 
-- [ ] **Step 3: Implement stable canonicalization and read-only ledger projection**
+- [x] **Step 3: Implement stable canonicalization and read-only ledger projection**
 
 ```swift
 public struct DeduplicationResult: Sendable {
@@ -368,13 +368,13 @@ public struct ExposureRecord: Codable, Hashable, Sendable {
 
 Remove only `utm_*`, `gclid`, `fbclid`, default ports and fragments; keep identity-bearing query parameters. Apply source item ID, canonical URL, then NFC/case-folded title + 36-hour + homepage rules. Sort every set before hashing or output. Build the exposure index only from active assets and explicitly confirmed aliases/provider IDs.
 
-- [ ] **Step 4: Run deterministic tests repeatedly**
+- [x] **Step 4: Run deterministic tests repeatedly**
 
 Run: `for i in {1..10}; do swift test --filter 'NewsDeduplicatorTests|ExposureIndexTests' || exit 1; done`
 
 Expected: ten PASS runs with identical result digests.
 
-- [ ] **Step 5: Commit deterministic foundations**
+- [x] **Step 5: Commit deterministic foundations**
 
 ```bash
 git add Sources/Prism/Services/Intelligence/NewsDeduplicator.swift Sources/Prism/Services/Intelligence/ExposureIndex.swift Tests/PrismTests/NewsDeduplicatorTests.swift Tests/PrismTests/ExposureIndexTests.swift

@@ -83,19 +83,30 @@ public struct NewsSourceRefreshResult: Codable, Hashable, Sendable {
 
 public struct DeduplicationDecision: Codable, Hashable, Sendable {
     public let retainedItemID: String
-    public let mergedItemID: String
+    public let mergedItem: NewsItem
     public let ruleID: String
 
-    public init(retainedItemID: String, mergedItemID: String, ruleID: String) throws {
+    public var mergedItemID: String { mergedItem.id }
+
+    public init(retainedItemID: String, mergedItem: NewsItem, ruleID: String) throws {
         guard IntelligenceValidation.isSHA256(retainedItemID),
-              IntelligenceValidation.isSHA256(mergedItemID),
-              retainedItemID != mergedItemID,
               let ruleID = IntelligenceValidation.boundedText(ruleID, maximumBytes: 128) else {
             throw NewsSnapshotValidationError.invalidDeduplicationDecision
         }
         self.retainedItemID = retainedItemID
-        self.mergedItemID = mergedItemID
+        self.mergedItem = mergedItem
         self.ruleID = ruleID
+    }
+
+    private enum CodingKeys: String, CodingKey { case retainedItemID, mergedItem, ruleID }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            retainedItemID: values.decode(String.self, forKey: .retainedItemID),
+            mergedItem: values.decode(NewsItem.self, forKey: .mergedItem),
+            ruleID: values.decode(String.self, forKey: .ruleID)
+        )
     }
 }
 
