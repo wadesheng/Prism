@@ -211,11 +211,11 @@ git commit -m "feat: add encrypted backup settings workflow"
 - Modify: `docs/TESTING.md`
 - Modify: `docs/superpowers/specs/2026-07-10-prism-personal-finance-design.md`
 
-- [ ] **Step 1: Add security and performance coverage**
+- [x] **Step 1: Add security and performance coverage**
 
 Assert backup bytes contain none of a fixture’s asset names, liability names, amounts, transaction notes or password. Benchmark production 600,000-iteration seal/open on the M4 reference Mac, record median and maximum, and require each operation under 2 seconds. Verify ten concurrent exports have unique salts/ciphertexts and all reopen correctly.
 
-- [ ] **Step 2: Run complete automated verification**
+- [x] **Step 2: Run complete automated verification**
 
 Run:
 
@@ -230,11 +230,11 @@ git diff --check
 
 Expected: every test and build passes, the local Universal 2 package verifier passes and diff check is silent.
 
-- [ ] **Step 3: Update user and test documentation**
+- [x] **Step 3: Update user and test documentation**
 
 Document the `.prismbackup` scope, 12-byte minimum passphrase, unrecoverable-password warning, preview/confirmation restore semantics, cache exclusions and the fact that no plaintext financial data or Provider secret is exported.
 
-- [ ] **Step 4: Commit the verified Beta backup capability**
+- [x] **Step 4: Commit the verified Beta backup capability**
 
 ```bash
 git add README.md docs Sources Tests

@@ -24,6 +24,9 @@ struct PrismBackupServiceTests {
         #expect(payload.snapshot == snapshot)
         #expect(!data.contains(Data("应急储备".utf8)))
         #expect(!data.contains(Data("房屋贷款".utf8)))
+        #expect(!data.contains(Data("应急金目标".utf8)))
+        #expect(!data.contains(Data("800000".utf8)))
+        #expect(!data.contains(Data("\"portfolio\"".utf8)))
         #expect(!data.contains(Data(passphrase.utf8)))
     }
 
@@ -125,6 +128,51 @@ struct PrismBackupServiceTests {
         }
     }
 
+    @Test("Production key derivation stays responsive on the reference Mac", .timeLimit(.minutes(1)))
+    func productionPerformance() throws {
+        let service = PrismBackupService()
+        let snapshot = try makeSnapshot()
+        let clock = ContinuousClock()
+
+        let sealStart = clock.now
+        let data = try service.seal(snapshot: snapshot, passphrase: passphrase)
+        let sealDuration = sealStart.duration(to: clock.now)
+        let openStart = clock.now
+        let payload = try service.open(data, passphrase: passphrase)
+        let openDuration = openStart.duration(to: clock.now)
+
+        #expect(payload.snapshot == snapshot)
+        #expect(sealDuration < .seconds(2))
+        #expect(openDuration < .seconds(2))
+        print(
+            "PRISM_BACKUP_BENCHMARK seal_ms=\(milliseconds(sealDuration)) "
+                + "open_ms=\(milliseconds(openDuration)) bytes=\(data.count)"
+        )
+    }
+
+    @Test("Concurrent exports use unique salts and all reopen", .timeLimit(.minutes(1)))
+    func concurrentExportsAreUnique() async throws {
+        let service = PrismBackupService()
+        let snapshot = try makeSnapshot()
+
+        let outputs = try await withThrowingTaskGroup(of: Data.self) { group in
+            for _ in 0..<10 {
+                group.addTask {
+                    try service.seal(snapshot: snapshot, passphrase: passphrase)
+                }
+            }
+            var values: [Data] = []
+            for try await value in group { values.append(value) }
+            return values
+        }
+
+        #expect(outputs.count == 10)
+        #expect(Set(outputs).count == 10)
+        for data in outputs {
+            #expect(try service.open(data, passphrase: passphrase).snapshot == snapshot)
+        }
+    }
+
     private func mutatingEnvelope(
         _ data: Data,
         mutation: (inout [String: Any]) throws -> Void
@@ -134,6 +182,12 @@ struct PrismBackupServiceTests {
         )
         try mutation(&object)
         return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    }
+
+    private func milliseconds(_ duration: Duration) -> Double {
+        let components = duration.components
+        return Double(components.seconds) * 1_000
+            + Double(components.attoseconds) / 1_000_000_000_000_000
     }
 
     private func makeSnapshot() throws -> LedgerSnapshot {

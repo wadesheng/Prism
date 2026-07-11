@@ -65,17 +65,6 @@ cat >"$INFO_PLIST" <<PLIST
       </dict>
     </dict>
   </array>
-  <key>CFBundleDocumentTypes</key>
-  <array>
-    <dict>
-      <key>CFBundleTypeName</key>
-      <string>Prism Encrypted Ledger Backup</string>
-      <key>CFBundleTypeRole</key>
-      <string>Viewer</string>
-      <key>LSItemContentTypes</key>
-      <array><string>com.wadesheng.prism.backup</string></array>
-    </dict>
-  </array>
 </dict>
 </plist>
 PLIST
