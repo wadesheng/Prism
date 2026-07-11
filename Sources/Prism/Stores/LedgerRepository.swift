@@ -10,6 +10,8 @@ public enum LedgerSnapshotError: Error, Equatable, Sendable {
         actual: Currency
     )
     case missingAssetForHistoryCoverage(UUID)
+    case missingAssetForImportBatch(batchID: UUID, assetID: UUID)
+    case missingValuationForImportBatch(batchID: UUID, valuationID: UUID)
 }
 
 public struct LedgerSnapshot: Codable, Equatable, Sendable {
@@ -17,6 +19,7 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
     public let exchangeRateBook: ExchangeRateBook
     public let reportingCurrency: Currency
     public let analysisInputState: AnalysisInputState
+    public let importHistory: ImportHistory
     public let revision: Int
     public let updatedAt: Date
     public let updatedAtMillisecondsSince1970: Int64
@@ -26,6 +29,7 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         exchangeRateBook: ExchangeRateBook,
         reportingCurrency: Currency,
         analysisInputState: AnalysisInputState = .empty,
+        importHistory: ImportHistory = .empty,
         revision: Int,
         updatedAt: Date
     ) throws {
@@ -57,6 +61,23 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         where assetsByID[assetID] == nil {
             throw LedgerSnapshotError.missingAssetForHistoryCoverage(assetID)
         }
+        let valuationIDs = Set(portfolio.valuations.map(\.id))
+        for batch in importHistory.batches where !batch.isReverted {
+            for row in batch.acceptedRows {
+                guard assetsByID[row.asset.id] != nil else {
+                    throw LedgerSnapshotError.missingAssetForImportBatch(
+                        batchID: batch.id,
+                        assetID: row.asset.id
+                    )
+                }
+                guard valuationIDs.contains(row.valuation.id) else {
+                    throw LedgerSnapshotError.missingValuationForImportBatch(
+                        batchID: batch.id,
+                        valuationID: row.valuation.id
+                    )
+                }
+            }
+        }
         let milliseconds = (updatedAt.timeIntervalSince1970 * 1_000).rounded(.towardZero)
         guard milliseconds.isFinite,
               let canonicalMilliseconds = Int64(exactly: milliseconds) else {
@@ -66,6 +87,7 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         self.exchangeRateBook = exchangeRateBook
         self.reportingCurrency = reportingCurrency
         self.analysisInputState = analysisInputState
+        self.importHistory = importHistory
         self.revision = revision
         self.updatedAt = Date(
             timeIntervalSince1970: Double(canonicalMilliseconds) / 1_000
@@ -78,6 +100,7 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         case exchangeRateBook
         case reportingCurrency
         case analysisInputState
+        case importHistory
         case revision
         case updatedAt
     }
@@ -93,11 +116,18 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         } else {
             analysisInputState = .empty
         }
+        let importHistory: ImportHistory
+        if container.contains(.importHistory) {
+            importHistory = try container.decode(ImportHistory.self, forKey: .importHistory)
+        } else {
+            importHistory = .empty
+        }
         try self.init(
             portfolio: container.decode(Portfolio.self, forKey: .portfolio),
             exchangeRateBook: container.decode(ExchangeRateBook.self, forKey: .exchangeRateBook),
             reportingCurrency: container.decode(Currency.self, forKey: .reportingCurrency),
             analysisInputState: analysisInputState,
+            importHistory: importHistory,
             revision: container.decode(Int.self, forKey: .revision),
             updatedAt: container.decode(Date.self, forKey: .updatedAt)
         )

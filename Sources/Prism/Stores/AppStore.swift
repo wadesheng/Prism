@@ -784,7 +784,9 @@ public final class AppStore {
             switch error {
             case .missingAssetForTransaction,
                  .transactionCurrencyMismatch,
-                 .missingAssetForHistoryCoverage:
+                 .missingAssetForHistoryCoverage,
+                 .missingAssetForImportBatch,
+                 .missingValuationForImportBatch:
                 fail(.invalidAnalysisInput)
             case .invalidRevision, .invalidUpdatedAt:
                 fail(.invalidSnapshot)
@@ -816,7 +818,8 @@ public final class AppStore {
         portfolio: Portfolio? = nil,
         exchangeRateBook: ExchangeRateBook? = nil,
         reportingCurrency: Currency? = nil,
-        analysisInputState: AnalysisInputState? = nil
+        analysisInputState: AnalysisInputState? = nil,
+        importHistory: ImportHistory? = nil
     ) throws -> LedgerSnapshot {
         let (nextRevision, overflow) = current.revision.addingReportingOverflow(1)
         guard !overflow else {
@@ -827,6 +830,7 @@ public final class AppStore {
             exchangeRateBook: exchangeRateBook ?? current.exchangeRateBook,
             reportingCurrency: reportingCurrency ?? current.reportingCurrency,
             analysisInputState: analysisInputState ?? current.analysisInputState,
+            importHistory: importHistory ?? current.importHistory,
             revision: nextRevision,
             updatedAt: max(clock.now(), current.updatedAt)
         )

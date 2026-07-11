@@ -18,17 +18,17 @@
 - Modify: `Tests/PrismTests/AnalysisInputPersistenceTests.swift`
 - Create: `Tests/PrismTests/ImportBatchTests.swift`
 
-- [ ] **Step 1: Write failing validation and legacy migration tests**
+- [x] **Step 1: Write failing validation and legacy migration tests**
 
-Test normalized non-empty source/file metadata, SHA-256 hex file fingerprint, 1...10,000 accepted rows, unique asset/valuation/fingerprint identities, matching asset/valuation IDs, supported mapping version, valid timestamps, max 100 retained batches and max 10,000 retained accepted rows. Decode a legacy `LedgerSnapshot` without `importHistory` and require `.empty`; malformed present history must fail closed.
+Test normalized non-empty source/file metadata, SHA-256 hex file fingerprint, 1...10,000 accepted rows, unique asset/valuation/fingerprint identities, matching asset/valuation IDs, supported mapping version, valid timestamps, max 100 retained batches and max 100,000 retained accepted rows. Decode a legacy `LedgerSnapshot` without `importHistory` and require `.empty`; malformed present history must fail closed.
 
-- [ ] **Step 2: Run RED tests**
+- [x] **Step 2: Run RED tests**
 
 Run: `swift test --filter 'ImportBatchTests|AnalysisInputPersistenceTests'`
 
 Expected: compilation fails because import batch/history types and snapshot property do not exist.
 
-- [ ] **Step 3: Implement immutable import records and history**
+- [x] **Step 3: Implement immutable import records and history**
 
 Define:
 
@@ -63,11 +63,11 @@ struct ImportHistory: Codable, Equatable, Hashable, Sendable {
 
 Codable initializers must re-run every invariant. Reverted batches remain for audit but their row fingerprints do not block a later import.
 
-- [ ] **Step 4: Persist history in `LedgerSnapshot` with safe legacy default**
+- [x] **Step 4: Persist history in `LedgerSnapshot` with safe legacy default**
 
 Add `importHistory: ImportHistory = .empty` to the initializer and coding keys. Decode absent history as `.empty`; decode present malformed history as failure. Preserve history through every existing `AppStore.replacingSnapshot` mutation and encrypted reopen.
 
-- [ ] **Step 5: Run tests and commit**
+- [x] **Step 5: Run tests and commit**
 
 Run: `swift test --filter 'ImportBatchTests|AnalysisInputPersistenceTests|AppStoreTests'`
 
