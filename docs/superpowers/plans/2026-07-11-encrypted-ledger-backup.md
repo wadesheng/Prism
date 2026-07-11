@@ -16,7 +16,7 @@
 - Create: `Sources/Prism/Services/Backup/PrismBackupService.swift`
 - Create: `Tests/PrismTests/PrismBackupServiceTests.swift`
 
-- [ ] **Step 1: Write failing round-trip and wrong-passphrase tests**
+- [x] **Step 1: Write failing round-trip and wrong-passphrase tests**
 
 Define fixtures that include assets, liabilities, valuations, transactions, goals, analysis inputs and exchange rates. Assert that `seal(snapshot:passphrase:exportedAt:)` followed by `open(_:passphrase:)` preserves the snapshot exactly and that a wrong password throws `.authenticationFailed` without exposing either password in `String(describing:)`.
 
@@ -35,13 +35,13 @@ let payload = try service.open(data, passphrase: "correct horse battery staple")
 }
 ```
 
-- [ ] **Step 2: Run the focused test and verify RED**
+- [x] **Step 2: Run the focused test and verify RED**
 
 Run: `swift test --filter PrismBackupServiceTests`
 
 Expected: compilation fails because `PrismBackupService` does not exist.
 
-- [ ] **Step 3: Implement the strict envelope and payload types**
+- [x] **Step 3: Implement the strict envelope and payload types**
 
 Use these boundaries:
 
@@ -73,11 +73,11 @@ private struct PrismBackupEnvelope: Codable {
 
 Require a normalized passphrase of 12...1024 UTF-8 bytes, reject backup input above 64 MiB before decoding, reject unknown/malformed header fields and lengths, derive exactly 32 bytes using `CCKeyDerivationPBKDF`, and authenticate `magic|version|kdf|iterations|salt` as ChaChaPoly associated data. Use `SecRandomCopyBytes` for the salt. Encode with sorted JSON keys and milliseconds-since-1970 dates.
 
-- [ ] **Step 4: Add tamper, bounds and schema tests**
+- [x] **Step 4: Add tamper, bounds and schema tests**
 
 Tests must mutate every unauthenticated envelope header field, ciphertext and tag; reject weak/excessive iteration counts, short/oversized passwords, salt lengths other than 16, files over 64 MiB, unknown envelope/payload versions and a Codable payload whose `LedgerSnapshot` violates domain validation.
 
-- [ ] **Step 5: Run the focused suite and commit the codec**
+- [x] **Step 5: Run the focused suite and commit the codec**
 
 Run: `swift test --filter PrismBackupServiceTests`
 

@@ -1,0 +1,203 @@
+import Foundation
+import Testing
+@testable import Prism
+
+@Suite("Encrypted Prism ledger backup")
+struct PrismBackupServiceTests {
+    private let passphrase = "correct horse battery staple"
+
+    @Test("Round-trips a complete validated ledger snapshot")
+    func roundTrip() throws {
+        let snapshot = try makeSnapshot()
+        let exportedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let service = PrismBackupService(iterations: 100_000)
+
+        let data = try service.seal(
+            snapshot: snapshot,
+            passphrase: passphrase,
+            exportedAt: exportedAt
+        )
+        let payload = try service.open(data, passphrase: passphrase)
+
+        #expect(payload.version == 1)
+        #expect(payload.exportedAt == exportedAt)
+        #expect(payload.snapshot == snapshot)
+        #expect(!data.contains(Data("应急储备".utf8)))
+        #expect(!data.contains(Data("房屋贷款".utf8)))
+        #expect(!data.contains(Data(passphrase.utf8)))
+    }
+
+    @Test("Wrong passphrase and ciphertext tampering fail authentication")
+    func authenticationFailure() throws {
+        let service = PrismBackupService(iterations: 100_000)
+        let data = try service.seal(
+            snapshot: makeSnapshot(),
+            passphrase: passphrase,
+            exportedAt: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+
+        #expect(throws: PrismBackupError.authenticationFailed) {
+            try service.open(data, passphrase: "wrong password value")
+        }
+
+        let tampered = try mutatingEnvelope(data) { object in
+            let encoded = try #require(object["sealedPayload"] as? String)
+            var sealed = try #require(Data(base64Encoded: encoded))
+            sealed[sealed.index(before: sealed.endIndex)] ^= 0x01
+            object["sealedPayload"] = sealed.base64EncodedString()
+        }
+        #expect(throws: PrismBackupError.authenticationFailed) {
+            try service.open(tampered, passphrase: passphrase)
+        }
+        #expect(!String(describing: PrismBackupError.authenticationFailed).contains(passphrase))
+    }
+
+    @Test("Authenticated format header rejects downgrade and malformed parameters")
+    func headerValidation() throws {
+        let service = PrismBackupService(iterations: 100_000)
+        let data = try service.seal(
+            snapshot: makeSnapshot(),
+            passphrase: passphrase,
+            exportedAt: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+
+        for field in ["magic", "kdf"] {
+            let changed = try mutatingEnvelope(data) { $0[field] = "unsupported" }
+            #expect(throws: PrismBackupError.unsupportedFormat) {
+                try service.open(changed, passphrase: passphrase)
+            }
+        }
+        let changedVersion = try mutatingEnvelope(data) { $0["version"] = 2 }
+        #expect(throws: PrismBackupError.unsupportedFormat) {
+            try service.open(changedVersion, passphrase: passphrase)
+        }
+        let weakIterations = try mutatingEnvelope(data) { $0["iterations"] = 99_999 }
+        #expect(throws: PrismBackupError.invalidEnvelope) {
+            try service.open(weakIterations, passphrase: passphrase)
+        }
+        let shortSalt = try mutatingEnvelope(data) {
+            $0["salt"] = Data(repeating: 0x01, count: 15).base64EncodedString()
+        }
+        #expect(throws: PrismBackupError.invalidEnvelope) {
+            try service.open(shortSalt, passphrase: passphrase)
+        }
+        let changedIterations = try mutatingEnvelope(data) { $0["iterations"] = 100_001 }
+        #expect(throws: PrismBackupError.authenticationFailed) {
+            try service.open(changedIterations, passphrase: passphrase)
+        }
+        let changedSalt = try mutatingEnvelope(data) {
+            $0["salt"] = Data(repeating: 0x02, count: 16).base64EncodedString()
+        }
+        #expect(throws: PrismBackupError.authenticationFailed) {
+            try service.open(changedSalt, passphrase: passphrase)
+        }
+        let excessiveIterations = try mutatingEnvelope(data) { $0["iterations"] = 2_000_001 }
+        #expect(throws: PrismBackupError.invalidEnvelope) {
+            try service.open(excessiveIterations, passphrase: passphrase)
+        }
+        #expect(throws: PrismBackupError.invalidEnvelope) {
+            try service.open(Data("not-json".utf8), passphrase: passphrase)
+        }
+    }
+
+    @Test("Passphrase and input bounds fail before cryptographic work")
+    func bounds() throws {
+        let service = PrismBackupService(
+            iterations: 100_000,
+            maximumBackupBytes: 512
+        )
+        let snapshot = try makeSnapshot()
+
+        #expect(throws: PrismBackupError.invalidPassphrase) {
+            try service.seal(snapshot: snapshot, passphrase: "too short")
+        }
+        #expect(throws: PrismBackupError.invalidPassphrase) {
+            try service.seal(
+                snapshot: snapshot,
+                passphrase: String(repeating: "x", count: 1_025)
+            )
+        }
+        #expect(throws: PrismBackupError.payloadTooLarge) {
+            try service.open(Data(repeating: 0, count: 513), passphrase: passphrase)
+        }
+        #expect(throws: PrismBackupError.payloadTooLarge) {
+            try service.seal(snapshot: snapshot, passphrase: passphrase)
+        }
+    }
+
+    private func mutatingEnvelope(
+        _ data: Data,
+        mutation: (inout [String: Any]) throws -> Void
+    ) throws -> Data {
+        var object = try #require(
+            JSONSerialization.jsonObject(with: data) as? [String: Any]
+        )
+        try mutation(&object)
+        return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    }
+
+    private func makeSnapshot() throws -> LedgerSnapshot {
+        let assetID = UUID(uuidString: "10000000-0000-0000-0000-000000000001")!
+        let asset = try Asset(
+            id: assetID,
+            name: "应急储备",
+            category: .cash,
+            market: .notApplicable,
+            currency: .cny,
+            liquidity: .high,
+            costBasis: Money(20_000, currency: .cny)
+        )
+        let valuation = try Valuation(
+            assetID: assetID,
+            value: Money(20_500, currency: .cny),
+            asOf: Date(timeIntervalSince1970: 1_700_000_000),
+            source: "手动录入",
+            method: .manual
+        )
+        let liability = try Liability(
+            id: UUID(uuidString: "20000000-0000-0000-0000-000000000002")!,
+            name: "房屋贷款",
+            kind: .mortgage,
+            balance: Money(800_000, currency: .cny),
+            annualInterestRate: Decimal(string: "0.0325")!,
+            monthlyPayment: Money(5_000, currency: .cny)
+        )
+        let transaction = try PositionTransaction(
+            id: UUID(uuidString: "30000000-0000-0000-0000-000000000003")!,
+            assetID: assetID,
+            tradeDate: FinancialDate(year: 2023, month: 11, day: 14),
+            sameDayOrder: 0,
+            kind: .fee(amount: Money(10, currency: .cny))
+        )
+        let goal = try FinancialGoal(
+            id: UUID(uuidString: "40000000-0000-0000-0000-000000000004")!,
+            name: "应急金目标",
+            kind: .emergencyFund,
+            targetAmount: Money(60_000, currency: .cny),
+            preparedAmount: Money(20_500, currency: .cny),
+            targetDate: FinancialDate(year: 2027, month: 12, day: 31),
+            priority: .high,
+            acceptableDelayDays: 30
+        )
+        let analysisInputState = try AnalysisInputState(
+            transactions: [transaction],
+            completeTransactionHistoryAssetIDs: [assetID],
+            goals: [goal]
+        )
+        return try LedgerSnapshot(
+            portfolio: Portfolio(
+                assets: [asset],
+                liabilities: [liability],
+                valuations: [valuation]
+            ),
+            exchangeRateBook: ExchangeRateBook(
+                rates: [],
+                snapshotDate: Date(timeIntervalSince1970: 1_700_000_000)
+            ),
+            reportingCurrency: .cny,
+            analysisInputState: analysisInputState,
+            revision: 7,
+            updatedAt: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+    }
+}
