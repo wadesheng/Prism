@@ -7,7 +7,7 @@ import Observation
 final class AppPreferences {
     enum StorageKey {
         static let preferredReportCurrency = "preferredReportCurrency"
-        static let cloudAnalysisConsent = "cloudAnalysisConsent"
+        static let legacyCloudAnalysisConsent = "cloudAnalysisConsent"
         static let launchAtLoginPreference = "launchAtLoginPreference"
     }
 
@@ -17,12 +17,6 @@ final class AppPreferences {
                 preferredReportCurrency.rawValue,
                 forKey: StorageKey.preferredReportCurrency
             )
-        }
-    }
-
-    var cloudAnalysisConsent: Bool {
-        didSet {
-            defaults.set(cloudAnalysisConsent, forKey: StorageKey.cloudAnalysisConsent)
         }
     }
 
@@ -50,10 +44,7 @@ final class AppPreferences {
                 defaults.set(Currency.cny.rawValue, forKey: StorageKey.preferredReportCurrency)
             }
         }
-        cloudAnalysisConsent = Self.strictBoolean(
-            defaults: defaults,
-            key: StorageKey.cloudAnalysisConsent
-        )
+        defaults.removeObject(forKey: StorageKey.legacyCloudAnalysisConsent)
         launchAtLoginPreference = Self.strictBoolean(
             defaults: defaults,
             key: StorageKey.launchAtLoginPreference
@@ -62,7 +53,6 @@ final class AppPreferences {
 
     func reset() {
         preferredReportCurrency = .cny
-        cloudAnalysisConsent = false
         launchAtLoginPreference = false
     }
 

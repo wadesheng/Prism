@@ -7,9 +7,10 @@ struct AssetsView: View {
     let query: String
     @State private var kind: LedgerKind = .assets
     @State private var selectedAssetID: UUID?
-    @State private var selectedLiabilityID: UUID?
     @State private var editorDraft: AssetEditorDraft?
+    @State private var liabilityEditorDraft: LiabilityEditorDraft?
     @State private var archiveAsset: Asset?
+    @State private var archiveLiability: Liability?
     private let formatter = MoneyFormatter()
 
     private var snapshot: LedgerSnapshot? { store.snapshot }
@@ -22,10 +23,35 @@ struct AssetsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("账本类型", selection: $kind) { ForEach(LedgerKind.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
-                .pickerStyle(.segmented).frame(maxWidth: 280).padding()
+            HStack {
+                Picker("账本类型", selection: $kind) {
+                    ForEach(LedgerKind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 280)
+                Spacer()
+                Button {
+                    if kind == .assets {
+                        editorDraft = AssetEditorDraft()
+                    } else {
+                        liabilityEditorDraft = LiabilityEditorDraft()
+                    }
+                } label: {
+                    Label(kind == .assets ? "添加资产" : "添加负债", systemImage: "plus")
+                }
+            }
+            .padding()
             Divider()
-            if kind == .assets { assetContent } else { liabilityContent }
+            if kind == .assets {
+                assetContent
+            } else {
+                LiabilityWorkspaceView(
+                    liabilities: liabilities,
+                    query: query,
+                    onEdit: edit,
+                    onArchive: { archiveLiability = $0 }
+                )
+            }
         }
         .navigationTitle("资产与负债")
         .sheet(item: $editorDraft) { draft in
@@ -38,6 +64,20 @@ struct AssetsView: View {
                 return store.lastError?.userFacingDescription
             }
         }
+        .sheet(item: $liabilityEditorDraft) { draft in
+            LiabilityEditor(
+                draft: draft,
+                title: snapshot?.portfolio.liabilities.contains(where: { $0.id == draft.id }) == true
+                    ? "编辑负债" : "添加负债"
+            ) { liability in
+                if self.snapshot?.portfolio.liabilities.contains(where: { $0.id == liability.id }) == true {
+                    await store.updateLiability(liability)
+                } else {
+                    await store.addLiability(liability)
+                }
+                return store.lastError?.userFacingDescription
+            }
+        }
         .confirmationDialog("归档资产？", isPresented: Binding(get: { archiveAsset != nil }, set: { if !$0 { archiveAsset = nil } })) {
             Button("归档", role: .destructive) {
                 guard let id = archiveAsset?.id else { return }
@@ -45,6 +85,24 @@ struct AssetsView: View {
             }
             Button("取消", role: .cancel) { archiveAsset = nil }
         } message: { Text("归档后不会删除历史估值，但不会再计入总览。") }
+        .confirmationDialog(
+            "归档负债？",
+            isPresented: Binding(
+                get: { archiveLiability != nil },
+                set: { if !$0 { archiveLiability = nil } }
+            )
+        ) {
+            Button("归档", role: .destructive) {
+                guard let id = archiveLiability?.id else { return }
+                Task {
+                    await store.archiveLiability(id: id)
+                    archiveLiability = nil
+                }
+            }
+            Button("取消", role: .cancel) { archiveLiability = nil }
+        } message: {
+            Text("归档后会保留历史记录，但不会再计入净资产。")
+        }
     }
 
     private var assetContent: some View {
@@ -79,21 +137,6 @@ struct AssetsView: View {
         }
     }
 
-    private var liabilityContent: some View {
-        Group {
-            if liabilities.isEmpty {
-                ContentUnavailableView(query.isEmpty ? "还没有负债" : "没有匹配的负债", systemImage: "creditcard", description: Text(query.isEmpty ? "负债录入将在下一阶段开放；当前总览仍会准确显示已有负债。" : "尝试调整搜索内容。"))
-            } else {
-                Table(liabilities, selection: $selectedLiabilityID) {
-                    TableColumn("名称", value: \.name)
-                    TableColumn("类型") { Text($0.kind.displayName) }
-                    TableColumn("币种") { Text($0.balance.currency.isoCode) }
-                    TableColumn("余额") { Text(formatter.string(from: $0.balance)).monospacedDigit() }
-                }
-            }
-        }
-    }
-
     @ViewBuilder private var assetInspector: some View {
         if let id = selectedAssetID, let asset = assets.first(where: { $0.id == id }) {
             Form {
@@ -118,5 +161,9 @@ struct AssetsView: View {
 
     private func edit(_ asset: Asset) {
         editorDraft = AssetEditorDraft(asset: asset, valuation: snapshot?.portfolio.latestValuation(for: asset.id))
+    }
+
+    private func edit(_ liability: Liability) {
+        liabilityEditorDraft = LiabilityEditorDraft(liability: liability)
     }
 }

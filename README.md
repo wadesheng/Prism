@@ -53,6 +53,6 @@ swift build -c release
 ./script/build_and_run.sh --release
 ```
 
-`--local` 生成带版本、图标和 Hardened Runtime 的 ad-hoc 签名包，并使用仅限开发验证的传统本机 Keychain 路径；它不能对外分发，也不能替代真实 Data Protection Keychain 验收。Developer ID 签名、公证和干净 Mac 验收流程见 [发行手册](docs/release/developer-id-runbook.md)。隐私政策与 EULA 草案位于 [docs/legal](docs/legal)，正式发布前仍需发行方法律审阅。
+`--local` 生成带版本、图标和 Hardened Runtime 的 ad-hoc 签名包。为避免无 provisioning profile 的构建阻塞或误用正式数据，它把账本与缓存隔离到 `Application Support/Prism Development`，并使用仅供开发验证的 owner-only 本地密钥文件；它不能对外分发，也不能替代真实 Data Protection Keychain 验收。Developer ID 签名、公证和干净 Mac 验收流程见 [发行手册](docs/release/developer-id-runbook.md)。隐私政策与 EULA 草案位于 [docs/legal](docs/legal)，正式发布前仍需发行方法律审阅。
 
 详细产品需求见 [Prism 个人财务决策系统需求设计](docs/superpowers/specs/2026-07-10-prism-personal-finance-design.md)。Phase D 发布状态见 [持仓情报商业发布门禁](docs/release/phase-d-intelligence-gate.md)。

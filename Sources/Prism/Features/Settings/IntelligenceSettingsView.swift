@@ -183,8 +183,8 @@ struct IntelligenceSettingsView: View {
 
     private var cache: some View {
         Section("资讯缓存") {
-            LabeledContent("存储", value: "Application Support/Prism/intelligence-cache.enc")
-            LabeledContent("加密", value: "独立钥匙串密钥 · ChaChaPoly")
+            LabeledContent("存储", value: AppBootstrap.storageDirectoryDisplayName + "/intelligence-cache.enc")
+            LabeledContent("加密", value: "独立密钥 · ChaChaPoly")
             Button("清除资讯缓存与简报…", role: .destructive) {
                 showClearConfirmation = true
             }

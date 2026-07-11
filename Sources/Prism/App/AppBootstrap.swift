@@ -44,6 +44,18 @@ enum AppBootstrapFailure: String, Equatable, Sendable {
 }
 
 enum AppBootstrap {
+    static var storageDirectoryDisplayName: String {
+        "Application Support/\(storageDirectoryName)"
+    }
+
+    static var keyProtectionDisplayName: String {
+#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
+        "账本与缓存密钥保存在 macOS Data Protection Keychain。"
+#else
+        "此开发构建使用隔离的 owner-only 本地密钥文件，不读取正式发行数据。"
+#endif
+    }
+
     struct MarketDataRuntime: Sendable {
         let cacheRepository: any MarketCacheRepository
 
@@ -127,7 +139,8 @@ enum AppBootstrap {
             updatedAt: now
         )
         let ledgerURL = databaseURL(applicationSupportURL: applicationSupportURL)
-        let resolvedKeyProvider = keyProvider ?? KeychainLedgerKeyProvider(
+        let resolvedKeyProvider = keyProvider ?? defaultLedgerKeyProvider(
+            applicationSupportURL: applicationSupportURL,
             createIfMissing: !fileManager.fileExists(atPath: ledgerURL.path)
         )
         let repository = try await Task.detached(priority: .userInitiated) {
@@ -141,21 +154,59 @@ enum AppBootstrap {
     }
 
     static func databaseURL(applicationSupportURL: URL) -> URL {
-        applicationSupportURL
-            .appending(path: "Prism", directoryHint: .isDirectory)
+        storageRootURL(applicationSupportURL: applicationSupportURL)
             .appending(path: "prism.sqlite3")
     }
 
     static func marketCacheURL(applicationSupportURL: URL) -> URL {
-        applicationSupportURL
-            .appending(path: "Prism", directoryHint: .isDirectory)
+        storageRootURL(applicationSupportURL: applicationSupportURL)
             .appending(path: "market-cache.enc")
     }
 
     static func intelligenceCacheURL(applicationSupportURL: URL) -> URL {
-        applicationSupportURL
-            .appending(path: "Prism", directoryHint: .isDirectory)
+        storageRootURL(applicationSupportURL: applicationSupportURL)
             .appending(path: "intelligence-cache.enc")
+    }
+
+    private static func storageRootURL(applicationSupportURL: URL) -> URL {
+        applicationSupportURL.appending(
+            path: storageDirectoryName,
+            directoryHint: .isDirectory
+        )
+    }
+
+    static var storageDirectoryName: String {
+#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
+        "Prism"
+#else
+        "Prism Development"
+#endif
+    }
+
+    private static func developmentKeyURL(
+        applicationSupportURL: URL,
+        name: String
+    ) -> URL {
+        storageRootURL(applicationSupportURL: applicationSupportURL)
+            .appending(path: "DevelopmentKeys", directoryHint: .isDirectory)
+            .appending(path: name)
+    }
+
+    private static func defaultLedgerKeyProvider(
+        applicationSupportURL: URL,
+        createIfMissing: Bool
+    ) -> any LedgerKeyProvider {
+#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
+        KeychainLedgerKeyProvider(createIfMissing: createIfMissing)
+#else
+        DevelopmentFileKeyProvider(
+            fileURL: developmentKeyURL(
+                applicationSupportURL: applicationSupportURL,
+                name: "ledger.key"
+            ),
+            createIfMissing: createIfMissing
+        )
+#endif
     }
 
     static func makeMarketDataRuntime(
@@ -195,7 +246,8 @@ enum AppBootstrap {
         keyProvider: (any IntelligenceCacheKeyProvider)? = nil
     ) async throws -> IntelligenceRuntime {
         let cacheURL = intelligenceCacheURL(applicationSupportURL: applicationSupportURL)
-        let resolvedKeyProvider = keyProvider ?? KeychainIntelligenceCacheKeyProvider(
+        let resolvedKeyProvider = keyProvider ?? defaultIntelligenceKeyProvider(
+            applicationSupportURL: applicationSupportURL,
             createIfMissing: !FileManager.default.fileExists(atPath: cacheURL.path)
         )
         let repository = try await EncryptedIntelligenceRepository.open(
@@ -210,7 +262,8 @@ enum AppBootstrap {
         keyProvider: (any MarketCacheKeyProvider)? = nil
     ) async throws -> MarketDataRuntime {
         let cacheURL = marketCacheURL(applicationSupportURL: applicationSupportURL)
-        let resolvedKeyProvider = keyProvider ?? KeychainMarketCacheKeyProvider(
+        let resolvedKeyProvider = keyProvider ?? defaultMarketKeyProvider(
+            applicationSupportURL: applicationSupportURL,
             createIfMissing: !FileManager.default.fileExists(atPath: cacheURL.path)
         )
         let repository = try await EncryptedMarketCacheRepository.open(
@@ -220,7 +273,49 @@ enum AppBootstrap {
         return MarketDataRuntime(cacheRepository: repository)
     }
 
+    private static func defaultMarketKeyProvider(
+        applicationSupportURL: URL,
+        createIfMissing: Bool
+    ) -> any MarketCacheKeyProvider {
+#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
+        KeychainMarketCacheKeyProvider(createIfMissing: createIfMissing)
+#else
+        DevelopmentFileKeyProvider(
+            fileURL: developmentKeyURL(
+                applicationSupportURL: applicationSupportURL,
+                name: "market-cache.key"
+            ),
+            createIfMissing: createIfMissing
+        )
+#endif
+    }
+
+    private static func defaultIntelligenceKeyProvider(
+        applicationSupportURL: URL,
+        createIfMissing: Bool
+    ) -> any IntelligenceCacheKeyProvider {
+#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
+        KeychainIntelligenceCacheKeyProvider(createIfMissing: createIfMissing)
+#else
+        DevelopmentFileKeyProvider(
+            fileURL: developmentKeyURL(
+                applicationSupportURL: applicationSupportURL,
+                name: "intelligence-cache.key"
+            ),
+            createIfMissing: createIfMissing
+        )
+#endif
+    }
+
     static func classify(_ error: Error) -> AppBootstrapFailure {
+        if let keyError = error as? DevelopmentFileKeyProviderError {
+            switch keyError {
+            case .missing, .malformed: return .keyMissingOrMalformed
+            case .insecurePermissions, .unsafeFile: return .accessDenied
+            case .storage: return .storageUnavailable
+            case .randomGenerationFailed: return .encryptionUnavailable
+            }
+        }
         if let keyError = error as? LedgerKeyProviderError {
             switch keyError {
             case .keychainLocked: return .keychainLocked

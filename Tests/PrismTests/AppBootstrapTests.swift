@@ -103,13 +103,45 @@ struct AppBootstrapTests {
         #expect(context.failure == nil)
     }
 
-    @Test("Production database lives under the Prism Application Support directory")
-    func productionDatabasePath() {
+    @Test("Build type isolates production and development Application Support")
+    func applicationSupportPath() {
         let base = URL(fileURLWithPath: "/Library/Application Support", isDirectory: true)
-        let url = AppBootstrap.databaseURL(applicationSupportURL: base)
+        let database = AppBootstrap.databaseURL(applicationSupportURL: base)
+        let market = AppBootstrap.marketCacheURL(applicationSupportURL: base)
+        let intelligence = AppBootstrap.intelligenceCacheURL(applicationSupportURL: base)
 
-        #expect(url.path == "/Library/Application Support/Prism/prism.sqlite3")
+#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
+        let expectedDirectory = "/Library/Application Support/Prism"
+#else
+        let expectedDirectory = "/Library/Application Support/Prism Development"
+#endif
+        #expect(database.path == "\(expectedDirectory)/prism.sqlite3")
+        #expect(market.path == "\(expectedDirectory)/market-cache.enc")
+        #expect(intelligence.path == "\(expectedDirectory)/intelligence-cache.enc")
     }
+
+#if !PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
+    @Test("Unprovisioned runtimes create three distinct development keys")
+    @MainActor
+    func developmentRuntimeKeyIsolation() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("prism-development-runtime-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let store = try await AppBootstrap.makeStore(applicationSupportURL: base)
+        await store.load()
+        _ = try await AppBootstrap.makeMarketDataRuntime(applicationSupportURL: base)
+        _ = try await AppBootstrap.makeIntelligenceRuntime(applicationSupportURL: base)
+
+        let keyDirectory = base.appending(path: "Prism Development/DevelopmentKeys")
+        let keyNames = try FileManager.default.contentsOfDirectory(atPath: keyDirectory.path).sorted()
+        #expect(keyNames == ["intelligence-cache.key", "ledger.key", "market-cache.key"])
+        let keys = try keyNames.map {
+            try Data(contentsOf: keyDirectory.appending(path: $0))
+        }
+        #expect(Set(keys).count == 3)
+    }
+#endif
 
     @Test("Production repository opening never performs Keychain work on the main thread")
     @MainActor
@@ -135,7 +167,7 @@ struct AppBootstrapTests {
         let base = FileManager.default.temporaryDirectory
             .appendingPathComponent("prism-bootstrap-cache-\(UUID().uuidString)")
         let expectedURL = AppBootstrap.marketCacheURL(applicationSupportURL: base)
-        #expect(expectedURL.path.hasSuffix("/Prism/market-cache.enc"))
+        #expect(expectedURL.deletingLastPathComponent().lastPathComponent == AppBootstrap.storageDirectoryName)
         #expect(expectedURL.lastPathComponent != "prism.sqlite3")
 
         let runtime = try await AppBootstrap.makeMarketDataRuntime(
@@ -164,7 +196,7 @@ struct AppBootstrapTests {
         let base = FileManager.default.temporaryDirectory
             .appendingPathComponent("prism-bootstrap-intelligence-\(UUID().uuidString)")
         let expectedURL = AppBootstrap.intelligenceCacheURL(applicationSupportURL: base)
-        #expect(expectedURL.path.hasSuffix("/Prism/intelligence-cache.enc"))
+        #expect(expectedURL.deletingLastPathComponent().lastPathComponent == AppBootstrap.storageDirectoryName)
         #expect(expectedURL.lastPathComponent != "market-cache.enc")
         #expect(expectedURL.lastPathComponent != "prism.sqlite3")
 
@@ -205,6 +237,12 @@ struct AppBootstrapTests {
         #expect(AppBootstrap.classify(LedgerKeyProviderError.accessDenied) == .accessDenied)
         #expect(AppBootstrap.classify(LedgerKeyProviderError.missing) == .keyMissingOrMalformed)
         #expect(AppBootstrap.classify(LedgerKeyProviderError.malformed) == .keyMissingOrMalformed)
+        #expect(AppBootstrap.classify(DevelopmentFileKeyProviderError.missing) == .keyMissingOrMalformed)
+        #expect(AppBootstrap.classify(DevelopmentFileKeyProviderError.malformed) == .keyMissingOrMalformed)
+        #expect(AppBootstrap.classify(DevelopmentFileKeyProviderError.insecurePermissions) == .accessDenied)
+        #expect(AppBootstrap.classify(DevelopmentFileKeyProviderError.unsafeFile) == .accessDenied)
+        #expect(AppBootstrap.classify(DevelopmentFileKeyProviderError.storage(EIO)) == .storageUnavailable)
+        #expect(AppBootstrap.classify(DevelopmentFileKeyProviderError.randomGenerationFailed(-1)) == .encryptionUnavailable)
         #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.corruptState) == .databaseCorrupt)
         #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.decryptionFailed) == .decryptionFailed)
         #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.unsupportedSchema(2)) == .incompatibleSchema)

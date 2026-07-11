@@ -65,9 +65,7 @@ struct SecurityProviderAPIKeychainClient: ProviderAPIKeychainClient {
             kSecAttrSynchronizable: false,
             kSecUseAuthenticationContext: authenticationContext
         ]
-        if usesDataProtectionKeychain {
-            query[kSecUseDataProtectionKeychain] = true
-        }
+        query[kSecUseDataProtectionKeychain] = true
         return query
     }
 
@@ -95,23 +93,13 @@ struct SecurityProviderAPIKeychainClient: ProviderAPIKeychainClient {
             kSecAttrSynchronizable: false,
             kSecValueData: data
         ]
-        if usesDataProtectionKeychain {
-            attributes[kSecUseDataProtectionKeychain] = true
-        }
+        attributes[kSecUseDataProtectionKeychain] = true
         return attributes
     }
 
     func delete(service: String, account: String) -> OSStatus {
         let query = Self.matchingQuery(service: service, account: account)
         return SecItemDelete(query as CFDictionary)
-    }
-
-    static var usesDataProtectionKeychain: Bool {
-#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
-        true
-#else
-        false
-#endif
     }
 }
 

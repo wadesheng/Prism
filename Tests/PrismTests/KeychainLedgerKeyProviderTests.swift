@@ -17,11 +17,7 @@ struct KeychainLedgerKeyProviderTests {
         let context = query[kSecUseAuthenticationContext] as? LAContext
         #expect(context?.interactionNotAllowed == true)
         #expect(query[kSecUseAuthenticationUI] == nil)
-#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
         #expect(query[kSecUseDataProtectionKeychain] as? Bool == true)
-#else
-        #expect(query[kSecUseDataProtectionKeychain] == nil)
-#endif
 
         let attributes = SecurityLedgerKeychainClient.addAttributes(
             key: Data(repeating: 0x31, count: 32),
@@ -29,11 +25,7 @@ struct KeychainLedgerKeyProviderTests {
             account: "primary",
             accessibility: .whenUnlockedThisDeviceOnly
         )
-#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
         #expect(attributes[kSecUseDataProtectionKeychain] as? Bool == true)
-#else
-        #expect(attributes[kSecUseDataProtectionKeychain] == nil)
-#endif
         #expect(attributes[kSecAttrSynchronizable] as? Bool == false)
     }
 

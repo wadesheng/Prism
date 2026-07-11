@@ -16,17 +16,11 @@ struct PrismCommandPresentation {
         key: "r",
         modifiers: [.command]
     )
-    static let importAssets = PrismCommandPresentation(
-        title: "导入资产",
-        key: "i",
-        modifiers: [.command, .shift]
-    )
 }
 
 struct PrismFocusedActions {
     let refresh: () -> Void
     let addAsset: () -> Void
-    let importAssets: (() -> Void)?
 }
 
 private struct PrismFocusedActionsKey: FocusedValueKey {
@@ -62,17 +56,6 @@ struct PrismCommands: Commands {
                 modifiers: PrismCommandPresentation.refresh.modifiers
             )
             .disabled(actions == nil)
-
-            Divider()
-
-            Button(PrismCommandPresentation.importAssets.title) {
-                actions?.importAssets?()
-            }
-            .keyboardShortcut(
-                KeyEquivalent(PrismCommandPresentation.importAssets.key),
-                modifiers: PrismCommandPresentation.importAssets.modifiers
-            )
-            .disabled(actions?.importAssets == nil)
         }
     }
 }

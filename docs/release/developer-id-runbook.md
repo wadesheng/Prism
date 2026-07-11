@@ -12,7 +12,7 @@
 
 所有产物位于 `dist/release/`，主二进制同时包含 `arm64` 与 `x86_64`。脚本不会读取或保存 Apple ID、密码、私钥或 API key。
 
-当前 `0.1.0` 是首个商业发行格式。`--local` 和早期开发包把密钥写入传统本机 Keychain；Developer ID 发行包使用 Apple 推荐的 Data Protection Keychain。后者要求签名中的 application/team identifier 由嵌入的 Developer ID provisioning profile 授权。若本机存在旧开发账本但没有对应的新 Keychain 项，发行包会快速显示“账本密钥缺失或无效”，不会删除或覆盖旧数据。不得通过清空目录伪造迁移成功；需要保留开发数据时，应先使用创建该数据的开发包完成受控导出。
+当前 `0.1.0` 是首个商业发行格式。`--local` 与普通开发构建使用隔离的 `Application Support/Prism Development` 数据目录，以及三个权限严格的本地开发密钥文件；Provider API Key 仍不允许落入文件。Developer ID 发行包使用 `Application Support/Prism` 与 Apple 推荐的 Data Protection Keychain，要求签名中的 application/team identifier 由嵌入的 Developer ID provisioning profile 授权。两类数据不会自动互相读取或迁移。早期开发包曾使用传统本机 Keychain；若需要保留其数据，应先使用创建该数据的旧开发包完成受控导出。不得通过清空目录伪造迁移成功。
 
 ## 2. 准备签名 identity
 

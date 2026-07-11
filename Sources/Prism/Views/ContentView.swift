@@ -18,25 +18,30 @@ struct ContentView: View {
             SidebarView(selection: $selection)
         } detail: {
             detail
+                .modifier(SectionSearchModifier(section: selection, query: $query))
         }
-        .searchable(text: $query, placement: .toolbar, prompt: "搜索名称或类别")
         .toolbar {
             ToolbarItemGroup {
-                Button { refresh() } label: { Label("刷新", systemImage: "arrow.clockwise") }
+                if selection.showsGlobalRefresh {
+                    Button { refresh() } label: {
+                        Label("刷新", systemImage: "arrow.clockwise")
+                    }
                     .help("刷新本地账本与已配置行情")
                     .disabled(marketDataController?.isRefreshing == true)
-                Button { showAssetEditor = true } label: { Label("添加资产", systemImage: "plus") }
+                }
+                if selection.showsGlobalAddAsset {
+                    Button { showAssetEditor = true } label: {
+                        Label("添加资产", systemImage: "plus")
+                    }
                     .help("添加资产及当前估值")
-                Button {} label: { Label("导入", systemImage: "square.and.arrow.down") }
-                    .disabled(true).help("批量导入界面将在后续版本开放")
+                }
             }
         }
         .focusedSceneValue(
             \.prismActions,
             PrismFocusedActions(
                 refresh: refresh,
-                addAsset: { showAssetEditor = true },
-                importAssets: nil
+                addAsset: { showAssetEditor = true }
             )
         )
         .sheet(isPresented: $showAssetEditor) {
@@ -50,6 +55,9 @@ struct ContentView: View {
         }
         .onChange(of: store.snapshot?.revision) { _, _ in
             referenceDate = max(Date(), store.snapshot?.updatedAt ?? Date())
+        }
+        .onChange(of: selection) { _, _ in
+            query = ""
         }
     }
 
@@ -156,6 +164,26 @@ struct ContentView: View {
             systemImage: presentation.overallStatus.systemImage,
             color: presentation.overallStatus.color
         )
+    }
+}
+
+private struct SectionSearchModifier: ViewModifier {
+    let section: AppSection
+    @Binding var query: String
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if section.supportsSearch {
+            content.searchable(
+                text: $query,
+                placement: .toolbar,
+                prompt: section == .intelligence
+                    ? "搜索事件、来源或关联原因"
+                    : "搜索名称或类别"
+            )
+        } else {
+            content
+        }
     }
 }
 

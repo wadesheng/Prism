@@ -14,11 +14,7 @@ struct ProviderAPIKeyStoreTests {
         )
         let context = read[kSecUseAuthenticationContext] as? LAContext
         #expect(context?.interactionNotAllowed == true)
-#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
         #expect(read[kSecUseDataProtectionKeychain] as? Bool == true)
-#else
-        #expect(read[kSecUseDataProtectionKeychain] == nil)
-#endif
         #expect(read[kSecAttrSynchronizable] as? Bool == false)
 
         let add = SecurityProviderAPIKeychainClient.addAttributes(
@@ -26,11 +22,7 @@ struct ProviderAPIKeyStoreTests {
             service: KeychainProviderAPIKeyStore.defaultService,
             account: "twelve-data"
         )
-#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
         #expect(add[kSecUseDataProtectionKeychain] as? Bool == true)
-#else
-        #expect(add[kSecUseDataProtectionKeychain] == nil)
-#endif
         #expect(add[kSecAttrSynchronizable] as? Bool == false)
         #expect(add[kSecAttrAccessible] as? String == kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String)
     }

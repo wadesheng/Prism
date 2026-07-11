@@ -4,7 +4,7 @@
 
 **Goal:** Produce a versioned, branded, Hardened Runtime macOS app bundle with deterministic local validation and parameterized Developer ID notarization.
 
-**Architecture:** Keep SwiftPM as the build system and add a distribution-only layer under `Distribution/`. A single packaging script assembles the Release binary, static metadata, generated icon and profile-authorized minimal entitlements; a separate verifier fails closed for local, signed and distributable artifacts. Signing credentials remain external through a Keychain identity, Developer ID provisioning profile and `notarytool` profile. Data Protection Keychain is an explicit distribution-only compilation condition because its entitlements require profile authorization; every unprovisioned build defaults to the traditional local Keychain.
+**Architecture:** Keep SwiftPM as the build system and add a distribution-only layer under `Distribution/`. A single packaging script assembles the Release binary, static metadata, generated icon and profile-authorized minimal entitlements; a separate verifier fails closed for local, signed and distributable artifacts. Signing credentials remain external through a Keychain identity, Developer ID provisioning profile and `notarytool` profile. Data Protection Keychain is an explicit distribution-only compilation condition because its entitlements require profile authorization; every unprovisioned build isolates its stores under `Prism Development` and uses strict owner-only development key files for ledger/cache encryption while Provider API keys remain Keychain-only.
 
 **Tech Stack:** SwiftPM, Bash, SVG, `sips`, `iconutil`, `codesign`, `ditto`, `notarytool`, `stapler`, `spctl`, `plutil`.
 

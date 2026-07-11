@@ -11,8 +11,28 @@ enum AppSection: String, CaseIterable, Hashable, Identifiable {
     case settings
 
     static let initial: AppSection = .dashboard
+    static let sidebarSections: [AppSection] = [
+        .dashboard,
+        .assets,
+        .analysis,
+        .intelligence,
+        .plans,
+        .dataQuality,
+    ]
 
     var id: String { rawValue }
+
+    var supportsSearch: Bool {
+        self == .assets || self == .intelligence
+    }
+
+    var showsGlobalRefresh: Bool {
+        self != .intelligence
+    }
+
+    var showsGlobalAddAsset: Bool {
+        self != .assets && self != .intelligence
+    }
 
     var title: String {
         switch self {

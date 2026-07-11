@@ -4,7 +4,7 @@ struct SidebarView: View {
     @Binding var selection: AppSection
 
     var body: some View {
-        List(AppSection.allCases, selection: $selection) { section in
+        List(AppSection.sidebarSections, selection: $selection) { section in
             Label(section.title, systemImage: section.systemImage)
                 .tag(section)
         }

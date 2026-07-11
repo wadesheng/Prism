@@ -50,9 +50,7 @@ struct SecurityLedgerKeychainClient: LedgerKeychainClient {
             kSecMatchLimit: kSecMatchLimitOne,
             kSecUseAuthenticationContext: authenticationContext
         ]
-        if usesDataProtectionKeychain {
-            query[kSecUseDataProtectionKeychain] = true
-        }
+        query[kSecUseDataProtectionKeychain] = true
         return query
     }
 
@@ -92,18 +90,8 @@ struct SecurityLedgerKeychainClient: LedgerKeychainClient {
             kSecAttrSynchronizable: false,
             kSecValueData: key
         ]
-        if usesDataProtectionKeychain {
-            attributes[kSecUseDataProtectionKeychain] = true
-        }
+        attributes[kSecUseDataProtectionKeychain] = true
         return attributes
-    }
-
-    static var usesDataProtectionKeychain: Bool {
-#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
-        true
-#else
-        false
-#endif
     }
 }
 
