@@ -183,6 +183,8 @@ Beta 实现约束：当前原生工作流导入资产与当前估值快照，不
 - `FR-BKP-003` 支持 CSV/JSON 可读导出，确保用户不依赖 Prism 才能取回数据。
 - `FR-BKP-004` 支持彻底删除本地数据库、缓存、报告和 Keychain 密钥，并在执行前展示不可恢复确认。
 
+Beta 实现约束：JSON 通过版本化 envelope 完整导出 `LedgerSnapshot`；CSV 提供资产、全部估值与负债表格行，并通过 `completeSnapshot.detailsJSON` 保存可精确还原的完整账本。两种可读格式均不包含缓存、Provider API Key、偏好或完整路径，且必须明确提示为未加密明文，不能替代 `.prismbackup`。
+
 ## 8. 领域数据模型
 
 核心实体及职责如下：

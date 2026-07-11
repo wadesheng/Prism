@@ -64,7 +64,7 @@ struct BackupSettingsView: View {
             }
 
             Section("可读数据导出") {
-                Text("完整 JSON 包含财务账本、汇率、分析输入和导入历史；CSV 包含资产、全部估值和负债。")
+                Text("JSON 和 CSV 均包含完整账本；CSV 另提供便于电子表格查看的资产、全部估值和负债行。")
                     .font(.callout)
                 Label(
                     "导出的 JSON/CSV 不加密，可能包含敏感财务信息。请只保存到可信位置。",
@@ -79,7 +79,7 @@ struct BackupSettingsView: View {
                     }
                     .disabled(context.store?.snapshot == nil || isWorking)
 
-                    Button("导出资产负债 CSV…") {
+                    Button("导出完整 CSV…") {
                         createReadableExport(.csv)
                     }
                     .disabled(context.store?.snapshot == nil || isWorking)

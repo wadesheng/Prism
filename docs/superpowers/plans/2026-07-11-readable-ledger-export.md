@@ -18,5 +18,5 @@
 
 ### Task 3: Beta verification
 
-- [ ] Run focused and complete tests, distribution-key compilation, Release build and Universal 2 bundle verification.
-- [ ] Document format scope, privacy warning and recovery distinction from encrypted `.prismbackup`.
+- [x] Run focused and complete tests, distribution-key compilation, Release build and Universal 2 bundle verification.
+- [x] Document format scope, privacy warning and recovery distinction from encrypted `.prismbackup`.

@@ -60,7 +60,7 @@ struct ReadableLedgerExportService: Sendable {
         "recordType", "id", "parentId", "name", "subtype", "market",
         "currency", "amount", "quantity", "costBasis", "asOf", "source",
         "method", "liquidity", "annualInterestRate", "monthlyPayment",
-        "dueDate", "isArchived"
+        "dueDate", "isArchived", "detailsJSON"
     ]
 
     func json(snapshot: LedgerSnapshot, exportedAt: Date) throws -> Data {
@@ -75,6 +75,10 @@ struct ReadableLedgerExportService: Sendable {
         try Self.jsonDecoder().decode(ReadableLedgerExportEnvelope.self, from: data)
     }
 
+    func decodeSnapshotJSON(_ data: Data) throws -> LedgerSnapshot {
+        try Self.jsonDecoder().decode(LedgerSnapshot.self, from: data)
+    }
+
     func csv(snapshot: LedgerSnapshot) throws -> Data {
         var rows = [Self.csvHeaders]
         for asset in snapshot.portfolio.assets.sorted(by: Self.sortByID) {
@@ -83,7 +87,7 @@ struct ReadableLedgerExportService: Sendable {
                 asset.category.rawValue, asset.market.rawValue, asset.currency.rawValue,
                 "", asset.quantity.map(Self.decimal) ?? "",
                 asset.costBasis.map { Self.money($0) } ?? "", "", "", "",
-                asset.liquidity.rawValue, "", "", "", String(asset.isArchived)
+                asset.liquidity.rawValue, "", "", "", String(asset.isArchived), ""
             ])
         }
         for valuation in snapshot.portfolio.valuations.sorted(by: Self.sortValuations) {
@@ -91,7 +95,7 @@ struct ReadableLedgerExportService: Sendable {
                 "valuation", valuation.id.uuidString, valuation.assetID.uuidString, "",
                 "", "", valuation.value.currency.rawValue, Self.money(valuation.value),
                 "", "", Self.timestamp(valuation.asOf), valuation.source,
-                valuation.method.rawValue, "", "", "", "", ""
+                valuation.method.rawValue, "", "", "", "", "", ""
             ])
         }
         for liability in snapshot.portfolio.liabilities.sorted(by: Self.sortByID) {
@@ -102,9 +106,19 @@ struct ReadableLedgerExportService: Sendable {
                 Self.decimal(liability.annualInterestRate),
                 liability.monthlyPayment.map(Self.money) ?? "",
                 liability.dueDate.map(Self.timestamp) ?? "",
-                String(liability.isArchived)
+                String(liability.isArchived), ""
             ])
         }
+        let detailsEncoder = Self.jsonEncoder()
+        detailsEncoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let snapshotDetailsData = try detailsEncoder.encode(snapshot)
+        guard let snapshotDetails = String(data: snapshotDetailsData, encoding: .utf8) else {
+            throw ReadableLedgerExportError.invalidUTF8
+        }
+        rows.append([
+            "completeSnapshot", "", "", "", "", "", "", "", "", "", "",
+            "", "", "", "", "", "", "", snapshotDetails
+        ])
         let text = rows.map { row in
             row.map { Self.escape(Self.formulaSafe($0)) }.joined(separator: ",")
         }.joined(separator: "\r\n") + "\r\n"

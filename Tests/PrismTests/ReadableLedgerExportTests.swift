@@ -34,11 +34,15 @@ struct ReadableLedgerExportTests {
         let records = try CSVParser().parse(text)
 
         #expect(records.first?.fields == ReadableLedgerExportService.csvHeaders)
-        #expect(records.dropFirst().map { $0.fields[0] } == ["asset", "valuation", "valuation", "liability"])
+        #expect(records.dropFirst().map { $0.fields[0] } == [
+            "asset", "valuation", "valuation", "liability", "completeSnapshot"
+        ])
         #expect(records[1].fields[3] == "资产, \"安全\"")
         #expect(records[2].fields[7] == "100.00")
         #expect(records[3].fields[7] == "125.50")
         #expect(records[4].fields[3] == "信用卡")
+        let details = Data(records[5].fields[18].utf8)
+        #expect(try ReadableLedgerExportService().decodeSnapshotJSON(details) == snapshot)
         #expect(text.contains("\r\n"))
     }
 
@@ -90,7 +94,9 @@ struct ReadableLedgerExportTests {
         ))
         let records = try CSVParser().parse(text)
 
-        #expect(records.dropFirst().allSatisfy { $0.fields[3].hasPrefix("'") })
+        #expect(records.dropFirst().filter { $0.fields[0] == "asset" }.allSatisfy {
+            $0.fields[3].hasPrefix("'")
+        })
     }
 
     private func fixture() throws -> LedgerSnapshot {

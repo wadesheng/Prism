@@ -48,6 +48,22 @@ swift test --filter BackupWorkflowTests
 swift test --filter 'AppStoreTests.restore|AppStoreTests.concurrentRestore'
 ```
 
+## 可读账本导出门禁
+
+| 类别 | 要求 |
+| --- | --- |
+| Complete JSON | 版本化 envelope、排序键、毫秒级 ISO 8601 时间；解码后必须与完整 `LedgerSnapshot` 相等 |
+| Complete CSV | 资产、全部估值和负债为表格行；`completeSnapshot.detailsJSON` 必须精确还原完整账本 |
+| Spreadsheet safety | RFC 4180、UTF-8、CRLF；`= + - @` 及前导空白变体不得成为电子表格公式 |
+| Privacy | 只接受 `LedgerSnapshot` 输入；不得包含缓存、API Key、偏好或完整本地路径 |
+| Product truth | 明确标示 JSON/CSV 为未加密明文，且不可替代 `.prismbackup` 恢复文件 |
+
+专项命令：
+
+```bash
+swift test --filter ReadableLedgerExportTests
+```
+
 ## Phase C 市场数据基础门禁
 
 | 类别 | 要求 |
@@ -114,5 +130,6 @@ Phase C 基准同样使用已缓存的 Release 测试包。刷新路径覆盖 Pr
 7. 切换前后台、连续 Cmd-R、保存及撤销 Provider 配置，确认旧请求不会覆盖新配置，行情不可用时所有分析入口显示历史估值提示。
 8. 在“设置 → 数据”创建 `.prismbackup`，用错误口令确认失败后以正确口令打开；核对摘要，再确认恢复只增加一个本地 revision。取消、错误口令和保存失败均不得改变现有账本。
 9. 在资产工作区以标准列与重命名列各导入一个 CSV；确认错误行可导出、可能重复默认不选、重复文件被阻止，且无后续依赖的批次可从“导入历史”整批撤销。
+10. 在“设置 → 数据”分别导出 JSON 与 CSV；确认系统保存面板默认扩展名正确、取消不显示错误、界面明确提示文件未加密，并用文本编辑器或电子表格检查内容。
 
 若机器锁屏或自动化无法读取窗口，只能记录“构建/启动进程验证通过”，不得把视觉和交互步骤标记完成。
