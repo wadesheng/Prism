@@ -57,6 +57,35 @@ struct AppBootstrapTests {
         #expect(url.path == "/Library/Application Support/Prism/prism.sqlite3")
     }
 
+    @Test("Market data runtime uses an independent encrypted Application Support cache")
+    func marketDataRuntimeComposition() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("prism-bootstrap-cache-\(UUID().uuidString)")
+        let expectedURL = AppBootstrap.marketCacheURL(applicationSupportURL: base)
+        #expect(expectedURL.path.hasSuffix("/Prism/market-cache.enc"))
+        #expect(expectedURL.lastPathComponent != "prism.sqlite3")
+
+        let runtime = try await AppBootstrap.makeMarketDataRuntime(
+            applicationSupportURL: base,
+            keyProvider: FixedMarketCacheKeyProvider(
+                key: Data(repeating: 0x41, count: 32)
+            )
+        )
+        #expect(try await runtime.cacheRepository.load() == nil)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let cache = try MarketCacheSnapshot(
+            quotes: [],
+            fxRates: [],
+            revision: 0,
+            updatedAt: now
+        )
+        try await runtime.cacheRepository.save(cache, expectedRevision: nil)
+        #expect(try await runtime.cacheRepository.load() == cache)
+        #expect(FileManager.default.fileExists(atPath: expectedURL.path))
+
+        _ = runtime.makeRefreshService()
+    }
+
     @Test("Bootstrap preserves safe actionable persistence failure categories")
     func bootstrapFailureClassification() {
         #expect(AppBootstrap.classify(LedgerKeyProviderError.keychainLocked) == .keychainLocked)

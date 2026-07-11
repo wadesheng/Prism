@@ -30,6 +30,18 @@ public struct ECBReferenceFXProvider: FXRateProvider, CustomStringConvertible {
         "ECBReferenceFXProvider(providerID: ecb-reference-fx, usage: informational)"
     }
 
+    public func commercialUseValidThrough(
+        for pairs: [CurrencyPair],
+        now: Date
+    ) throws -> Date? {
+        guard !pairs.isEmpty,
+              Set(pairs).count == pairs.count,
+              BusinessDateValidator.isSupportedUTCInstant(now) else {
+            throw ProviderError.malformedResponse
+        }
+        return nil
+    }
+
     public func rates(for pairs: [CurrencyPair]) async throws -> [ExternalFXRate] {
         guard pairs.count <= ProviderContract.maximumBatchSize else {
             throw ProviderError.batchTooLarge(

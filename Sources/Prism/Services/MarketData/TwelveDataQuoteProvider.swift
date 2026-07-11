@@ -93,6 +93,18 @@ public struct TwelveDataQuoteProvider: QuoteProvider, CustomStringConvertible {
 
     public var description: String { "TwelveDataQuoteProvider(providerID: twelve-data)" }
 
+    public func commercialUseValidThrough(
+        for instruments: [InstrumentIdentifier],
+        now: Date
+    ) throws -> Date? {
+        guard !instruments.isEmpty,
+              Set(instruments).count == instruments.count else {
+            throw ProviderError.malformedResponse
+        }
+        try validateEntitlement(for: Set(instruments), now: now)
+        return entitlement.expiresAt
+    }
+
     public func quotes(for instruments: [InstrumentIdentifier]) async throws -> [MarketQuote] {
         guard instruments.count <= ProviderContract.maximumBatchSize else {
             throw ProviderError.batchTooLarge(

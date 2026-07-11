@@ -24,6 +24,8 @@ public enum AppStoreError: Error, Equatable, Sendable {
     case goalCurrencyChangeRequiresMigration
     case riskProfileVersionIdentityConflict(UUID)
     case invalidAnalysisInput
+    case marketDataRevisionMismatch(expected: Int, actual: Int)
+    case invalidMarketDataProposal
     case revisionOverflow
     case repository(LedgerRepositoryError)
     case repositoryFailure
@@ -571,6 +573,172 @@ public final class AppStore {
     }
 
     @discardableResult
+    public func applyMarketData(_ proposal: MarketRefreshProposal) async -> Bool {
+        await mutate { current in
+            let applicationTime = self.clock.now()
+            guard proposal.ledgerRevision == current.revision else {
+                throw AppStoreError.marketDataRevisionMismatch(
+                    expected: current.revision,
+                    actual: proposal.ledgerRevision
+                )
+            }
+            guard BusinessDateValidator.isSupportedUTCInstant(applicationTime),
+                  proposal.generatedAt.timeIntervalSinceReferenceDate.isFinite,
+                  proposal.generatedAt <= applicationTime else {
+                throw AppStoreError.invalidMarketDataProposal
+            }
+
+            let assetsByID = Dictionary(
+                uniqueKeysWithValues: current.portfolio.assets.map { ($0.id, $0) }
+            )
+            let latestValuationDates = current.portfolio.valuations.reduce(
+                into: [UUID: Date]()
+            ) { result, valuation in
+                result[valuation.assetID] = max(
+                    result[valuation.assetID] ?? .distantPast,
+                    valuation.asOf
+                )
+            }
+            var seenAssetIDs = Set<UUID>()
+            var valuationReplacementKeys = Set<MarketValuationTimestampKey>()
+            for update in proposal.valuationUpdates {
+                let licenseIsValid = update.licenseValidThrough.map {
+                    BusinessDateValidator.isSupportedUTCInstant($0)
+                        && update.freshThrough <= $0
+                        && applicationTime <= $0
+                } ?? true
+                guard let expectedValue = try? update.quote.price.multiplied(
+                    by: update.quantity
+                ) else {
+                    throw AppStoreError.invalidMarketDataProposal
+                }
+                guard seenAssetIDs.insert(update.assetID).inserted,
+                      let asset = assetsByID[update.assetID],
+                      !asset.isArchived,
+                      asset.instrumentIdentifier == update.instrument,
+                      asset.quantity == update.quantity,
+                      update.quantity > .zero,
+                      update.quote.instrument == update.instrument,
+                      update.quote.price.currency == asset.currency,
+                      update.quote.marketTime <= proposal.generatedAt,
+                      update.quote.provenance.retrievedAt <= proposal.generatedAt,
+                      update.freshThrough.timeIntervalSinceReferenceDate.isFinite,
+                      update.freshThrough > update.quote.provenance.retrievedAt,
+                      update.freshThrough.timeIntervalSince(
+                        update.quote.provenance.retrievedAt
+                      ) <= TimeInterval(ProviderDescriptor.maximumTTLSeconds),
+                      applicationTime <= update.freshThrough,
+                      licenseIsValid,
+                      update.quote.provenance.permittedUse == .commercialDisplay,
+                      update.valuation.assetID == asset.id,
+                      update.valuation.value == expectedValue,
+                      update.valuation.asOf == update.quote.marketTime,
+                      update.valuation.method == .marketPrice,
+                      update.valuation.source == MarketRefreshService.sourceDescription(
+                          update.quote.provenance,
+                          usage: nil
+                      ),
+                      (latestValuationDates[asset.id] ?? .distantPast)
+                        <= update.quote.marketTime else {
+                    throw AppStoreError.invalidMarketDataProposal
+                }
+                valuationReplacementKeys.insert(
+                    MarketValuationTimestampKey(
+                        assetID: update.assetID,
+                        asOf: update.valuation.asOf
+                    )
+                )
+            }
+            let valuations = current.portfolio.valuations.filter {
+                !valuationReplacementKeys.contains(
+                    MarketValuationTimestampKey(assetID: $0.assetID, asOf: $0.asOf)
+                )
+            } + proposal.valuationUpdates.map(\.valuation)
+
+            let requiredPairs = Set(MarketRefreshService.requiredCurrencyPairs(in: current))
+            let latestFXDates = current.exchangeRateBook.rates.reduce(
+                into: [ReciprocalCurrencyPairKey: Date]()
+            ) { result, rate in
+                let key = ReciprocalCurrencyPairKey(base: rate.base, quote: rate.quote)
+                result[key] = max(result[key] ?? .distantPast, rate.asOf)
+            }
+            var seenPairs = Set<CurrencyPair>()
+            var rateReplacementKeys = Set<MarketRateTimestampKey>()
+            for update in proposal.fxRateUpdates {
+                let licenseIsValid = update.licenseValidThrough.map {
+                    BusinessDateValidator.isSupportedUTCInstant($0)
+                        && update.freshThrough <= $0
+                        && applicationTime <= $0
+                } ?? true
+                guard let pair = try? CurrencyPair(
+                    base: update.externalRate.base,
+                    quote: update.externalRate.quote
+                ),
+                      requiredPairs.contains(pair),
+                      seenPairs.insert(pair).inserted,
+                      update.externalRate.provenance.permittedUse == .commercialDisplay,
+                      update.externalRate.marketTime <= proposal.generatedAt,
+                      update.externalRate.provenance.retrievedAt <= proposal.generatedAt,
+                      update.freshThrough.timeIntervalSinceReferenceDate.isFinite,
+                      update.freshThrough > update.externalRate.provenance.retrievedAt,
+                      update.freshThrough.timeIntervalSince(
+                        update.externalRate.provenance.retrievedAt
+                      ) <= TimeInterval(ProviderDescriptor.maximumTTLSeconds),
+                      applicationTime <= update.freshThrough,
+                      licenseIsValid,
+                      update.rate.base == update.externalRate.base,
+                      update.rate.quote == update.externalRate.quote,
+                      update.rate.rate == update.externalRate.rate,
+                      update.rate.asOf == update.externalRate.marketTime,
+                      update.rate.source == MarketRefreshService.sourceDescription(
+                          update.externalRate.provenance,
+                          usage: update.externalRate.usage
+                      ),
+                      (latestFXDates[
+                        ReciprocalCurrencyPairKey(base: pair.base, quote: pair.quote)
+                      ] ?? .distantPast) <= update.rate.asOf else {
+                    throw AppStoreError.invalidMarketDataProposal
+                }
+                rateReplacementKeys.insert(
+                    MarketRateTimestampKey(
+                        pair: ReciprocalCurrencyPairKey(
+                            base: pair.base,
+                            quote: pair.quote
+                        ),
+                        asOf: update.rate.asOf
+                    )
+                )
+            }
+            let rates = current.exchangeRateBook.rates.filter {
+                !rateReplacementKeys.contains(
+                    MarketRateTimestampKey(
+                        pair: ReciprocalCurrencyPairKey(base: $0.base, quote: $0.quote),
+                        asOf: $0.asOf
+                    )
+                )
+            } + proposal.fxRateUpdates.map(\.rate)
+
+            guard !proposal.valuationUpdates.isEmpty || !proposal.fxRateUpdates.isEmpty else {
+                return current
+            }
+            let portfolio = try Portfolio(
+                assets: current.portfolio.assets,
+                liabilities: current.portfolio.liabilities,
+                valuations: valuations
+            )
+            let book = try ExchangeRateBook(
+                rates: rates,
+                snapshotDate: max(current.exchangeRateBook.snapshotDate, proposal.generatedAt)
+            )
+            return try self.replacingSnapshot(
+                in: current,
+                portfolio: portfolio,
+                exchangeRateBook: book
+            )
+        }
+    }
+
+    @discardableResult
     private func mutate(_ build: (LedgerSnapshot) throws -> LedgerSnapshot) async -> Bool {
         guard operation == .none else {
             recordBusy()
@@ -585,6 +753,11 @@ public final class AppStore {
         defer { operation = .none }
         do {
             let proposed = try build(current)
+            guard proposed != current else {
+                loadState = .loaded
+                lastError = nil
+                return true
+            }
             try await repository.save(proposed, expectedRevision: current.revision)
             snapshot = proposed
             loadState = .loaded
@@ -628,6 +801,7 @@ public final class AppStore {
     private func replacingSnapshot(
         in current: LedgerSnapshot,
         portfolio: Portfolio? = nil,
+        exchangeRateBook: ExchangeRateBook? = nil,
         reportingCurrency: Currency? = nil,
         analysisInputState: AnalysisInputState? = nil
     ) throws -> LedgerSnapshot {
@@ -637,7 +811,7 @@ public final class AppStore {
         }
         return try LedgerSnapshot(
             portfolio: portfolio ?? current.portfolio,
-            exchangeRateBook: current.exchangeRateBook,
+            exchangeRateBook: exchangeRateBook ?? current.exchangeRateBook,
             reportingCurrency: reportingCurrency ?? current.reportingCurrency,
             analysisInputState: analysisInputState ?? current.analysisInputState,
             revision: nextRevision,
@@ -663,4 +837,14 @@ public final class AppStore {
     private func recordBusy() {
         lastError = .busy
     }
+}
+
+private struct MarketValuationTimestampKey: Hashable {
+    let assetID: UUID
+    let asOf: Date
+}
+
+private struct MarketRateTimestampKey: Hashable {
+    let pair: ReciprocalCurrencyPairKey
+    let asOf: Date
 }

@@ -44,6 +44,21 @@ enum AppBootstrapFailure: String, Equatable, Sendable {
 }
 
 enum AppBootstrap {
+    struct MarketDataRuntime: Sendable {
+        let cacheRepository: any MarketCacheRepository
+
+        func makeRefreshService(
+            quoteProvider: (any QuoteProvider)? = nil,
+            fxProvider: (any FXRateProvider)? = nil
+        ) -> MarketRefreshService {
+            MarketRefreshService(
+                quoteProvider: quoteProvider,
+                fxProvider: fxProvider,
+                cacheRepository: cacheRepository
+            )
+        }
+    }
+
     @MainActor
     static func makeStore(
         fileManager: FileManager = .default,
@@ -79,6 +94,43 @@ enum AppBootstrap {
         applicationSupportURL
             .appending(path: "Prism", directoryHint: .isDirectory)
             .appending(path: "prism.sqlite3")
+    }
+
+    static func marketCacheURL(applicationSupportURL: URL) -> URL {
+        applicationSupportURL
+            .appending(path: "Prism", directoryHint: .isDirectory)
+            .appending(path: "market-cache.enc")
+    }
+
+    static func makeMarketDataRuntime(
+        fileManager: FileManager = .default,
+        keyProvider: (any MarketCacheKeyProvider)? = nil
+    ) async throws -> MarketDataRuntime {
+        guard let applicationSupportURL = fileManager.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        return try await makeMarketDataRuntime(
+            applicationSupportURL: applicationSupportURL,
+            keyProvider: keyProvider
+        )
+    }
+
+    static func makeMarketDataRuntime(
+        applicationSupportURL: URL,
+        keyProvider: (any MarketCacheKeyProvider)? = nil
+    ) async throws -> MarketDataRuntime {
+        let cacheURL = marketCacheURL(applicationSupportURL: applicationSupportURL)
+        let resolvedKeyProvider = keyProvider ?? KeychainMarketCacheKeyProvider(
+            createIfMissing: !FileManager.default.fileExists(atPath: cacheURL.path)
+        )
+        let repository = try await EncryptedMarketCacheRepository.open(
+            fileURL: cacheURL,
+            keyProvider: resolvedKeyProvider
+        )
+        return MarketDataRuntime(cacheRepository: repository)
     }
 
     static func classify(_ error: Error) -> AppBootstrapFailure {

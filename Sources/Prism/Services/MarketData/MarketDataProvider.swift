@@ -115,9 +115,35 @@ public enum ProviderError: Error, Equatable, Sendable {
 public protocol QuoteProvider: Sendable {
     var descriptor: ProviderDescriptor { get }
     func quotes(for instruments: [InstrumentIdentifier]) async throws -> [MarketQuote]
+    func commercialUseValidThrough(
+        for instruments: [InstrumentIdentifier],
+        now: Date
+    ) throws -> Date?
 }
 
 public protocol FXRateProvider: Sendable {
     var descriptor: ProviderDescriptor { get }
     func rates(for pairs: [CurrencyPair]) async throws -> [ExternalFXRate]
+    func commercialUseValidThrough(
+        for pairs: [CurrencyPair],
+        now: Date
+    ) throws -> Date?
+}
+
+public extension QuoteProvider {
+    func commercialUseValidThrough(
+        for instruments: [InstrumentIdentifier],
+        now: Date
+    ) throws -> Date? {
+        throw ProviderError.licenseNotPermitted
+    }
+}
+
+public extension FXRateProvider {
+    func commercialUseValidThrough(
+        for pairs: [CurrencyPair],
+        now: Date
+    ) throws -> Date? {
+        throw ProviderError.licenseNotPermitted
+    }
 }

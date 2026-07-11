@@ -257,7 +257,7 @@ ECB publishes `1 EUR = x currency`. For requested `source -> destination`, compu
 - Test: `Tests/PrismTests/MarketRefreshServiceTests.swift`
 - Test: `Tests/PrismTests/AppStoreTests.swift`
 
-- [ ] **Step 1: Write RED tests proving Providers cannot access the ledger and controller application is atomic**
+- [x] **Step 1: Write RED tests proving Providers cannot access the ledger and controller application is atomic**
 
 ```swift
 let proposal = try await refreshService.refresh(snapshot: ledger, now: now)
@@ -268,17 +268,17 @@ let proposal = try await refreshService.refresh(snapshot: ledger, now: now)
 
 Cover identity mismatch, currency mismatch, missing quantity, future/stale timestamps, unlicensed data, partial provider failure, repository rollback, and older-evidence rejection.
 
-- [ ] **Step 2: Implement read-only proposal construction**
+- [x] **Step 2: Implement read-only proposal construction**
 
 For a mapped asset with quantity, `valuation = unitPrice × quantity`; retain provider/source and market time in `Valuation.source`. Build FX evidence separately. The service receives only a value snapshot and Provider/cache protocols.
 
-- [ ] **Step 3: Implement one AppStore mutation**
+- [x] **Step 3: Implement one AppStore mutation**
 
 `applyMarketData(_:)` validates proposal ledger revision, revalidates every asset/currency/identifier, replaces same-timestamp valuations/rates, saves once through CAS, then publishes. No Provider type appears in AppStore.
 
-- [ ] **Step 4: Run rollback, concurrency, migration, and full tests**
+- [x] **Step 4: Run rollback, concurrency, migration, and full tests**
 
-- [ ] **Step 5: Commit `feat: apply validated market data atomically`**
+- [x] **Step 5: Commit `feat: apply validated market data atomically`**
 
 ### Task 8: Market Data Status UI and Runtime Scheduling
 
