@@ -116,6 +116,163 @@ struct ActionPlanDomainTests {
         }
     }
 
+    @Test("Plans derive completion and reject forged review comparisons")
+    func planReviewValidation() throws {
+        let task = try makeTask(id: UUID(uuidString: "30000000-0000-0000-0000-000000000001")!)
+        let current = task.categorySnapshot
+        let review = try ActionPlanReview(
+            id: UUID(uuidString: "40000000-0000-0000-0000-000000000001")!,
+            reviewedAt: createdAt.addingTimeInterval(3_600),
+            sourceLedgerRevision: 13,
+            taskStatuses: [
+                ActionPlanTaskStatusFact(taskID: task.id, status: .pending),
+            ],
+            currentCategories: [current],
+            changes: [
+                try ActionPlanCategoryChange(
+                    category: .cash,
+                    valueChange: Money.zero(currency: .cny),
+                    weightChange: .zero,
+                    returnedToRange: false
+                ),
+            ],
+            gaps: [.attributionUnavailable],
+            originalTasks: [task]
+        )
+        let plan = try makePlan(tasks: [task], reviews: [review])
+        #expect(plan.isComplete == false)
+        #expect(try JSONDecoder().decode(
+            ActionPlan.self,
+            from: JSONEncoder().encode(plan)
+        ) == plan)
+
+        var object = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(plan)) as? [String: Any]
+        )
+        var reviews = try #require(object["reviews"] as? [[String: Any]])
+        var changes = try #require(reviews[0]["changes"] as? [[String: Any]])
+        changes[0]["returnedToRange"] = true
+        reviews[0]["changes"] = changes
+        object["reviews"] = reviews
+        #expect(throws: ActionPlanError.invalidReview) {
+            try JSONDecoder().decode(
+                ActionPlan.self,
+                from: JSONSerialization.data(withJSONObject: object)
+            )
+        }
+    }
+
+    @Test("History keeps canonical order, rejects fingerprints, and evicts oldest archived plan")
+    func boundedHistory() throws {
+        let first = try makePlan(
+            id: UUID(uuidString: "50000000-0000-0000-0000-000000000001")!,
+            fingerprint: "proposal-1",
+            createdAt: createdAt,
+            archivedAt: createdAt.addingTimeInterval(100)
+        )
+        let second = try makePlan(
+            id: UUID(uuidString: "50000000-0000-0000-0000-000000000002")!,
+            fingerprint: "proposal-2",
+            createdAt: createdAt.addingTimeInterval(1)
+        )
+        var history = try ActionPlanHistory.empty.appending(second)
+        history = try history.appending(first)
+        #expect(history.plans.map(\.id) == [second.id, first.id])
+        #expect(throws: ActionPlanError.duplicateProposalFingerprint) {
+            try history.appending(try makePlan(
+                id: UUID(),
+                fingerprint: second.proposalFingerprint,
+                createdAt: createdAt.addingTimeInterval(2)
+            ))
+        }
+
+        var plans = [first]
+        for index in 1..<ActionPlanHistory.maximumPlanCount {
+            plans.append(try makePlan(
+                id: UUID(),
+                fingerprint: "full-\(index)",
+                createdAt: createdAt.addingTimeInterval(TimeInterval(index + 10))
+            ))
+        }
+        let full = try ActionPlanHistory(plans: plans)
+        let newest = try makePlan(
+            id: UUID(),
+            fingerprint: "newest",
+            createdAt: createdAt.addingTimeInterval(1_000)
+        )
+        let evicted = try full.appending(newest)
+        #expect(evicted.plans.count == ActionPlanHistory.maximumPlanCount)
+        #expect(evicted.plans.contains { $0.id == first.id } == false)
+        #expect(evicted.plans.first?.id == newest.id)
+    }
+
+    @Test("History never silently removes an active plan")
+    func activeHistoryCapacity() throws {
+        let plans = try (0..<ActionPlanHistory.maximumPlanCount).map { index in
+            try makePlan(
+                id: UUID(),
+                fingerprint: "active-\(index)",
+                createdAt: createdAt.addingTimeInterval(TimeInterval(index))
+            )
+        }
+        let history = try ActionPlanHistory(plans: plans)
+        #expect(throws: ActionPlanError.historyFull) {
+            try history.appending(try makePlan(
+                id: UUID(),
+                fingerprint: "overflow",
+                createdAt: createdAt.addingTimeInterval(1_000)
+            ))
+        }
+    }
+
+    private func makeTask(
+        id: UUID = UUID(),
+        statusUpdatedAt: Date? = nil
+    ) throws -> ActionPlanTask {
+        try ActionPlanTask(
+            id: id,
+            categorySnapshot: ActionPlanCategorySnapshot(metric: cashMetric()),
+            priority: .high,
+            status: .pending,
+            statusUpdatedAt: statusUpdatedAt ?? createdAt,
+            targetDate: FinancialDate(year: 2026, month: 8, day: 10),
+            reviewDate: FinancialDate(year: 2026, month: 7, day: 25)
+        )
+    }
+
+    private func makePlan(
+        id: UUID = UUID(uuidString: "50000000-0000-0000-0000-000000000010")!,
+        fingerprint: String = "proposal-default",
+        createdAt: Date? = nil,
+        tasks: [ActionPlanTask]? = nil,
+        reviews: [ActionPlanReview] = [],
+        archivedAt: Date? = nil
+    ) throws -> ActionPlan {
+        let planCreatedAt = createdAt ?? self.createdAt
+        let task = try makeTask(statusUpdatedAt: planCreatedAt)
+        return try ActionPlan(
+            id: id,
+            title: "复核资产配置",
+            createdAt: planCreatedAt,
+            targetDate: FinancialDate(year: 2026, month: 8, day: 10),
+            reviewDate: FinancialDate(year: 2026, month: 7, day: 25),
+            sourceLedgerRevision: 12,
+            reportingCurrency: .cny,
+            formulaVersion: "1",
+            allocationPolicyID: UUID(uuidString: "60000000-0000-0000-0000-000000000001")!,
+            proposalFingerprint: fingerprint,
+            dataQuality: try ActionPlanDataQualitySummary(
+                criticalCount: 0,
+                warningCount: 1,
+                infoCount: 2
+            ),
+            dataGaps: [.executionEvidenceMissing],
+            tasks: tasks ?? [task],
+            reviews: reviews,
+            archivedAt: archivedAt
+        )
+    }
+
     private func cashMetric() throws -> CategoryRebalancingMetric {
         let cash = try Asset(
             id: UUID(uuidString: "10000000-0000-0000-0000-000000000001")!,

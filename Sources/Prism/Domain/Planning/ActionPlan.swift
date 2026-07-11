@@ -5,6 +5,11 @@ public enum ActionPlanError: Error, Equatable, Sendable {
     case invalidDateOrder
     case invalidStatusUpdatedAt
     case statusTimeMovedBackward
+    case invalidPlan
+    case invalidReview
+    case invalidHistory
+    case duplicateProposalFingerprint
+    case historyFull
 }
 
 public enum ActionPlanTaskStatus: String, CaseIterable, Codable, Hashable, Sendable {
@@ -180,7 +185,7 @@ public struct ActionPlanCategorySnapshot: Codable, Equatable, Sendable {
     }
 }
 
-public struct ActionPlanTask: Codable, Equatable, Sendable {
+public struct ActionPlanTask: Identifiable, Codable, Equatable, Sendable {
     public let id: UUID
     public let categorySnapshot: ActionPlanCategorySnapshot
     public let priority: ActionPlanPriority
@@ -277,5 +282,455 @@ public struct ActionPlanTask: Codable, Equatable, Sendable {
 
     private static func dateKey(_ date: FinancialDate) -> Int {
         (date.year * 10_000) + (date.month * 100) + date.day
+    }
+}
+
+public enum ActionPlanReviewGap: String, CaseIterable, Codable, Hashable, Sendable {
+    case attributionUnavailable
+    case reportingCurrencyChanged
+    case allocationPolicyChanged
+    case categoryUnavailable
+    case criticalDataQuality
+}
+
+public struct ActionPlanTaskStatusFact: Codable, Equatable, Hashable, Sendable {
+    public let taskID: UUID
+    public let status: ActionPlanTaskStatus
+
+    public init(taskID: UUID, status: ActionPlanTaskStatus) {
+        self.taskID = taskID
+        self.status = status
+    }
+}
+
+public struct ActionPlanDataQualitySummary: Codable, Equatable, Sendable {
+    public let criticalCount: Int
+    public let warningCount: Int
+    public let infoCount: Int
+
+    public init(criticalCount: Int, warningCount: Int, infoCount: Int) throws {
+        guard criticalCount >= 0, warningCount >= 0, infoCount >= 0 else {
+            throw ActionPlanError.invalidPlan
+        }
+        self.criticalCount = criticalCount
+        self.warningCount = warningCount
+        self.infoCount = infoCount
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case criticalCount
+        case warningCount
+        case infoCount
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            criticalCount: container.decode(Int.self, forKey: .criticalCount),
+            warningCount: container.decode(Int.self, forKey: .warningCount),
+            infoCount: container.decode(Int.self, forKey: .infoCount)
+        )
+    }
+}
+
+public enum ActionPlanDataGap: String, CaseIterable, Codable, Hashable, Sendable {
+    case staleData
+    case criticalDataQuality
+    case executionEvidenceMissing
+}
+
+public struct ActionPlanCategoryChange: Codable, Equatable, Sendable {
+    public let category: AssetCategory
+    public let valueChange: Money
+    public let weightChange: Decimal
+    public let returnedToRange: Bool
+
+    public init(
+        category: AssetCategory,
+        valueChange: Money,
+        weightChange: Decimal,
+        returnedToRange: Bool
+    ) throws {
+        guard !weightChange.isNaN else {
+            throw ActionPlanError.invalidReview
+        }
+        self.category = category
+        self.valueChange = valueChange
+        self.weightChange = weightChange
+        self.returnedToRange = returnedToRange
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case category
+        case valueChange
+        case weightChange
+        case returnedToRange
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            category: container.decode(AssetCategory.self, forKey: .category),
+            valueChange: container.decode(Money.self, forKey: .valueChange),
+            weightChange: container.decode(Decimal.self, forKey: .weightChange),
+            returnedToRange: container.decode(Bool.self, forKey: .returnedToRange)
+        )
+    }
+}
+
+public struct ActionPlanReview: Identifiable, Codable, Equatable, Sendable {
+    public let id: UUID
+    public let reviewedAt: Date
+    public let sourceLedgerRevision: Int
+    public let taskStatuses: [ActionPlanTaskStatusFact]
+    public let currentCategories: [ActionPlanCategorySnapshot]
+    public let changes: [ActionPlanCategoryChange]
+    public let gaps: [ActionPlanReviewGap]
+
+    public init(
+        id: UUID,
+        reviewedAt: Date,
+        sourceLedgerRevision: Int,
+        taskStatuses: [ActionPlanTaskStatusFact],
+        currentCategories: [ActionPlanCategorySnapshot],
+        changes: [ActionPlanCategoryChange],
+        gaps: [ActionPlanReviewGap],
+        originalTasks: [ActionPlanTask]
+    ) throws {
+        try self.init(
+            id: id,
+            reviewedAt: reviewedAt,
+            sourceLedgerRevision: sourceLedgerRevision,
+            taskStatuses: taskStatuses,
+            currentCategories: currentCategories,
+            changes: changes,
+            gaps: gaps
+        )
+        try validate(against: originalTasks)
+    }
+
+    private init(
+        id: UUID,
+        reviewedAt: Date,
+        sourceLedgerRevision: Int,
+        taskStatuses: [ActionPlanTaskStatusFact],
+        currentCategories: [ActionPlanCategorySnapshot],
+        changes: [ActionPlanCategoryChange],
+        gaps: [ActionPlanReviewGap]
+    ) throws {
+        guard BusinessDateValidator.isSupportedUTCInstant(reviewedAt),
+              sourceLedgerRevision >= 0,
+              Self.isCanonicalUnique(taskStatuses, key: { $0.taskID.uuidString }),
+              Self.isCanonicalUnique(currentCategories, key: { $0.category.rawValue }),
+              Self.isCanonicalUnique(changes, key: { $0.category.rawValue }),
+              Self.isCanonicalUnique(gaps, key: { $0.rawValue }) else {
+            throw ActionPlanError.invalidReview
+        }
+        self.id = id
+        self.reviewedAt = reviewedAt
+        self.sourceLedgerRevision = sourceLedgerRevision
+        self.taskStatuses = taskStatuses
+        self.currentCategories = currentCategories
+        self.changes = changes
+        self.gaps = gaps
+    }
+
+    fileprivate func validate(against originalTasks: [ActionPlanTask]) throws {
+        let taskByID = Dictionary(uniqueKeysWithValues: originalTasks.map { ($0.id, $0) })
+        guard taskStatuses.count == originalTasks.count,
+              taskStatuses.allSatisfy({ taskByID[$0.taskID] != nil }) else {
+            throw ActionPlanError.invalidReview
+        }
+
+        let originalByCategory = Dictionary(
+            uniqueKeysWithValues: originalTasks.map {
+                ($0.categorySnapshot.category, $0.categorySnapshot)
+            }
+        )
+        let currentByCategory = Dictionary(
+            uniqueKeysWithValues: currentCategories.map { ($0.category, $0) }
+        )
+        guard changes.count == currentCategories.count,
+              changes.allSatisfy({ currentByCategory[$0.category] != nil }) else {
+            throw ActionPlanError.invalidReview
+        }
+
+        for change in changes {
+            guard let original = originalByCategory[change.category],
+                  let current = currentByCategory[change.category],
+                  change.valueChange == (try? current.currentValue.subtracting(original.currentValue)),
+                  change.weightChange == current.currentWeight - original.currentWeight,
+                  change.returnedToRange == (current.status == .withinRange) else {
+                throw ActionPlanError.invalidReview
+            }
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case reviewedAt
+        case sourceLedgerRevision
+        case taskStatuses
+        case currentCategories
+        case changes
+        case gaps
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            id: container.decode(UUID.self, forKey: .id),
+            reviewedAt: container.decode(Date.self, forKey: .reviewedAt),
+            sourceLedgerRevision: container.decode(Int.self, forKey: .sourceLedgerRevision),
+            taskStatuses: container.decode(
+                [ActionPlanTaskStatusFact].self,
+                forKey: .taskStatuses
+            ),
+            currentCategories: container.decode(
+                [ActionPlanCategorySnapshot].self,
+                forKey: .currentCategories
+            ),
+            changes: container.decode([ActionPlanCategoryChange].self, forKey: .changes),
+            gaps: container.decode([ActionPlanReviewGap].self, forKey: .gaps)
+        )
+    }
+
+    private static func isCanonicalUnique<Value>(
+        _ values: [Value],
+        key: (Value) -> String
+    ) -> Bool {
+        let keys = values.map(key)
+        return keys == keys.sorted() && Set(keys).count == keys.count
+    }
+}
+
+public struct ActionPlan: Identifiable, Codable, Equatable, Sendable {
+    public static let formatVersion = 1
+    public static let maximumTaskCount = AssetCategory.allCases.count
+    public static let maximumReviewCount = 24
+
+    public let id: UUID
+    public let title: String
+    public let createdAt: Date
+    public let targetDate: FinancialDate
+    public let reviewDate: FinancialDate
+    public let sourceLedgerRevision: Int
+    public let reportingCurrency: Currency
+    public let formulaVersion: String
+    public let allocationPolicyID: UUID
+    public let proposalFingerprint: String
+    public let dataQuality: ActionPlanDataQualitySummary
+    public let dataGaps: [ActionPlanDataGap]
+    public let tasks: [ActionPlanTask]
+    public let reviews: [ActionPlanReview]
+    public let archivedAt: Date?
+
+    public var isComplete: Bool {
+        tasks.allSatisfy { $0.status == .completed || $0.status == .skipped }
+    }
+
+    public init(
+        id: UUID,
+        title: String,
+        createdAt: Date,
+        targetDate: FinancialDate,
+        reviewDate: FinancialDate,
+        sourceLedgerRevision: Int,
+        reportingCurrency: Currency,
+        formulaVersion: String,
+        allocationPolicyID: UUID,
+        proposalFingerprint: String,
+        dataQuality: ActionPlanDataQualitySummary,
+        dataGaps: [ActionPlanDataGap],
+        tasks: [ActionPlanTask],
+        reviews: [ActionPlanReview],
+        archivedAt: Date?
+    ) throws {
+        let normalizedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalizedTitle.isEmpty,
+              normalizedTitle.utf8.count <= 512,
+              Self.validBoundedText(formulaVersion),
+              Self.validBoundedText(proposalFingerprint),
+              BusinessDateValidator.isSupportedUTCInstant(createdAt),
+              sourceLedgerRevision >= 0,
+              Self.dateKey(reviewDate) <= Self.dateKey(targetDate),
+              (1...Self.maximumTaskCount).contains(tasks.count),
+              Self.canonicalTasks(tasks),
+              tasks.allSatisfy({
+                  $0.statusUpdatedAt >= createdAt &&
+                  $0.targetDate == targetDate &&
+                  $0.reviewDate == reviewDate &&
+                  $0.categorySnapshot.currentValue.currency == reportingCurrency
+              }),
+              reviews.count <= Self.maximumReviewCount,
+              Self.canonicalReviews(reviews),
+              Self.canonicalUnique(dataGaps, key: { $0.rawValue }) else {
+            throw ActionPlanError.invalidPlan
+        }
+        if let archivedAt {
+            guard BusinessDateValidator.isSupportedUTCInstant(archivedAt), archivedAt >= createdAt else {
+                throw ActionPlanError.invalidPlan
+            }
+        }
+        for review in reviews {
+            guard review.reviewedAt >= createdAt,
+                  review.sourceLedgerRevision >= sourceLedgerRevision else {
+                throw ActionPlanError.invalidReview
+            }
+            try review.validate(against: tasks)
+        }
+
+        self.id = id
+        self.title = normalizedTitle
+        self.createdAt = createdAt
+        self.targetDate = targetDate
+        self.reviewDate = reviewDate
+        self.sourceLedgerRevision = sourceLedgerRevision
+        self.reportingCurrency = reportingCurrency
+        self.formulaVersion = formulaVersion
+        self.allocationPolicyID = allocationPolicyID
+        self.proposalFingerprint = proposalFingerprint
+        self.dataQuality = dataQuality
+        self.dataGaps = dataGaps
+        self.tasks = tasks
+        self.reviews = reviews
+        self.archivedAt = archivedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, createdAt, targetDate, reviewDate, sourceLedgerRevision
+        case reportingCurrency, formulaVersion, allocationPolicyID, proposalFingerprint
+        case dataQuality, dataGaps, tasks, reviews, archivedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            id: container.decode(UUID.self, forKey: .id),
+            title: container.decode(String.self, forKey: .title),
+            createdAt: container.decode(Date.self, forKey: .createdAt),
+            targetDate: container.decode(FinancialDate.self, forKey: .targetDate),
+            reviewDate: container.decode(FinancialDate.self, forKey: .reviewDate),
+            sourceLedgerRevision: container.decode(Int.self, forKey: .sourceLedgerRevision),
+            reportingCurrency: container.decode(Currency.self, forKey: .reportingCurrency),
+            formulaVersion: container.decode(String.self, forKey: .formulaVersion),
+            allocationPolicyID: container.decode(UUID.self, forKey: .allocationPolicyID),
+            proposalFingerprint: container.decode(String.self, forKey: .proposalFingerprint),
+            dataQuality: container.decode(ActionPlanDataQualitySummary.self, forKey: .dataQuality),
+            dataGaps: container.decode([ActionPlanDataGap].self, forKey: .dataGaps),
+            tasks: container.decode([ActionPlanTask].self, forKey: .tasks),
+            reviews: container.decode([ActionPlanReview].self, forKey: .reviews),
+            archivedAt: container.decodeIfPresent(Date.self, forKey: .archivedAt)
+        )
+    }
+
+    private static func validBoundedText(_ value: String) -> Bool {
+        !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && value.utf8.count <= 512
+    }
+
+    private static func dateKey(_ date: FinancialDate) -> Int {
+        (date.year * 10_000) + (date.month * 100) + date.day
+    }
+
+    private static func canonicalTasks(_ tasks: [ActionPlanTask]) -> Bool {
+        let keys = tasks.map { "\($0.categorySnapshot.category.rawValue)|\($0.id.uuidString)" }
+        return keys == keys.sorted() && Set(tasks.map(\.id)).count == tasks.count &&
+            Set(tasks.map { $0.categorySnapshot.category }).count == tasks.count
+    }
+
+    private static func canonicalReviews(_ reviews: [ActionPlanReview]) -> Bool {
+        let sorted = reviews.sorted {
+            if $0.reviewedAt != $1.reviewedAt { return $0.reviewedAt < $1.reviewedAt }
+            return $0.id.uuidString < $1.id.uuidString
+        }
+        return reviews == sorted && Set(reviews.map(\.id)).count == reviews.count
+    }
+
+    private static func canonicalUnique<Value>(
+        _ values: [Value],
+        key: (Value) -> String
+    ) -> Bool {
+        let keys = values.map(key)
+        return keys == keys.sorted() && Set(keys).count == keys.count
+    }
+}
+
+public struct ActionPlanHistory: Codable, Equatable, Sendable {
+    public static let maximumPlanCount = 100
+    public static let empty = try! ActionPlanHistory(plans: [])
+
+    public let plans: [ActionPlan]
+
+    public init(plans: [ActionPlan]) throws {
+        try self.init(validatingPlans: Self.sorted(plans), requireCanonical: true)
+    }
+
+    private init(validatingPlans plans: [ActionPlan], requireCanonical: Bool) throws {
+        guard plans.count <= Self.maximumPlanCount,
+              (!requireCanonical || Self.isCanonical(plans)),
+              Set(plans.map(\.id)).count == plans.count else {
+            throw ActionPlanError.invalidHistory
+        }
+        let fingerprints = plans.map(\.proposalFingerprint)
+        guard Set(fingerprints).count == fingerprints.count else {
+            throw ActionPlanError.duplicateProposalFingerprint
+        }
+        self.plans = plans
+    }
+
+    public func appending(_ plan: ActionPlan) throws -> ActionPlanHistory {
+        guard !plans.contains(where: { $0.id == plan.id }) else {
+            throw ActionPlanError.invalidHistory
+        }
+        guard !plans.contains(where: { $0.proposalFingerprint == plan.proposalFingerprint }) else {
+            throw ActionPlanError.duplicateProposalFingerprint
+        }
+        var next = plans + [plan]
+        if next.count > Self.maximumPlanCount {
+            guard let eviction = next.enumerated()
+                .filter({ $0.element.archivedAt != nil })
+                .min(by: { lhs, rhs in
+                    if lhs.element.createdAt != rhs.element.createdAt {
+                        return lhs.element.createdAt < rhs.element.createdAt
+                    }
+                    return lhs.element.id.uuidString < rhs.element.id.uuidString
+                })?.offset else {
+                throw ActionPlanError.historyFull
+            }
+            next.remove(at: eviction)
+        }
+        return try ActionPlanHistory(plans: Self.sorted(next))
+    }
+
+    public func replacing(_ plan: ActionPlan) throws -> ActionPlanHistory {
+        guard let index = plans.firstIndex(where: { $0.id == plan.id }) else {
+            throw ActionPlanError.invalidHistory
+        }
+        var next = plans
+        next[index] = plan
+        return try ActionPlanHistory(plans: Self.sorted(next))
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case plans
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            validatingPlans: container.decodeIfPresent([ActionPlan].self, forKey: .plans) ?? [],
+            requireCanonical: true
+        )
+    }
+
+    private static func sorted(_ plans: [ActionPlan]) -> [ActionPlan] {
+        plans.sorted {
+            if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
+            return $0.id.uuidString < $1.id.uuidString
+        }
+    }
+
+    private static func isCanonical(_ plans: [ActionPlan]) -> Bool {
+        plans == sorted(plans)
     }
 }
