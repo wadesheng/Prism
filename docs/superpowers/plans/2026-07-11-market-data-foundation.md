@@ -207,13 +207,13 @@ Quotes and FX have provider-declared TTLs capped at 36 hours. `.fresh` requires 
 - Test: `Tests/PrismTests/TwelveDataQuoteProviderTests.swift`
 - Create: `docs/DATA_PROVIDER_LICENSES.md`
 
-- [ ] **Step 1: Write URLProtocol-backed RED tests**
+- [x] **Step 1: Write URLProtocol-backed RED tests**
 
 Cover XSHG/XSHE/XHKG/XNAS/XNYS/ARCX symbol mapping, Decimal string parsing, response market time, currency, delayed flag, empty quote, HTTP 401/429/500, timeout, cancellation, response byte cap, and absence of API keys from descriptions/errors.
 
-- [ ] **Step 2: Verify the tests fail without the adapter**
+- [x] **Step 2: Verify the tests fail without the adapter**
 
-- [ ] **Step 3: Implement the adapter with fail-closed commercial entitlement**
+- [x] **Step 3: Implement the adapter with fail-closed commercial entitlement**
 
 ```swift
 public struct ProviderCommercialEntitlement: Codable, Equatable, Sendable {
@@ -227,11 +227,11 @@ public struct ProviderCommercialEntitlement: Codable, Equatable, Sendable {
 
 Reject production requests unless `permitsCommercialDisplay == true`, every venue is approved, and `expiresAt` is absent or future. Use `/eod` or `/time_series?interval=1day&outputsize=1`, a 15-second timeout, 1 MiB response limit, `URLComponents`, and Keychain key lookup. Never log URL query items.
 
-- [ ] **Step 4: Document exact plan/license limitations**
+- [x] **Step 4: Document exact plan/license limitations**
 
 `docs/DATA_PROVIDER_LICENSES.md` must state that personal plans are noncommercial, non-US commercial data may need approval, redistribution may need a separate agreement, and the adapter is disabled until entitlement metadata is configured.
 
-- [ ] **Step 5: Run provider contract/full tests and commit `feat: add licensed global quote adapter`**
+- [x] **Step 5: Run provider contract/full tests and commit `feat: add licensed global quote adapter`**
 
 ### Task 6: ECB Reference FX Adapter
 
