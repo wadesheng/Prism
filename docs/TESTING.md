@@ -11,6 +11,19 @@ git diff --check
 
 `swift test` 覆盖金额与汇率、加密 SQLite 账本、CAS 并发写入、旧账本迁移、PBKDF2 + ChaChaPoly 加密备份/恢复、财务健康、持仓盈亏、收益率、风险、目标投影、再平衡、压力测试、版本化报告、行动计划/复盘和展示模型。
 
+## 崩溃面与并发安全门禁
+
+2026-07-11 在 M4 / 48 GB、arm64 macOS 上以独立构建目录完成两次全量动态检查：
+
+```bash
+swift test --scratch-path .build-asan --sanitize address
+swift test --scratch-path .build-tsan --sanitize thread
+```
+
+Address Sanitizer 与 Thread Sanitizer 均为 689 项测试、76 个套件、零失败；运行期间没有报告越界访问、释放后使用、堆栈/堆内存错误或数据竞争。覆盖范围包含加密 SQLite、跨实例 CAS、市场/情报控制器调度、加密缓存、提醒、备份恢复、周期报告和行动计划。
+
+Sanitizer 结果只证明测试已执行路径没有触发其可检测的问题，不代表不存在逻辑错误，也不能替代长时间运行、低磁盘空间、系统休眠唤醒、真实 Keychain、UI 或签名包验收。新增并发、C API/unsafe 内存或持久化边界后必须重新运行对应 sanitizer。
+
 ## CSV 资产快照导入门禁
 
 | 类别 | 要求 |

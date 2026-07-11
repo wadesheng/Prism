@@ -64,6 +64,7 @@
 - [x] 缓存损坏先显示错误，只有显式操作才允许重建；用户清除后仓库可继续保存。
 - [x] 离线、部分失败、过期关系、未授权来源与本地 AI 不可用均有显式降级状态。
 - [x] 独立代码审查无 Critical 或 Important 发现。
+- [x] arm64 全量 689 项测试分别通过 Address Sanitizer 与 Thread Sanitizer，未报告内存错误或数据竞争；该证据不替代长期运行与人工 UI 验收。
 - [x] 原创 App 图标、版本号、公开支持入口、隐私政策与 EULA 草案已纳入仓库。
 - [x] 本地 arm64-only ad-hoc Release 包已验证 Hardened Runtime、严格签名、空 entitlement、精确包内容和完整版本元数据；该模式隔离使用 `Prism Development` 数据目录与 owner-only 开发密钥文件，不作为正式安全验收。
 - [x] 正式代码路径的 Data Protection Keychain 查询禁止隐式交互并在后台执行；API Key 与账本/缓存密钥采用相同策略。
