@@ -140,6 +140,46 @@ struct AppBootstrapTests {
         _ = runtime.makeRefreshService()
     }
 
+    @Test("Holdings intelligence runtime uses a third independent encrypted cache")
+    func intelligenceRuntimeComposition() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("prism-bootstrap-intelligence-\(UUID().uuidString)")
+        let expectedURL = AppBootstrap.intelligenceCacheURL(applicationSupportURL: base)
+        #expect(expectedURL.path.hasSuffix("/Prism/intelligence-cache.enc"))
+        #expect(expectedURL.lastPathComponent != "market-cache.enc")
+        #expect(expectedURL.lastPathComponent != "prism.sqlite3")
+
+        let runtime = try await AppBootstrap.makeIntelligenceRuntime(
+            applicationSupportURL: base,
+            keyProvider: FixedIntelligenceCacheKeyProvider(
+                key: Data(repeating: 0x51, count: 32)
+            )
+        )
+        #expect(try await runtime.repository.load() == nil)
+        _ = runtime.makeRefreshService(
+            sources: OfficialNewsSources.all,
+            httpClient: BootstrapFailingHTTPClient()
+        )
+    }
+
+    @Test("Intelligence bootstrap failure leaves the ledger usable")
+    @MainActor
+    func intelligenceFailureIsolation() async throws {
+        let expectedStore = try makeStore()
+        await expectedStore.load()
+        let context = SharedAppContext(
+            makeStore: { expectedStore },
+            makeIntelligenceRuntime: { throw Failure.expected }
+        )
+        await context.retry()
+        await context.prepareIntelligence()
+
+        #expect(context.store === expectedStore)
+        #expect(context.intelligenceController == nil)
+        #expect(context.intelligenceFailureMessage?.contains("账本仍可正常使用") == true)
+        #expect(!context.isPreparingIntelligence)
+    }
+
     @Test("Bootstrap preserves safe actionable persistence failure categories")
     func bootstrapFailureClassification() {
         #expect(AppBootstrap.classify(LedgerKeyProviderError.keychainLocked) == .keychainLocked)
@@ -208,6 +248,16 @@ private actor BootstrapMarketCacheRepository: MarketCacheRepository {
 
     func save(_ snapshot: MarketCacheSnapshot, expectedRevision: Int?) async throws {
         self.snapshot = snapshot
+    }
+}
+
+private struct BootstrapFailingHTTPClient: HTTPClient {
+    func send(
+        _ request: URLRequest,
+        timeout: TimeInterval,
+        maximumResponseBytes: Int
+    ) async throws -> HTTPResponse {
+        throw HTTPClientError.transportUnavailable
     }
 }
 

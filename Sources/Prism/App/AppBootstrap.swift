@@ -59,6 +59,33 @@ enum AppBootstrap {
         }
     }
 
+    struct IntelligenceRuntime: Sendable {
+        let repository: any IntelligenceRepository
+
+        func makeRefreshService(
+            sources: [NewsSourceDescriptor],
+            httpClient: any HTTPClient = URLSessionHTTPClient(),
+            narrativeProvider: (any BriefNarrativeProviding)? = nil
+        ) -> HoldingsIntelligenceService {
+            HoldingsIntelligenceService(
+                repository: repository,
+                provider: RSSAtomNewsProvider(
+                    httpClient: httpClient,
+                    userAgent: AppBootstrap.intelligenceUserAgent
+                ),
+                narrativeProvider: narrativeProvider,
+                configuredSources: sources
+            )
+        }
+    }
+
+    static var intelligenceUserAgent: String {
+        let version = Bundle.main.object(
+            forInfoDictionaryKey: "CFBundleShortVersionString"
+        ) as? String ?? "development"
+        return "Prism/\(version) (+https://github.com/wadesheng/Prism)"
+    }
+
     @MainActor
     static func makeStore(
         fileManager: FileManager = .default,
@@ -102,6 +129,12 @@ enum AppBootstrap {
             .appending(path: "market-cache.enc")
     }
 
+    static func intelligenceCacheURL(applicationSupportURL: URL) -> URL {
+        applicationSupportURL
+            .appending(path: "Prism", directoryHint: .isDirectory)
+            .appending(path: "intelligence-cache.enc")
+    }
+
     static func makeMarketDataRuntime(
         fileManager: FileManager = .default,
         keyProvider: (any MarketCacheKeyProvider)? = nil
@@ -116,6 +149,37 @@ enum AppBootstrap {
             applicationSupportURL: applicationSupportURL,
             keyProvider: keyProvider
         )
+    }
+
+    static func makeIntelligenceRuntime(
+        fileManager: FileManager = .default,
+        keyProvider: (any IntelligenceCacheKeyProvider)? = nil
+    ) async throws -> IntelligenceRuntime {
+        guard let applicationSupportURL = fileManager.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        return try await makeIntelligenceRuntime(
+            applicationSupportURL: applicationSupportURL,
+            keyProvider: keyProvider
+        )
+    }
+
+    static func makeIntelligenceRuntime(
+        applicationSupportURL: URL,
+        keyProvider: (any IntelligenceCacheKeyProvider)? = nil
+    ) async throws -> IntelligenceRuntime {
+        let cacheURL = intelligenceCacheURL(applicationSupportURL: applicationSupportURL)
+        let resolvedKeyProvider = keyProvider ?? KeychainIntelligenceCacheKeyProvider(
+            createIfMissing: !FileManager.default.fileExists(atPath: cacheURL.path)
+        )
+        let repository = try await EncryptedIntelligenceRepository.open(
+            fileURL: cacheURL,
+            keyProvider: resolvedKeyProvider
+        )
+        return IntelligenceRuntime(repository: repository)
     }
 
     static func makeMarketDataRuntime(
@@ -210,13 +274,20 @@ final class SharedAppContext {
     private(set) var marketDataController: MarketDataController?
     private(set) var marketDataFailureMessage: String?
     private(set) var isPreparingMarketData = false
+    private(set) var intelligenceController: HoldingsIntelligenceController?
+    private(set) var intelligenceFailureMessage: String?
+    private(set) var isPreparingIntelligence = false
     private(set) var failure: AppBootstrapFailure?
     private(set) var isLoading = false
     @ObservationIgnored private let makeStore: @MainActor () async throws -> AppStore
     @ObservationIgnored private let makeMarketDataRuntime: @Sendable () async throws
         -> AppBootstrap.MarketDataRuntime
+    @ObservationIgnored private let makeIntelligenceRuntime: @Sendable () async throws
+        -> AppBootstrap.IntelligenceRuntime
     @ObservationIgnored private var marketDataRuntime: AppBootstrap.MarketDataRuntime?
     @ObservationIgnored private var marketDataPreparationGeneration: UInt64 = 0
+    @ObservationIgnored private var intelligenceRuntime: AppBootstrap.IntelligenceRuntime?
+    @ObservationIgnored private var intelligencePreparationGeneration: UInt64 = 0
 
     init(
         makeStore: @escaping @MainActor () async throws -> AppStore = {
@@ -225,10 +296,15 @@ final class SharedAppContext {
         makeMarketDataRuntime: @escaping @Sendable () async throws
             -> AppBootstrap.MarketDataRuntime = {
                 try await AppBootstrap.makeMarketDataRuntime()
+        },
+        makeIntelligenceRuntime: @escaping @Sendable () async throws
+            -> AppBootstrap.IntelligenceRuntime = {
+                try await AppBootstrap.makeIntelligenceRuntime()
         }
     ) {
         self.makeStore = makeStore
         self.makeMarketDataRuntime = makeMarketDataRuntime
+        self.makeIntelligenceRuntime = makeIntelligenceRuntime
     }
 
     func retry() async {
@@ -239,10 +315,15 @@ final class SharedAppContext {
             let resolvedStore = try await makeStore()
             if store !== resolvedStore {
                 marketDataPreparationGeneration &+= 1
+                intelligencePreparationGeneration &+= 1
                 isPreparingMarketData = false
+                isPreparingIntelligence = false
                 await marketDataController?.stopScheduling()
+                await intelligenceController?.stopScheduling()
                 marketDataController = nil
+                intelligenceController = nil
                 marketDataRuntime = nil
+                intelligenceRuntime = nil
             }
             store = resolvedStore
             failure = nil
@@ -320,6 +401,57 @@ final class SharedAppContext {
         } catch {
             if generation == marketDataPreparationGeneration {
                 marketDataFailureMessage = "行情缓存或 Provider 初始化失败；本地账本仍可正常使用。"
+            }
+        }
+    }
+
+    func prepareIntelligence(
+        sources: [NewsSourceDescriptor] = OfficialNewsSources.all,
+        httpClient: any HTTPClient = URLSessionHTTPClient()
+    ) async {
+        guard let store else { return }
+        intelligencePreparationGeneration &+= 1
+        let generation = intelligencePreparationGeneration
+        isPreparingIntelligence = true
+        defer {
+            if generation == intelligencePreparationGeneration {
+                isPreparingIntelligence = false
+            }
+        }
+        do {
+            let runtime: AppBootstrap.IntelligenceRuntime
+            if let intelligenceRuntime {
+                runtime = intelligenceRuntime
+            } else {
+                runtime = try await makeIntelligenceRuntime()
+                guard generation == intelligencePreparationGeneration,
+                      self.store === store else { return }
+                intelligenceRuntime = runtime
+            }
+            guard generation == intelligencePreparationGeneration,
+                  self.store === store else { return }
+            let factory: @Sendable ([NewsSourceDescriptor])
+                -> any HoldingsIntelligenceRefreshing = { configuredSources in
+                    runtime.makeRefreshService(
+                        sources: configuredSources,
+                        httpClient: httpClient
+                    )
+            }
+            let service = factory(sources)
+            if let intelligenceController {
+                await intelligenceController.stopScheduling()
+            }
+            guard generation == intelligencePreparationGeneration,
+                  self.store === store else { return }
+            intelligenceController = HoldingsIntelligenceController(
+                store: store,
+                service: service,
+                serviceFactory: factory
+            )
+            intelligenceFailureMessage = nil
+        } catch {
+            if generation == intelligencePreparationGeneration {
+                intelligenceFailureMessage = "持仓情报初始化失败；本地账本仍可正常使用。"
             }
         }
     }

@@ -59,30 +59,40 @@ private struct BootstrapView: View {
                 await context.prepareMarketData(
                     providerPreferences: providerPreferences
                 )
+                await context.prepareIntelligence()
                 if scenePhase == .active {
                     context.marketDataController?.startScheduling()
+                    context.intelligenceController?.startScheduling()
                 }
             }
             .onChange(of: store.loadState) { _, state in
-                guard case .loaded = state,
-                      context.marketDataController == nil else { return }
+                guard case .loaded = state else { return }
                 Task {
-                    await context.prepareMarketData(
-                        providerPreferences: providerPreferences
-                    )
+                    if context.marketDataController == nil {
+                        await context.prepareMarketData(
+                            providerPreferences: providerPreferences
+                        )
+                    }
+                    if context.intelligenceController == nil {
+                        await context.prepareIntelligence()
+                    }
                     if scenePhase == .active {
                         context.marketDataController?.startScheduling()
+                        context.intelligenceController?.startScheduling()
                     }
                 }
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
                     context.marketDataController?.startScheduling()
+                    context.intelligenceController?.startScheduling()
                 } else {
                     Task {
                         await context.marketDataController?.stopScheduling()
+                        await context.intelligenceController?.stopScheduling()
                         if scenePhase == .active {
                             context.marketDataController?.startScheduling()
+                            context.intelligenceController?.startScheduling()
                         }
                     }
                 }

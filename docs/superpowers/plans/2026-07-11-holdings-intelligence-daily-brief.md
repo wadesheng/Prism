@@ -621,7 +621,7 @@ git commit -m "feat: validate local ollama brief narratives"
 - Test: `Tests/PrismTests/HoldingsIntelligenceControllerTests.swift`
 - Modify: `Tests/PrismTests/AppBootstrapTests.swift`
 
-- [ ] **Step 1: Write partial-success, coalescing, CAS and latest-wins tests**
+- [x] **Step 1: Write partial-success, coalescing, CAS and latest-wins tests**
 
 ```swift
 @MainActor @Test func coalescesRefreshAndDiscardsOldConfiguration() async throws {
@@ -638,13 +638,13 @@ git commit -m "feat: validate local ollama brief narratives"
 }
 ```
 
-- [ ] **Step 2: Verify service/controller suites fail**
+- [x] **Step 2: Verify service/controller suites fail**
 
 Run: `swift test --filter 'HoldingsIntelligenceServiceTests|HoldingsIntelligenceControllerTests'`
 
 Expected: FAIL because orchestration types are absent.
 
-- [ ] **Step 3: Implement bounded concurrency, atomic publication and lifecycle scheduling**
+- [x] **Step 3: Implement bounded concurrency, atomic publication and lifecycle scheduling**
 
 ```swift
 @MainActor @Observable final class HoldingsIntelligenceController {
@@ -662,13 +662,13 @@ Expected: FAIL because orchestration types are absent.
 
 Use a task group limited to four global and two per host, honor per-source minimum intervals and Retry-After, retain successful source data on partial failure, and save via CAS before MainActor publication. Coalesce identical refreshes, generation-token every source change, cancel and await provider/Ollama work on inactive, and mark relationships obsolete immediately when ledger revision changes.
 
-- [ ] **Step 4: Wire bootstrap without granting providers repository access**
+- [x] **Step 4: Wire bootstrap without granting providers repository access**
 
 Run: `swift test --filter 'HoldingsIntelligence|AppBootstrapTests' && swift test`
 
 Expected: focused and full suites PASS; bootstrap failure surfaces a user-facing intelligence error while ledger and market data remain usable.
 
-- [ ] **Step 5: Commit runtime orchestration**
+- [x] **Step 5: Commit runtime orchestration**
 
 ```bash
 git add Sources/Prism/Services/Intelligence/HoldingsIntelligenceService.swift Sources/Prism/Features/Intelligence/HoldingsIntelligenceController.swift Sources/Prism/App/AppBootstrap.swift Sources/Prism/App/PrismApp.swift Tests/PrismTests/HoldingsIntelligenceServiceTests.swift Tests/PrismTests/HoldingsIntelligenceControllerTests.swift Tests/PrismTests/AppBootstrapTests.swift

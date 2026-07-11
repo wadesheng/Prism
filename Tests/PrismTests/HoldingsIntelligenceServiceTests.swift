@@ -67,6 +67,47 @@ struct HoldingsIntelligenceServiceTests {
         #expect(await provider.requestedSourceIDs == ["official.sec.press-releases"])
     }
 
+    @Test("Validated local narrative is appended as an atomic auditable revision")
+    func persistsValidatedNarrativeRevision() async throws {
+        let now = Date(timeIntervalSince1970: 1_783_741_200)
+        let narrativeTime = now.addingTimeInterval(60)
+        let repository = IntelligenceRepositoryStub()
+        let provider = SequencedNewsProvider(results: [
+            "official.sec.press-releases": [
+                .success(response(sourceItemID: "sec-1", title: "SEC", now: now))
+            ]
+        ])
+        let narrativeProvider = FixedBriefNarrativeProvider(output: try OllamaNarrativeOutput(
+            schemaVersion: 1,
+            sourceReportedFacts: [], sourceOpinions: [], inferences: [],
+            advantages: [], risks: [], dataGaps: ["No related event was selected."],
+            confidence: Decimal(string: "0.5")!,
+            modelID: "qwen3:8b", promptVersion: 1, generatedAt: narrativeTime
+        ))
+        let service = HoldingsIntelligenceService(
+            repository: repository,
+            provider: provider,
+            narrativeProvider: narrativeProvider,
+            configuredSources: [OfficialNewsSources.secPress]
+        )
+        let exposures = try emptyExposureIndex(now: now)
+        let refreshed = try await service.refresh(
+            exposures: exposures, timeZone: .gmt, now: now, force: true
+        )
+        let narrated = try await service.generateNarrative(
+            snapshot: refreshed.snapshot,
+            brief: refreshed.brief,
+            exposures: exposures,
+            now: narrativeTime
+        )
+
+        #expect(narrated.brief.revision == refreshed.brief.revision + 1)
+        #expect(narrated.brief.narrative?.providerID == "ollama.local")
+        #expect(narrated.state.briefs.count == 2)
+        #expect(await repository.state?.revision == 1)
+        #expect(await repository.saveCount == 2)
+    }
+
     private func response(sourceItemID: String, title: String, now: Date) -> NewsProviderResponse {
         NewsProviderResponse(
             status: .modified,
@@ -138,4 +179,9 @@ private actor SequencedNewsProvider: NewsProvider {
         results[request.source.sourceID] = queue
         return try result.get()
     }
+}
+
+private struct FixedBriefNarrativeProvider: BriefNarrativeProviding {
+    let output: OllamaNarrativeOutput
+    func generate(input: BriefAnalysisInput) async throws -> OllamaNarrativeOutput { output }
 }
