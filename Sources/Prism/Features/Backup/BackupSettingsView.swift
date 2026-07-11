@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct BackupSettingsView: View {
@@ -25,6 +26,8 @@ struct BackupSettingsView: View {
     @State private var isWorking = false
     @State private var errorMessage: String?
     @State private var statusMessage: String?
+    @State private var showDeletionSheet = false
+    @State private var deletionConfirmation = ""
 
     var body: some View {
         Form {
@@ -86,6 +89,23 @@ struct BackupSettingsView: View {
                 }
             }
 
+            Section("删除 Prism 本地数据") {
+                Label(
+                    "不可恢复：删除账本与报告、行情/资讯缓存、应用偏好，以及 Prism 保存的全部钥匙串密钥。",
+                    systemImage: "exclamationmark.triangle.fill"
+                )
+                .foregroundStyle(.red)
+                Text("你已导出到其他位置的 .prismbackup、JSON 或 CSV 文件不受 Prism 管理，不会被删除。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button("彻底删除本地数据…", role: .destructive) {
+                    resetMessages()
+                    deletionConfirmation = ""
+                    showDeletionSheet = true
+                }
+                .disabled(isWorking || context.localDataDeletionState == .deleting)
+            }
+
             if isWorking || errorMessage != nil || statusMessage != nil {
                 Section("操作状态") {
                     if isWorking {
@@ -136,6 +156,20 @@ struct BackupSettingsView: View {
                     requestRestore: { showRestoreConfirmation = true }
                 )
             }
+        }
+        .sheet(isPresented: $showDeletionSheet) {
+            LocalDataDeletionConfirmationView(
+                confirmation: $deletionConfirmation,
+                isWorking: isWorking,
+                errorMessage: errorMessage,
+                cancel: {
+                    guard !isWorking else { return }
+                    deletionConfirmation = ""
+                    errorMessage = nil
+                    showDeletionSheet = false
+                },
+                delete: deleteAllLocalData
+            )
         }
         .confirmationDialog(
             "替换当前账本？",
@@ -189,6 +223,33 @@ struct BackupSettingsView: View {
         ) { result in
             readableCSVDocument = nil
             handleReadableExportResult(result, format: "CSV")
+        }
+    }
+
+    private func deleteAllLocalData() {
+        guard LocalDataDeletionConfirmation.isValid(deletionConfirmation) else {
+            errorMessage = "请输入“\(LocalDataDeletionConfirmation.requiredPhrase)”后再继续。"
+            return
+        }
+        let service: CompleteLocalDataDeletionService
+        do {
+            service = try .live()
+        } catch {
+            errorMessage = "无法确定 Prism 的本地存储范围，未执行删除。"
+            return
+        }
+        isWorking = true
+        errorMessage = nil
+        Task { @MainActor in
+            let completed = await context.deleteAllLocalData(using: service)
+            isWorking = false
+            deletionConfirmation = ""
+            if completed {
+                showDeletionSheet = false
+                NSApp.terminate(nil)
+            } else {
+                errorMessage = "删除未完成。Prism 已停止使用本地数据；请解锁钥匙串、检查文件权限后重试。"
+            }
         }
     }
 
@@ -535,6 +596,56 @@ private struct BackupRestorePreviewView: View {
         }
         .padding(24)
         .frame(width: 520, height: 420)
+        .interactiveDismissDisabled(isWorking)
+    }
+}
+
+private struct LocalDataDeletionConfirmationView: View {
+    @Binding var confirmation: String
+    let isWorking: Bool
+    let errorMessage: String?
+    let cancel: () -> Void
+    let delete: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Label("彻底删除 Prism 本地数据", systemImage: "trash.slash.fill")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(.red)
+            Text("此操作不可恢复。账本与报告、缓存、偏好和 Prism 钥匙串密钥都会被删除；应用随后退出。")
+            Text("已导出到其他位置的备份、JSON 和 CSV 不会被删除。")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Text("请输入“\(LocalDataDeletionConfirmation.requiredPhrase)”以确认：")
+                .fontWeight(.medium)
+            TextField(LocalDataDeletionConfirmation.requiredPhrase, text: $confirmation)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityLabel("永久删除确认短语")
+            if let errorMessage {
+                Label(errorMessage, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.red)
+                    .accessibilityLabel("删除错误：\(errorMessage)")
+            }
+            Spacer()
+            HStack {
+                Spacer()
+                if isWorking {
+                    ProgressView().controlSize(.small)
+                        .accessibilityLabel("正在删除")
+                }
+                Button("取消", role: .cancel, action: cancel)
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(isWorking)
+                Button("永久删除并退出", role: .destructive, action: delete)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(
+                        isWorking
+                            || !LocalDataDeletionConfirmation.isValid(confirmation)
+                    )
+            }
+        }
+        .padding(24)
+        .frame(width: 540, height: 390)
         .interactiveDismissDisabled(isWorking)
     }
 }

@@ -40,7 +40,9 @@ Ollama 是用户独立安装和控制的软件，其数据处理取决于用户�
 
 用户也可以主动导出完整 JSON 或 CSV，以便在不依赖 Prism 的情况下查看和迁移数据。此类可读导出仅从财务账本构造，不包含缓存、Provider API Key、应用偏好或完整本地路径；但文件本身不加密，可能包含敏感财务信息。Prism 只写入用户在系统文件面板中选择的位置，不上传或自动共享导出文件。
 
-卸载应用不会自动删除 `Application Support`、`UserDefaults` 或 Keychain 数据。需要彻底删除时，应先在应用内清除可用数据，再删除 Prism 的 Application Support 目录和对应 Keychain 项。正式发布前会提供经验证的删除说明。
+卸载应用不会自动删除 `Application Support`、`UserDefaults` 或 Keychain 数据。需要彻底删除时，可在“设置 → 数据 → 删除 Prism 本地数据”输入“永久删除”。Prism 会停止后台刷新并释放存储，然后尝试删除当前构建的完整 Application Support 数据目录、Prism 应用偏好域，以及账本、行情缓存、资讯缓存和 Provider API Key 的 Data Protection Keychain 项目；全部成功后应用退出。任一部分失败时，界面会显示仍需重试的范围，不会把部分完成描述为成功。
+
+用户主动导出到其他位置的 `.prismbackup`、JSON 或 CSV 不在 Prism 管理范围内，应用内删除不会移除它们。macOS 统一日志也由系统管理；Prism 的日志策略禁止记录财务数据、密钥或完整本地路径。
 
 ## 5. 儿童、跨境与变更
 

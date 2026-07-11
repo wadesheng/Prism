@@ -112,6 +112,7 @@ swift test --filter PhaseCMarketBenchmarkTests
 | Codable | 输入和派生结果往返编码不变；任何公式版本或派生字段篡改必须失败 |
 | Migration | schema 2 且无分析输入的旧密文延迟迁移；更旧、未知或损坏 schema 失败关闭 |
 | Privacy | 数据文件 owner-only，无明文 sidecar，Keychain 密钥为 when-unlocked device-only |
+| Complete deletion | 输入精确短语后停止调度并释放存储；只删除构建隔离的 Application Support 目录、Prism 偏好域和四个精确 Keychain 服务；外部导出不受影响；部分失败必须可见且可重试 |
 | Product scope | 不得生成银行/券商直连、自动交易、具体证券推荐、税务申报或家庭多成员能力 |
 
 ## 性能基准

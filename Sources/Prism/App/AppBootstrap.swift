@@ -397,6 +397,7 @@ final class SharedAppContext {
     private(set) var isPreparingIntelligence = false
     private(set) var failure: AppBootstrapFailure?
     private(set) var isLoading = false
+    private(set) var localDataDeletionState: LocalDataDeletionState = .idle
     @ObservationIgnored private let makeStore: @MainActor () async throws -> AppStore
     @ObservationIgnored private let makeMarketDataRuntime: @Sendable () async throws
         -> AppBootstrap.MarketDataRuntime
@@ -426,6 +427,7 @@ final class SharedAppContext {
     }
 
     func retry() async {
+        guard localDataDeletionState == .idle else { return }
         guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
@@ -449,6 +451,35 @@ final class SharedAppContext {
             store = nil
             failure = AppBootstrap.classify(error)
             Self.logger.error("Bootstrap failed: \(self.failure?.rawValue ?? "unknown", privacy: .public)")
+        }
+    }
+
+    func deleteAllLocalData(using service: CompleteLocalDataDeletionService) async -> Bool {
+        guard localDataDeletionState != .deleting else { return false }
+        localDataDeletionState = .deleting
+        marketDataPreparationGeneration &+= 1
+        intelligencePreparationGeneration &+= 1
+        isPreparingMarketData = false
+        isPreparingIntelligence = false
+        await marketDataController?.stopScheduling()
+        await intelligenceController?.stopScheduling()
+        marketDataController = nil
+        intelligenceController = nil
+        marketDataRuntime = nil
+        intelligenceRuntime = nil
+        store = nil
+        failure = nil
+        await Task.yield()
+        do {
+            try await service.deleteAll()
+            localDataDeletionState = .completed
+            return true
+        } catch LocalDataDeletionError.incomplete(let components) {
+            localDataDeletionState = .failed(components)
+            return false
+        } catch {
+            localDataDeletionState = .failed(Set(LocalDataDeletionComponent.allCases))
+            return false
         }
     }
 
@@ -595,4 +626,11 @@ final class SharedAppContext {
             return false
         }
     }
+}
+
+enum LocalDataDeletionState: Equatable, Sendable {
+    case idle
+    case deleting
+    case failed(Set<LocalDataDeletionComponent>)
+    case completed
 }

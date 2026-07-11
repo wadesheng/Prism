@@ -44,7 +44,22 @@ private struct BootstrapView: View {
     @State private var showOnboarding = false
 
     var body: some View {
-        if let store = context.store {
+        if context.localDataDeletionState == .deleting {
+            ProgressView("正在彻底删除 Prism 本地数据…")
+                .accessibilityLabel("正在彻底删除 Prism 本地数据")
+        } else if context.localDataDeletionState == .completed {
+            ContentUnavailableView(
+                "本地数据已删除",
+                systemImage: "checkmark.shield",
+                description: Text("Prism 即将退出。")
+            )
+        } else if case .failed(let components) = context.localDataDeletionState {
+            ContentUnavailableView(
+                "本地数据删除未完成",
+                systemImage: "exclamationmark.shield",
+                description: Text("仍需重试：\(Self.deletionComponentNames(components))。请保持设置窗口打开并再次执行删除。")
+            )
+        } else if let store = context.store {
             ContentView(
                 store: store,
                 marketDataController: context.marketDataController,
@@ -140,6 +155,18 @@ private struct BootstrapView: View {
                 }
             }
         }
+    }
+
+    private static func deletionComponentNames(
+        _ components: Set<LocalDataDeletionComponent>
+    ) -> String {
+        components.sorted { $0.rawValue < $1.rawValue }.map {
+            switch $0 {
+            case .storage: "本地数据库与缓存"
+            case .keychain: "钥匙串密钥"
+            case .preferences: "应用偏好"
+            }
+        }.joined(separator: "、")
     }
 
     private func prepareIntelligence() async {
