@@ -17,6 +17,64 @@ struct SettingsTests {
         #expect(preferences.preferredReportCurrency == .cny)
         #expect(preferences.launchAtLoginPreference == false)
         #expect(preferences.analyticsSharing == false)
+        #expect(preferences.hasCompletedOnboarding == false)
+    }
+
+    @Test("Onboarding completion is strict, persistent and not reset with display preferences")
+    @MainActor
+    func onboardingPreference() throws {
+        let fixture = try DefaultsFixture()
+        defer { fixture.remove() }
+        fixture.defaults.set("yes", forKey: AppPreferences.StorageKey.onboardingCompleted)
+        let repaired = AppPreferences(defaults: fixture.defaults)
+        #expect(repaired.hasCompletedOnboarding == false)
+
+        repaired.completeOnboarding()
+        repaired.reset()
+        let reloaded = AppPreferences(defaults: fixture.defaults)
+        #expect(reloaded.hasCompletedOnboarding)
+    }
+
+    @Test("An existing non-empty ledger is adopted without showing first-run onboarding")
+    @MainActor
+    func existingLedgerAdoption() throws {
+        let fixture = try DefaultsFixture()
+        defer { fixture.remove() }
+        let preferences = AppPreferences(defaults: fixture.defaults)
+        let empty = try onboardingSnapshot(revision: 0)
+        let existing = try onboardingSnapshot(revision: 1)
+
+        #expect(preferences.adoptExistingLedgerIfNeeded(empty) == false)
+        #expect(preferences.hasCompletedOnboarding == false)
+        #expect(preferences.adoptExistingLedgerIfNeeded(existing))
+        #expect(preferences.hasCompletedOnboarding)
+    }
+
+    @Test("Onboarding draft builds all five risk dimensions and loopback-only AI")
+    func onboardingDraftValidation() throws {
+        var draft = OnboardingDraft()
+        draft.riskCapacityScore = 65
+        draft.riskWillingnessScore = 45
+        draft.investmentHorizonYears = 10
+        draft.liquidityNeedScore = 70
+        draft.maximumAcceptableDrawdown = 0.2
+
+        let profile = try draft.makeRiskProfile(
+            effectiveAt: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+        #expect(profile.riskCapacityScore == 65)
+        #expect(profile.riskWillingnessScore == 45)
+        #expect(profile.investmentHorizonYears == 10)
+        #expect(profile.liquidityNeedScore == 70)
+        #expect(profile.maximumAcceptableDrawdown == 0.2)
+
+        draft.enableLocalAI = true
+        draft.ollamaEndpoint = "http://192.168.1.5:11434"
+        #expect(throws: OllamaConfigurationError.nonLoopbackEndpoint) {
+            try draft.makeOllamaConfiguration()
+        }
+        draft.ollamaEndpoint = "http://127.0.0.1:11434"
+        #expect(try draft.makeOllamaConfiguration()?.model == "qwen3:8b")
     }
 
     @Test("An invalid stored currency falls back to CNY and repairs persistence")
@@ -215,6 +273,17 @@ struct SettingsTests {
         repaired.save(unconfirmed)
         #expect(repaired.entitlement == nil)
     }
+}
+
+private func onboardingSnapshot(revision: Int) throws -> LedgerSnapshot {
+    let date = Date(timeIntervalSince1970: 1_800_000_000)
+    return try LedgerSnapshot(
+        portfolio: Portfolio(),
+        exchangeRateBook: ExchangeRateBook(rates: [], snapshotDate: date),
+        reportingCurrency: .cny,
+        revision: revision,
+        updatedAt: date
+    )
 }
 
 private struct DefaultsFixture {

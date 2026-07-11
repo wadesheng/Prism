@@ -680,6 +680,31 @@ public final class AppStore {
     }
 
     @discardableResult
+    public func applyOnboardingConfiguration(
+        reportingCurrency: Currency,
+        riskProfile: RiskProfileVersion
+    ) async -> Bool {
+        await mutate { current in
+            if let existing = current.analysisInputState.riskProfileVersion,
+               existing != riskProfile {
+                throw AppStoreError.riskProfileVersionIdentityConflict(existing.id)
+            }
+            let state = try current.analysisInputState.replacingRiskProfileVersion(
+                riskProfile
+            )
+            guard current.reportingCurrency != reportingCurrency
+                    || state != current.analysisInputState else {
+                return current
+            }
+            return try self.replacingSnapshot(
+                in: current,
+                reportingCurrency: reportingCurrency,
+                analysisInputState: state
+            )
+        }
+    }
+
+    @discardableResult
     public func updateReportingCurrency(_ currency: Currency) async -> Bool {
         guard operation == .none else {
             recordBusy()

@@ -9,6 +9,7 @@ final class AppPreferences {
         static let preferredReportCurrency = "preferredReportCurrency"
         static let legacyCloudAnalysisConsent = "cloudAnalysisConsent"
         static let launchAtLoginPreference = "launchAtLoginPreference"
+        static let onboardingCompleted = "onboardingCompleted"
     }
 
     var preferredReportCurrency: Currency {
@@ -28,6 +29,8 @@ final class AppPreferences {
             )
         }
     }
+
+    private(set) var hasCompletedOnboarding: Bool
 
     var analyticsSharing: Bool { false }
 
@@ -49,6 +52,29 @@ final class AppPreferences {
             defaults: defaults,
             key: StorageKey.launchAtLoginPreference
         )
+        hasCompletedOnboarding = Self.strictBoolean(
+            defaults: defaults,
+            key: StorageKey.onboardingCompleted
+        )
+    }
+
+    func completeOnboarding() {
+        hasCompletedOnboarding = true
+        defaults.set(true, forKey: StorageKey.onboardingCompleted)
+    }
+
+    @discardableResult
+    func adoptExistingLedgerIfNeeded(_ snapshot: LedgerSnapshot) -> Bool {
+        guard !hasCompletedOnboarding else { return false }
+        let hasExistingState = snapshot.revision > 0
+            || !snapshot.portfolio.assets.isEmpty
+            || !snapshot.portfolio.liabilities.isEmpty
+            || !snapshot.portfolio.valuations.isEmpty
+            || snapshot.analysisInputState != .empty
+            || snapshot.importHistory != .empty
+        guard hasExistingState else { return false }
+        completeOnboarding()
+        return true
     }
 
     func reset() {

@@ -796,6 +796,34 @@ struct AppStoreTests {
         #expect(store.snapshot?.revision == 3)
     }
 
+    @Test("Onboarding currency and five-dimension risk profile save in one revision")
+    @MainActor
+    func onboardingConfigurationIsAtomic() async throws {
+        let original = try makeSnapshot(revision: 4)
+        let repository = ControllableRepository(loadBehavior: .succeed(original))
+        let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
+        await store.load()
+        let profile = try RiskProfileVersion(
+            questionnaireVersion: "prism-onboarding-v1",
+            effectiveAt: mutationDate,
+            riskCapacityScore: 60,
+            riskWillingnessScore: 40,
+            investmentHorizonYears: 10,
+            liquidityNeedScore: 70,
+            maximumAcceptableDrawdown: 0.2
+        )
+
+        #expect(await store.applyOnboardingConfiguration(
+            reportingCurrency: .usd,
+            riskProfile: profile
+        ))
+        #expect(store.snapshot?.reportingCurrency == .usd)
+        #expect(store.snapshot?.analysisInputState.riskProfileVersion == profile)
+        #expect(store.snapshot?.revision == 5)
+        #expect(await repository.saves().count == 1)
+        #expect(await repository.saveExpectations() == [4])
+    }
+
     private func makeSnapshot(
         assets: [Asset] = [],
         liabilities: [Liability] = [],

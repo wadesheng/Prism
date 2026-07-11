@@ -13,6 +13,7 @@ struct PrismApp: App {
         WindowGroup("Prism", id: "main") {
             BootstrapView(
                 context: context,
+                preferences: preferences,
                 providerPreferences: providerPreferences,
                 intelligencePreferences: intelligencePreferences
             )
@@ -36,9 +37,11 @@ struct PrismApp: App {
 
 private struct BootstrapView: View {
     let context: SharedAppContext
+    let preferences: AppPreferences
     let providerPreferences: MarketDataProviderPreferences
     let intelligencePreferences: IntelligencePreferences
     @Environment(\.scenePhase) private var scenePhase
+    @State private var showOnboarding = false
 
     var body: some View {
         if let store = context.store {
@@ -63,23 +66,29 @@ private struct BootstrapView: View {
                     }
                 }
             )
+            .sheet(isPresented: $showOnboarding) {
+                OnboardingView(
+                    store: store,
+                    preferences: preferences,
+                    intelligencePreferences: intelligencePreferences,
+                    onCompleted: {
+                        showOnboarding = false
+                        await prepareExternalServices()
+                    }
+                )
+            }
             .task(id: ObjectIdentifier(store)) {
                 if store.loadState == .idle {
                     await store.load()
                 }
                 guard case .loaded = store.loadState else { return }
-                await context.prepareMarketData(
-                    providerPreferences: providerPreferences
-                )
-                await prepareIntelligence()
-                if scenePhase == .active {
-                    context.marketDataController?.startScheduling()
-                    context.intelligenceController?.startScheduling()
-                }
+                guard canStartAfterOnboarding(store) else { return }
+                await prepareExternalServices()
             }
             .onChange(of: store.loadState) { _, state in
                 guard case .loaded = state else { return }
                 Task {
+                    guard canStartAfterOnboarding(store) else { return }
                     if context.marketDataController == nil {
                         await context.prepareMarketData(
                             providerPreferences: providerPreferences
@@ -143,6 +152,25 @@ private struct BootstrapView: View {
             ollamaConfiguration: intelligencePreferences.ollamaConfiguration,
             retentionPolicy: retention
         )
+    }
+
+    private func canStartAfterOnboarding(_ store: AppStore) -> Bool {
+        guard let snapshot = store.snapshot else { return false }
+        _ = preferences.adoptExistingLedgerIfNeeded(snapshot)
+        guard preferences.hasCompletedOnboarding else {
+            showOnboarding = true
+            return false
+        }
+        return true
+    }
+
+    private func prepareExternalServices() async {
+        await context.prepareMarketData(providerPreferences: providerPreferences)
+        await prepareIntelligence()
+        if scenePhase == .active {
+            context.marketDataController?.startScheduling()
+            context.intelligenceController?.startScheduling()
+        }
     }
 }
 
