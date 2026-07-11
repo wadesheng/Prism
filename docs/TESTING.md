@@ -11,6 +11,23 @@ git diff --check
 
 `swift test` 覆盖金额与汇率、加密 SQLite 账本、CAS 并发写入、旧账本迁移、PBKDF2 + ChaChaPoly 加密备份/恢复、财务健康、持仓盈亏、收益率、风险、目标投影、再平衡、压力测试、版本化报告和展示模型。
 
+## CSV 资产快照导入门禁
+
+| 类别 | 要求 |
+| --- | --- |
+| File boundary | 只接受最大 25 MiB 的普通非符号链接文件；支持 UTF-8 与带 BOM 的 UTF-16 LE/BE，拒绝无效字节和 NUL |
+| Mapping | 7 个必填目标字段均需映射，来源列不可复用；映射随批次进入加密账本与备份 |
+| Validation | 错误行不阻塞有效行；确定重复不可进入提案，可能重复默认不选；单批最多 10,000 项 |
+| Atomicity | 应用与撤销各自只允许一个 CAS revision/save；失败、重复和依赖冲突保持账本不变 |
+| Privacy | 不保存原始 CSV 或完整路径；只保存文件名、SHA-256、时间、映射和撤销所需的已导入对象 |
+
+专项命令：
+
+```bash
+swift test --filter 'CSVImportTests|ImportBatchTests|AssetImportStoreTests|AssetImportWorkflowTests'
+swift test -c release --filter AssetImportBenchmarkTests
+```
+
 ## 加密账本备份门禁
 
 | 类别 | 要求 |
@@ -80,6 +97,7 @@ Phase B 固定负载：
 | 2026-07-11 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 10k 交易（买/卖/费用）+ 5k 估值，Release，5 次 | 中位 22.476 ms；最慢 22.907 ms | max RSS 69.0 MiB；peak footprint 15.4 MiB | `/usr/bin/time -l swift test -c release --filter PhaseBBenchmarkTests` |
 | 2026-07-11 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 1k 映射持仓提案 + AppStore/加密 SQLite 原子应用；10k 行情缓存规范化 + 加密 CAS 保存/解密加载，Release，5 次 | 应用刷新中位 20.558 ms、最慢 21.008 ms；加密缓存中位 351.089 ms、最慢 353.525 ms；密文 4,439,002 bytes | max RSS 123.5 MiB；peak footprint 17.2 MiB | `/usr/bin/time -l swift test -c release --filter PhaseCMarketBenchmarkTests` |
 | 2026-07-11 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 600k PBKDF2-HMAC-SHA256 + ChaChaPoly 账本备份往返，Release | seal 90.692 ms；open 90.043 ms；样本密文 2,400 bytes | 测试内墙钟指标 | `swift test -c release --filter PrismBackupServiceTests.productionPerformance` |
+| 2026-07-11 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 10k CSV 资产行解析、指纹、提案与单次内存 CAS 应用，Release | 预览 2,274.591 ms；应用 12.211 ms | 测试内墙钟指标 | `swift test -c release --filter AssetImportBenchmarkTests` |
 
 内存数据来自已缓存 Release 构建的第二次运行，避免把 Swift 编译器的峰值计入应用基准。首次含编译运行的引擎中位延迟为 22.172 ms，与缓存运行一致。
 
@@ -95,5 +113,6 @@ Phase C 基准同样使用已缓存的 Release 测试包。刷新路径覆盖 Pr
 6. 在设置中验证 API Key 仅进入 Keychain，未确认/过期许可显示未授权；持仓情报逐项显示来源、市场时间、获取时间、延迟和许可。
 7. 切换前后台、连续 Cmd-R、保存及撤销 Provider 配置，确认旧请求不会覆盖新配置，行情不可用时所有分析入口显示历史估值提示。
 8. 在“设置 → 数据”创建 `.prismbackup`，用错误口令确认失败后以正确口令打开；核对摘要，再确认恢复只增加一个本地 revision。取消、错误口令和保存失败均不得改变现有账本。
+9. 在资产工作区以标准列与重命名列各导入一个 CSV；确认错误行可导出、可能重复默认不选、重复文件被阻止，且无后续依赖的批次可从“导入历史”整批撤销。
 
 若机器锁屏或自动化无法读取窗口，只能记录“构建/启动进程验证通过”，不得把视觉和交互步骤标记完成。

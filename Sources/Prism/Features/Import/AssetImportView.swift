@@ -200,11 +200,21 @@ struct AssetImportView: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canGeneratePreview || isWorking)
             } else {
+                if selectedRowCount > ImportBatch.maximumAcceptedRowCount {
+                    Text("单批最多导入 \(ImportBatch.maximumAcceptedRowCount.formatted()) 项")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
                 Toggle("我已确认币种与金额单位", isOn: $currencyConfirmed)
                     .toggleStyle(.checkbox)
                 Button("导入 \(selectedRowCount) 项") { applyImport() }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!currencyConfirmed || selectedRowCount == 0 || isWorking)
+                    .disabled(
+                        !currencyConfirmed
+                            || selectedRowCount == 0
+                            || selectedRowCount > ImportBatch.maximumAcceptedRowCount
+                            || isWorking
+                    )
             }
         }
         .padding(16)
@@ -317,6 +327,8 @@ struct AssetImportView: View {
                 }
             } catch AssetImportProposalError.duplicateActiveFileFingerprint {
                 errorMessage = "这份文件已经导入且仍然生效。"
+            } catch let AssetImportProposalError.tooManyAcceptedRows(maximum, actual) {
+                errorMessage = "当前选择 \(actual.formatted()) 项，单批最多导入 \(maximum.formatted()) 项。"
             } catch {
                 errorMessage = "无法建立安全导入批次，请返回检查映射和重复项。"
             }

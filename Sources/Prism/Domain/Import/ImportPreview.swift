@@ -81,6 +81,7 @@ public enum AssetImportProposalError: Error, Equatable, Sendable {
     case previewHasGlobalErrors
     case sourceMismatch
     case noAcceptedRows
+    case tooManyAcceptedRows(maximum: Int, actual: Int)
     case unselectedSourceRow(Int)
     case duplicateActiveFileFingerprint(String)
 }

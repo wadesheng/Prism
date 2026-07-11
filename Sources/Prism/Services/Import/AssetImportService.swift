@@ -156,6 +156,12 @@ public struct AssetImportService: Sendable {
         guard !selectedRows.isEmpty else {
             throw AssetImportProposalError.noAcceptedRows
         }
+        guard selectedRows.count <= ImportBatch.maximumAcceptedRowCount else {
+            throw AssetImportProposalError.tooManyAcceptedRows(
+                maximum: ImportBatch.maximumAcceptedRowCount,
+                actual: selectedRows.count
+            )
+        }
         let records = try selectedRows.map {
             try ImportedAssetRecord(
                 sourceRow: $0.sourceRow,

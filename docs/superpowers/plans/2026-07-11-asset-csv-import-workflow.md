@@ -190,11 +190,11 @@ git commit -m "feat: add native asset CSV import workflow"
 - Modify: `docs/TESTING.md`
 - Modify: `docs/superpowers/specs/2026-07-10-prism-personal-finance-design.md`
 
-- [ ] **Step 1: Add high-load and privacy tests**
+- [x] **Step 1: Add high-load and privacy tests**
 
 Preview and apply 10,000 rows within the existing synchronous budget, prove one revision/save, reopen encrypted storage with batch history intact, repeat the same file after restart and confirm it is blocked, and prove original CSV bytes/text never occur in ledger ciphertext or backup output.
 
-- [ ] **Step 2: Run complete verification**
+- [x] **Step 2: Run complete verification**
 
 Run:
 
@@ -209,11 +209,11 @@ git diff --check
 
 Expected: all tests/builds pass and the Universal 2 local package verifier succeeds.
 
-- [ ] **Step 3: Document the exact snapshot CSV contract**
+- [x] **Step 3: Document the exact snapshot CSV contract**
 
 Document supported encodings, target columns/raw enum values/ISO-8601 dates, 25 MiB and row limits, duplicate defaults, one-revision semantics, error export, undo restrictions and that this workflow imports asset snapshots rather than broker transactions.
 
-- [ ] **Step 4: Commit verified documentation**
+- [x] **Step 4: Commit verified documentation**
 
 ```bash
 git add README.md docs Tests
