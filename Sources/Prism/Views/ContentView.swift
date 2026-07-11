@@ -47,7 +47,8 @@ struct ContentView: View {
             PrismFocusedActions(
                 refresh: refresh,
                 addAsset: { showAssetEditor = true },
-                importAssets: selection == .assets ? { showAssetImport = true } : nil
+                importAssets: selection == .assets ? { showAssetImport = true } : nil,
+                selectSection: { selection = $0 }
             )
         )
         .sheet(isPresented: $showAssetEditor) {

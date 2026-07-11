@@ -191,20 +191,28 @@ struct SettingsTests {
         var refreshCount = 0
         var addCount = 0
         var importCount = 0
+        var selectedSections: [AppSection] = []
         let actions = PrismFocusedActions(
             refresh: { refreshCount += 1 },
             addAsset: { addCount += 1 },
-            importAssets: { importCount += 1 }
+            importAssets: { importCount += 1 },
+            selectSection: { selectedSections.append($0) }
         )
 
         actions.refresh()
         actions.addAsset()
         actions.importAssets?()
+        actions.selectSection(.reports)
 
         #expect(refreshCount == 1)
         #expect(addCount == 1)
         #expect(importCount == 1)
-        #expect(PrismFocusedActions(refresh: {}, addAsset: {}).importAssets == nil)
+        #expect(selectedSections == [.reports])
+        #expect(PrismFocusedActions(
+            refresh: {},
+            addAsset: {},
+            selectSection: { _ in }
+        ).importAssets == nil)
     }
 
     @Test("Command presentation reserves Command-N for the system new-window action")
@@ -219,6 +227,20 @@ struct SettingsTests {
         #expect(refresh.modifiers == [.command])
         #expect(importAssets.key == "i")
         #expect(importAssets.modifiers == [.command, .shift])
+    }
+
+    @Test("Workspace commands follow the canonical sidebar with stable Command-number shortcuts")
+    func commandNavigationIsStable() {
+        let commands = PrismCommandPresentation.workspaceNavigation
+
+        #expect(commands.map(\.section) == AppSection.sidebarSections)
+        #expect(commands.map(\.title) == [
+            "前往总览", "前往资产", "前往分析", "前往情报",
+            "前往计划", "前往报告", "前往提醒", "前往数据质量",
+        ])
+        #expect(commands.map(\.key) == ["1", "2", "3", "4", "5", "6", "7", "8"])
+        #expect(commands.allSatisfy { $0.modifiers == [.command] })
+        #expect(Set(commands.map(\.key)).count == commands.count)
     }
 
     @Test("Market provider entitlement defaults off and round-trips validated metadata")

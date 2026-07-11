@@ -16,21 +16,21 @@
 - Modify: `Tests/PrismTests/SettingsTests.swift`
 - Modify: `Sources/Prism/App/PrismCommands.swift`
 
-- [ ] **Step 1: Write the failing presentation test**
+- [x] **Step 1: Write the failing presentation test**
 
 Assert that the command navigation list matches `AppSection.sidebarSections`, has titles `前往总览` through `前往数据质量`, maps to keys `1` through `8`, uses only the Command modifier, and contains no duplicate key.
 
-- [ ] **Step 2: Run the focused test and verify RED**
+- [x] **Step 2: Run the focused test and verify RED**
 
 Run: `swift test --filter SettingsTests.commandNavigationIsStable`
 
 Expected: compilation fails because workspace navigation presentations do not exist.
 
-- [ ] **Step 3: Add the minimal typed presentation**
+- [x] **Step 3: Add the minimal typed presentation**
 
 Add a dedicated workspace command value containing an `AppSection`, title, key, and modifiers. Build the values by zipping the canonical sidebar order with keys `1` through `8`; fail closed in tests if the counts diverge.
 
-- [ ] **Step 4: Run the focused test and verify GREEN**
+- [x] **Step 4: Run the focused test and verify GREEN**
 
 Run: `swift test --filter SettingsTests.commandNavigationIsStable`
 
@@ -43,21 +43,21 @@ Expected: PASS.
 - Modify: `Sources/Prism/App/PrismCommands.swift`
 - Modify: `Sources/Prism/Views/ContentView.swift`
 
-- [ ] **Step 1: Write the failing focused-action test**
+- [x] **Step 1: Write the failing focused-action test**
 
 Extend the focused actions test to select `.reports` and assert the typed section reaches its closure exactly once.
 
-- [ ] **Step 2: Run the test and verify RED**
+- [x] **Step 2: Run the test and verify RED**
 
 Run: `swift test --filter SettingsTests.focusedActions`
 
 Expected: compilation fails because focused actions do not expose workspace navigation.
 
-- [ ] **Step 3: Implement the minimal selection route**
+- [x] **Step 3: Implement the minimal selection route**
 
 Add `selectSection: (AppSection) -> Void` to focused actions, supply it from `ContentView`, and render a divider plus all workspace commands in the existing `财务` menu. Each command must call the typed closure and expose its Command-number shortcut.
 
-- [ ] **Step 4: Run focused tests and verify GREEN**
+- [x] **Step 4: Run focused tests and verify GREEN**
 
 Run: `swift test --filter 'SettingsTests|AppSectionTests'`
 
@@ -69,29 +69,29 @@ Expected: all focused tests pass.
 - Modify: `docs/TESTING.md`
 - Modify: `docs/release/phase-d-intelligence-gate.md`
 
-- [ ] **Step 1: Build and run complete automated verification**
+- [x] **Step 1: Build and run complete automated verification**
 
 Run: `swift test`
 
 Expected: zero failures.
 
-- [ ] **Step 2: Rebuild the local distribution artifact**
+- [x] **Step 2: Rebuild the local distribution artifact**
 
 Run: `./script/package_release.sh --local`
 
 Expected: release bundle verification passes.
 
-- [ ] **Step 3: Verify the architecture and launch process**
+- [x] **Step 3: Verify the architecture and launch process**
 
 Run: `lipo -archs dist/release/Prism.app/Contents/MacOS/Prism`
 
 Expected: exactly `arm64`. Launch the bundle and confirm a `Prism` process exists.
 
-- [ ] **Step 4: Record only proven QA evidence**
+- [x] **Step 4: Record only proven QA evidence**
 
-Document the successful first-run/default-window screenshot inspection and Command-number automation. Keep untested light/dark/high-contrast, exact-size, Settings, and full focus-order checks open. Remove the stale phrase that describes VoiceOver or general accessibility as an open gate; keyboard verification remains in scope.
+Document only the Command-number automation, arm64 bundle validation, and process-start evidence. Record that the desktop control bridge disconnected and do not mark first-run, light/dark/high-contrast, exact-size, Settings, or full focus-order visual checks complete. Remove the stale phrase that describes VoiceOver or general accessibility as an open gate; keyboard verification remains in scope.
 
-- [ ] **Step 5: Final consistency checks and commit**
+- [x] **Step 5: Final consistency checks and commit**
 
 Run: `git diff --check` and inspect `git status --short`.
 

@@ -21,21 +21,45 @@ struct PrismCommandPresentation {
         key: "i",
         modifiers: [.command, .shift]
     )
+
+    static let workspaceNavigation: [PrismWorkspaceCommandPresentation] = {
+        let sections = AppSection.sidebarSections
+        let keys = Array("12345678")
+        guard sections.count == keys.count else { return [] }
+        return zip(sections, keys).map { section, key in
+            PrismWorkspaceCommandPresentation(
+                section: section,
+                title: "前往\(section.title)",
+                key: key,
+                modifiers: [.command]
+            )
+        }
+    }()
+}
+
+struct PrismWorkspaceCommandPresentation {
+    let section: AppSection
+    let title: String
+    let key: Character
+    let modifiers: EventModifiers
 }
 
 struct PrismFocusedActions {
     let refresh: () -> Void
     let addAsset: () -> Void
     let importAssets: (() -> Void)?
+    let selectSection: (AppSection) -> Void
 
     init(
         refresh: @escaping () -> Void,
         addAsset: @escaping () -> Void,
-        importAssets: (() -> Void)? = nil
+        importAssets: (() -> Void)? = nil,
+        selectSection: @escaping (AppSection) -> Void
     ) {
         self.refresh = refresh
         self.addAsset = addAsset
         self.importAssets = importAssets
+        self.selectSection = selectSection
     }
 }
 
@@ -82,6 +106,22 @@ struct PrismCommands: Commands {
                 modifiers: PrismCommandPresentation.refresh.modifiers
             )
             .disabled(actions == nil)
+
+            Divider()
+
+            ForEach(
+                PrismCommandPresentation.workspaceNavigation,
+                id: \.section
+            ) { command in
+                Button(command.title) {
+                    actions?.selectSection(command.section)
+                }
+                .keyboardShortcut(
+                    KeyEquivalent(command.key),
+                    modifiers: command.modifiers
+                )
+                .disabled(actions == nil)
+            }
         }
     }
 }
