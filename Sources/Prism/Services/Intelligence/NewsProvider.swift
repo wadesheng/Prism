@@ -19,13 +19,29 @@ public struct NewsConditionalState: Codable, Hashable, Sendable {
     public let lastModified: String?
 
     public init(eTag: String?, lastModified: String?) throws {
-        guard eTag == nil || IntelligenceValidation.boundedText(eTag!, maximumBytes: 1_024) != nil,
-              lastModified == nil || IntelligenceValidation.boundedText(lastModified!, maximumBytes: 256) != nil,
-              eTag != nil || lastModified != nil else {
+        let normalizedETag = eTag.flatMap {
+            IntelligenceValidation.boundedText($0, maximumBytes: 1_024)
+        }
+        let normalizedLastModified = lastModified.flatMap {
+            IntelligenceValidation.boundedText($0, maximumBytes: 256)
+        }
+        guard (eTag == nil || normalizedETag != nil),
+              (lastModified == nil || normalizedLastModified != nil),
+              normalizedETag != nil || normalizedLastModified != nil else {
             throw NewsProviderError.malformedResponse
         }
-        self.eTag = eTag
-        self.lastModified = lastModified
+        self.eTag = normalizedETag
+        self.lastModified = normalizedLastModified
+    }
+
+    private enum CodingKeys: String, CodingKey { case eTag, lastModified }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            eTag: values.decodeIfPresent(String.self, forKey: .eTag),
+            lastModified: values.decodeIfPresent(String.self, forKey: .lastModified)
+        )
     }
 }
 

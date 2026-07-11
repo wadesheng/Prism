@@ -258,7 +258,7 @@ git commit -m "feat: add safe rss and atom provider"
 - Test: `Tests/PrismTests/IntelligenceCacheKeyProviderTests.swift`
 - Test: `Tests/PrismTests/EncryptedIntelligenceRepositoryTests.swift`
 
-- [ ] **Step 1: Write failing encryption, CAS, retention and corruption tests**
+- [x] **Step 1: Write failing encryption, CAS, retention and corruption tests**
 
 ```swift
 @Test func ciphertextHidesTitlesAndUsesIndependentKey() async throws {
@@ -277,13 +277,13 @@ git commit -m "feat: add safe rss and atom provider"
 }
 ```
 
-- [ ] **Step 2: Verify repository tests fail**
+- [x] **Step 2: Verify repository tests fail**
 
 Run: `swift test --filter EncryptedIntelligenceRepositoryTests`
 
 Expected: FAIL because repository types are absent.
 
-- [ ] **Step 3: Implement bounded state, Keychain service, ChaChaPoly envelope and atomic writer**
+- [x] **Step 3: Implement bounded state, Keychain service, ChaChaPoly envelope and atomic writer**
 
 ```swift
 public protocol IntelligenceRepository: Sendable {
@@ -303,13 +303,13 @@ public struct IntelligenceState: Codable, Sendable {
 
 Use magic `PrismIntelligence`, schema version 1 as authenticated associated data, a distinct `com.prism.intelligence-cache-key` Keychain service, 32 MiB ciphertext cap, `0700` directory, `0600` file, fsync + atomic rename, and revision transitions identical to the proven market-cache repository. Retention must preserve items referenced by retained briefs and refuse silent reset until a corruption error has been surfaced.
 
-- [ ] **Step 4: Run storage suites and inspect file permissions**
+- [x] **Step 4: Run storage suites and inspect file permissions**
 
 Run: `swift test --filter IntelligenceRepository && swift test --filter IntelligenceCacheKeyProviderTests`
 
 Expected: PASS for tamper, wrong key, CAS race, write failure, size bounds, retention, surfaced-reset and `0600` permissions.
 
-- [ ] **Step 5: Commit encrypted persistence**
+- [x] **Step 5: Commit encrypted persistence**
 
 ```bash
 git add Sources/Prism/Services/Security/IntelligenceCacheKeyProvider.swift Sources/Prism/Stores/IntelligenceRepository.swift Sources/Prism/Stores/EncryptedIntelligenceRepository.swift Tests/PrismTests/IntelligenceCacheKeyProviderTests.swift Tests/PrismTests/EncryptedIntelligenceRepositoryTests.swift
