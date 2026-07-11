@@ -142,15 +142,15 @@ git commit -m "feat: add atomic asset import proposals"
 - Create: `Tests/PrismTests/AssetImportWorkflowTests.swift`
 - Modify: `Tests/PrismTests/SettingsTests.swift`
 
-- [ ] **Step 1: Write failing file and presentation tests**
+- [x] **Step 1: Write failing file and presentation tests**
 
 Accept a regular non-symlink file up to 25 MiB. Decode UTF-8 with/without BOM and UTF-16 LE/BE only with BOM; reject invalid bytes and NUL-bearing unsupported text. Test deterministic localized copy for every global/row warning/error without displaying raw secrets or full paths. Test error-list CSV escaping.
 
-- [ ] **Step 2: Implement bounded file reader and error document**
+- [x] **Step 2: Implement bounded file reader and error document**
 
 Use `FileHandle.read(upToCount: limit + 1)` after resource metadata checks and balanced security-scoped access. Keep only decoded text, base filename and SHA-256 fingerprint; never persist or copy original bytes. Export invalid rows as a user-selected UTF-8 CSV containing source row, stable error labels and escaped raw fields.
 
-- [ ] **Step 3: Implement the staged macOS sheet**
+- [x] **Step 3: Implement the staged macOS sheet**
 
 Stages:
 
@@ -162,15 +162,15 @@ Stages:
 
 Use a stable 760×620 sheet, `Table` for rows, keyboard cancel/default actions, visible progress and accessibility labels. No raw home-directory path appears.
 
-- [ ] **Step 4: Add history and safe undo UI**
+- [x] **Step 4: Add history and safe undo UI**
 
 In the asset workspace, expose “导入资产快照…” and “导入历史…”. History lists source, file name, import/revert time, accepted/rejected counts and status. “撤销此批次…” uses destructive confirmation and shows dependency errors without changing the ledger.
 
-- [ ] **Step 5: Restore command routing**
+- [x] **Step 5: Restore command routing**
 
 Re-enable `Cmd-Shift-I` only when the asset workspace can present the import sheet. Do not show a disabled placeholder elsewhere.
 
-- [ ] **Step 6: Run focused tests and commit**
+- [x] **Step 6: Run focused tests and commit**
 
 Run: `swift test --filter 'AssetImportWorkflowTests|CSVImportTests|ImportBatchTests|AppStoreTests|SettingsTests'`
 

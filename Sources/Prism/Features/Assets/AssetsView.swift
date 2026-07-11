@@ -5,12 +5,14 @@ struct AssetsView: View {
 
     let store: AppStore
     let query: String
+    let onImport: () -> Void
     @State private var kind: LedgerKind = .assets
     @State private var selectedAssetID: UUID?
     @State private var editorDraft: AssetEditorDraft?
     @State private var liabilityEditorDraft: LiabilityEditorDraft?
     @State private var archiveAsset: Asset?
     @State private var archiveLiability: Liability?
+    @State private var showImportHistory = false
     private let formatter = MoneyFormatter()
 
     private var snapshot: LedgerSnapshot? { store.snapshot }
@@ -30,6 +32,19 @@ struct AssetsView: View {
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 280)
                 Spacer()
+                if kind == .assets {
+                    Menu {
+                        Button("导入资产快照…", systemImage: "square.and.arrow.down") {
+                            onImport()
+                        }
+                        Button("导入历史…", systemImage: "clock.arrow.circlepath") {
+                            showImportHistory = true
+                        }
+                    } label: {
+                        Label("导入", systemImage: "square.and.arrow.down")
+                    }
+                    .menuStyle(.borderlessButton)
+                }
                 Button {
                     if kind == .assets {
                         editorDraft = AssetEditorDraft()
@@ -78,6 +93,9 @@ struct AssetsView: View {
                 return store.lastError?.userFacingDescription
             }
         }
+        .sheet(isPresented: $showImportHistory) {
+            ImportHistoryView(store: store)
+        }
         .confirmationDialog("归档资产？", isPresented: Binding(get: { archiveAsset != nil }, set: { if !$0 { archiveAsset = nil } })) {
             Button("归档", role: .destructive) {
                 guard let id = archiveAsset?.id else { return }
@@ -110,8 +128,11 @@ struct AssetsView: View {
             if assets.isEmpty {
                 VStack(spacing: 12) {
                     ContentUnavailableView(query.isEmpty ? "还没有资产" : "没有匹配的资产", systemImage: "building.columns", description: Text(query.isEmpty ? "添加第一项资产及估值，开始建立净资产视图。" : "尝试更短的名称、类别或清空搜索。"))
-                    Button("添加资产") { editorDraft = AssetEditorDraft() }
-                        .help("添加资产及当前估值；也可使用财务菜单中的“添加资产”。")
+                    HStack {
+                        Button("添加资产") { editorDraft = AssetEditorDraft() }
+                        Button("导入 CSV…") { onImport() }
+                    }
+                    .help("手动添加一项资产，或从 CSV 导入资产快照。")
                 }
             } else {
                 HSplitView {

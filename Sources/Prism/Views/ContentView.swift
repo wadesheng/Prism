@@ -11,6 +11,7 @@ struct ContentView: View {
     @State private var selection = AppSection.initial
     @State private var query = ""
     @State private var showAssetEditor = false
+    @State private var showAssetImport = false
     @State private var referenceDate = Date()
 
     var body: some View {
@@ -41,7 +42,8 @@ struct ContentView: View {
             \.prismActions,
             PrismFocusedActions(
                 refresh: refresh,
-                addAsset: { showAssetEditor = true }
+                addAsset: { showAssetEditor = true },
+                importAssets: selection == .assets ? { showAssetImport = true } : nil
             )
         )
         .sheet(isPresented: $showAssetEditor) {
@@ -49,6 +51,9 @@ struct ContentView: View {
                 await store.addAsset(result.asset, initialValuation: result.valuation)
                 return store.lastError?.userFacingDescription
             }
+        }
+        .sheet(isPresented: $showAssetImport) {
+            AssetImportView(store: store)
         }
         .onAppear {
             referenceDate = Date()
@@ -93,7 +98,12 @@ struct ContentView: View {
                     }
                     switch selection {
                     case .dashboard: DashboardView(snapshot: snapshot, referenceDate: referenceDate)
-                    case .assets: AssetsView(store: store, query: query)
+                    case .assets:
+                        AssetsView(
+                            store: store,
+                            query: query,
+                            onImport: { showAssetImport = true }
+                        )
                     case .analysis:
                         AnalysisView(
                             store: store,

@@ -24,11 +24,11 @@ public struct AssetImportService: Sendable {
         existingCandidateFingerprints: Set<String> = []
     ) -> ImportPreview {
         let normalizedSourceID = source.id.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalizedSourceID.isEmpty else {
+        guard Self.isSafeSourceText(normalizedSourceID, maximum: 128) else {
             return ImportPreview(globalErrors: [.invalidSourceID])
         }
         let normalizedDisplayName = source.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalizedDisplayName.isEmpty else {
+        guard Self.isSafeSourceText(normalizedDisplayName, maximum: 255) else {
             return ImportPreview(globalErrors: [.invalidSourceDisplayName])
         }
 
@@ -74,13 +74,13 @@ public struct AssetImportService: Sendable {
         existingCandidateFingerprints: Set<String> = []
     ) -> ImportPreview {
         let normalizedSourceID = source.id.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalizedSourceID.isEmpty else {
+        guard Self.isSafeSourceText(normalizedSourceID, maximum: 128) else {
             return ImportPreview(globalErrors: [.invalidSourceID], mapping: mapping)
         }
         let normalizedDisplayName = source.displayName.trimmingCharacters(
             in: .whitespacesAndNewlines
         )
-        guard !normalizedDisplayName.isEmpty else {
+        guard Self.isSafeSourceText(normalizedDisplayName, maximum: 255) else {
             return ImportPreview(globalErrors: [.invalidSourceDisplayName], mapping: mapping)
         }
 
@@ -447,6 +447,14 @@ public struct AssetImportService: Sendable {
 
     private static func canonicalDecimal(_ decimal: Decimal) -> String {
         NSDecimalNumber(decimal: decimal).stringValue
+    }
+
+    private static func isSafeSourceText(_ value: String, maximum: Int) -> Bool {
+        !value.isEmpty
+            && value.count <= maximum
+            && value.unicodeScalars.allSatisfy {
+                !CharacterSet.controlCharacters.contains($0)
+            }
     }
 
     private static func hasValidDateComponents(_ value: String) -> Bool {

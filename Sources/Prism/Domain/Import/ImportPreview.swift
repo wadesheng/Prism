@@ -112,13 +112,14 @@ public enum ImportWarning: Equatable, Sendable {
     case unknownHeader(String)
 }
 
-public struct ValidImportRow: Equatable, Sendable {
+public struct ValidImportRow: Equatable, Identifiable, Sendable {
     public let sourceRow: Int
     public let asset: Asset
     public let valuation: Valuation
     public let identityFingerprint: String?
     public let candidateFingerprint: String
     public let duplicateDisposition: DuplicateDisposition
+    public var id: Int { sourceRow }
 
     public init(
         sourceRow: Int,
@@ -137,10 +138,11 @@ public struct ValidImportRow: Equatable, Sendable {
     }
 }
 
-public struct InvalidImportRow: Equatable, Sendable {
+public struct InvalidImportRow: Equatable, Identifiable, Sendable {
     public let sourceRow: Int
     public let rawFields: [String]
     public let errors: [ImportValidationError]
+    public var id: Int { sourceRow }
 
     public init(sourceRow: Int, rawFields: [String], errors: [ImportValidationError]) {
         self.sourceRow = sourceRow

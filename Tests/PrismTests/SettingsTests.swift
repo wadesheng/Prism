@@ -127,32 +127,40 @@ struct SettingsTests {
         #expect(PrivacySettingsCopy.noTelemetry.contains("不收集"))
     }
 
-    @Test("Focused scene actions expose only working refresh and add actions")
+    @Test("Focused scene actions expose import only when its workspace supplies it")
     @MainActor
     func focusedActions() {
         var refreshCount = 0
         var addCount = 0
+        var importCount = 0
         let actions = PrismFocusedActions(
             refresh: { refreshCount += 1 },
-            addAsset: { addCount += 1 }
+            addAsset: { addCount += 1 },
+            importAssets: { importCount += 1 }
         )
 
         actions.refresh()
         actions.addAsset()
+        actions.importAssets?()
 
         #expect(refreshCount == 1)
         #expect(addCount == 1)
+        #expect(importCount == 1)
+        #expect(PrismFocusedActions(refresh: {}, addAsset: {}).importAssets == nil)
     }
 
     @Test("Command presentation reserves Command-N for the system new-window action")
     func commandPresentationAvoidsNewWindowConflict() {
         let addAsset = PrismCommandPresentation.addAsset
         let refresh = PrismCommandPresentation.refresh
+        let importAssets = PrismCommandPresentation.importAssets
 
         #expect(addAsset.title == "添加资产")
         #expect(addAsset.key == "a")
         #expect(addAsset.modifiers == [.command, .option])
         #expect(refresh.modifiers == [.command])
+        #expect(importAssets.key == "i")
+        #expect(importAssets.modifiers == [.command, .shift])
     }
 
     @Test("Market provider entitlement defaults off and round-trips validated metadata")

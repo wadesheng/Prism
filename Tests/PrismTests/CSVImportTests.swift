@@ -426,6 +426,10 @@ struct CSVImportTests {
 
         #expect(invalidID.globalErrors == [.invalidSourceID])
         #expect(invalidName.globalErrors == [.invalidSourceDisplayName])
+        #expect(AssetImportService().preview(
+            csv: csv,
+            source: ImportSource(id: "unsafe\u{0000}", displayName: "Broker")
+        ).globalErrors == [.invalidSourceID])
     }
 
     @Test("Strict ISO8601 accepts one through three fractional digits")
