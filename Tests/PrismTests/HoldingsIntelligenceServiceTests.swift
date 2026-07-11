@@ -1,0 +1,141 @@
+import Foundation
+import Testing
+@testable import Prism
+
+@Suite("Holdings intelligence refresh service")
+struct HoldingsIntelligenceServiceTests {
+    @Test("Partial failure retains prior successful source data and publishes with CAS")
+    func partialSuccessRetainsEvidence() async throws {
+        let now = Date(timeIntervalSince1970: 1_783_741_200)
+        let repository = IntelligenceRepositoryStub()
+        let provider = SequencedNewsProvider(results: [
+            "official.sec.press-releases": [
+                .success(response(sourceItemID: "sec-1", title: "SEC first", now: now)),
+                .failure(.serviceUnavailable)
+            ],
+            "official.ecb.press": [
+                .failure(.timeout),
+                .success(response(sourceItemID: "ecb-1", title: "ECB second", now: now.addingTimeInterval(60)))
+            ]
+        ])
+        let service = HoldingsIntelligenceService(
+            repository: repository,
+            provider: provider,
+            configuredSources: [OfficialNewsSources.secPress, OfficialNewsSources.ecbPress]
+        )
+        let exposures = try emptyExposureIndex(now: now)
+
+        let first = try await service.refresh(
+            exposures: exposures, timeZone: TimeZone(identifier: "Asia/Shanghai")!,
+            now: now, force: true
+        )
+        #expect(first.snapshot.items.map(\.title) == ["SEC first"])
+        #expect(first.snapshot.failedSourceCount == 1)
+
+        let second = try await service.refresh(
+            exposures: exposures, timeZone: TimeZone(identifier: "Asia/Shanghai")!,
+            now: now.addingTimeInterval(60), force: true
+        )
+        #expect(Set(second.snapshot.items.map(\.title)) == ["SEC first", "ECB second"])
+        #expect(second.snapshot.failedSourceCount == 1)
+        #expect(await repository.saveCount == 2)
+        #expect(await repository.state?.revision == 1)
+    }
+
+    @Test("Disabled and not-yet-due sources do not reach the provider")
+    func respectsSourcePolicy() async throws {
+        let now = Date(timeIntervalSince1970: 1_783_741_200)
+        let repository = IntelligenceRepositoryStub()
+        let provider = SequencedNewsProvider(results: [
+            "official.sec.press-releases": [
+                .success(response(sourceItemID: "sec-1", title: "SEC", now: now))
+            ]
+        ])
+        let service = HoldingsIntelligenceService(
+            repository: repository,
+            provider: provider,
+            configuredSources: [OfficialNewsSources.secPress, OfficialNewsSources.hkmaPress]
+        )
+        let exposures = try emptyExposureIndex(now: now)
+        _ = try await service.refresh(
+            exposures: exposures, timeZone: .gmt, now: now, force: false
+        )
+        _ = try await service.refresh(
+            exposures: exposures, timeZone: .gmt, now: now.addingTimeInterval(60), force: false
+        )
+        #expect(await provider.requestCount == 1)
+        #expect(await provider.requestedSourceIDs == ["official.sec.press-releases"])
+    }
+
+    private func response(sourceItemID: String, title: String, now: Date) -> NewsProviderResponse {
+        NewsProviderResponse(
+            status: .modified,
+            entries: [NewsProviderEntry(
+                sourceItemID: sourceItemID,
+                title: title,
+                url: URL(string: "https://example.com/\(sourceItemID)")!,
+                excerpt: "Official update.",
+                publishedAt: now.addingTimeInterval(-60),
+                updatedAt: nil,
+                authors: []
+            )],
+            conditionalState: try? NewsConditionalState(eTag: "\"\(sourceItemID)\"", lastModified: nil),
+            retrievedAt: now
+        )
+    }
+
+    private func emptyExposureIndex(now: Date) throws -> ExposureIndex {
+        let snapshot = try LedgerSnapshot(
+            portfolio: Portfolio(),
+            exchangeRateBook: ExchangeRateBook(rates: [], snapshotDate: now),
+            reportingCurrency: .cny,
+            revision: 0,
+            updatedAt: now
+        )
+        return try ExposureIndex(
+            snapshot: snapshot,
+            confirmedMetadata: [],
+            enabledMacroTopics: Set(MacroTopic.allCases)
+        )
+    }
+}
+
+private actor IntelligenceRepositoryStub: IntelligenceRepository {
+    private(set) var state: IntelligenceState?
+    private(set) var saveCount = 0
+
+    func load() async throws -> IntelligenceState? { state }
+
+    func save(_ state: IntelligenceState, expectedRevision: Int?) async throws {
+        guard self.state?.revision == expectedRevision else {
+            throw IntelligenceRepositoryError.staleRevision(
+                current: self.state?.revision, attempted: expectedRevision
+            )
+        }
+        self.state = state
+        saveCount += 1
+    }
+
+    func resetAfterCorruption() async throws { state = nil }
+}
+
+private actor SequencedNewsProvider: NewsProvider {
+    private var results: [String: [Result<NewsProviderResponse, NewsProviderError>]]
+    private(set) var requestCount = 0
+    private(set) var requestedSourceIDs: [String] = []
+
+    init(results: [String: [Result<NewsProviderResponse, NewsProviderError>]]) {
+        self.results = results
+    }
+
+    func fetch(_ request: NewsProviderRequest) async throws -> NewsProviderResponse {
+        requestCount += 1
+        requestedSourceIDs.append(request.source.sourceID)
+        guard var queue = results[request.source.sourceID], !queue.isEmpty else {
+            throw NewsProviderError.serviceUnavailable
+        }
+        let result = queue.removeFirst()
+        results[request.source.sourceID] = queue
+        return try result.get()
+    }
+}
