@@ -72,7 +72,7 @@ Add `instrumentIdentifier: InstrumentIdentifier? = nil` to `Asset`, use `decodeI
 
 - [x] **Step 4: Run identity, asset, AppStore, encrypted legacy migration, and full tests**
 
-- [ ] **Step 5: Commit `feat: add namespaced market instrument identity`**
+- [x] **Step 5: Commit `feat: add namespaced market instrument identity`**
 
 ### Task 2: Provenance, License, Quote, and FX Envelopes
 
@@ -82,7 +82,7 @@ Add `instrumentIdentifier: InstrumentIdentifier? = nil` to `Asset`, use `decodeI
 - Create: `Sources/Prism/Domain/Market/ExternalFXRate.swift`
 - Test: `Tests/PrismTests/ExternalMarketDataTests.swift`
 
-- [ ] **Step 1: Write failing validation and Codable-tamper tests**
+- [x] **Step 1: Write failing validation and Codable-tamper tests**
 
 ```swift
 @Test func quoteRetainsMarketAndRetrievalTimes() throws {
@@ -97,9 +97,9 @@ Add `instrumentIdentifier: InstrumentIdentifier? = nil` to `Asset`, use `decodeI
 }
 ```
 
-- [ ] **Step 2: Run the focused test and verify missing models**
+- [x] **Step 2: Run the focused test and verify missing models**
 
-- [ ] **Step 3: Implement immutable envelopes**
+- [x] **Step 3: Implement immutable envelopes**
 
 ```swift
 public enum ExternalDataUse: String, Codable, Sendable {
@@ -121,9 +121,9 @@ public struct ExternalDataProvenance: Codable, Hashable, Sendable {
 
 Bound all strings to 256 UTF-8 bytes, require HTTPS terms/source URLs, supported UTC instants, nonnegative delay, quote price `> 0`, and FX rate `> 0`. Decode exclusively through validating initializers.
 
-- [ ] **Step 4: Run focused and full tests**
+- [x] **Step 4: Run focused and full tests**
 
-- [ ] **Step 5: Commit `feat: add external market data provenance`**
+- [x] **Step 5: Commit `feat: add external market data provenance`**
 
 ### Task 3: Provider Protocols and Contract Harness
 
