@@ -38,7 +38,19 @@ The adapter enforces a 15-second request timeout and a 1 MiB streaming response 
 
 ## ECB reference FX
 
-The ECB adapter is planned as a separate provider. ECB reference rates will be labeled informational/reference data and must not be described as executable or transaction rates. Its source and usage notes will be added when that adapter is implemented.
+Prism reads the ECB daily XML publication from `eurofxref-daily.xml`. The feed quotes one euro as a number of foreign-currency units. Prism derives a requested `source -> destination` cross as:
+
+`destination units per EUR / source units per EUR`
+
+Every derived rate retains both source observations, the ECB publication date, retrieval time, source URL, and `referenceInformational` usage. A Friday publication may remain the newest available evidence during a weekend or TARGET closing day; it is not relabeled as a weekend market rate.
+
+The ECB states that reference rates are published for information purposes only and strongly discourages their use for transaction purposes. Prism therefore must not describe these values as executable, real-time, bank, card, remittance, or settlement rates.
+
+Official references:
+
+- [ECB euro foreign exchange reference rates](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html)
+- [ECB exchange-rate methodology](https://data.ecb.europa.eu/methodology/exchange-rates)
+- [ECB reference-rate framework](https://www.ecb.europa.eu/stats/pdf/exchange/Frameworkfortheeuroforeignexchangereferencerates.en.pdf)
 
 ## Prohibited fallback
 

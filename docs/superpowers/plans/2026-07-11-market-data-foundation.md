@@ -240,13 +240,13 @@ Reject production requests unless `permitsCommercialDisplay == true`, every venu
 - Test: `Tests/PrismTests/ECBReferenceFXProviderTests.swift`
 - Modify: `docs/DATA_PROVIDER_LICENSES.md`
 
-- [ ] **Step 1: Write fixture-based RED tests for EUR base parsing, CNY/HKD/USD cross rates, publication date, weekends, malformed XML, timeout, and response limit**
+- [x] **Step 1: Write fixture-based RED tests for EUR base parsing, CNY/HKD/USD cross rates, publication date, weekends, malformed XML, timeout, and response limit**
 
-- [ ] **Step 2: Implement strict XML parsing and cross-rate derivation**
+- [x] **Step 2: Implement strict XML parsing and cross-rate derivation**
 
 ECB publishes `1 EUR = x currency`. For requested `source -> destination`, compute `destinationPerSource = destinationPerEUR / sourcePerEUR` using Decimal division, retain both source observations in provenance detail, and label results as reference/informational rather than transaction rates.
 
-- [ ] **Step 3: Run focused/full tests and commit `feat: add ECB reference FX provider`**
+- [x] **Step 3: Run focused/full tests and commit `feat: add ECB reference FX provider`**
 
 ### Task 7: Validated Market Refresh and Atomic Ledger Application
 
