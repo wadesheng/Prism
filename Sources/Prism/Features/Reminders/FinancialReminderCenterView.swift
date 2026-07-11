@@ -203,6 +203,8 @@ private extension FinancialReminderKind {
         case .emergencyFund: "lifepreserver.fill"
         case .allocationBoundary: "chart.pie.fill"
         case .staleData: "clock.badge.exclamationmark"
+        case .actionPlanReview: "checklist.checked"
+        case .actionPlanReconfirmation: "arrow.triangle.2.circlepath.circle.fill"
         }
     }
 }

@@ -7,6 +7,8 @@ public enum FinancialReminderKind: String, CaseIterable, Codable, Hashable, Send
     case emergencyFund
     case allocationBoundary
     case staleData
+    case actionPlanReview
+    case actionPlanReconfirmation
 }
 
 public enum FinancialReminderSeverity: String, CaseIterable, Codable, Hashable, Sendable {
@@ -136,6 +138,13 @@ public struct FinancialReminderEngine: Sendable {
             )
         }
 
+        appendActionPlanReminders(
+            ledger: ledger,
+            referenceDate: referenceDate,
+            timeZone: timeZone,
+            to: &reminders
+        )
+
         if let evaluator = try? DataQualityEvaluator(
             referenceDate: referenceDate,
             staleAfterDays: staleAfterDays
@@ -165,6 +174,52 @@ public struct FinancialReminderEngine: Sendable {
         )
 
         return Array(reminders.sorted(by: Self.precedes).prefix(Self.maximumReminderCount))
+    }
+
+    private func appendActionPlanReminders(
+        ledger: LedgerSnapshot,
+        referenceDate: Date,
+        timeZone: TimeZone,
+        to reminders: inout [FinancialReminder]
+    ) {
+        for plan in ledger.actionPlanHistory.plans
+        where plan.archivedAt == nil && !plan.isComplete {
+            let policyChanged = ledger.analysisInputState.allocationPolicy?.id
+                != plan.allocationPolicyID
+            let currencyChanged = ledger.reportingCurrency != plan.reportingCurrency
+            if policyChanged || currencyChanged {
+                let reason: String
+                switch (policyChanged, currencyChanged) {
+                case (true, true):
+                    reason = "报告币种与配置策略均已变化"
+                case (true, false):
+                    reason = "配置策略已变化"
+                case (false, true):
+                    reason = "报告币种已变化"
+                case (false, false):
+                    continue
+                }
+                reminders.append(FinancialReminder(
+                    discriminator: "compatibility",
+                    kind: .actionPlanReconfirmation,
+                    severity: .warning,
+                    title: "行动计划需要重新确认",
+                    detail: "\(reason)，原计划的比较基础已不兼容。请重新分析并明确确认；Prism 不会自动执行交易。",
+                    entityID: plan.id
+                ))
+                continue
+            }
+            appendAttentionDate(
+                plan.reviewDate,
+                kind: .actionPlanReview,
+                title: "复盘行动计划：\(plan.title)",
+                noun: "复盘日",
+                entityID: plan.id,
+                referenceDate: referenceDate,
+                timeZone: timeZone,
+                to: &reminders
+            )
+        }
     }
 
     private func appendAnalysisReminders(

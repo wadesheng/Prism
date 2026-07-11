@@ -265,18 +265,163 @@ struct FinancialReminderEngineTests {
         #expect(first.map(\.id) == first.map(\.id).sorted())
     }
 
+    @Test("Action plans remind at review boundaries and require reconfirmation after policy changes")
+    func actionPlanReminders() throws {
+        let dueAtBoundary = try makeActionPlanLedger(
+            reviewDate: FinancialDate(year: 2026, month: 8, day: 10)
+        )
+        let boundary = FinancialReminderEngine().evaluate(
+            ledger: dueAtBoundary,
+            referenceDate: referenceDate,
+            timeZone: utc
+        )
+        #expect(boundary.contains { $0.kind == .actionPlanReview })
+
+        let outside = try makeActionPlanLedger(
+            reviewDate: FinancialDate(year: 2026, month: 8, day: 11)
+        )
+        #expect(!FinancialReminderEngine().evaluate(
+            ledger: outside,
+            referenceDate: referenceDate,
+            timeZone: utc
+        ).contains { $0.kind == .actionPlanReview })
+
+        let incompatible = try makeActionPlanLedger(
+            reviewDate: FinancialDate(year: 2026, month: 8, day: 11),
+            replacePolicyAfterCreation: true
+        )
+        #expect(FinancialReminderEngine().evaluate(
+            ledger: incompatible,
+            referenceDate: referenceDate,
+            timeZone: utc
+        ).contains { $0.kind == .actionPlanReconfirmation })
+
+        let archived = try makeActionPlanLedger(
+            reviewDate: FinancialDate(year: 2026, month: 7, day: 10),
+            archivedAt: referenceDate
+        )
+        #expect(!FinancialReminderEngine().evaluate(
+            ledger: archived,
+            referenceDate: referenceDate,
+            timeZone: utc
+        ).contains { reminder in
+            reminder.kind == .actionPlanReview || reminder.kind == .actionPlanReconfirmation
+        })
+    }
+
     private func makeLedger(
         assets: [Asset],
         valuations: [Valuation] = [],
-        analysisInputState: AnalysisInputState = .empty
+        analysisInputState: AnalysisInputState = .empty,
+        actionPlanHistory: ActionPlanHistory = .empty
     ) throws -> LedgerSnapshot {
         try LedgerSnapshot(
             portfolio: Portfolio(assets: assets, valuations: valuations),
             exchangeRateBook: ExchangeRateBook(rates: [], snapshotDate: referenceDate),
             reportingCurrency: .cny,
             analysisInputState: analysisInputState,
+            actionPlanHistory: actionPlanHistory,
             revision: 1,
             updatedAt: referenceDate.addingTimeInterval(-60)
+        )
+    }
+
+    private func makeActionPlanLedger(
+        reviewDate: FinancialDate,
+        replacePolicyAfterCreation: Bool = false,
+        archivedAt: Date? = nil
+    ) throws -> LedgerSnapshot {
+        let cash = try Asset(
+            name: "现金",
+            category: .cash,
+            market: .notApplicable,
+            currency: .cny,
+            liquidity: .high
+        )
+        let stock = try Asset(
+            name: "权益",
+            category: .stock,
+            market: .mainlandChina,
+            currency: .cny,
+            liquidity: .low
+        )
+        let valuations = try [
+            Valuation(
+                assetID: cash.id,
+                value: Money(20_000, currency: .cny),
+                asOf: referenceDate,
+                source: "手动",
+                method: .manual
+            ),
+            Valuation(
+                assetID: stock.id,
+                value: Money(80_000, currency: .cny),
+                asOf: referenceDate,
+                source: "手动",
+                method: .manual
+            ),
+        ]
+        let ranges = try [
+            CategoryAllocationRange(
+                category: .cash,
+                minimumWeight: Decimal(string: "0.3")!,
+                targetWeight: Decimal(string: "0.4")!,
+                maximumWeight: Decimal(string: "0.5")!
+            ),
+            CategoryAllocationRange(
+                category: .stock,
+                minimumWeight: Decimal(string: "0.5")!,
+                targetWeight: Decimal(string: "0.6")!,
+                maximumWeight: Decimal(string: "0.7")!
+            ),
+        ]
+        let policy = try AllocationPolicy(effectiveAt: referenceDate, ranges: ranges)
+        let base = try makeLedger(
+            assets: [cash, stock],
+            valuations: valuations,
+            analysisInputState: AnalysisInputState(allocationPolicy: policy)
+        )
+        let proposal = try ActionPlanProposalBuilder(timeZone: utc).build(
+            ledger: base,
+            referenceDate: referenceDate
+        )
+        let targetDate = try FinancialDate(year: 2026, month: 9, day: 1)
+        let tasks = try proposal.tasks.map { proposed in
+            try ActionPlanTask(
+                id: UUID(),
+                categorySnapshot: proposed.categorySnapshot,
+                priority: proposed.priority,
+                status: .pending,
+                statusUpdatedAt: referenceDate,
+                targetDate: targetDate,
+                reviewDate: reviewDate
+            )
+        }
+        let plan = try ActionPlan(
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000009001")!,
+            title: "季度配置复核",
+            createdAt: referenceDate,
+            targetDate: targetDate,
+            reviewDate: reviewDate,
+            sourceLedgerRevision: base.revision,
+            reportingCurrency: .cny,
+            formulaVersion: proposal.formulaVersion,
+            allocationPolicyID: policy.id,
+            proposalFingerprint: proposal.fingerprint,
+            dataQuality: proposal.dataQuality,
+            dataGaps: proposal.dataGaps,
+            tasks: tasks,
+            reviews: [],
+            archivedAt: archivedAt
+        )
+        let activePolicy = replacePolicyAfterCreation
+            ? try AllocationPolicy(effectiveAt: referenceDate, ranges: ranges)
+            : policy
+        return try makeLedger(
+            assets: [cash, stock],
+            valuations: valuations,
+            analysisInputState: AnalysisInputState(allocationPolicy: activePolicy),
+            actionPlanHistory: ActionPlanHistory(plans: [plan])
         )
     }
 }

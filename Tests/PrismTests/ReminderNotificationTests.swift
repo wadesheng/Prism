@@ -47,6 +47,8 @@ struct ReminderNotificationTests {
         #expect(plan.body == "你有 4 项本地财务事项需要复核。打开 Prism 查看详情。")
         #expect(!plan.body.contains("资产"))
         #expect(!plan.body.contains("金额"))
+        #expect(!plan.body.contains("季度配置复核"))
+        #expect(!plan.body.contains("现金"))
         #expect(calendar.component(.day, from: plan.deliverAt) == 12)
         #expect(calendar.component(.hour, from: plan.deliverAt) == 9)
         #expect(ReminderNotificationPlan.make(
