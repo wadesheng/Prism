@@ -410,17 +410,26 @@ public struct RebalancingMetrics: Codable, Equatable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         try self.init(
             totalAssetValue: container.decode(Money.self, forKey: .totalAssetValue),
-            selectedValuations: container.decode(
-                [Valuation].self,
-                forKey: .selectedValuations
+            selectedValuations: prismDecodeBoundedArray(
+                Valuation.self,
+                from: container,
+                forKey: .selectedValuations,
+                maximumCount: PortfolioAnalysisInput.maximumAssetCount,
+                description: "The rebalancing valuation collection exceeds its limit."
             ),
-            appliedExchangeRates: container.decode(
-                [AppliedExchangeRateEvidence].self,
-                forKey: .appliedExchangeRates
+            appliedExchangeRates: prismDecodeBoundedArray(
+                AppliedExchangeRateEvidence.self,
+                from: container,
+                forKey: .appliedExchangeRates,
+                maximumCount: Currency.allCases.count,
+                description: "The rebalancing rate collection exceeds its limit."
             ),
-            categories: container.decode(
-                [CategoryRebalancingMetric].self,
-                forKey: .categories
+            categories: prismDecodeBoundedArray(
+                CategoryRebalancingMetric.self,
+                from: container,
+                forKey: .categories,
+                maximumCount: AssetCategory.allCases.count,
+                description: "The rebalancing category collection exceeds its limit."
             ),
             targetAdjustmentSum: container.decode(
                 Money.self,

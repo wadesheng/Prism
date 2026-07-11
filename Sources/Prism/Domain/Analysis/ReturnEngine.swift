@@ -341,10 +341,19 @@ public struct TimeWeightedReturnResult: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let orderedPeriods = try container.decode([ReturnSubperiod].self, forKey: .orderedPeriods)
-        let encodedPeriodResults = try container.decode(
-            [TimeWeightedPeriodResult].self,
-            forKey: .periodResults
+        let orderedPeriods = try prismDecodeBoundedArray(
+            ReturnSubperiod.self,
+            from: container,
+            forKey: .orderedPeriods,
+            maximumCount: ReturnEngine.maximumTimeWeightedPeriodCount,
+            description: "The TWR period collection exceeds its limit."
+        )
+        let encodedPeriodResults = try prismDecodeBoundedArray(
+            TimeWeightedPeriodResult.self,
+            from: container,
+            forKey: .periodResults,
+            maximumCount: orderedPeriods.count,
+            description: "The derived TWR period collection exceeds its input limit."
         )
         let encodedCombinedReturn = try container.decode(ReturnValue.self, forKey: .combinedReturn)
         let encodedCurrency = try container.decodeIfPresent(Currency.self, forKey: .currency)
@@ -437,9 +446,12 @@ public struct MoneyWeightedReturnResult: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let orderedCashFlows = try container.decode(
-            [DatedCashFlow].self,
-            forKey: .orderedCashFlows
+        let orderedCashFlows = try prismDecodeBoundedArray(
+            DatedCashFlow.self,
+            from: container,
+            forKey: .orderedCashFlows,
+            maximumCount: ReturnEngine.maximumMoneyWeightedCashFlowCount,
+            description: "The XIRR cash-flow collection exceeds its limit."
         )
         let encodedRate = try container.decode(ReturnValue.self, forKey: .rate)
         let encodedCurrency = try container.decodeIfPresent(Currency.self, forKey: .currency)
@@ -515,6 +527,8 @@ public struct MoneyWeightedReturnResult: Codable, Equatable, Sendable {
 }
 
 public struct ReturnEngine: Sendable {
+    public static let maximumTimeWeightedPeriodCount = 10_000
+    public static let maximumMoneyWeightedCashFlowCount = 10_000
     public static let timeWeightedFormulaVersion = "time-weighted-return-v1"
     public static let moneyWeightedFormulaVersion = "money-weighted-return-v1"
 

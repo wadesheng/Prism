@@ -480,7 +480,13 @@ public struct FinancialHealthReport: Codable, Equatable, Sendable {
             referenceDate: container.decode(Date.self, forKey: .referenceDate),
             currency: container.decode(Currency.self, forKey: .currency),
             formulaVersion: container.decode(String.self, forKey: .formulaVersion),
-            metrics: container.decode([FinancialMetricResult].self, forKey: .metrics)
+            metrics: prismDecodeBoundedArray(
+                FinancialMetricResult.self,
+                from: container,
+                forKey: .metrics,
+                maximumCount: FinancialHealthMetricID.allCases.count,
+                description: "The financial-health metric collection exceeds its limit."
+            )
         )
     }
 }

@@ -106,15 +106,24 @@
 
 **Files:**
 - Create: `Sources/Prism/Domain/Analysis/AnalysisSnapshot.swift`
+- Create: `Sources/Prism/Domain/Analysis/BoundedDecoding.swift`
 - Create: `Sources/Prism/Domain/Analysis/DeterministicAnalysisReport.swift`
 - Create: `Sources/Prism/Services/Analysis/AnalysisPipeline.swift`
+- Modify: `Sources/Prism/Domain/Analysis/FinancialHealthEngine.swift`
+- Modify: `Sources/Prism/Domain/Analysis/PortfolioAnalysisEngine.swift`
+- Modify: `Sources/Prism/Domain/Analysis/ProfitLossEngine.swift`
+- Modify: `Sources/Prism/Domain/Analysis/ReturnEngine.swift`
+- Modify: `Sources/Prism/Domain/Analysis/RiskEngine.swift`
+- Modify: `Sources/Prism/Domain/Analysis/RiskContributionEngine.swift`
+- Modify: `Sources/Prism/Domain/Quality/DataQualityEvaluator.swift`
+- Modify: `Sources/Prism/Domain/Planning/RebalancingEngine.swift`
 - Test: `Tests/PrismTests/AnalysisPipelineTests.swift`
 
-- [ ] **Step 1: Write failing tests proving reports bind ledger revision, formula version, reference date, rates and deterministic outputs**
-- [ ] **Step 2: Verify missing pipeline failure**
-- [ ] **Step 3: Implement snapshot construction, quality gates and report generation; data gaps remain explicit rather than fabricated**
-- [ ] **Step 3a: Bind P&L, risk contribution, selected exchange-rate source timestamps, observation windows, freshness/completeness and every formula version into the immutable report**
-- [ ] **Step 4: Encode/decode a golden report and verify byte-stable sorted JSON fixtures**
+- [x] **Step 1: Write failing tests proving reports bind ledger revision, formula version, reference date, rates and deterministic outputs**
+- [x] **Step 2: Verify missing pipeline failure**
+- [x] **Step 3: Implement snapshot construction, quality gates and report generation; data gaps remain explicit rather than fabricated**
+- [x] **Step 3a: Bind P&L, risk contribution, selected exchange-rate source timestamps, observation windows, freshness/completeness and every formula version into the immutable report**
+- [x] **Step 4: Encode/decode a golden report and verify byte-stable sorted JSON fixtures**
 
 ### Task 6: Analysis and Goal UI
 

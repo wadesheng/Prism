@@ -514,9 +514,12 @@ public struct AnnualizedVolatilityResult: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let encoded = Self(
-            orderedReturns: try container.decode(
-                [PeriodReturnObservation].self,
-                forKey: .orderedReturns
+            orderedReturns: try prismDecodeBoundedArray(
+                PeriodReturnObservation.self,
+                from: container,
+                forKey: .orderedReturns,
+                maximumCount: RiskEngine.maximumObservationCount,
+                description: "The volatility observation collection exceeds its limit."
             ),
             frequency: try container.decode(RiskSamplingFrequency.self, forKey: .frequency),
             scope: try container.decode(RiskSeriesScope.self, forKey: .scope),
@@ -620,9 +623,12 @@ public struct MaximumDrawdownResult: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let encoded = Self(
-            orderedObservations: try container.decode(
-                [PortfolioNetValueObservation].self,
-                forKey: .orderedObservations
+            orderedObservations: try prismDecodeBoundedArray(
+                PortfolioNetValueObservation.self,
+                from: container,
+                forKey: .orderedObservations,
+                maximumCount: RiskEngine.maximumObservationCount,
+                description: "The drawdown observation collection exceeds its limit."
             ),
             scope: try container.decode(RiskSeriesScope.self, forKey: .scope),
             observationWindow: try container.decodeIfPresent(
@@ -729,12 +735,22 @@ public struct ConcentrationResult: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let orderedExposures = try prismDecodeBoundedArray(
+            ConcentrationExposure.self,
+            from: container,
+            forKey: .orderedExposures,
+            maximumCount: RiskEngine.maximumConcentrationExposureCount,
+            description: "The concentration exposure collection exceeds its limit."
+        )
         let encoded = Self(
-            orderedExposures: try container.decode(
-                [ConcentrationExposure].self,
-                forKey: .orderedExposures
+            orderedExposures: orderedExposures,
+            weights: try prismDecodeBoundedArray(
+                ConcentrationWeight.self,
+                from: container,
+                forKey: .weights,
+                maximumCount: orderedExposures.count,
+                description: "The concentration weight collection exceeds its input limit."
             ),
-            weights: try container.decode([ConcentrationWeight].self, forKey: .weights),
             totalExposure: try container.decodeIfPresent(Money.self, forKey: .totalExposure),
             positiveExposureCount: try container.decode(
                 Int.self,
@@ -783,6 +799,8 @@ public struct ConcentrationResult: Codable, Equatable, Sendable {
 }
 
 public struct RiskEngine: Sendable {
+    public static let maximumObservationCount = 10_000
+    public static let maximumConcentrationExposureCount = 10_000
     public static let volatilityFormulaVersion = "annualized-volatility-v1"
     public static let drawdownFormulaVersion = "maximum-drawdown-v1"
     public static let concentrationFormulaVersion = "concentration-v1"

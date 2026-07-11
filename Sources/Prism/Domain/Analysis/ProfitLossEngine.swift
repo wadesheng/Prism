@@ -463,9 +463,35 @@ public struct ProfitLossResult: Codable, Equatable, Sendable {
     }
 
     public init(from decoder: Decoder) throws {
+        try self.init(
+            from: decoder,
+            maximumTransactionCountForAsset: { _ in
+                ProfitLossEngine.maximumTransactionCount
+            }
+        )
+    }
+
+    init(
+        from decoder: Decoder,
+        expectedTransactionCounts: [UUID: Int],
+        remainingTransactionBudget: Int
+    ) throws {
+        try self.init(
+            from: decoder,
+            maximumTransactionCountForAsset: { assetID in
+                min(expectedTransactionCounts[assetID] ?? 0, remainingTransactionBudget)
+            }
+        )
+    }
+
+    private init(
+        from decoder: Decoder,
+        maximumTransactionCountForAsset: (UUID) -> Int
+    ) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let assetID = try container.decode(UUID.self, forKey: .assetID)
         let encoded = Self(
-            assetID: try container.decode(UUID.self, forKey: .assetID),
+            assetID: assetID,
             currency: try container.decode(Currency.self, forKey: .currency),
             recordedQuantity: try container.decodeIfPresent(Decimal.self, forKey: .recordedQuantity),
             recordedCostBasis: try container.decodeIfPresent(Money.self, forKey: .recordedCostBasis),
@@ -473,9 +499,12 @@ public struct ProfitLossResult: Codable, Equatable, Sendable {
                 PositionHistoryCoverage.self,
                 forKey: .historyCoverage
             ),
-            orderedTransactions: try container.decode(
-                [PositionTransaction].self,
-                forKey: .orderedTransactions
+            orderedTransactions: try prismDecodeBoundedArray(
+                PositionTransaction.self,
+                from: container,
+                forKey: .orderedTransactions,
+                maximumCount: maximumTransactionCountForAsset(assetID),
+                description: "The P&L transaction collection exceeds its limit."
             ),
             currentValuation: try container.decodeIfPresent(
                 Valuation.self,
@@ -569,6 +598,7 @@ public struct ProfitLossResult: Codable, Equatable, Sendable {
 }
 
 public struct ProfitLossEngine: Sendable {
+    public static let maximumTransactionCount = AnalysisInputState.maximumTransactionCount
     public static let formulaVersion = "profit-loss-v1"
     public static let costBasisPolicy = PositionCostBasisPolicy.analyticsAverageCostV1
 

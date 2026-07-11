@@ -318,11 +318,10 @@ public struct PortfolioAnalysisResult: Codable, Equatable, Sendable {
                 PortfolioAnalysisSection<FinancialHealthReport>.self,
                 forKey: .financialHealth
             ),
-            profitLoss: try portfolioAnalysisDecodeBoundedSection(
-                ProfitLossResult.self,
+            profitLoss: try portfolioAnalysisDecodeProfitLossSection(
                 forKey: .profitLoss,
                 from: container,
-                maximum: input.portfolio.assets.count
+                input: input
             ),
             concentration: try container.decode(
                 PortfolioAnalysisSection<ConcentrationResult>.self,
@@ -771,6 +770,68 @@ private func portfolioAnalysisDecodeBoundedSection<
                 maximum: maximum
             )
         )
+    case .unavailable:
+        return .unavailable(
+            reason: try sectionContainer.decode(
+                PortfolioAnalysisUnavailableReason.self,
+                forKey: .reason
+            )
+        )
+    }
+}
+
+private func portfolioAnalysisDecodeProfitLossSection<Key: CodingKey>(
+    forKey key: Key,
+    from container: KeyedDecodingContainer<Key>,
+    input: PortfolioAnalysisInput
+) throws -> PortfolioAnalysisSection<[ProfitLossResult]> {
+    let sectionDecoder = try container.superDecoder(forKey: key)
+    let sectionContainer = try sectionDecoder.container(
+        keyedBy: PortfolioAnalysisSectionCodingKeys.self
+    )
+    switch try sectionContainer.decode(
+        PortfolioAnalysisSectionKind.self,
+        forKey: .kind
+    ) {
+    case .available:
+        let valuesDecoder = try sectionContainer.superDecoder(forKey: .value)
+        var valuesContainer = try valuesDecoder.unkeyedContainer()
+        let maximumResultCount = input.portfolio.assets.count
+        if let count = valuesContainer.count, count > maximumResultCount {
+            throw DecodingError.dataCorrupted(
+                .init(
+                    codingPath: valuesDecoder.codingPath,
+                    debugDescription: "The P&L result collection exceeds its limit."
+                )
+            )
+        }
+        var remainingByAsset = Dictionary(
+            grouping: input.analysisInputState.activeTransactions,
+            by: \.assetID
+        ).mapValues(\.count)
+        var remainingTotal = input.analysisInputState.activeTransactions.count
+        var results: [ProfitLossResult] = []
+        results.reserveCapacity(min(valuesContainer.count ?? 0, maximumResultCount))
+        while !valuesContainer.isAtEnd {
+            guard results.count < maximumResultCount else {
+                throw DecodingError.dataCorrupted(
+                    .init(
+                        codingPath: valuesDecoder.codingPath,
+                        debugDescription: "The P&L result collection exceeds its limit."
+                    )
+                )
+            }
+            let result = try ProfitLossResult(
+                from: valuesContainer.superDecoder(),
+                expectedTransactionCounts: remainingByAsset,
+                remainingTransactionBudget: remainingTotal
+            )
+            let transactionCount = result.orderedTransactions.count
+            remainingTotal -= transactionCount
+            remainingByAsset[result.assetID, default: 0] -= transactionCount
+            results.append(result)
+        }
+        return .available(results)
     case .unavailable:
         return .unavailable(
             reason: try sectionContainer.decode(

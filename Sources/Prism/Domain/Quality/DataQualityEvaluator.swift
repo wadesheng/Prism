@@ -26,7 +26,15 @@ public struct DataQualityEvaluator: Sendable {
         exchangeRateBook: ExchangeRateBook
     ) throws -> [DataQualityIssue] {
         var issues: [DataQualityIssue] = []
-        let latestValuations = portfolio.latestValuationsByAssetID
+        let latestValuations = portfolio.valuations
+            .filter { $0.asOf <= referenceDate }
+            .reduce(into: [UUID: Valuation]()) { latest, valuation in
+                if let existing = latest[valuation.assetID],
+                   existing.asOf >= valuation.asOf {
+                    return
+                }
+                latest[valuation.assetID] = valuation
+            }
 
         for asset in portfolio.activeAssets {
             if asset.category != .cash, asset.costBasis == nil {

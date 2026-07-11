@@ -143,8 +143,8 @@ public struct RiskContributionInput: Codable, Equatable, Sendable {
                 actual: workUnits
             )
         }
-        self.series = series
-        self.weights = weights
+        self.series = RiskContributionEngine.canonicalSeries(series)
+        self.weights = RiskContributionEngine.canonicalWeights(weights)
         self.frequency = frequency
         self.scope = scope
         self.asOf = asOf
@@ -1466,7 +1466,7 @@ public struct RiskContributionEngine: Sendable {
         }
     }
 
-    private static func canonicalSeries(
+    fileprivate static func canonicalSeries(
         _ input: [RiskAssetReturnSeries]
     ) -> [RiskAssetReturnSeries] {
         input.map { item in
@@ -1478,7 +1478,9 @@ public struct RiskContributionEngine: Sendable {
         }.sorted(by: seriesPrecedes)
     }
 
-    private static func canonicalWeights(_ input: [RiskAssetWeight]) -> [RiskAssetWeight] {
+    fileprivate static func canonicalWeights(
+        _ input: [RiskAssetWeight]
+    ) -> [RiskAssetWeight] {
         input.sorted { lhs, rhs in
             let lhsID = lhs.assetID.uuidString
             let rhsID = rhs.assetID.uuidString
