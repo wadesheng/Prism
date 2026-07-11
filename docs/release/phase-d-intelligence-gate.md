@@ -40,7 +40,7 @@
 - [x] Debug 全量测试通过（587 tests / 56 suites）。
 - [x] `swift build -c release` 成功。
 - [x] `./script/build_and_run.sh --verify` 成功启动 `Prism.app` 前台进程。
-- [x] Phase D Release 最大负载基准通过。
+- [x] Phase D Release 最大负载基准通过；正式入口 `./script/run_performance_gates.sh` 固定启用阈值并使用独立过滤进程，避免全套并行测试污染进程生命周期 RSS。
 - [x] 最终 `git diff --check` 无输出。
 
 ## 安全、隐私与许可

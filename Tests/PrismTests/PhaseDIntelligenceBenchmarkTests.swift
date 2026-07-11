@@ -17,12 +17,14 @@ struct PhaseDIntelligenceBenchmarkTests {
         )
         let result = try await IntelligenceBenchmarkRunner.run(fixture)
 
-        #expect(result.relationshipMaximumMilliseconds < 2_000)
-        #expect(result.briefMaximumMilliseconds < 500)
-        #expect(result.encryptedRoundTripMaximumMilliseconds < 2_000)
-        #expect(result.coldLoadMilliseconds < 2_500)
-        #expect(result.rssMaximumMilliseconds < 500)
-        #expect(result.maximumResidentBytes < 512 * 1_024 * 1_024)
+        if PerformanceAssertionGate.isEnabled {
+            #expect(result.relationshipMaximumMilliseconds < 2_000)
+            #expect(result.briefMaximumMilliseconds < 500)
+            #expect(result.encryptedRoundTripMaximumMilliseconds < 2_000)
+            #expect(result.coldLoadMilliseconds < 2_500)
+            #expect(result.rssMaximumMilliseconds < 500)
+            #expect(result.maximumResidentBytes < 512 * 1_024 * 1_024)
+        }
 #endif
     }
 }

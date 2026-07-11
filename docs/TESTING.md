@@ -5,6 +5,7 @@
 ```bash
 swift test
 swift build -c release
+./script/run_performance_gates.sh
 ./script/build_and_run.sh --verify
 git diff --check
 ```
@@ -38,7 +39,7 @@ Sanitizer 结果只证明测试已执行路径没有触发其可检测的问题�
 
 ```bash
 swift test --filter 'CSVImportTests|ImportBatchTests|AssetImportStoreTests|AssetImportWorkflowTests'
-swift test -c release --filter AssetImportBenchmarkTests
+./script/run_performance_gates.sh
 ```
 
 ## 首次启动门禁
@@ -150,7 +151,7 @@ swift test --filter Market
 swift test --filter TwelveDataQuoteProviderTests
 swift test --filter ECBReferenceFXProviderTests
 swift test --filter EncryptedSQLiteLedgerRepositoryTests
-swift test --filter PhaseCMarketBenchmarkTests
+./script/run_performance_gates.sh
 ```
 
 ## 本地提醒与系统投递门禁
@@ -193,16 +194,19 @@ Phase B 固定负载：
 
 基准结果必须记录测试日期、硬件、Swift 版本、命令、中位延迟、最慢延迟和峰值内存，不只保留“通过”结论。当前基线将在下方表格中写入：
 
+正式性能门只有一个入口：`./script/run_performance_gates.sh`。脚本在内部固定设置 `PRISM_ASSERT_PERFORMANCE=1`，并用五个独立 Release 测试进程依次运行 Phase B、Phase C、资产导入、加密备份和 Phase D 基准；任一进程失败时脚本立即失败。不要用普通 `swift test` 结果代替该脚本。普通全量测试仍执行最大负载的功能正确性断言并打印观测值，但不使用会被其他并行套件污染的墙钟或进程生命周期 `ru_maxrss` 判定发布失败。
+
 | 日期 | 硬件 | 负载 | 延迟 | 峰值内存 | 命令 |
 | --- | --- | --- | --- | --- | --- |
-| 2026-07-11 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 10k 交易（买/卖/费用）+ 5k 估值，Release，5 次 | 中位 22.476 ms；最慢 22.907 ms | max RSS 69.0 MiB；peak footprint 15.4 MiB | `/usr/bin/time -l swift test -c release --filter PhaseBBenchmarkTests` |
-| 2026-07-11 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 1k 映射持仓提案 + AppStore/加密 SQLite 原子应用；10k 行情缓存规范化 + 加密 CAS 保存/解密加载，Release，5 次 | 应用刷新中位 20.558 ms、最慢 21.008 ms；加密缓存中位 351.089 ms、最慢 353.525 ms；密文 4,439,002 bytes | max RSS 123.5 MiB；peak footprint 17.2 MiB | `/usr/bin/time -l swift test -c release --filter PhaseCMarketBenchmarkTests` |
-| 2026-07-11 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 600k PBKDF2-HMAC-SHA256 + ChaChaPoly 账本备份往返，Release | seal 90.692 ms；open 90.043 ms；样本密文 2,400 bytes | 测试内墙钟指标 | `swift test -c release --filter PrismBackupServiceTests.productionPerformance` |
-| 2026-07-11 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 10k CSV 资产行解析、指纹、提案与单次内存 CAS 应用，Release | 预览 2,274.591 ms；应用 12.211 ms | 测试内墙钟指标 | `swift test -c release --filter AssetImportBenchmarkTests` |
+| 2026-07-11 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 10k 交易（买/卖/费用）+ 5k 估值，Release，5 次 | 中位 22.476 ms；最慢 22.907 ms | max RSS 69.0 MiB；peak footprint 15.4 MiB | `./script/run_performance_gates.sh` |
+| 2026-07-11 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 1k 映射持仓提案 + AppStore/加密 SQLite 原子应用；10k 行情缓存规范化 + 加密 CAS 保存/解密加载，Release，5 次 | 应用刷新中位 20.519 ms、最慢 20.856 ms；加密缓存中位 343.180 ms、最慢 346.181 ms；密文 4,439,002 bytes | 独立测试进程 | `./script/run_performance_gates.sh` |
+| 2026-07-11 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 600k PBKDF2-HMAC-SHA256 + ChaChaPoly 账本备份往返，Release | seal 91.298 ms；open 90.609 ms；样本密文 2,528 bytes | 独立测试进程 | `./script/run_performance_gates.sh` |
+| 2026-07-11 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 10k CSV 资产行解析、指纹、提案与单次内存 CAS 应用，Release | 预览 2,280.883 ms；应用 12.664 ms | 独立测试进程 | `./script/run_performance_gates.sh` |
+| 2026-07-11 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 10k 资讯、50k 关系、365 份简报、500 条 RSS 与五次独立加密缓存往返，Release | 关系中位 1,769.230 ms、最慢 1,773.291 ms；冷加载 1,968.715 ms；RSS 最慢 120.835 ms | 独立进程 max RSS 461,144,064 bytes | `./script/run_performance_gates.sh` |
 
 内存数据来自已缓存 Release 构建的第二次运行，避免把 Swift 编译器的峰值计入应用基准。首次含编译运行的引擎中位延迟为 22.172 ms，与缓存运行一致。
 
-Phase C 基准同样使用已缓存的 Release 测试包。刷新路径覆盖 Provider 分批、提案验证、AppStore 和加密 SQLite 原子写入；缓存路径覆盖生产 ChaChaPoly 密文、CAS、原子文件替换和解密加载。RSS 是整个测试进程的保守上界；`peak footprint` 和测试内部墙钟指标用于比较后续回归，不代表 Provider 网络延迟。
+Phase C 基准同样使用已缓存的 Release 测试包。刷新路径覆盖 Provider 分批、提案验证、AppStore 和加密 SQLite 原子写入；缓存路径覆盖生产 ChaChaPoly 密文、CAS、原子文件替换和解密加载。RSS 是对应独立测试进程的保守上界；`peak footprint` 和测试内部墙钟指标用于比较后续回归，不代表 Provider 网络延迟。
 
 ## macOS 运行时验收
 

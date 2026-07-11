@@ -142,8 +142,10 @@ struct PrismBackupServiceTests {
         let openDuration = openStart.duration(to: clock.now)
 
         #expect(payload.snapshot == snapshot)
-        #expect(sealDuration < .seconds(2))
-        #expect(openDuration < .seconds(2))
+        if PerformanceAssertionGate.isEnabled {
+            #expect(sealDuration < .seconds(2))
+            #expect(openDuration < .seconds(2))
+        }
         print(
             "PRISM_BACKUP_BENCHMARK seal_ms=\(milliseconds(sealDuration)) "
                 + "open_ms=\(milliseconds(openDuration)) bytes=\(data.count)"

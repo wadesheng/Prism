@@ -771,7 +771,7 @@ git commit -m "feat: add holdings intelligence workspace"
 
 - [x] **Step 2: Run the benchmark in Release and verify the initial gate failure**
 
-Run: `swift test -c release --filter PhaseDIntelligenceBenchmarkTests`
+Run: `./script/run_performance_gates.sh`
 
 Expected: FAIL until fixture, runner and measured limits are implemented.
 
@@ -781,7 +781,7 @@ Measure provider normalization, deduplication, relationship construction, brief 
 
 - [x] **Step 4: Run the complete commercial gate**
 
-Run: `swift test && swift test -c release --filter PhaseDIntelligenceBenchmarkTests && swift build -c release && git diff --check`
+Run the commands separately: `swift test`, `./script/run_performance_gates.sh`, `swift build -c release`, and `git diff --check`.
 
 Expected: all tests PASS, benchmark within documented limits, Release build succeeds, and diff check produces no output.
 

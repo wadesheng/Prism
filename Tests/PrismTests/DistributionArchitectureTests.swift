@@ -23,4 +23,41 @@ struct DistributionArchitectureTests {
         #expect(verify.contains("ARCHITECTURES\" == \"arm64"))
         #expect(!verify.contains("required_architecture in arm64 x86_64"))
     }
+
+    @Test("Official performance entry point enables every isolated Release gate")
+    func performanceGateEntryPoint() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let script = try String(
+            contentsOf: root.appending(path: "script/run_performance_gates.sh"),
+            encoding: .utf8
+        )
+
+        #expect(script.contains("set -euo pipefail"))
+        #expect(script.contains("export PRISM_ASSERT_PERFORMANCE=1"))
+        for filter in [
+            "PhaseBBenchmarkTests",
+            "PhaseCMarketBenchmarkTests",
+            "AssetImportBenchmarkTests",
+            "PrismBackupServiceTests.productionPerformance",
+            "PhaseDIntelligenceBenchmarkTests",
+        ] {
+            #expect(script.contains("\"\(filter)\""))
+        }
+
+        let testingGuide = try String(
+            contentsOf: root.appending(path: "docs/TESTING.md"),
+            encoding: .utf8
+        )
+        let phaseDPlan = try String(
+            contentsOf: root.appending(
+                path: "docs/superpowers/plans/2026-07-11-holdings-intelligence-daily-brief.md"
+            ),
+            encoding: .utf8
+        )
+        #expect(testingGuide.contains("./script/run_performance_gates.sh"))
+        #expect(phaseDPlan.contains("./script/run_performance_gates.sh"))
+    }
 }

@@ -61,8 +61,10 @@ struct AssetImportBenchmarkTests {
                 + "preview_ms=\(String(format: "%.3f", previewMilliseconds)) "
                 + "apply_ms=\(String(format: "%.3f", applyMilliseconds))"
         )
-        #expect(previewMilliseconds < 10_000)
-        #expect(applyMilliseconds < 10_000)
+        if PerformanceAssertionGate.isEnabled {
+            #expect(previewMilliseconds < 10_000)
+            #expect(applyMilliseconds < 10_000)
+        }
     }
 
     private func milliseconds(since started: ContinuousClock.Instant) -> Double {

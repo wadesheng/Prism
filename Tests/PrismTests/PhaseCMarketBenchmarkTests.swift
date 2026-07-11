@@ -124,8 +124,10 @@ struct PhaseCMarketBenchmarkTests {
         #expect(store.snapshot?.revision == ledger.revision + 5)
         #expect(store.snapshot?.portfolio.valuations.count == 1_000)
         #expect(decodedCount == MarketCacheSnapshot.maximumQuoteCount)
-        #expect(refresh.maximum < 5_000)
-        #expect(cache.maximum < 5_000)
+        if PerformanceAssertionGate.isEnabled {
+            #expect(refresh.maximum < 5_000)
+            #expect(cache.maximum < 5_000)
+        }
     }
 
     private func milliseconds(since started: ContinuousClock.Instant) -> Double {
