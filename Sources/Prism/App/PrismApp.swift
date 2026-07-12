@@ -94,6 +94,10 @@ private struct BootstrapView: View {
                     }
                 },
                 localDiagnosticsController: context.localDiagnosticsController,
+                advisorController: context.advisorController,
+                advisorFailureMessage: context.advisorFailureMessage,
+                isPreparingAdvisor: context.isPreparingAdvisor,
+                retryAdvisor: { await context.prepareAdvisor() },
                 reminderPreferences: reminderPreferences,
                 reminderNotificationController: reminderNotificationController
             )

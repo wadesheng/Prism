@@ -5,6 +5,22 @@ import Testing
 
 @Suite("Advisor analysis input")
 struct AdvisorAnalysisInputTests {
+    @Test("Disclosure contract covers every encoded field path and approved metric identifier")
+    func disclosureContractCoversWireSchema() throws {
+        let input = try AdvisorTestSupport.input()
+        let encoded = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(input)) as? [String: Any]
+        )
+        let actualPaths = recursiveFieldPaths(encoded)
+
+        #expect(actualPaths.isSubset(of: AdvisorAnalysisInputDisclosure.fieldPathAllowlist))
+        #expect(Set(input.metrics.map(\.id)).isSubset(of: AdvisorAnalysisInputDisclosure.metricIDs))
+        #expect(AdvisorAnalysisInputDisclosure.valueDisclosure.contains("数值"))
+        #expect(AdvisorAnalysisInputDisclosure.valueDisclosure.contains("枚举"))
+        #expect(AdvisorAnalysisInputDisclosure.groups.flatMap(\.fieldPaths).contains("canonicalDigest"))
+        #expect(AdvisorAnalysisInputDisclosure.groups.flatMap(\.fieldPaths).contains("proposal.tasks[].priority"))
+    }
+
     @Test("Only the trusted builder constructs an encodable canonical root")
     func builderOnlyRoot() throws {
         #expect(!(AdvisorAnalysisInput.self is any Decodable.Type))
@@ -285,5 +301,22 @@ struct AdvisorAnalysisInputTests {
         return SHA256.hash(data: try encoder.encode(payload))
             .map { String(format: "%02x", $0) }
             .joined()
+    }
+
+    private func recursiveFieldPaths(_ value: Any, prefix: String = "") -> Set<String> {
+        if let object = value as? [String: Any] {
+            return object.reduce(into: Set<String>()) { result, pair in
+                let path = prefix.isEmpty ? pair.key : "\(prefix).\(pair.key)"
+                result.insert(path)
+                result.formUnion(recursiveFieldPaths(pair.value, prefix: path))
+            }
+        }
+        if let array = value as? [Any] {
+            let arrayPath = "\(prefix)[]"
+            return array.reduce(into: Set([arrayPath])) {
+                $0.formUnion(recursiveFieldPaths($1, prefix: arrayPath))
+            }
+        }
+        return []
     }
 }

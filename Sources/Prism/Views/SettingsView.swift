@@ -18,6 +18,14 @@ struct SettingsView: View {
             )
                 .tabItem { Label("常规", systemImage: "gearshape") }
 
+            CloudAdvisorSettingsView(
+                controller: context.advisorController,
+                initializationFailureMessage: context.advisorFailureMessage,
+                isPreparing: context.isPreparingAdvisor,
+                retryInitialization: { await context.prepareAdvisor() }
+            )
+            .tabItem { Label("云分析", systemImage: "sparkles") }
+
             PrivacySettingsView()
                 .tabItem { Label("隐私", systemImage: "hand.raised") }
 

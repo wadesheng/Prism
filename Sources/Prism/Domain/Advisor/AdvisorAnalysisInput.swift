@@ -399,6 +399,123 @@ public struct AdvisorProposalReference: Codable, Equatable, Sendable {
     }
 }
 
+struct AdvisorAnalysisInputDisclosureGroup: Equatable, Sendable, Identifiable {
+    let title: String
+    let fieldPaths: [String]
+    let approvedIdentifiers: [String]
+
+    var id: String { title }
+
+    init(
+        title: String,
+        fieldPaths: [String],
+        approvedIdentifiers: [String] = []
+    ) {
+        self.title = title
+        self.fieldPaths = fieldPaths
+        self.approvedIdentifiers = approvedIdentifiers
+    }
+}
+
+enum AdvisorAnalysisInputDisclosure {
+    static let valueDisclosure =
+        "发送这些字段对应的脱敏数值、日期、布尔值和枚举状态；不是只发送项目数量。"
+    static let releaseBoundaryDisclosure =
+        "首版 officialNewsItemIDs 固定为空，不联合资讯生成分析。"
+
+    static let metricIDs: Set<String> = [
+        "balance.totalAssets", "balance.totalLiabilities", "balance.netWorth",
+        "cashFlow.stableMonthlyIncome", "cashFlow.variableMonthlyIncome",
+        "cashFlow.totalIncome", "cashFlow.necessaryExpenses",
+        "cashFlow.discretionaryExpenses", "cashFlow.monthlyDebtPayments",
+        "cashFlow.totalExpenses", "cashFlow.netCashFlow",
+        "health.emergencyFundMonths", "health.debtRatio",
+        "health.debtServicePressure", "health.savingsRate",
+        "return.timeWeighted", "return.moneyWeighted",
+        "risk.volatility.annualized", "risk.volatility.sampleCount",
+        "risk.volatility.frequency", "risk.volatility.scope",
+        "risk.volatility.windowStart", "risk.volatility.windowEnd",
+        "risk.drawdown.maximum", "risk.drawdown.observationCount",
+        "risk.drawdown.scope", "risk.drawdown.windowStart", "risk.drawdown.windowEnd",
+        "risk.contribution.portfolioVolatility", "risk.contribution.sampleCount",
+        "concentration.largestShare", "concentration.hhi",
+        "concentration.positiveExposureCount",
+        "stress.baseline.totalAssets", "stress.baseline.totalLiabilities",
+        "stress.baseline.netWorth", "stress.baseline.liquidAssets",
+        "stress.baseline.monthlyIncome", "stress.baseline.necessaryExpenses",
+        "stress.baseline.lifestyleExpenses", "stress.baseline.monthlyDebtPayments",
+        "stress.baseline.debtServicePressure",
+        "stress.stressed.totalAssets", "stress.stressed.totalLiabilities",
+        "stress.stressed.netWorth", "stress.stressed.liquidAssets",
+        "stress.stressed.monthlyIncome", "stress.stressed.necessaryExpenses",
+        "stress.stressed.lifestyleExpenses", "stress.stressed.monthlyDebtPayments",
+        "stress.stressed.debtServicePressure",
+        "stress.impact.netWorthChange", "stress.impact.liquidityChange",
+        "stress.impact.immediateLiquidityShortfall", "stress.impact.nominalGoalGap",
+        "stress.impact.maximumSustainableDuration", "stress.impact.lifestyleRunway",
+        "stress.impact.survivesScenarioDuration",
+        "quality.severity.info.count", "quality.severity.warning.count",
+        "quality.severity.critical.count",
+        "quality.kind.missingCost.count", "quality.kind.missingValuation.count",
+        "quality.kind.staleValuation.count", "quality.kind.missingExchangeRate.count",
+        "quality.kind.orphanValuation.count",
+    ]
+
+    static let groups: [AdvisorAnalysisInputDisclosureGroup] = [
+        AdvisorAnalysisInputDisclosureGroup(
+            title: "根元数据与审计",
+            fieldPaths: [
+                "schemaVersion", "sourceLedgerRevision", "formulaVersion",
+                "reportingCurrency", "generatedAt", "canonicalDigest",
+                "sentFieldNames", "sentFieldNames[]",
+            ]
+        ),
+        AdvisorAnalysisInputDisclosureGroup(
+            title: "匿名聚合指标",
+            fieldPaths: [
+                "metrics", "metrics[]", "metrics[].id", "metrics[].value", "metrics[].unit",
+            ],
+            approvedIdentifiers: metricIDs.sorted()
+        ),
+        AdvisorAnalysisInputDisclosureGroup(
+            title: "类别配置",
+            fieldPaths: [
+                "allocations", "allocations[]", "allocations[].id", "allocations[].category",
+                "allocations[].currentWeight", "allocations[].minimumWeight",
+                "allocations[].targetWeight", "allocations[].maximumWeight",
+                "allocations[].status", "allocations[].adjustmentToBoundary",
+                "allocations[].adjustmentToTarget",
+            ]
+        ),
+        AdvisorAnalysisInputDisclosureGroup(
+            title: "匿名目标",
+            fieldPaths: [
+                "goals", "goals[]", "goals[].id", "goals[].kind", "goals[].priority",
+                "goals[].targetDate", "goals[].targetDate.year", "goals[].targetDate.month",
+                "goals[].targetDate.day", "goals[].fundingGap",
+                "goals[].suggestedMonthlyContribution", "goals[].planStatus",
+            ]
+        ),
+        AdvisorAnalysisInputDisclosureGroup(
+            title: "确定性计划引用",
+            fieldPaths: [
+                "proposal", "proposal.fingerprint", "proposal.sourceLedgerRevision",
+                "proposal.formulaVersion", "proposal.tasks", "proposal.tasks[]",
+                "proposal.tasks[].id", "proposal.tasks[].category", "proposal.tasks[].priority",
+            ]
+        ),
+        AdvisorAnalysisInputDisclosureGroup(
+            title: "数据缺口、资讯空占位与置信上限",
+            fieldPaths: [
+                "dataGapIDs", "dataGapIDs[]", "officialNewsItemIDs",
+                "officialNewsItemIDs[]", "maximumAllowedConfidence",
+            ]
+        ),
+    ]
+
+    static let fieldPathAllowlist = Set(groups.flatMap(\.fieldPaths))
+}
+
 public struct AdvisorAnalysisInput: Encodable, Equatable, Sendable {
     public static let currentSchemaVersion = 1
     public static let versionOneSentFieldNames = [

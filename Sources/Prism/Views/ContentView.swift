@@ -9,6 +9,10 @@ struct ContentView: View {
     let intelligenceFailureMessage: String?
     let retryIntelligence: (() async -> Void)?
     let localDiagnosticsController: LocalDiagnosticsController?
+    let advisorController: AdvisorAnalysisController?
+    let advisorFailureMessage: String?
+    let isPreparingAdvisor: Bool
+    let retryAdvisor: () async -> Void
     let reminderPreferences: ReminderPreferences
     let reminderNotificationController: ReminderNotificationController
     @State private var selection = AppSection.initial
@@ -136,7 +140,11 @@ struct ContentView: View {
                             store: store,
                             snapshot: snapshot,
                             referenceDate: referenceDate,
-                            diagnostics: localDiagnosticsController
+                            diagnostics: localDiagnosticsController,
+                            advisorController: advisorController,
+                            advisorFailureMessage: advisorFailureMessage,
+                            isPreparingAdvisor: isPreparingAdvisor,
+                            retryAdvisor: retryAdvisor
                         )
                     case .plans:
                         PlansWorkspaceView(

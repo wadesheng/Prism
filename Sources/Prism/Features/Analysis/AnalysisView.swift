@@ -6,6 +6,10 @@ struct AnalysisView: View {
     let snapshot: LedgerSnapshot
     let referenceDate: Date
     let diagnostics: LocalDiagnosticsController?
+    let advisorController: AdvisorAnalysisController?
+    let advisorFailureMessage: String?
+    let isPreparingAdvisor: Bool
+    let retryAdvisor: () async -> Void
 
     @State private var evidence = AnalysisEvidenceInput.empty
     @State private var evidenceRevision = 0
@@ -14,6 +18,7 @@ struct AnalysisView: View {
     @State private var showInputEditor = false
     @State private var showStressEditor = false
     @State private var showActionPlanConfirmation = false
+    @State private var advisorProposal: ActionPlanProposal?
 
     private let moneyFormatter = MoneyFormatter()
 
@@ -55,11 +60,11 @@ struct AnalysisView: View {
             }
         }
         .sheet(isPresented: $showActionPlanConfirmation) {
-            if let proposal = actionPlanProposal {
+            if let proposal = advisorProposal ?? actionPlanProposal {
                 ActionPlanConfirmationView(
                     store: store,
                     proposal: proposal,
-                    referenceDate: referenceDate,
+                    referenceDate: proposal.generatedAt,
                     diagnostics: diagnostics
                 )
             } else {
@@ -70,6 +75,9 @@ struct AnalysisView: View {
                 )
                 .frame(minWidth: 520, minHeight: 360)
             }
+        }
+        .onChange(of: showActionPlanConfirmation) { _, isPresented in
+            if !isPresented { advisorProposal = nil }
         }
         .task(
             id: AnalysisViewTaskID(
@@ -93,6 +101,17 @@ struct AnalysisView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 header(report: report, presentation: presentation)
+                AdvisorAnalysisCard(
+                    controller: advisorController,
+                    initializationFailureMessage: advisorFailureMessage,
+                    isPreparing: isPreparingAdvisor,
+                    ledgerSnapshot: snapshot,
+                    retryInitialization: retryAdvisor,
+                    openDeterministicProposal: { proposal in
+                        advisorProposal = proposal
+                        showActionPlanConfirmation = true
+                    }
+                )
 
                 Text("财务健康")
                     .font(.title3.weight(.semibold))

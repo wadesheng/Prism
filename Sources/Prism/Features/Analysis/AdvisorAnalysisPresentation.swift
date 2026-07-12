@@ -1,0 +1,377 @@
+import Foundation
+
+enum AdvisorAnalysisPhase: Equatable, Sendable {
+    case loading
+    case report
+    case generating
+    case stale
+    case failure
+    case ready
+    case missingKey
+}
+
+struct AdvisorAnalysisPresentation: Equatable, Sendable {
+    static let privacyDisclosure =
+        "Prism 只向 OpenAI 发送脱敏结构化指标；这些指标仅包含脱敏结构化聚合结果，不发送资产名称、证券代码、交易明细、账户信息、备注或本地路径。请求明确设置 store:false；这不保证 OpenAI 的所有保留均关闭，OpenAI 仍可能依据其数据控制、滥用监测与组织策略处理或保留部分数据。"
+    static let billingDisclosure =
+        "这是 BYOK 功能：API 使用费用由你的 OpenAI 账户承担，Prism 不代收 API 费用。"
+    static let analysisDisclosure =
+        "发送脱敏结构化聚合指标；请求设置 store:false；用量计入你的 OpenAI 账户。"
+    static let cancellationDisclosure =
+        "取消仅停止本地等待，请求已接收仍可能产生 API 用量。"
+
+    let phase: AdvisorAnalysisPhase
+    let report: AdvisorReportPresentation?
+    let isGenerating: Bool
+    let canGenerate: Bool
+    let canCancel: Bool
+    let showsSettings: Bool
+    let statusMessage: String?
+    let secondaryMessage: String?
+    let staleMessage: String?
+
+    static func present(
+        keyStatus: AdvisorKeyStatus,
+        connectionStatus: AdvisorConnectionStatus,
+        generationStatus: AdvisorGenerationStatus,
+        latestReport: AdvisorReport?,
+        staleMetadata: AdvisorReportMetadata?,
+        initializationFailure: String?,
+        isPreparing: Bool,
+        ledgerSnapshot: LedgerSnapshot? = nil
+    ) -> AdvisorAnalysisPresentation {
+        let generating = generationStatus == .generating
+        let generationError = generationStatus.failure
+        let connectionError = connectionStatus.failure
+        let canGenerate = keyStatus == .configured && !generating && !isPreparing
+
+        if let latestReport, let ledgerSnapshot,
+           latestReport.sourceLedgerRevision != ledgerSnapshot.revision
+            || latestReport.catalog.sourceLedgerRevision != ledgerSnapshot.revision
+            || latestReport.catalog.formulaVersion != DeterministicAnalysisReport.formulaVersion {
+            let generated = Self.dateFormatter.string(from: latestReport.audit.generatedAt)
+            return AdvisorAnalysisPresentation(
+                phase: .stale,
+                report: nil,
+                isGenerating: generating,
+                canGenerate: canGenerate,
+                canCancel: generating,
+                showsSettings: keyStatus != .configured,
+                statusMessage: generating
+                    ? "正在生成当前账本的新分析；旧报告已失效。"
+                    : "本地报告与当前账本不一致，需要重新生成。",
+                secondaryMessage: nil,
+                staleMessage: "旧报告生成于 \(generated) · 账本修订 \(latestReport.sourceLedgerRevision) · 当前修订 \(ledgerSnapshot.revision)"
+            )
+        }
+
+        if let latestReport {
+            let showsSettings = keyStatus != .configured
+            let reportStatus: String? = if generating {
+                "正在生成新分析，完成前会保留上一份已验证报告。"
+            } else if keyStatus == .missing {
+                "上一份已验证报告仍可查看；重新生成前需要在设置中配置 API Key。"
+            } else if keyStatus == .locked {
+                "上一份已验证报告仍可查看；macOS 钥匙串已锁定。"
+            } else if keyStatus == .failed {
+                "上一份已验证报告仍可查看；当前无法读取 API Key。"
+            } else {
+                generationError.map(message(for:))
+            }
+            return AdvisorAnalysisPresentation(
+                phase: .report,
+                report: AdvisorReportPresentation(
+                    report: latestReport,
+                    ledgerSnapshot: ledgerSnapshot,
+                    timeZone: .current
+                ),
+                isGenerating: generating,
+                canGenerate: canGenerate,
+                canCancel: generating,
+                showsSettings: showsSettings,
+                statusMessage: reportStatus,
+                secondaryMessage: connectionError.map {
+                    "连接测试：\(message(for: $0))"
+                },
+                staleMessage: nil
+            )
+        }
+
+        if generating {
+            return state(
+                .generating,
+                keyStatus: keyStatus,
+                message: "正在生成财务分析，请保持 Prism 运行。",
+                canCancel: true
+            )
+        }
+
+        if let staleMetadata {
+            let generated = Self.dateFormatter.string(from: staleMetadata.generatedAt)
+            return AdvisorAnalysisPresentation(
+                phase: .stale,
+                report: nil,
+                isGenerating: false,
+                canGenerate: canGenerate,
+                canCancel: false,
+                showsSettings: keyStatus != .configured,
+                statusMessage: "本地报告与当前账本不一致，需要重新生成。",
+                secondaryMessage: nil,
+                staleMessage: "旧报告生成于 \(generated) · 账本修订 \(staleMetadata.sourceLedgerRevision)"
+            )
+        }
+
+        if let generationError {
+            return state(.failure, keyStatus: keyStatus, message: message(for: generationError))
+        }
+        if let connectionError {
+            return state(
+                .failure,
+                keyStatus: keyStatus,
+                message: "连接测试：\(message(for: connectionError))"
+            )
+        }
+        if let initializationFailure {
+            return state(.failure, keyStatus: keyStatus, message: initializationFailure)
+        }
+
+        switch keyStatus {
+        case .configured:
+            return state(
+                .ready,
+                keyStatus: keyStatus,
+                message: "已就绪。由你手动开始生成，Prism 不会在后台自动调用 API。"
+            )
+        case .missing:
+            return state(
+                .missingKey,
+                keyStatus: keyStatus,
+                message: "需要先在设置中保存 OpenAI API Key。"
+            )
+        case .loading where isPreparing, .loading:
+            return state(.loading, keyStatus: keyStatus, message: "正在准备云端分析服务…")
+        case .locked:
+            return state(
+                .failure,
+                keyStatus: keyStatus,
+                message: "macOS 钥匙串当前已锁定，请解锁后重试。"
+            )
+        case .failed:
+            return state(
+                .failure,
+                keyStatus: keyStatus,
+                message: "无法读取 macOS 钥匙串，请检查权限后重试。"
+            )
+        }
+    }
+
+    static func message(for error: AdvisorUserError) -> String {
+        switch error {
+        case .missingKey: "尚未配置 OpenAI API Key，请前往设置。"
+        case .invalidKey: "API Key 无效，请在设置中更新后重试。"
+        case .permissionDenied: "当前凭证没有所需权限，请检查 OpenAI 项目权限。"
+        case .rateLimitedOrQuota: "已达到速率或额度限制，请稍后重试并检查 OpenAI 账户用量。"
+        case .timeout: "请求超时，请检查网络后重试。"
+        case .networkUnavailable: "网络不可用，请恢复连接后重试。"
+        case .serviceUnavailable: "OpenAI 服务暂时不可用，请稍后重试。"
+        case .refusal: "本次请求未能生成分析，可稍后重试。"
+        case .incompleteResponse: "收到的分析不完整，未保存本次结果。"
+        case .invalidResponse: "收到的结构不符合安全模板，未保存本次结果。"
+        case .staleData: "生成期间账本已变化，请基于最新账本重新生成。"
+        case .secureStorage: "无法安全保存或读取报告，请检查本地存储后重试。"
+        case .cancelled: "已取消本次生成。"
+        }
+    }
+
+    private static func state(
+        _ phase: AdvisorAnalysisPhase,
+        keyStatus: AdvisorKeyStatus,
+        message: String,
+        canCancel: Bool = false
+    ) -> AdvisorAnalysisPresentation {
+        AdvisorAnalysisPresentation(
+            phase: phase,
+            report: nil,
+            isGenerating: phase == .generating,
+            canGenerate: keyStatus == .configured && phase != .loading && phase != .generating,
+            canCancel: canCancel,
+            showsSettings: keyStatus != .configured,
+            statusMessage: message,
+            secondaryMessage: nil,
+            staleMessage: nil
+        )
+    }
+
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter
+    }()
+}
+
+struct AdvisorReportPresentation: Equatable, Sendable {
+    let conclusion: AdvisorReportItemPresentation
+    let sections: [AdvisorReportSectionPresentation]
+    let confidenceText: String
+    let generatedAtText: String
+    let ledgerRevisionText: String
+    let modelText: String
+
+    init(
+        report: AdvisorReport,
+        ledgerSnapshot: LedgerSnapshot? = nil,
+        timeZone: TimeZone = .current
+    ) {
+        let preparedProposal = ledgerSnapshot.map {
+            AdvisorProposalResolver.prepare(
+                ledger: $0,
+                generatedAt: report.audit.generatedAt,
+                timeZone: timeZone
+            )
+        }
+        conclusion = AdvisorReportItemPresentation(
+            id: report.conclusion.id,
+            text: report.conclusion.text
+        )
+        sections = [
+            .statements(.support, "支持证据", symbol: "checkmark.seal", values: report.support),
+            .statements(.counterevidence, "反证", symbol: "arrow.triangle.branch", values: report.counterevidence),
+            .statements(.advantages, "优势", symbol: "checkmark.circle", values: report.advantages),
+            .statements(.risks, "风险", symbol: "exclamationmark.triangle", values: report.risks),
+            .statements(.dataGaps, "数据缺口", symbol: "questionmark.diamond", values: report.dataGaps),
+            AdvisorReportSectionPresentation(
+                kind: .scenarios,
+                title: "情景",
+                symbolName: "chart.line.downtrend.xyaxis",
+                items: report.scenarios.map {
+                    AdvisorReportItemPresentation(id: $0.id, text: $0.text)
+                }
+            ),
+            AdvisorReportSectionPresentation(
+                kind: .categoryPlans,
+                title: "类别计划",
+                symbolName: "checklist",
+                items: report.plans.map { plan in
+                    AdvisorReportItemPresentation(
+                        id: plan.id,
+                        text: plan.text,
+                        proposalTaskID: plan.proposalTaskID,
+                        deterministicProposal: preparedProposal.flatMap { prepared in
+                            AdvisorProposalResolver.resolve(
+                                proposalTaskID: plan.proposalTaskID,
+                                prepared: prepared
+                            )
+                        }
+                    )
+                }
+            ),
+            .statements(.triggers, "触发条件", symbol: "bell.badge", values: report.triggers),
+            .statements(
+                .reviewConditions,
+                "复核条件",
+                symbol: "arrow.clockwise.circle",
+                values: report.reviewConditions
+            ),
+        ]
+        confidenceText = "置信度 \(Int((report.confidence * 100).rounded()))%"
+        generatedAtText = "生成于 \(Self.dateFormatter.string(from: report.audit.generatedAt))"
+        ledgerRevisionText = "账本修订 \(report.sourceLedgerRevision)"
+        modelText = "模型 \(report.audit.responseModelID)"
+    }
+
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter
+    }()
+}
+
+enum AdvisorReportSectionKind: String, Equatable, Sendable {
+    case support
+    case counterevidence
+    case advantages
+    case risks
+    case dataGaps
+    case scenarios
+    case categoryPlans
+    case triggers
+    case reviewConditions
+}
+
+struct AdvisorInputDisclosurePresentation: Equatable, Sendable {
+    let title = "固定结构化字段范围（本地预览）"
+    let groups = AdvisorAnalysisInputDisclosure.groups
+    let valueDisclosure = AdvisorAnalysisInputDisclosure.valueDisclosure
+    let releaseBoundaryDisclosure = AdvisorAnalysisInputDisclosure.releaseBoundaryDisclosure
+    let privacyText = "0 个资产名称、证券代码、交易明细、账户信息、备注或路径。"
+}
+
+struct AdvisorReportSectionPresentation: Equatable, Sendable, Identifiable {
+    let kind: AdvisorReportSectionKind
+    let title: String
+    let symbolName: String
+    let items: [AdvisorReportItemPresentation]
+    var id: String { title }
+
+    static func statements(
+        _ kind: AdvisorReportSectionKind,
+        _ title: String,
+        symbol: String,
+        values: [AdvisorCitedStatement]
+    ) -> AdvisorReportSectionPresentation {
+        AdvisorReportSectionPresentation(
+            kind: kind,
+            title: title,
+            symbolName: symbol,
+            items: values.map { AdvisorReportItemPresentation(id: $0.id, text: $0.text) }
+        )
+    }
+}
+
+struct AdvisorReportItemPresentation: Equatable, Sendable, Identifiable {
+    let id: String
+    let summary: String
+    let evidence: [String]
+    let proposalTaskID: String?
+    let deterministicProposal: ActionPlanProposal?
+
+    init(
+        id: String,
+        text: String,
+        proposalTaskID: String? = nil,
+        deterministicProposal: ActionPlanProposal? = nil
+    ) {
+        self.id = id
+        self.proposalTaskID = proposalTaskID
+        self.deterministicProposal = deterministicProposal
+        let marker = " 依据："
+        guard let range = text.range(of: marker) else {
+            summary = text
+            evidence = []
+            return
+        }
+        summary = String(text[..<range.lowerBound])
+        evidence = text[range.upperBound...]
+            .trimmingCharacters(in: CharacterSet(charactersIn: "。"))
+            .split(separator: "；")
+            .map(String.init)
+    }
+}
+
+private extension AdvisorGenerationStatus {
+    var failure: AdvisorUserError? {
+        guard case .failed(let error) = self else { return nil }
+        return error
+    }
+}
+
+private extension AdvisorConnectionStatus {
+    var failure: AdvisorUserError? {
+        guard case .failed(let error) = self else { return nil }
+        return error
+    }
+}

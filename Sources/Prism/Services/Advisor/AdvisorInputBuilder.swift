@@ -12,43 +12,7 @@ struct AdvisorInputBuildAuthorization: Sendable {
 }
 
 enum AdvisorInputAllowlist {
-    static let metricIDs: Set<String> = [
-        "balance.totalAssets", "balance.totalLiabilities", "balance.netWorth",
-        "cashFlow.stableMonthlyIncome", "cashFlow.variableMonthlyIncome",
-        "cashFlow.totalIncome", "cashFlow.necessaryExpenses",
-        "cashFlow.discretionaryExpenses", "cashFlow.monthlyDebtPayments",
-        "cashFlow.totalExpenses", "cashFlow.netCashFlow",
-        "health.emergencyFundMonths", "health.debtRatio",
-        "health.debtServicePressure", "health.savingsRate",
-        "return.timeWeighted", "return.moneyWeighted",
-        "risk.volatility.annualized", "risk.volatility.sampleCount",
-        "risk.volatility.frequency", "risk.volatility.scope",
-        "risk.volatility.windowStart", "risk.volatility.windowEnd",
-        "risk.drawdown.maximum", "risk.drawdown.observationCount",
-        "risk.drawdown.scope", "risk.drawdown.windowStart", "risk.drawdown.windowEnd",
-        "risk.contribution.portfolioVolatility", "risk.contribution.sampleCount",
-        "concentration.largestShare", "concentration.hhi",
-        "concentration.positiveExposureCount",
-        "stress.baseline.totalAssets", "stress.baseline.totalLiabilities",
-        "stress.baseline.netWorth", "stress.baseline.liquidAssets",
-        "stress.baseline.monthlyIncome", "stress.baseline.necessaryExpenses",
-        "stress.baseline.lifestyleExpenses", "stress.baseline.monthlyDebtPayments",
-        "stress.baseline.debtServicePressure",
-        "stress.stressed.totalAssets", "stress.stressed.totalLiabilities",
-        "stress.stressed.netWorth", "stress.stressed.liquidAssets",
-        "stress.stressed.monthlyIncome", "stress.stressed.necessaryExpenses",
-        "stress.stressed.lifestyleExpenses", "stress.stressed.monthlyDebtPayments",
-        "stress.stressed.debtServicePressure",
-        "stress.impact.netWorthChange", "stress.impact.liquidityChange",
-        "stress.impact.immediateLiquidityShortfall", "stress.impact.nominalGoalGap",
-        "stress.impact.maximumSustainableDuration", "stress.impact.lifestyleRunway",
-        "stress.impact.survivesScenarioDuration",
-        "quality.severity.info.count", "quality.severity.warning.count",
-        "quality.severity.critical.count",
-        "quality.kind.missingCost.count", "quality.kind.missingValuation.count",
-        "quality.kind.staleValuation.count", "quality.kind.missingExchangeRate.count",
-        "quality.kind.orphanValuation.count"
-    ]
+    static let metricIDs = AdvisorAnalysisInputDisclosure.metricIDs
 }
 
 public struct AdvisorInputBuilder: Sendable {

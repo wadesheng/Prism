@@ -13,11 +13,12 @@ struct AdvisorRuntimeLifecycleTests {
         #expect(url.deletingLastPathComponent().lastPathComponent == AppBootstrap.storageDirectoryName)
     }
 
-    @Test("Preparing after ledger load refreshes key state and restores but never generates")
+    @Test("Prepare restore revision scene and retry lifecycle never generate")
     func prepareRestoresWithoutGenerating() async throws {
         let store = try makeStore()
         let service = RuntimeAdvisorService()
-        let runtime = makeRuntime(service: service)
+        let provider = RuntimeAdvisorProvider()
+        let runtime = makeRuntime(service: service, provider: provider)
         let factory = RuntimeAdvisorFactory(runtime)
         let context = SharedAppContext(
             makeStore: { store },
@@ -27,12 +28,26 @@ struct AdvisorRuntimeLifecycleTests {
         await context.retry()
         await store.load()
         await context.prepareAdvisor()
+        await runtime.controller.restoreLatest()
+        await context.prepareAdvisor()
+        await context.retry()
+        let initialRevision = try #require(store.snapshot?.revision)
+        await store.addAsset(try Asset(
+            name: "仅用于修订测试",
+            category: .cash,
+            market: .notApplicable,
+            currency: .cny,
+            liquidity: .high,
+            quantity: 1
+        ))
 
         #expect(context.advisorController === runtime.controller)
         #expect(context.advisorFailureMessage == nil)
         #expect(!context.isPreparingAdvisor)
-        #expect(await service.restoreCount == 1)
+        #expect(store.snapshot?.revision == initialRevision + 1)
+        #expect(await service.restoreCount == 2)
         #expect(await service.generateCount == 0)
+        #expect(await provider.generateCount == 0)
         #expect(runtime.controller.keyStatus == .configured)
     }
 
@@ -293,10 +308,10 @@ struct AdvisorRuntimeLifecycleTests {
     }
 
     private func makeRuntime(
-        service: any AdvisorAnalysisServicing
+        service: any AdvisorAnalysisServicing,
+        provider: any AdvisorCandidateProviding = RuntimeAdvisorProvider()
     ) -> AppBootstrap.AdvisorRuntime {
         let credentials = RuntimeCredentialStore()
-        let provider = RuntimeAdvisorProvider()
         let repository = RuntimeAdvisorRepository()
         let controller = AdvisorAnalysisController(
             credentials: credentials,
@@ -382,8 +397,11 @@ private final class RuntimeCredentialStore: OpenAIAdvisorCredentialManaging, @un
     func delete() throws {}
 }
 
-private struct RuntimeAdvisorProvider: AdvisorCandidateProviding {
+private actor RuntimeAdvisorProvider: AdvisorCandidateProviding {
+    private(set) var generateCount = 0
+
     func generateCandidate(for input: AdvisorAnalysisInput) async throws -> AdvisorCandidateResult {
+        generateCount += 1
         throw AdvisorProviderError.serviceUnavailable
     }
     func testConnection() async throws {}
