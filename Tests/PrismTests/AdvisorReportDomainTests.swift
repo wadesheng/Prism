@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import Prism
@@ -14,7 +15,7 @@ struct AdvisorReportDomainTests {
     func completeRoundTrip() throws {
         let input = try makeInput()
         let catalog = try AdvisorEvidenceCatalog(input: input)
-        let report = try makeReport(catalog: catalog)
+        let report = try makeReport(catalog: catalog, trustedInput: input)
 
         #expect(report.schemaVersion == 1)
         #expect(report.support.map(\.id) == ["support:a", "support:z"])
@@ -24,11 +25,67 @@ struct AdvisorReportDomainTests {
         #expect(report.catalog.officialNewsItemIDs == [newsA, newsB])
         #expect(report.catalog.proposalTaskIDs == ["proposal:\(fingerprint):cash"])
         #expect(report.catalog.inputDigest == input.canonicalDigest)
+        #expect(report.catalog.sourceLedgerRevision == input.sourceLedgerRevision)
+        #expect(report.catalog.formulaVersion == input.formulaVersion)
         #expect(report.audit.validationStatus == .validated)
+        try report.validate(against: input)
 
         let encoded = try JSONEncoder().encode(report)
         let decoded = try JSONDecoder().decode(AdvisorReport.self, from: encoded)
         #expect(decoded == report)
+    }
+
+    @Test("trusted input rejects a self-consistent forged catalog and synchronized references")
+    func trustedInputIsAuthorizationRoot() throws {
+        let input = try makeInput()
+        let report = try makeReport(catalog: AdvisorEvidenceCatalog(input: input))
+        var root = try jsonObject(report)
+        var catalog = root["catalog"] as! [String: Any]
+        catalog["allowedMetricIDs"] = [metricA, metricB, "metric:forged"]
+        catalog["integrityDigest"] = try independentCatalogDigest(catalog)
+        root["catalog"] = catalog
+        var conclusion = root["conclusion"] as! [String: Any]
+        conclusion["metricIDs"] = ["metric:forged"]
+        root["conclusion"] = conclusion
+
+        let forged = try decode(root)
+        #expect(throws: AdvisorReportError.self) {
+            try forged.validate(against: input)
+        }
+    }
+
+    @Test("catalog binds revision and formula to trusted input")
+    func trustedRevisionAndFormula() throws {
+        let input = try makeInput()
+        let report = try makeReport(catalog: AdvisorEvidenceCatalog(input: input))
+        var revisionRoot = try jsonObject(report)
+        var revisionCatalog = revisionRoot["catalog"] as! [String: Any]
+        revisionCatalog["sourceLedgerRevision"] = 8
+        revisionCatalog["integrityDigest"] = try independentCatalogDigest(revisionCatalog)
+        revisionRoot["catalog"] = revisionCatalog
+        revisionRoot["sourceLedgerRevision"] = 8
+        let forgedRevision = try decode(revisionRoot)
+        #expect(throws: AdvisorReportError.self) { try forgedRevision.validate(against: input) }
+
+        var formulaRoot = try jsonObject(report)
+        var formulaCatalog = formulaRoot["catalog"] as! [String: Any]
+        formulaCatalog["formulaVersion"] = "analysis-v2"
+        formulaCatalog["integrityDigest"] = try independentCatalogDigest(formulaCatalog)
+        formulaRoot["catalog"] = formulaCatalog
+        let forgedFormula = try decode(formulaRoot)
+        #expect(throws: AdvisorReportError.self) { try forgedFormula.validate(against: input) }
+    }
+
+    @Test("catalog rejects negative zero and has an independent golden digest")
+    func catalogDigestAndNegativeZero() throws {
+        #expect(throws: AdvisorReportError.self) {
+            try AdvisorEvidenceCatalog(input: makeInput(maximumAllowedConfidence: -0.0))
+        }
+        let catalog = try AdvisorEvidenceCatalog(input: makeInput())
+        let object = try catalogJSONObject(catalog)
+        let independentDigest = try independentCatalogDigest(object)
+        #expect(catalog.integrityDigest == independentDigest)
+        #expect(catalog.integrityDigest == "e1c85b669fb191a9bfd461f639135487c083ab13936e23875489306e64ae6d41")
     }
 
     @Test("statements require known, unique, nonempty evidence")
@@ -326,6 +383,7 @@ struct AdvisorReportDomainTests {
 
     private func makeReport(
         catalog: AdvisorEvidenceCatalog,
+        trustedInput: AdvisorAnalysisInput? = nil,
         conclusion: AdvisorCitedStatement? = nil,
         support: [AdvisorCitedStatement]? = nil,
         advantages: [AdvisorCitedStatement]? = nil,
@@ -337,6 +395,27 @@ struct AdvisorReportDomainTests {
         let support = try support ?? [statement("support:z"), statement("support:a", metrics: [metricB])]
         let advantages = try advantages ?? [statement("advantage:a")]
         let plans = try plans ?? (catalog.proposalTaskIDs.isEmpty ? [] : [plan(metricIDs: [metricA])])
+        if let trustedInput {
+            return try AdvisorReport(
+                id: "advisor:report:1",
+                against: trustedInput,
+                conclusion: conclusion,
+                support: support,
+                counterevidence: [try statement("counter:a", news: [newsB])],
+                advantages: advantages,
+                risks: risks,
+                dataGaps: [try statement("gap:a")],
+                scenarios: [try AdvisorScenarioInterpretation(
+                    id: "scenario:item:a", scenarioID: "stress:baseline", text: "压力情景解释",
+                    metricIDs: [metricA], officialNewsItemIDs: []
+                )],
+                plans: plans,
+                triggers: [try statement("trigger:a")],
+                reviewConditions: [try statement("review:a")],
+                confidence: confidence,
+                audit: audit(digest: catalog.inputDigest)
+            )
+        }
         return try AdvisorReport(
             id: "advisor:report:1",
             sourceLedgerRevision: 7,
@@ -375,6 +454,42 @@ struct AdvisorReportDomainTests {
 
     private func jsonObject(_ report: AdvisorReport) throws -> [String: Any] {
         try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(report)) as? [String: Any])
+    }
+
+    private func catalogJSONObject(_ catalog: AdvisorEvidenceCatalog) throws -> [String: Any] {
+        try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(catalog)) as? [String: Any])
+    }
+
+    private func decode(_ object: [String: Any]) throws -> AdvisorReport {
+        try JSONDecoder().decode(
+            AdvisorReport.self,
+            from: JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        )
+    }
+
+    private func independentCatalogDigest(_ object: [String: Any]) throws -> String {
+        struct Payload: Encodable {
+            let sourceLedgerRevision: Int
+            let formulaVersion: String
+            let allowedMetricIDs: [String]
+            let officialNewsItemIDs: [String]
+            let proposalTaskIDs: [String]
+            let inputDigest: String
+            let maximumAllowedConfidence: Double
+        }
+        let payload = Payload(
+            sourceLedgerRevision: try #require(object["sourceLedgerRevision"] as? Int),
+            formulaVersion: try #require(object["formulaVersion"] as? String),
+            allowedMetricIDs: try #require(object["allowedMetricIDs"] as? [String]),
+            officialNewsItemIDs: try #require(object["officialNewsItemIDs"] as? [String]),
+            proposalTaskIDs: try #require(object["proposalTaskIDs"] as? [String]),
+            inputDigest: try #require(object["inputDigest"] as? String),
+            maximumAllowedConfidence: try #require(object["maximumAllowedConfidence"] as? Double)
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let data = try encoder.encode(payload)
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
     private func expectDecodeFailure(

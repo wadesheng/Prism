@@ -15,6 +15,8 @@ public enum AdvisorValidationStatus: String, Codable, Sendable {
 }
 
 public struct AdvisorEvidenceCatalog: Codable, Equatable, Sendable {
+    public let sourceLedgerRevision: Int
+    public let formulaVersion: String
     public let allowedMetricIDs: [String]
     public let officialNewsItemIDs: [String]
     public let proposalTaskIDs: [String]
@@ -24,6 +26,8 @@ public struct AdvisorEvidenceCatalog: Codable, Equatable, Sendable {
 
     public init(input: AdvisorAnalysisInput) throws {
         try self.init(
+            sourceLedgerRevision: input.sourceLedgerRevision,
+            formulaVersion: input.formulaVersion,
             allowedMetricIDs: input.metrics.map(\.id),
             officialNewsItemIDs: input.officialNewsItemIDs,
             proposalTaskIDs: input.proposal?.tasks.map(\.id) ?? [],
@@ -35,6 +39,8 @@ public struct AdvisorEvidenceCatalog: Codable, Equatable, Sendable {
     }
 
     private init(
+        sourceLedgerRevision: Int,
+        formulaVersion: String,
         allowedMetricIDs: [String],
         officialNewsItemIDs: [String],
         proposalTaskIDs: [String],
@@ -43,6 +49,12 @@ public struct AdvisorEvidenceCatalog: Codable, Equatable, Sendable {
         suppliedIntegrityDigest: String?,
         requireCanonicalOrder: Bool
     ) throws {
+        guard sourceLedgerRevision >= 0 else {
+            throw AdvisorReportError.invalidField("catalog.sourceLedgerRevision")
+        }
+        let validFormulaVersion = try AdvisorReportValidation.displayText(
+            formulaVersion, maximumBytes: 128, field: "catalog.formulaVersion"
+        )
         guard allowedMetricIDs.count <= 200,
               officialNewsItemIDs.count <= 20,
               proposalTaskIDs.count <= 24 else {
@@ -61,7 +73,8 @@ public struct AdvisorEvidenceCatalog: Codable, Equatable, Sendable {
             throw AdvisorReportError.invalidField("catalog.inputDigest")
         }
         guard maximumAllowedConfidence.isFinite,
-              (0...0.8).contains(maximumAllowedConfidence) else {
+              (0...0.8).contains(maximumAllowedConfidence),
+              !(maximumAllowedConfidence == 0 && maximumAllowedConfidence.sign == .minus) else {
             throw AdvisorReportError.invalidField("catalog.maximumAllowedConfidence")
         }
 
@@ -86,6 +99,8 @@ public struct AdvisorEvidenceCatalog: Codable, Equatable, Sendable {
         }
 
         let digest = try Self.digest(
+            sourceLedgerRevision: sourceLedgerRevision,
+            formulaVersion: validFormulaVersion,
             allowedMetricIDs: canonicalMetrics,
             officialNewsItemIDs: canonicalNews,
             proposalTaskIDs: canonicalProposals,
@@ -95,6 +110,8 @@ public struct AdvisorEvidenceCatalog: Codable, Equatable, Sendable {
         if let suppliedIntegrityDigest, suppliedIntegrityDigest != digest {
             throw AdvisorReportError.derivedFieldMismatch("catalog.integrityDigest")
         }
+        self.sourceLedgerRevision = sourceLedgerRevision
+        self.formulaVersion = validFormulaVersion
         self.allowedMetricIDs = canonicalMetrics
         self.officialNewsItemIDs = canonicalNews
         self.proposalTaskIDs = canonicalProposals
@@ -104,6 +121,8 @@ public struct AdvisorEvidenceCatalog: Codable, Equatable, Sendable {
     }
 
     private struct DigestPayload: Encodable {
+        let sourceLedgerRevision: Int
+        let formulaVersion: String
         let allowedMetricIDs: [String]
         let officialNewsItemIDs: [String]
         let proposalTaskIDs: [String]
@@ -112,6 +131,8 @@ public struct AdvisorEvidenceCatalog: Codable, Equatable, Sendable {
     }
 
     private static func digest(
+        sourceLedgerRevision: Int,
+        formulaVersion: String,
         allowedMetricIDs: [String],
         officialNewsItemIDs: [String],
         proposalTaskIDs: [String],
@@ -121,6 +142,8 @@ public struct AdvisorEvidenceCatalog: Codable, Equatable, Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let data = try encoder.encode(DigestPayload(
+            sourceLedgerRevision: sourceLedgerRevision,
+            formulaVersion: formulaVersion,
             allowedMetricIDs: allowedMetricIDs,
             officialNewsItemIDs: officialNewsItemIDs,
             proposalTaskIDs: proposalTaskIDs,
@@ -131,6 +154,8 @@ public struct AdvisorEvidenceCatalog: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
+        case sourceLedgerRevision
+        case formulaVersion
         case allowedMetricIDs
         case officialNewsItemIDs
         case proposalTaskIDs
@@ -144,7 +169,10 @@ public struct AdvisorEvidenceCatalog: Codable, Equatable, Sendable {
             decoder, keys: CodingKeys.allCases.map(\.rawValue), field: "catalog"
         )
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawFormulaVersion = try container.decode(String.self, forKey: .formulaVersion)
         try self.init(
+            sourceLedgerRevision: container.decode(Int.self, forKey: .sourceLedgerRevision),
+            formulaVersion: rawFormulaVersion,
             allowedMetricIDs: try AdvisorReportValidation.decodeBoundedArray(
                 from: container, forKey: .allowedMetricIDs, limit: 200, field: "catalog.allowedMetricIDs"
             ),
@@ -159,6 +187,9 @@ public struct AdvisorEvidenceCatalog: Codable, Equatable, Sendable {
             suppliedIntegrityDigest: container.decode(String.self, forKey: .integrityDigest),
             requireCanonicalOrder: true
         )
+        guard rawFormulaVersion == formulaVersion else {
+            throw AdvisorReportError.invalidField("catalog.formulaVersion")
+        }
     }
 }
 
@@ -460,7 +491,41 @@ public struct AdvisorReport: Codable, Equatable, Sendable, Identifiable {
     public let confidence: Double
     public let audit: AdvisorAuditMetadata
 
+    /// Creates a report whose citations are authorized by the supplied trusted analysis input.
+    /// A catalog decoded from persistence is only an integrity envelope and is never an
+    /// authorization root by itself.
     public init(
+        id: String,
+        against input: AdvisorAnalysisInput,
+        conclusion: AdvisorCitedStatement,
+        support: [AdvisorCitedStatement],
+        counterevidence: [AdvisorCitedStatement],
+        advantages: [AdvisorCitedStatement],
+        risks: [AdvisorCitedStatement],
+        dataGaps: [AdvisorCitedStatement],
+        scenarios: [AdvisorScenarioInterpretation],
+        plans: [AdvisorPlanInterpretation],
+        triggers: [AdvisorCitedStatement],
+        reviewConditions: [AdvisorCitedStatement],
+        confidence: Double,
+        audit: AdvisorAuditMetadata
+    ) throws {
+        let catalog = try AdvisorEvidenceCatalog(input: input)
+        try self.init(
+            schemaVersion: Self.currentSchemaVersion, id: id,
+            sourceLedgerRevision: input.sourceLedgerRevision, catalog: catalog,
+            conclusion: conclusion, support: support, counterevidence: counterevidence,
+            advantages: advantages, risks: risks, dataGaps: dataGaps,
+            scenarios: scenarios, plans: plans, triggers: triggers,
+            reviewConditions: reviewConditions, confidence: confidence, audit: audit,
+            requireCanonicalOrder: false
+        )
+        try validate(against: input)
+    }
+
+    // Structural construction is internal for decoding tests. It does not establish that a
+    // self-consistent catalog came from the current trusted input.
+    init(
         id: String,
         sourceLedgerRevision: Int,
         catalog: AdvisorEvidenceCatalog,
@@ -513,6 +578,9 @@ public struct AdvisorReport: Codable, Equatable, Sendable, Identifiable {
         let validID = try AdvisorReportValidation.stableID(id, field: "report.id")
         guard sourceLedgerRevision >= 0 else {
             throw AdvisorReportError.invalidField("sourceLedgerRevision")
+        }
+        guard sourceLedgerRevision == catalog.sourceLedgerRevision else {
+            throw AdvisorReportError.derivedFieldMismatch("sourceLedgerRevision")
         }
         guard confidence.isFinite, (0...catalog.maximumAllowedConfidence).contains(confidence) else {
             throw AdvisorReportError.invalidField("confidence")
@@ -630,6 +698,60 @@ public struct AdvisorReport: Codable, Equatable, Sendable, Identifiable {
         self.reviewConditions = canonicalReviews
         self.confidence = confidence
         self.audit = audit
+    }
+
+    /// Reauthorizes a structurally valid persisted or provider-produced report against the
+    /// exact trusted input. The catalog integrity digest detects accidental/torn changes only;
+    /// it is not a security authorization mechanism.
+    public func validate(against input: AdvisorAnalysisInput) throws {
+        let expectedCatalog = try AdvisorEvidenceCatalog(input: input)
+        guard catalog == expectedCatalog else {
+            throw AdvisorReportError.derivedFieldMismatch("catalog.trustedInput")
+        }
+        guard sourceLedgerRevision == input.sourceLedgerRevision,
+              catalog.formulaVersion == input.formulaVersion,
+              audit.inputDigest == input.canonicalDigest else {
+            throw AdvisorReportError.derivedFieldMismatch("report.trustedInput")
+        }
+        try validateReferences(against: expectedCatalog)
+    }
+
+    private func validateReferences(against trustedCatalog: AdvisorEvidenceCatalog) throws {
+        let allowedMetrics = Set(trustedCatalog.allowedMetricIDs)
+        let allowedNews = Set(trustedCatalog.officialNewsItemIDs)
+        let allowedProposals = Set(trustedCatalog.proposalTaskIDs)
+
+        func validate(_ metricIDs: [String], _ newsIDs: [String], field: String) throws {
+            guard Set(metricIDs).isSubset(of: allowedMetrics) else {
+                throw AdvisorReportError.unknownReference("\(field).metricIDs")
+            }
+            guard Set(newsIDs).isSubset(of: allowedNews) else {
+                throw AdvisorReportError.unknownReference("\(field).officialNewsItemIDs")
+            }
+        }
+
+        try validate(conclusion.metricIDs, conclusion.officialNewsItemIDs, field: "conclusion")
+        let sections: [(String, [AdvisorCitedStatement])] = [
+            ("support", support), ("counterevidence", counterevidence),
+            ("advantages", advantages), ("risks", risks), ("dataGaps", dataGaps),
+            ("triggers", triggers), ("reviewConditions", reviewConditions)
+        ]
+        for (field, statements) in sections {
+            for statement in statements {
+                try validate(statement.metricIDs, statement.officialNewsItemIDs, field: field)
+            }
+        }
+        for scenario in scenarios {
+            try validate(scenario.metricIDs, scenario.officialNewsItemIDs, field: "scenarios")
+        }
+        for plan in plans {
+            guard allowedProposals.contains(plan.proposalTaskID) else {
+                throw AdvisorReportError.unknownReference("plans.proposalTaskID")
+            }
+            guard Set(plan.metricIDs).isSubset(of: allowedMetrics) else {
+                throw AdvisorReportError.unknownReference("plans.metricIDs")
+            }
+        }
     }
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
