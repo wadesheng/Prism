@@ -1,0 +1,417 @@
+import Foundation
+import CryptoKit
+import Testing
+@testable import Prism
+
+@Suite("Advisor template renderer")
+struct AdvisorTemplateRendererTests {
+    @Test("version one formats trusted facts for people without exposing internal wire identifiers")
+    func unitAwareFactFormatting() throws {
+        let input = try AdvisorTestSupport.completeInput()
+
+        let money = try renderedStatement(.overallBalance, input: input)
+        #expect(money.text.contains(input.reportingCurrency.symbol))
+        #expect(!money.text.contains("balance.netWorth"))
+        #expect(!money.text.contains(" money"))
+        let negativeMoney = try renderedStatement(
+            .overallAttention, input: AdvisorTestSupport.completeInput(adverse: true)
+        )
+        #expect(negativeMoney.text.contains("-\(input.reportingCurrency.symbol)"))
+        #expect(!negativeMoney.text.contains("\(input.reportingCurrency.symbol)-"))
+
+        let ratio = try renderedStatement(.debtSupport, input: input)
+        #expect(ratio.text.contains("%"))
+        #expect(!ratio.text.contains("health.debtRatio"))
+        #expect(!ratio.text.contains(" ratio"))
+
+        let allocation = try renderedStatement(.liquiditySupport, input: input)
+        #expect(allocation.text.contains("当前占比"))
+        #expect(allocation.text.contains("目标占比"))
+        #expect(!allocation.text.contains("allocation:cash"))
+
+        let goal = try renderedStatement(.goalSupport, input: input)
+        #expect(goal.text.contains("目标状态"))
+        #expect(goal.text.contains("资金缺口"))
+        #expect(goal.text.contains(input.reportingCurrency.symbol))
+        #expect(!goal.text.contains(input.goals[0].id))
+    }
+
+    @Test("version one support and counterevidence reject opposite-polarity facts")
+    func semanticPolarity() throws {
+        let input = try AdvisorTestSupport.completeInput()
+        let adverse = try AdvisorTestSupport.completeInput(adverse: true)
+        let missingGoalPlan = try AdvisorTestSupport.completeInput(omitGoalPlan: true)
+        _ = try renderedStatement(.cashFlowSupport, input: input)
+        _ = try renderedStatement(.cashFlowCounterevidence, input: adverse)
+        #expect(throws: AdvisorReportError.self) { try renderedStatement(.cashFlowCounterevidence, input: input) }
+        #expect(throws: AdvisorReportError.self) { try renderedStatement(.cashFlowSupport, input: adverse) }
+        _ = try renderedStatement(.debtSupport, input: input)
+        _ = try renderedStatement(.debtCounterevidence, input: adverse)
+        #expect(throws: AdvisorReportError.self) { try renderedStatement(.debtCounterevidence, input: input) }
+        #expect(throws: AdvisorReportError.self) { try renderedStatement(.debtSupport, input: adverse) }
+        _ = try renderedStatement(.dataQualitySupport, input: input)
+        _ = try renderedStatement(.dataQualityCounterevidence, input: adverse)
+        #expect(throws: AdvisorReportError.self) { try renderedStatement(.dataQualityCounterevidence, input: input) }
+        #expect(throws: AdvisorReportError.self) { try renderedStatement(.dataQualitySupport, input: adverse) }
+        _ = try renderedStatement(.goalSupport, input: input)
+        _ = try renderedStatement(.goalCounterevidence, input: adverse)
+        #expect(throws: AdvisorReportError.self) { try renderedStatement(.goalCounterevidence, input: input) }
+        #expect(throws: AdvisorReportError.self) { try renderedStatement(.goalSupport, input: adverse) }
+        #expect(throws: AdvisorReportError.self) { try renderedStatement(.goalSupport, input: missingGoalPlan) }
+        #expect(throws: AdvisorReportError.self) { try renderedStatement(.goalCounterevidence, input: missingGoalPlan) }
+    }
+
+    @Test("diversification distinguishes above below within and unbounded zero allocations")
+    func diversificationRangeSemantics() throws {
+        let above = try AdvisorTestSupport.completeInput()
+        let below = try AdvisorTestSupport.completeInput(adverse: true)
+        let within = try AdvisorTestSupport.completeInput(allocationWithinRange: true)
+
+        _ = try renderedStatementWithEvidence(.diversificationCounterevidence, input: above,
+                                  allocationIDs: ["allocation:cash"])
+        #expect(throws: AdvisorReportError.self) {
+            try renderedStatementWithEvidence(.diversificationSupport, input: above, allocationIDs: ["allocation:cash"])
+        }
+        _ = try renderedStatementWithEvidence(.diversificationCounterevidence, input: below,
+                                  allocationIDs: ["allocation:cash"])
+        #expect(throws: AdvisorReportError.self) {
+            try renderedStatementWithEvidence(.diversificationSupport, input: below, allocationIDs: ["allocation:cash"])
+        }
+        _ = try renderedStatementWithEvidence(.diversificationSupport, input: within,
+                                  allocationIDs: ["allocation:cash"])
+        #expect(throws: AdvisorReportError.self) {
+            try renderedStatementWithEvidence(.diversificationCounterevidence, input: within,
+                                  allocationIDs: ["allocation:cash"])
+        }
+        #expect(throws: AdvisorReportError.self) {
+            try renderedStatementWithEvidence(.diversificationSupport, input: above,
+                                  allocationIDs: ["allocation:other"])
+        }
+    }
+
+    @Test("data quality templates cannot cherry pick a zero count around known issues")
+    func dataQualityCherryPicking() throws {
+        let clean = try AdvisorTestSupport.completeInput()
+        let stale = try AdvisorTestSupport.completeInput(adverse: true)
+        _ = try renderedStatementWithEvidence(.dataQualitySupport, input: clean,
+                                  metricIDs: ["quality.severity.critical.count"])
+        #expect(throws: AdvisorReportError.self) {
+            try renderedStatementWithEvidence(.dataQualitySupport, input: stale,
+                                  metricIDs: ["quality.severity.critical.count"])
+        }
+        _ = try renderedStatementWithEvidence(.dataQualityCounterevidence, input: stale,
+                                  metricIDs: ["quality.kind.staleValuation.count"])
+        #expect(throws: AdvisorReportError.self) {
+            try renderedStatementWithEvidence(.dataQualityCounterevidence, input: stale,
+                                  metricIDs: ["quality.severity.critical.count"])
+        }
+        #expect(throws: AdvisorReportError.self) {
+            try renderedStatementWithEvidence(.dataGap, input: stale,
+                                  metricIDs: ["quality.severity.critical.count"])
+        }
+    }
+
+    @Test("version one rejects zero unbounded allocation as diversification support")
+    func optionalAllocationValues() throws {
+        let input = try AdvisorTestSupport.completeInput()
+        var object = baseCandidate()
+        object["support"] = [["templateID": "diversificationSupport", "metricIDs": [],
+                              "allocationIDs": ["allocation:other"], "goalIDs": []]]
+        #expect(throws: AdvisorReportError.self) { try finalizedReport(object, input: input) }
+    }
+
+    @Test("version one literal catalog has an exact ordered golden snapshot")
+    func versionOneCatalogGolden() {
+        let catalog = AdvisorTemplateRenderer.versionOneLiteralCatalog
+        let data = Data(catalog.joined(separator: "\u{1e}").utf8)
+        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        #expect(catalog.count == 23)
+        #expect(digest == "934d48b5f5b904300eaaa12e603db7b9d172a46cc2a15e96f6cb020143eff4f6")
+    }
+
+    @Test("version one complete rendered components and identifiers have an exact golden snapshot")
+    func versionOneCompleteOutputGolden() throws {
+        let normal = try AdvisorTestSupport.completeInput()
+        let adverse = try AdvisorTestSupport.completeInput(adverse: true)
+        let within = try AdvisorTestSupport.completeInput(allocationWithinRange: true)
+        var encoded: [String] = []
+        for templateID in AdvisorStatementTemplateID.allCases {
+            let input = inputForTemplate(templateID, normal: normal, adverse: adverse, within: within)
+            let report = try finalizedReportForStatement(templateID, input: input)
+            encoded.append(try canonicalJSON(#require(allStatements(in: report).first { $0.templateID == templateID })))
+            #expect(try restored(report, input: input) == report)
+        }
+        var scenarioObject = baseCandidate()
+        scenarioObject["scenarios"] = [["templateID": "configuredStressInterpretation",
+            "scenarioKind": "configuredStress", "metricIDs": ["stress.baseline.netWorth"],
+            "allocationIDs": [], "goalIDs": []]]
+        let scenarioReport = try finalizedReport(scenarioObject, input: normal)
+        encoded.append(try canonicalJSON(scenarioReport.scenarios[0]))
+        #expect(try restored(scenarioReport, input: normal) == scenarioReport)
+        let task = try #require(normal.proposal?.tasks.first)
+        var planObject = baseCandidate()
+        planObject["plans"] = [["templateID": "categoryPlanExplanation", "proposalTaskID": task.id,
+            "metricIDs": [], "allocationIDs": ["allocation:\(task.category.rawValue)"], "goalIDs": []]]
+        let planReport = try finalizedReport(planObject, input: normal)
+        encoded.append(try canonicalJSON(planReport.plans[0]))
+        #expect(try restored(planReport, input: normal) == planReport)
+        let digest = SHA256.hash(data: Data(encoded.joined(separator: "\u{1e}").utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        #expect(encoded.count == 23)
+        #expect(digest == "4ee1d47ff7e92453d22ef42d8081e578ba05b4a7fd3d98ac7c0eb3ec4cc53793")
+    }
+
+    @Test("rendered display components are encodable-only sealed values")
+    func renderedComponentsAreSealed() {
+        #expect(!(AdvisorCitedStatement.self is any Decodable.Type))
+        #expect(!(AdvisorScenarioInterpretation.self is any Decodable.Type))
+        #expect(!(AdvisorPlanInterpretation.self is any Decodable.Type))
+    }
+
+    @Test("closed renderer registry selects persisted versions and rejects unknown versions")
+    func closedVersionRegistry() throws {
+        #expect(AdvisorTemplateRenderer.supportedVersions == [1])
+        let input = try AdvisorTestSupport.completeInput()
+        let candidate = try JSONDecoder().decode(
+            AdvisorReportCandidate.self,
+            from: JSONSerialization.data(withJSONObject: baseCandidate(), options: [.sortedKeys])
+        )
+        let rendered = try AdvisorTemplateRenderer.render(candidate: candidate, input: input, version: 1)
+        #expect(rendered.conclusion.rendererVersion == 1)
+        for version in [0, 2, Int.max] {
+            #expect(throws: AdvisorReportError.self) {
+                try AdvisorTemplateRenderer.render(candidate: candidate, input: input, version: version)
+            }
+        }
+    }
+
+    @Test("every template case renders from its minimum legal trusted facts")
+    func everyTemplateRenders() throws {
+        let input = try AdvisorTestSupport.completeInput()
+        let adverse = try AdvisorTestSupport.completeInput(adverse: true)
+        let within = try AdvisorTestSupport.completeInput(allocationWithinRange: true)
+
+        for templateID in AdvisorStatementTemplateID.allCases {
+            let selectedInput = inputForTemplate(templateID, normal: input, adverse: adverse, within: within)
+            let section = legalSection(for: templateID)
+            let component = statementObject(templateID, input: selectedInput)
+            var object = baseCandidate(for: selectedInput)
+            if section == "conclusion" {
+                object["conclusion"] = component
+            } else {
+                object[section] = [component]
+            }
+            let report = try finalizedReport(object, input: selectedInput)
+            let rendered = try #require(allStatements(in: report).first { $0.templateID == templateID })
+            #expect(rendered.text.hasPrefix(AdvisorTemplateRenderer.versionOneLiteral(for: templateID)))
+            for factID in rendered.metricIDs + rendered.allocationIDs + rendered.goalIDs {
+                #expect(!rendered.text.contains(factID))
+            }
+        }
+
+        for templateID in AdvisorScenarioTemplateID.allCases {
+            var object = baseCandidate()
+            object["scenarios"] = [[
+                "templateID": templateID.rawValue, "scenarioKind": "configuredStress",
+                "metricIDs": ["stress.baseline.netWorth"], "allocationIDs": [], "goalIDs": []
+            ]]
+            let report = try finalizedReport(object, input: input)
+            #expect(report.scenarios.map(\.templateID) == [templateID])
+            #expect(report.scenarios[0].text.hasPrefix(AdvisorTemplateRenderer.versionOneLiteral(for: templateID)))
+            #expect(report.scenarios[0].text.contains(input.reportingCurrency.symbol))
+            #expect(!report.scenarios[0].text.contains("stress.baseline.netWorth"))
+        }
+
+        for templateID in AdvisorPlanTemplateID.allCases {
+            let task = try #require(input.proposal?.tasks.first)
+            var object = baseCandidate()
+            object["plans"] = [[
+                "templateID": templateID.rawValue, "proposalTaskID": task.id,
+                "metricIDs": [], "allocationIDs": ["allocation:\(task.category.rawValue)"], "goalIDs": []
+            ]]
+            let report = try finalizedReport(object, input: input)
+            #expect(report.plans.map(\.templateID) == [templateID])
+            #expect(report.plans[0].text.hasPrefix(AdvisorTemplateRenderer.versionOneLiteral(for: templateID)))
+            #expect(report.plans[0].text.contains("当前占比"))
+            #expect(!report.plans[0].text.contains("allocation:\(task.category.rawValue)"))
+        }
+    }
+
+    @Test("template catalog is finite useful Chinese and safe")
+    func catalogAudit() {
+        #expect(AdvisorTemplateRenderer.currentVersion == 1)
+        #expect(!AdvisorStatementTemplateID.allCases.isEmpty)
+        let literals = AdvisorTemplateRenderer.versionOneLiteralCatalog
+        #expect(literals.count == AdvisorStatementTemplateID.allCases.count
+            + AdvisorScenarioTemplateID.allCases.count + AdvisorPlanTemplateID.allCases.count)
+        for literal in literals {
+            #expect(!literal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            #expect(literal.utf8.count <= 4_096)
+            #expect(!literal.contains("\n"))
+        }
+        let forbidden = [
+            "买入", "卖出", "加仓", "减仓", "目标价", "止盈", "止损", "保证收益", "自动交易", "凭证", "转账",
+            "buy", "sell", "add-position", "reduce-position", "position-size", "target-price",
+            "take-profit", "stop-loss", "guaranteed-return", "automatic-trade", "credential", "transfer", "direct-execution"
+        ]
+        for word in forbidden { #expect(!literals.joined().contains(word)) }
+    }
+
+    @Test("persistence rerenders and rejects text or renderer tampering")
+    func persistenceRerender() throws {
+        let input = try AdvisorTestSupport.input()
+        let object: [String: Any] = [
+            "schemaVersion": 1,
+            "conclusion": ["templateID": "overallBalance", "metricIDs": ["balance.netWorth"], "allocationIDs": [], "goalIDs": []],
+            "support": [], "counterevidence": [], "advantages": [], "risks": [], "dataGaps": [],
+            "scenarios": [], "plans": [], "triggers": [], "reviewConditions": [], "confidence": 0.4
+        ]
+        let candidate = try JSONDecoder().decode(AdvisorReportCandidate.self, from: JSONSerialization.data(withJSONObject: object))
+        let guarded = try AdvisorCandidateValidator().validate(candidate: candidate, against: input)
+        let audit = try AdvisorAuditMetadata(
+            providerID: "openai.responses", requestModelID: "gpt-5.6-terra",
+            responseModelID: "gpt-5.6-terra-2026-06-01", promptVersion: 1,
+            generatedAt: Date(timeIntervalSince1970: 1_700_000_100), validationStatus: .validated,
+            inputDigest: input.canonicalDigest
+        )
+        let report = try AdvisorReport.finalize(guarded: guarded, audit: audit)
+        var root = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(report)) as? [String: Any])
+        var conclusion = root["conclusion"] as! [String: Any]
+        conclusion["text"] = "任意模型文本"
+        root["conclusion"] = conclusion
+        #expect(throws: AdvisorReportError.self) {
+            try AdvisorReport.decode(from: JSONSerialization.data(withJSONObject: root), against: input, audit: audit)
+        }
+        root = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(report)) as? [String: Any])
+        root["rendererVersion"] = 2
+        #expect(throws: AdvisorReportError.self) {
+            try AdvisorReport.decode(from: JSONSerialization.data(withJSONObject: root), against: input, audit: audit)
+        }
+    }
+
+    private func legalSection(for templateID: AdvisorStatementTemplateID) -> String {
+        switch templateID {
+        case .overallBalance, .overallResilience, .overallAttention, .overallDataLimitation: "conclusion"
+        case .liquiditySupport, .cashFlowSupport, .debtSupport, .diversificationSupport,
+             .goalSupport, .dataQualitySupport: "support"
+        case .liquidityCounterevidence, .cashFlowCounterevidence, .debtCounterevidence,
+             .diversificationCounterevidence, .goalCounterevidence, .dataQualityCounterevidence: "counterevidence"
+        case .portfolioAdvantage: "advantages"
+        case .portfolioRisk: "risks"
+        case .dataGap: "dataGaps"
+        case .reviewTrigger: "triggers"
+        case .reviewCondition: "reviewConditions"
+        }
+    }
+
+    private func isCounterTemplate(_ id: AdvisorStatementTemplateID) -> Bool {
+        switch id {
+        case .liquidityCounterevidence, .cashFlowCounterevidence, .debtCounterevidence,
+             .diversificationCounterevidence, .goalCounterevidence, .dataQualityCounterevidence,
+             .overallAttention, .overallDataLimitation, .portfolioRisk, .dataGap: true
+        default: false
+        }
+    }
+
+    private func inputForTemplate(_ id: AdvisorStatementTemplateID, normal: AdvisorAnalysisInput,
+                                  adverse: AdvisorAnalysisInput,
+                                  within: AdvisorAnalysisInput) -> AdvisorAnalysisInput {
+        id == .diversificationSupport ? within : isCounterTemplate(id) ? adverse : normal
+    }
+
+    private func statementObject(_ templateID: AdvisorStatementTemplateID, input: AdvisorAnalysisInput) -> [String: Any] {
+        let facts: (metrics: [String], allocations: [String], goals: [String]) = switch templateID {
+        case .liquiditySupport, .liquidityCounterevidence, .diversificationSupport, .diversificationCounterevidence:
+            ([], ["allocation:cash"], [])
+        case .goalSupport, .goalCounterevidence:
+            ([], [], [input.goals[0].id])
+        case .cashFlowSupport, .cashFlowCounterevidence:
+            (["cashFlow.netCashFlow"], [], [])
+        case .debtSupport, .debtCounterevidence:
+            (["health.debtRatio"], [], [])
+        case .dataQualitySupport:
+            (["quality.severity.warning.count"], [], [])
+        case .dataQualityCounterevidence, .dataGap, .overallDataLimitation:
+            (["quality.kind.staleValuation.count"], [], [])
+        default:
+            (["balance.netWorth"], [], [])
+        }
+        return ["templateID": templateID.rawValue, "metricIDs": facts.metrics,
+                "allocationIDs": facts.allocations, "goalIDs": facts.goals]
+    }
+
+    private func baseCandidate() -> [String: Any] {
+        ["schemaVersion": 1,
+         "conclusion": ["templateID": "overallBalance", "metricIDs": ["balance.netWorth"], "allocationIDs": [], "goalIDs": []],
+         "support": [], "counterevidence": [], "advantages": [], "risks": [], "dataGaps": [],
+         "scenarios": [], "plans": [], "triggers": [], "reviewConditions": [], "confidence": 0.4]
+    }
+
+    private func baseCandidate(for input: AdvisorAnalysisInput) -> [String: Any] {
+        var object = baseCandidate()
+        if let value = input.metrics.first(where: { $0.id == "balance.netWorth" })?.value,
+           let decimal = Decimal(string: value, locale: Locale(identifier: "en_US_POSIX")), decimal < 0 {
+            object["conclusion"] = ["templateID": "overallAttention", "metricIDs": ["balance.netWorth"],
+                                    "allocationIDs": [], "goalIDs": []]
+        }
+        return object
+    }
+
+    private func finalizedReport(_ object: [String: Any], input: AdvisorAnalysisInput) throws -> AdvisorReport {
+        let candidate = try JSONDecoder().decode(
+            AdvisorReportCandidate.self, from: JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        )
+        let guarded = try AdvisorCandidateValidator().validate(candidate: candidate, against: input)
+        return try AdvisorReport.finalize(guarded: guarded, audit: audit(input))
+    }
+
+    private func audit(_ input: AdvisorAnalysisInput) throws -> AdvisorAuditMetadata {
+        try AdvisorAuditMetadata(
+            providerID: "openai.responses", requestModelID: "gpt-5.6-terra",
+            responseModelID: "gpt-5.6-terra", promptVersion: 1,
+            generatedAt: Date(timeIntervalSince1970: 1_700_000_100), validationStatus: .validated,
+            inputDigest: input.canonicalDigest
+        )
+    }
+
+    private func restored(_ report: AdvisorReport, input: AdvisorAnalysisInput) throws -> AdvisorReport {
+        try AdvisorReport.decode(from: JSONEncoder().encode(report), against: input, audit: audit(input))
+    }
+
+    private func renderedStatement(_ templateID: AdvisorStatementTemplateID,
+                                   input: AdvisorAnalysisInput) throws -> AdvisorCitedStatement {
+        let report = try finalizedReportForStatement(templateID, input: input)
+        return try #require(allStatements(in: report).first { $0.templateID == templateID })
+    }
+
+    private func finalizedReportForStatement(_ templateID: AdvisorStatementTemplateID,
+                                             input: AdvisorAnalysisInput) throws -> AdvisorReport {
+        let section = legalSection(for: templateID)
+        var object = baseCandidate(for: input)
+        let component = statementObject(templateID, input: input)
+        if section == "conclusion" { object["conclusion"] = component } else { object[section] = [component] }
+        return try finalizedReport(object, input: input)
+    }
+
+    private func renderedStatementWithEvidence(_ templateID: AdvisorStatementTemplateID,
+                                   input: AdvisorAnalysisInput,
+                                   metricIDs: [String] = [], allocationIDs: [String] = [],
+                                   goalIDs: [String] = []) throws -> AdvisorCitedStatement {
+        let section = legalSection(for: templateID); var object = baseCandidate(for: input)
+        let component: [String: Any] = ["templateID": templateID.rawValue, "metricIDs": metricIDs,
+                                        "allocationIDs": allocationIDs, "goalIDs": goalIDs]
+        if section == "conclusion" { object["conclusion"] = component } else { object[section] = [component] }
+        let report = try finalizedReport(object, input: input)
+        return try #require(allStatements(in: report).first { $0.templateID == templateID })
+    }
+
+    private func allStatements(in report: AdvisorReport) -> [AdvisorCitedStatement] {
+        [report.conclusion] + report.support + report.counterevidence + report.advantages
+            + report.risks + report.dataGaps + report.triggers + report.reviewConditions
+    }
+
+    private func canonicalJSON<T: Encodable>(_ value: T) throws -> String {
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return try #require(String(data: encoder.encode(value), encoding: .utf8))
+    }
+}

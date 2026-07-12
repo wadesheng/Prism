@@ -18,6 +18,7 @@ struct AdvisorAnalysisInputTests {
         #expect(input.allocations == input.allocations.sorted {
             $0.category.rawValue < $1.category.rawValue
         })
+        #expect(input.allocations.map(\.id) == input.allocations.map { "allocation:\($0.category.rawValue)" })
         #expect(input.dataGapIDs == input.dataGapIDs.sorted())
         #expect(input.officialNewsItemIDs == [AdvisorTestSupport.newsA, AdvisorTestSupport.newsB])
         #expect(input.sentFieldNames == AdvisorAnalysisInput.versionOneSentFieldNames)
@@ -89,6 +90,8 @@ struct AdvisorAnalysisInputTests {
         }
 
         let allocation = try allocation(.cash)
+        #expect(allocation.id == "allocation:cash")
+        #expect(try jsonObject(allocation)["id"] as? String == "allocation:cash")
         for key in [
             "currentWeight", "minimumWeight", "targetWeight", "maximumWeight",
             "status", "adjustmentToBoundary", "adjustmentToTarget"
@@ -98,6 +101,11 @@ struct AdvisorAnalysisInputTests {
             #expect(throws: AdvisorInputError.self) {
                 try decode(AdvisorAllocationFact.self, object: object)
             }
+        }
+        var mismatchedAllocation = try jsonObject(allocation)
+        mismatchedAllocation["id"] = "allocation:fund"
+        #expect(throws: AdvisorInputError.derivedFieldMismatch("allocation.id")) {
+            try decode(AdvisorAllocationFact.self, object: mismatchedAllocation)
         }
 
         let goal = try goal("goal:custom:1")
@@ -196,7 +204,7 @@ struct AdvisorAnalysisInputTests {
         #expect(first.canonicalDigest == second.canonicalDigest)
         #expect(first.canonicalDigest != withoutProposal.canonicalDigest)
         #expect(try independentDigest(first) == first.canonicalDigest)
-        #expect(first.canonicalDigest == "fe44d6cfcd93ca5e0d32e0eaeb7b009e4ff95e248b56498c286a39545c17c786")
+        #expect(first.canonicalDigest == "fa36e951b21764b08b802b8f183cf5e974b6a0e3cbfd5ccff5741952d2a0ad7a")
     }
 
     private func allocation(_ category: AssetCategory) throws -> AdvisorAllocationFact {

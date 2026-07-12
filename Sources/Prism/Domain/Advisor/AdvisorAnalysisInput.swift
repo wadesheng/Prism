@@ -51,7 +51,8 @@ public struct AdvisorMetric: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-public struct AdvisorAllocationFact: Codable, Equatable, Sendable {
+public struct AdvisorAllocationFact: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
     public let category: AssetCategory
     public let currentWeight: String
     public let minimumWeight: String?
@@ -71,6 +72,7 @@ public struct AdvisorAllocationFact: Codable, Equatable, Sendable {
         adjustmentToBoundary: String?,
         adjustmentToTarget: String?
     ) throws {
+        self.id = "allocation:\(category.rawValue)"
         self.category = category
         self.currentWeight = try AdvisorInputValidation.boundedValue(
             currentWeight,
@@ -100,6 +102,7 @@ public struct AdvisorAllocationFact: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
+        case id
         case category
         case currentWeight
         case minimumWeight
@@ -118,6 +121,7 @@ public struct AdvisorAllocationFact: Codable, Equatable, Sendable {
             field: "allocation"
         )
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawID = try container.decode(String.self, forKey: .id)
         let rawCurrentWeight = try container.decode(String.self, forKey: .currentWeight)
         let rawMinimumWeight = try container.decodeIfPresent(String.self, forKey: .minimumWeight)
         let rawTargetWeight = try container.decodeIfPresent(String.self, forKey: .targetWeight)
@@ -138,6 +142,7 @@ public struct AdvisorAllocationFact: Codable, Equatable, Sendable {
             adjustmentToBoundary: rawAdjustmentToBoundary,
             adjustmentToTarget: rawAdjustmentToTarget
         )
+        guard rawID == id else { throw AdvisorInputError.derivedFieldMismatch("allocation.id") }
         try AdvisorInputValidation.requireCanonical(
             rawCurrentWeight,
             equals: currentWeight,

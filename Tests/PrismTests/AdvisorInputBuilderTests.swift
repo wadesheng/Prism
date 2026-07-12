@@ -54,7 +54,10 @@ private struct AdvisorBuilderFixture {
         reverseSourceOrder: Bool = false,
         missingStockValuation: Bool = false,
         staleValuation: Bool = false,
-        missingExchangeRate: Bool = false
+        missingExchangeRate: Bool = false,
+        adverse: Bool = false,
+        omitGoalPlan: Bool = false,
+        allocationWithinRange: Bool = false
     ) throws {
         let cashID = UUID(uuidString: "71000000-0000-0000-0000-000000000001")!
         let stockID = UUID(uuidString: AdvisorFixtureSecrets.assetUUID)!
@@ -92,9 +95,9 @@ private struct AdvisorBuilderFixture {
             id: liabilityID,
             name: AdvisorFixtureSecrets.liabilityName,
             kind: .consumerLoan,
-            balance: advisorMoney("120"),
+            balance: advisorMoney(adverse ? "1000" : "120"),
             annualInterestRate: advisorDecimal("0.08"),
-            monthlyPayment: advisorMoney("120")
+            monthlyPayment: advisorMoney(adverse ? "1000" : "120")
         )
         let cashValuation = try Valuation(
             id: UUID(uuidString: "71000000-0000-0000-0000-000000000005")!,
@@ -148,13 +151,13 @@ private struct AdvisorBuilderFixture {
         )
         let cashFlow = try CashFlowProfile(
             currency: .cny,
-            stableMonthlyIncome: advisorMoney("10000"),
-            variableMonthlyIncome: advisorMoney("1000"),
+            stableMonthlyIncome: advisorMoney(adverse ? "100" : "10000"),
+            variableMonthlyIncome: advisorMoney(adverse ? "0" : "1000"),
             necessaryFixedMonthlyExpenses: advisorMoney("3000"),
             discretionaryFixedMonthlyExpenses: advisorMoney("1000"),
             necessaryVariableMonthlyExpenses: advisorMoney("1000"),
             discretionaryVariableMonthlyExpenses: advisorMoney("500"),
-            monthlyDebtPayments: advisorMoney("120"),
+            monthlyDebtPayments: advisorMoney(adverse ? "1000" : "120"),
             asOf: advisorReferenceDate
         )
         let goal = try FinancialGoal(
@@ -169,7 +172,7 @@ private struct AdvisorBuilderFixture {
         )
         let goalPlan = try GoalFundingPlan(
             goalID: goalID,
-            monthlyContribution: advisorMoney("500"),
+            monthlyContribution: advisorMoney(adverse ? "0" : "500"),
             startsOn: FinancialDate(year: 2026, month: 8, day: 1)
         )
         let allocationPolicy = try AllocationPolicy(
@@ -178,15 +181,15 @@ private struct AdvisorBuilderFixture {
             ranges: [
                 CategoryAllocationRange(
                     category: .cash,
-                    minimumWeight: advisorDecimal("0.1"),
-                    targetWeight: advisorDecimal("0.2"),
-                    maximumWeight: advisorDecimal("0.3")
+                    minimumWeight: advisorDecimal(allocationWithinRange ? "0.5" : adverse ? "0.6" : "0.1"),
+                    targetWeight: advisorDecimal(allocationWithinRange ? "0.55" : adverse ? "0.7" : "0.2"),
+                    maximumWeight: advisorDecimal(allocationWithinRange ? "0.6" : adverse ? "0.8" : "0.3")
                 ),
                 CategoryAllocationRange(
                     category: .stock,
-                    minimumWeight: advisorDecimal("0.7"),
-                    targetWeight: advisorDecimal("0.8"),
-                    maximumWeight: advisorDecimal("0.9")
+                    minimumWeight: advisorDecimal(allocationWithinRange ? "0.4" : adverse ? "0.1" : "0.7"),
+                    targetWeight: advisorDecimal(allocationWithinRange ? "0.45" : adverse ? "0.3" : "0.8"),
+                    maximumWeight: advisorDecimal(allocationWithinRange ? "0.5" : adverse ? "0.4" : "0.9")
                 )
             ]
         )
@@ -218,7 +221,7 @@ private struct AdvisorBuilderFixture {
                 cashFlowProfile: cashFlow,
                 goals: [goal],
                 allocationPolicy: allocationPolicy,
-                goalFundingPlans: [goalPlan]
+                goalFundingPlans: omitGoalPlan ? [] : [goalPlan]
             ),
             revision: 11,
             updatedAt: advisorReferenceDate
@@ -337,7 +340,7 @@ private struct AdvisorBuilderFixture {
                     )
                 ],
                 cashFlow: cashFlow,
-                goals: [StressGoalInput(goal: goal, plan: goalPlan)],
+                goals: [StressGoalInput(goal: goal, plan: omitGoalPlan ? nil : goalPlan)],
                 fxRates: [
                     StressFXRateEvidence(
                         sourceCurrency: .usd,
@@ -385,6 +388,21 @@ private struct AdvisorBuilderFixture {
         try ActionPlanProposalBuilder(timeZone: .gmt).build(
             ledger: ledger,
             referenceDate: advisorReferenceDate
+        )
+    }
+}
+
+extension AdvisorTestSupport {
+    static func completeInput(adverse: Bool = false,
+                              omitGoalPlan: Bool = false,
+                              allocationWithinRange: Bool = false) throws -> AdvisorAnalysisInput {
+        let fixture = try AdvisorBuilderFixture(
+            staleValuation: adverse, adverse: adverse, omitGoalPlan: omitGoalPlan,
+            allocationWithinRange: allocationWithinRange
+        )
+        return try AdvisorInputBuilder().build(
+            report: fixture.report(), proposal: allocationWithinRange ? nil : fixture.proposal(),
+            officialNewsItemIDs: [], generatedAt: advisorReferenceDate
         )
     }
 }

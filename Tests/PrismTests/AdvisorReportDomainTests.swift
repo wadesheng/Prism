@@ -5,544 +5,238 @@ import Testing
 
 @Suite("Advisor report domain")
 struct AdvisorReportDomainTests {
-    private let metricA = "balance.netWorth"
-    private let metricB = "concentration.hhi"
-    private let newsA = String(repeating: "a", count: 64)
-    private let newsB = String(repeating: "b", count: 64)
-
-    @Test("complete validated report canonicalizes and round trips")
-    func completeRoundTrip() throws {
-        let input = try makeInput()
-        let report = try makeReport(input: input)
-
-        #expect(report.schemaVersion == 1)
-        #expect(report.support.map(\.id) == ["support:a", "support:z"])
-        #expect(report.conclusion.metricIDs == [metricA])
-        #expect(report.conclusion.officialNewsItemIDs == [newsA])
-        #expect(report.catalog.allowedMetricIDs == input.metrics.map(\.id))
-        #expect(report.catalog.officialNewsItemIDs == [newsA, newsB])
-        #expect(report.catalog.proposalTaskIDs == input.proposal?.tasks.map(\.id))
-        #expect(report.catalog.inputDigest == input.canonicalDigest)
-        #expect(report.catalog.sourceLedgerRevision == input.sourceLedgerRevision)
-        #expect(report.catalog.formulaVersion == input.formulaVersion)
-        #expect(report.audit.validationStatus == .validated)
-        try report.validate(against: input)
-
-        let encoded = try JSONEncoder().encode(report)
-        let decoded = try AdvisorReport.decode(
-            from: encoded, against: input, audit: report.audit
-        )
-        #expect(decoded == report)
-    }
-
-    @Test("wire decoding yields only an untrusted candidate until trusted validation")
-    func candidateTrustBoundary() throws {
-        #expect(!(AdvisorReport.self is any Decodable.Type))
-        let input = try makeInput()
-        let candidateData = try candidateJSON(
-            conclusionMetricIDs: ["metric:forged"]
-        )
-        let candidate = try JSONDecoder().decode(AdvisorReportCandidate.self, from: candidateData)
-        #expect(throws: AdvisorReportError.self) {
-            try candidate.validate(
-                against: input,
-                audit: audit(digest: input.canonicalDigest)
-            )
-        }
-    }
-
-    @Test("candidate decoding is strict, bounded, canonical, and rejects claimed audit")
-    func candidateStructuralBoundary() throws {
-        let validData = try candidateJSON(conclusionMetricIDs: [metricA])
-        let validObject = try #require(
-            JSONSerialization.jsonObject(with: validData) as? [String: Any]
-        )
-        _ = try JSONDecoder().decode(AdvisorReportCandidate.self, from: validData)
-
-        var claimedAudit = validObject
-        claimedAudit["audit"] = ["validationStatus": "validated"]
-        #expect(throws: (any Error).self) { try decodeCandidate(claimedAudit) }
-
-        var noncanonical = validObject
-        var reversed = noncanonical["support"] as! [[String: Any]]
-        reversed.reverse()
-        noncanonical["support"] = reversed
-        #expect(throws: AdvisorReportError.self) { try decodeCandidate(noncanonical) }
-
-        var oversized = validObject
-        let one = try #require((oversized["advantages"] as? [[String: Any]])?.first)
-        oversized["advantages"] = Array(repeating: one, count: 20) + [["poison": true]]
-        do {
-            _ = try decodeCandidate(oversized)
-            Issue.record("expected candidate bound failure")
-        } catch let error as AdvisorReportError {
-            #expect(error == .invalidCollection("advantages"))
-        }
-    }
-
-    @Test("trusted input rejects a self-consistent forged catalog and synchronized references")
-    func trustedInputIsAuthorizationRoot() throws {
-        let input = try makeInput()
-        let report = try makeReport(input: input)
-        var root = try jsonObject(report)
-        var catalog = root["catalog"] as! [String: Any]
-        catalog["allowedMetricIDs"] = [metricA, metricB, "metric:forged"]
-        catalog["integrityDigest"] = try independentCatalogDigest(catalog)
-        root["catalog"] = catalog
-        var conclusion = root["conclusion"] as! [String: Any]
-        conclusion["metricIDs"] = ["metric:forged"]
-        root["conclusion"] = conclusion
-
-        #expect(throws: AdvisorReportError.self) {
-            try decode(root, against: input)
-        }
-    }
-
-    @Test("catalog binds revision and formula to trusted input")
-    func trustedRevisionAndFormula() throws {
-        let input = try makeInput()
-        let report = try makeReport(input: input)
-        var revisionRoot = try jsonObject(report)
-        var revisionCatalog = revisionRoot["catalog"] as! [String: Any]
-        revisionCatalog["sourceLedgerRevision"] = 8
-        revisionCatalog["integrityDigest"] = try independentCatalogDigest(revisionCatalog)
-        revisionRoot["catalog"] = revisionCatalog
-        revisionRoot["sourceLedgerRevision"] = 8
-        #expect(throws: AdvisorReportError.self) { try decode(revisionRoot, against: input) }
-
-        var formulaRoot = try jsonObject(report)
-        var formulaCatalog = formulaRoot["catalog"] as! [String: Any]
-        formulaCatalog["formulaVersion"] = "analysis-v2"
-        formulaCatalog["integrityDigest"] = try independentCatalogDigest(formulaCatalog)
-        formulaRoot["catalog"] = formulaCatalog
-        #expect(throws: AdvisorReportError.self) { try decode(formulaRoot, against: input) }
-    }
-
-    @Test("catalog rejects negative zero and has an independent golden digest")
-    func catalogDigestAndNegativeZero() throws {
-        #expect(throws: AdvisorInputError.invalidField("maximumAllowedConfidence")) {
-            try AdvisorMaximumConfidenceValidator.validate(-0.0)
-        }
-        let catalog = try AdvisorEvidenceCatalog(input: makeInput())
-        let object = try catalogJSONObject(catalog)
-        let independentDigest = try independentCatalogDigest(object)
+    @Test("catalog binds every trusted citation kind and digest")
+    func catalogContract() throws {
+        let input = try AdvisorTestSupport.input()
+        let catalog = try AdvisorEvidenceCatalog(input: input)
+        #expect(catalog.allowedMetricIDs == input.metrics.map(\.id))
+        #expect(catalog.allowedAllocationIDs == input.allocations.map(\.id))
+        #expect(catalog.allowedGoalIDs == input.goals.map(\.id))
+        #expect(catalog.proposalTaskIDs == input.proposal?.tasks.map(\.id))
+        let independentDigest = try independentCatalogDigest(catalog)
         #expect(catalog.integrityDigest == independentDigest)
-        #expect(catalog.integrityDigest == "56a6627ca2ca1ac74e923a182fee3172f69448426f8a0c10de34b6969788e6e4")
-    }
+        #expect(catalog.integrityDigest == "c142adf5faacad9e4245826d37dedea8353c8db73c7bfa69f8c81405732fe541")
 
-    @Test("statements require known, unique, nonempty evidence")
-    func statementEvidence() throws {
-        let input = try makeInput()
-        #expect(throws: AdvisorReportError.self) {
-            try makeReport(
-                input: input,
-                conclusion: try statement("conclusion", metrics: [], news: [])
-            )
-        }
-        #expect(throws: AdvisorReportError.self) {
-            try makeReport(
-                input: input,
-                conclusion: try statement("conclusion", metrics: ["metric:unknown"])
-            )
-        }
-        #expect(throws: AdvisorReportError.self) {
-            try makeReport(
-                input: input,
-                conclusion: try statement("conclusion", news: [String(repeating: "c", count: 64)])
-            )
-        }
-        #expect(throws: AdvisorReportError.self) {
-            _ = try statement("duplicate", metrics: [metricA, metricA])
-        }
-        #expect(throws: AdvisorReportError.self) {
-            _ = try statement("too-many", metrics: (0...20).map { "metric:\($0)" })
+        var root = try jsonObject(catalog)
+        root["allowedAllocationIDs"] = ["allocation:stock"]
+        #expect(throws: (any Error).self) {
+            try JSONDecoder().decode(AdvisorEvidenceCatalog.self, from: JSONSerialization.data(withJSONObject: root))
         }
     }
 
-    @Test("plans bind exactly one catalog proposal and disappear without proposals")
-    func planEvidence() throws {
-        let input = try makeInput()
-        let proposal = try #require(input.proposal)
-        #expect(throws: AdvisorReportError.self) {
-            try makeReport(
-                input: input,
-                plans: [try plan(
-                    proposalTaskID: "proposal:\(proposal.fingerprint):stock"
-                )]
-            )
+    @Test("candidate is strict prose-free canonical and section compatible")
+    func candidateContract() throws {
+        let valid = try candidateObject()
+        _ = try decodeCandidate(valid)
+        for forbidden in ["text", "title", "description", "message", "symbol", "amount", "ratio", "order", "action", "officialNewsItemIDs", "id"] {
+            var bad = valid; var conclusion = bad["conclusion"] as! [String: Any]
+            conclusion[forbidden] = "forbidden"; bad["conclusion"] = conclusion
+            #expect(throws: (any Error).self) { try decodeCandidate(bad) }
         }
-        #expect(throws: AdvisorReportError.self) {
-            try makeReport(
-                input: input,
-                plans: [try plan(metricIDs: ["metric:unknown"])]
-            )
-        }
-
-        let noProposalInput = try makeInput(includeProposal: false)
-        #expect(throws: AdvisorReportError.self) {
-            try makeReport(input: noProposalInput, plans: [try plan()])
-        }
-        _ = try makeReport(input: noProposalInput, plans: [])
+        var wrong = valid
+        wrong["risks"] = [statement("liquiditySupport", allocations: ["allocation:cash"])]
+        #expect(throws: AdvisorReportError.self) { try decodeCandidate(wrong) }
+        var duplicate = valid
+        let value = statement("portfolioAdvantage", metrics: ["balance.netWorth"])
+        duplicate["advantages"] = [value, value]
+        #expect(throws: AdvisorReportError.self) { try decodeCandidate(duplicate) }
+        var noncanonical = valid
+        noncanonical["support"] = [
+            statement("dataQualitySupport", metrics: ["quality.issueCount"]),
+            statement("cashFlowSupport", metrics: ["cashflow.monthlyNet"])
+        ]
+        #expect(throws: AdvisorReportError.self) { try decodeCandidate(noncanonical) }
     }
 
-    @Test("confidence cannot exceed the evidence ceiling")
-    func confidenceCeiling() throws {
-        let input = try makeInput(includeProposal: false)
+    @Test("guarded report round trips by exact rerender and rejects replay")
+    func roundTrip() throws {
+        let input = try AdvisorTestSupport.input()
+        let candidate = try decodeCandidate(candidateObject())
+        let guarded = try AdvisorCandidateValidator().validate(candidate: candidate, against: input)
+        let audit = try makeAudit(input)
+        let report = try AdvisorReport.finalize(guarded: guarded, audit: audit)
+        #expect(!(AdvisorReport.self is any Decodable.Type))
+        #expect(report.id == "advisor:\(input.canonicalDigest)")
+        #expect(report.rendererVersion == 1)
+        #expect(report.conclusion.officialNewsItemIDs.isEmpty)
+        #expect(report.support.allSatisfy { $0.officialNewsItemIDs.isEmpty })
+        #expect(try AdvisorReport.decode(from: JSONEncoder().encode(report), against: input, audit: audit) == report)
+
+        let oldInput = try AdvisorTestSupport.input(includeProposal: false)
         #expect(throws: AdvisorReportError.self) {
-            try makeReport(input: input, confidence: 0.500_000_1)
-        }
-        _ = try makeReport(input: input, confidence: 0.5)
-        #expect(throws: AdvisorReportError.self) {
-            try makeReport(input: input, confidence: .nan)
+            try AdvisorReport.decode(from: JSONEncoder().encode(report), against: oldInput, audit: makeAudit(oldInput))
         }
     }
 
-    @Test("audit accepts only local Ollama and validated metadata")
+    @Test("unknown allocation goal proposal and opaque news fail closed")
+    func citationAuthorization() throws {
+        let input = try AdvisorTestSupport.input()
+        for mutation in [statement("overallBalance", goals: ["goal:forged"])] {
+            var root = try candidateObject(); root["conclusion"] = mutation
+            let candidate = try decodeCandidate(root)
+            #expect(throws: AdvisorReportError.self) {
+                try AdvisorCandidateValidator().validate(candidate: candidate, against: input)
+            }
+        }
+        var news = try candidateObject(); var conclusion = news["conclusion"] as! [String: Any]
+        conclusion["officialNewsItemIDs"] = [AdvisorTestSupport.newsA]; news["conclusion"] = conclusion
+        #expect(throws: (any Error).self) { try decodeCandidate(news) }
+    }
+
+    @Test("candidate bounds citations and canonical tuple ordering")
+    func candidateBounds() throws {
+        var root = try candidateObject(); var conclusion = root["conclusion"] as! [String: Any]
+        conclusion["metricIDs"] = ["concentration.hhi", "balance.netWorth"]; root["conclusion"] = conclusion
+        #expect(throws: AdvisorReportError.self) { try decodeCandidate(root) }
+        root = try candidateObject(); conclusion = root["conclusion"] as! [String: Any]
+        conclusion["metricIDs"] = Array(repeating: "balance.netWorth", count: 21); root["conclusion"] = conclusion
+        #expect(throws: AdvisorReportError.self) { try decodeCandidate(root) }
+    }
+
+    @Test("confidence rejects negative zero nonfinite and ceiling overflow")
+    func confidencePolicy() throws {
+        let input = try AdvisorTestSupport.input()
+        for value in [-0.0, -0.1] {
+            var root = try candidateObject(); root["confidence"] = value
+            #expect(throws: (any Error).self) { try decodeCandidate(root) }
+        }
+        var root = try candidateObject(); root["confidence"] = 0.500_001
+        let candidate = try decodeCandidate(root)
+        #expect(throws: AdvisorReportError.self) { try AdvisorCandidateValidator().validate(candidate: candidate, against: input) }
+    }
+
+    @Test("audit accepts only exact OpenAI provider and separate bounded model identities")
     func auditPolicy() throws {
-        let digest = try makeInput().canonicalDigest
-        for provider in ["cloud", "ollama.local ", "OLLAMA.LOCAL"] {
-            #expect(throws: AdvisorReportError.self) {
-                try audit(providerID: provider, digest: digest)
-            }
-        }
-        for model in ["", "   ", "bad\nmodel", String(repeating: "m", count: 257)] {
-            #expect(throws: AdvisorReportError.self) {
-                try audit(modelID: model, digest: digest)
-            }
-        }
-        #expect(throws: AdvisorReportError.self) { try audit(promptVersion: 0, digest: digest) }
-        #expect(throws: AdvisorReportError.self) {
-            try audit(generatedAt: Date(timeIntervalSinceReferenceDate: .infinity), digest: digest)
-        }
-        #expect(throws: AdvisorReportError.self) {
-            try audit(digest: String(repeating: "x", count: 64))
-        }
-    }
-
-    @Test("IDs, text, scenarios, and section sizes are bounded")
-    func primitiveAndCollectionBounds() throws {
-        _ = try statement(String(repeating: "i", count: 128), text: String(repeating: "界", count: 1_365))
-        for id in ["", "bad id", "é", String(repeating: "i", count: 129)] {
-            #expect(throws: AdvisorReportError.self) { try statement(id) }
-        }
-        for text in ["", "   ", "line\nbreak", "line\u{2028}break", String(repeating: "界", count: 1_366)] {
-            #expect(throws: AdvisorReportError.self) { try statement("id", text: text) }
-        }
-        #expect(throws: AdvisorReportError.self) {
-            try AdvisorScenarioInterpretation(
-                id: "scenario:item",
-                scenarioID: String(repeating: "s", count: 129),
-                text: "情景解释",
-                metricIDs: [metricA],
-                officialNewsItemIDs: []
-            )
-        }
-
-        let input = try makeInput()
-        let entries = try (0...20).map { try statement("item:\($0)") }
-        #expect(throws: AdvisorReportError.self) {
-            try makeReport(input: input, advantages: entries)
-        }
-    }
-
-    @Test("duplicate item IDs and noncanonical decoded ordering fail closed")
-    func duplicatesAndCanonicalOrdering() throws {
-        let input = try makeInput()
-        let duplicate = try statement("same")
-        #expect(throws: AdvisorReportError.self) {
-            try makeReport(input: input, support: [duplicate], risks: [duplicate])
-        }
-        let scenario = try AdvisorScenarioInterpretation(
-            id: "scenario:a", scenarioID: "stress:duplicate", text: "解释 A",
-            metricIDs: [metricA], officialNewsItemIDs: []
-        )
-        let duplicateScenario = try AdvisorScenarioInterpretation(
-            id: "scenario:b", scenarioID: "stress:duplicate", text: "解释 B",
-            metricIDs: [metricB], officialNewsItemIDs: []
-        )
-        #expect(throws: AdvisorReportError.self) {
-            try makeCustomReport(
-                input: input,
-                scenarios: [scenario, duplicateScenario],
-                plans: [try plan()]
-            )
-        }
-        #expect(throws: AdvisorReportError.self) {
-            try makeCustomReport(
-                input: input,
-                scenarios: [scenario],
-                plans: [
-                    try plan(),
-                    try AdvisorPlanInterpretation(
-                        id: "plan:cash:second", text: "重复提案解释",
-                        proposalTaskID: defaultProposalTaskID(), metricIDs: []
-                    )
-                ]
-            )
-        }
-
-        let pristine = try jsonObject(makeReport(input: input))
-        try expectDecodeFailure(pristine) { root in
-            var support = root["support"] as! [[String: Any]]
-            support.reverse()
-            root["support"] = support
-        }
-        try expectDecodeFailure(pristine) { root in
-            var conclusion = root["conclusion"] as! [String: Any]
-            conclusion["metricIDs"] = [metricB, metricA]
-            root["conclusion"] = conclusion
-        }
-    }
-
-    @Test("unknown root and nested keys fail closed")
-    func unknownKeys() throws {
-        let pristine = try jsonObject(makeReport(input: makeInput()))
-        try expectDecodeFailure(pristine) { $0["surprise"] = true }
-        try expectDecodeFailure(pristine) { root in
-            var conclusion = root["conclusion"] as! [String: Any]
-            conclusion["surprise"] = true
-            root["conclusion"] = conclusion
-        }
-        try expectDecodeFailure(pristine) { root in
-            var audit = root["audit"] as! [String: Any]
-            audit["surprise"] = true
-            root["audit"] = audit
-        }
-        try expectDecodeFailure(pristine) { root in
-            var catalog = root["catalog"] as! [String: Any]
-            catalog["surprise"] = true
-            root["catalog"] = catalog
-        }
-    }
-
-    @Test("schema, revision, audit digest, and catalog integrity revalidate on decode")
-    func derivedAndRootValidation() throws {
-        let pristine = try jsonObject(makeReport(input: makeInput()))
-        try expectDecodeFailure(pristine) { $0["schemaVersion"] = 2 }
-        try expectDecodeFailure(pristine) { $0["sourceLedgerRevision"] = -1 }
-        try expectDecodeFailure(pristine) { root in
-            var audit = root["audit"] as! [String: Any]
-            audit["inputDigest"] = String(repeating: "c", count: 64)
-            root["audit"] = audit
-        }
-        try expectDecodeFailure(pristine) { root in
-            var catalog = root["catalog"] as! [String: Any]
-            catalog["inputDigest"] = String(repeating: "c", count: 64)
-            root["catalog"] = catalog
-        }
-        try expectDecodeFailure(pristine) { root in
-            var catalog = root["catalog"] as! [String: Any]
-            catalog["allowedMetricIDs"] = [metricA, "metric:forged"]
-            root["catalog"] = catalog
-        }
-    }
-
-    @Test("bounded decode rejects limit plus one before decoding poison")
-    func boundedDecodeStopsBeforePoison() throws {
-        var root = try jsonObject(makeReport(input: makeInput()))
-        let valid = try #require((root["advantages"] as? [[String: Any]])?.first)
-        var oversized = Array(repeating: valid, count: 20)
-        oversized.append(["poison": true])
-        root["advantages"] = oversized
-
-        let data = try JSONSerialization.data(withJSONObject: root, options: [.fragmentsAllowed])
-        let input = try makeInput()
-        do {
-            _ = try AdvisorReport.decode(
-                from: data, against: input,
-                audit: audit(digest: input.canonicalDigest)
-            )
-            Issue.record("expected bounded decode failure")
-        } catch let error as AdvisorReportError {
-            #expect(error == .invalidCollection("advantages"))
-        }
-    }
-
-    private func makeInput(
-        includeProposal: Bool = true,
-        degraded: Bool = false
-    ) throws -> AdvisorAnalysisInput {
-        try AdvisorTestSupport.input(
-            includeProposal: includeProposal,
-            degraded: degraded,
-            officialNewsItemIDs: [newsB, newsA]
-        )
-    }
-
-    private func statement(
-        _ id: String,
-        text: String = "有证据的判断",
-        metrics: [String]? = nil,
-        news: [String] = []
-    ) throws -> AdvisorCitedStatement {
-        try AdvisorCitedStatement(
-            id: id,
-            text: text,
-            metricIDs: metrics ?? [metricA],
-            officialNewsItemIDs: news
-        )
-    }
-
-    private func plan(
-        proposalTaskID: String? = nil,
-        metricIDs: [String] = []
-    ) throws -> AdvisorPlanInterpretation {
-        try AdvisorPlanInterpretation(
-            id: "plan:cash",
-            text: "复核现金类别提案",
-            proposalTaskID: try proposalTaskID ?? defaultProposalTaskID(),
-            metricIDs: metricIDs
-        )
-    }
-
-    private func defaultProposalTaskID() throws -> String {
-        let input = try makeInput()
-        return try #require(input.proposal?.tasks.first { $0.category == .cash }?.id)
-    }
-
-    private func audit(
-        providerID: String = "ollama.local",
-        modelID: String = "qwen3:14b",
-        promptVersion: Int = 1,
-        generatedAt: Date = Date(timeIntervalSince1970: 1_700_000_100),
-        digest: String
-    ) throws -> AdvisorAuditMetadata {
-        try AdvisorAuditMetadata(
-            providerID: providerID,
-            modelID: modelID,
-            promptVersion: promptVersion,
+        let input = try AdvisorTestSupport.input()
+        let generatedAt = Date(timeIntervalSince1970: 1_700_000_100)
+        let audit = try AdvisorAuditMetadata(
+            providerID: "openai.responses",
+            requestModelID: "gpt-5.6-terra",
+            responseModelID: "gpt-5.6-terra-2026-06-01",
+            promptVersion: 1,
             generatedAt: generatedAt,
             validationStatus: .validated,
-            inputDigest: digest
+            inputDigest: input.canonicalDigest
         )
+        #expect(audit.providerID == "openai.responses")
+        #expect(audit.requestModelID == "gpt-5.6-terra")
+        #expect(audit.responseModelID == "gpt-5.6-terra-2026-06-01")
+
+        for provider in ["cloud", "ollama.local", "openai.responses ", "OPENAI.RESPONSES"] {
+            #expect(throws: AdvisorReportError.self) {
+                try AdvisorAuditMetadata(providerID: provider, requestModelID: "gpt-5.6-terra",
+                    responseModelID: "gpt-5.6-terra", promptVersion: 1, generatedAt: generatedAt,
+                    validationStatus: .validated,
+                    inputDigest: input.canonicalDigest)
+            }
+        }
+        for (requestModelID, responseModelID) in [
+            ("", "gpt-5.6-terra"), ("   ", "gpt-5.6-terra"),
+            (" gpt-5.6-terra", "gpt-5.6-terra"),
+            ("gpt-5.6-terra", "gpt-5.6-terra "),
+            ("gpt-5.6-terra", ""), ("gpt-5.6-terra", "   "),
+            (String(repeating: "m", count: 257), "gpt-5.6-terra"),
+            ("gpt-5.6-terra", String(repeating: "m", count: 257))
+        ] {
+            #expect(throws: AdvisorReportError.self) {
+                try AdvisorAuditMetadata(providerID: "openai.responses", requestModelID: requestModelID,
+                    responseModelID: responseModelID, promptVersion: 1, generatedAt: generatedAt,
+                    validationStatus: .validated, inputDigest: input.canonicalDigest)
+            }
+        }
     }
 
-    private func makeReport(
-        input: AdvisorAnalysisInput,
-        conclusion: AdvisorCitedStatement? = nil,
-        support: [AdvisorCitedStatement]? = nil,
-        advantages: [AdvisorCitedStatement]? = nil,
-        risks: [AdvisorCitedStatement] = [],
-        plans: [AdvisorPlanInterpretation]? = nil,
-        confidence: Double = 0.4
-    ) throws -> AdvisorReport {
-        let catalog = try AdvisorEvidenceCatalog(input: input)
-        let conclusion = try conclusion ?? statement("conclusion", news: [newsA])
-        let support = try support ?? [statement("support:z"), statement("support:a", metrics: [metricB])]
-        let advantages = try advantages ?? [statement("advantage:a")]
-        let plans = try plans ?? (catalog.proposalTaskIDs.isEmpty ? [] : [plan(metricIDs: [metricA])])
-        return try AdvisorReport(
-            id: "advisor:report:1",
-            against: input,
-            conclusion: conclusion,
-            support: support,
-            counterevidence: [try statement("counter:a", news: [newsB])],
-            advantages: advantages,
-            risks: risks,
-            dataGaps: [try statement("gap:a")],
-            scenarios: [try AdvisorScenarioInterpretation(
-                id: "scenario:item:a", scenarioID: "stress:baseline", text: "压力情景解释",
-                metricIDs: [metricA], officialNewsItemIDs: []
-            )],
-            plans: plans,
-            triggers: [try statement("trigger:a")],
-            reviewConditions: [try statement("review:a")],
-            confidence: confidence,
-            audit: audit(digest: input.canonicalDigest)
-        )
+    @Test("persisted root nested and audit unknown keys fail closed")
+    func persistedUnknownKeys() throws {
+        let (input, audit, report) = try finalizedReport()
+        var root = try jsonObject(report); root["surprise"] = true
+        try expectPersistenceFailure(root, input: input, audit: audit)
+        root = try jsonObject(report); var conclusion = root["conclusion"] as! [String: Any]
+        conclusion["surprise"] = true; root["conclusion"] = conclusion
+        try expectPersistenceFailure(root, input: input, audit: audit)
+        root = try jsonObject(report); var storedAudit = root["audit"] as! [String: Any]
+        storedAudit["surprise"] = true; root["audit"] = storedAudit
+        try expectPersistenceFailure(root, input: input, audit: audit)
     }
 
-    private func makeCustomReport(
-        input: AdvisorAnalysisInput,
-        scenarios: [AdvisorScenarioInterpretation],
-        plans: [AdvisorPlanInterpretation]
-    ) throws -> AdvisorReport {
-        try AdvisorReport(
-            id: "advisor:report:custom", against: input,
-            conclusion: statement("conclusion:custom"), support: [], counterevidence: [],
-            advantages: [], risks: [], dataGaps: [], scenarios: scenarios, plans: plans,
-            triggers: [], reviewConditions: [], confidence: 0.4,
-            audit: audit(digest: input.canonicalDigest)
-        )
+    @Test("persisted derived identity revision catalog and audit fail closed")
+    func persistedDerivedFields() throws {
+        let (input, audit, report) = try finalizedReport()
+        for mutation: (inout [String: Any]) -> Void in [
+            { $0["id"] = "advisor:forged" }, { $0["sourceLedgerRevision"] = 8 },
+            { root in var c = root["catalog"] as! [String: Any]; c["inputDigest"] = String(repeating: "c", count: 64); root["catalog"] = c },
+            { root in var a = root["audit"] as! [String: Any]; a["inputDigest"] = String(repeating: "c", count: 64); root["audit"] = a }
+        ] {
+            var root = try jsonObject(report); mutation(&root)
+            try expectPersistenceFailure(root, input: input, audit: audit)
+        }
     }
 
-    private func jsonObject(_ report: AdvisorReport) throws -> [String: Any] {
-        try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(report)) as? [String: Any])
+    @Test("plans bind one trusted proposal and scenario binds configured stress")
+    func planAndScenarioBindings() throws {
+        let input = try AdvisorTestSupport.input()
+        var root = try candidateObject()
+        root["plans"] = [["templateID": "categoryPlanExplanation", "proposalTaskID": "proposal:\(String(repeating: "f", count: 64)):cash",
+                           "metricIDs": ["balance.netWorth"], "allocationIDs": [], "goalIDs": []]]
+        #expect(throws: AdvisorReportError.self) { try AdvisorCandidateValidator().validate(candidate: decodeCandidate(root), against: input) }
+        root = try candidateObject()
+        root["scenarios"] = [["templateID": "configuredStressInterpretation", "scenarioKind": "configuredStress",
+                               "metricIDs": ["balance.netWorth"], "allocationIDs": [], "goalIDs": []]]
+        #expect(throws: AdvisorReportError.self) { try AdvisorCandidateValidator().validate(candidate: decodeCandidate(root), against: input) }
     }
 
-    private func catalogJSONObject(_ catalog: AdvisorEvidenceCatalog) throws -> [String: Any] {
-        try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(catalog)) as? [String: Any])
+    @Test("catalog tamper cannot become an authorization root")
+    func catalogTamper() throws {
+        let (input, audit, report) = try finalizedReport()
+        var root = try jsonObject(report); var catalog = root["catalog"] as! [String: Any]
+        catalog["allowedMetricIDs"] = ["metric:forged"]; root["catalog"] = catalog
+        try expectPersistenceFailure(root, input: input, audit: audit)
     }
 
-    private func candidateJSON(conclusionMetricIDs: [String]) throws -> Data {
-        let input = try makeInput()
-        let report = try makeReport(input: input)
-        var object = try jsonObject(report)
-        object.removeValue(forKey: "sourceLedgerRevision")
-        object.removeValue(forKey: "catalog")
-        object.removeValue(forKey: "audit")
-        var conclusion = object["conclusion"] as! [String: Any]
-        conclusion["metricIDs"] = conclusionMetricIDs
-        object["conclusion"] = conclusion
-        return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    private func candidateObject() throws -> [String: Any] {
+        ["schemaVersion": 1, "conclusion": statement("overallBalance", metrics: ["balance.netWorth"]),
+         "support": [statement("liquiditySupport", allocations: ["allocation:cash"])],
+         "counterevidence": [], "advantages": [], "risks": [], "dataGaps": [],
+         "scenarios": [], "plans": [], "triggers": [], "reviewConditions": [], "confidence": 0.4]
     }
-
-    private func decode(
-        _ object: [String: Any],
-        against input: AdvisorAnalysisInput
-    ) throws -> AdvisorReport {
-        try AdvisorReport.decode(
-            from: JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
-            against: input,
-            audit: audit(digest: input.canonicalDigest)
-        )
+    private func statement(_ template: String, metrics: [String] = [], allocations: [String] = [], goals: [String] = []) -> [String: Any] {
+        ["templateID": template, "metricIDs": metrics, "allocationIDs": allocations, "goalIDs": goals]
     }
-
     private func decodeCandidate(_ object: [String: Any]) throws -> AdvisorReportCandidate {
-        try JSONDecoder().decode(
-            AdvisorReportCandidate.self,
-            from: JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
-        )
+        try JSONDecoder().decode(AdvisorReportCandidate.self, from: JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]))
     }
-
-    private func independentCatalogDigest(_ object: [String: Any]) throws -> String {
-        struct Payload: Encodable {
-            let sourceLedgerRevision: Int
-            let formulaVersion: String
-            let allowedMetricIDs: [String]
-            let officialNewsItemIDs: [String]
-            let proposalTaskIDs: [String]
-            let inputDigest: String
-            let maximumAllowedConfidence: Double
-        }
-        let payload = Payload(
-            sourceLedgerRevision: try #require(object["sourceLedgerRevision"] as? Int),
-            formulaVersion: try #require(object["formulaVersion"] as? String),
-            allowedMetricIDs: try #require(object["allowedMetricIDs"] as? [String]),
-            officialNewsItemIDs: try #require(object["officialNewsItemIDs"] as? [String]),
-            proposalTaskIDs: try #require(object["proposalTaskIDs"] as? [String]),
-            inputDigest: try #require(object["inputDigest"] as? String),
-            maximumAllowedConfidence: try #require(object["maximumAllowedConfidence"] as? Double)
-        )
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(payload)
-        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    private func makeAudit(_ input: AdvisorAnalysisInput) throws -> AdvisorAuditMetadata {
+        try AdvisorAuditMetadata(providerID: "openai.responses", requestModelID: "gpt-5.6-terra",
+            responseModelID: "gpt-5.6-terra-2026-06-01", promptVersion: 1,
+            generatedAt: Date(timeIntervalSince1970: 1_700_000_100), validationStatus: .validated,
+            inputDigest: input.canonicalDigest)
     }
-
-    private func expectDecodeFailure(
-        _ pristine: [String: Any],
-        mutate: (inout [String: Any]) -> Void
-    ) throws {
-        var object = pristine
-        mutate(&object)
-        let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
-        let input = try makeInput()
+    private func finalizedReport() throws -> (AdvisorAnalysisInput, AdvisorAuditMetadata, AdvisorReport) {
+        let input = try AdvisorTestSupport.input(); let audit = try makeAudit(input)
+        let guarded = try AdvisorCandidateValidator().validate(candidate: decodeCandidate(candidateObject()), against: input)
+        return (input, audit, try AdvisorReport.finalize(guarded: guarded, audit: audit))
+    }
+    private func expectPersistenceFailure(_ root: [String: Any], input: AdvisorAnalysisInput, audit: AdvisorAuditMetadata) throws {
         #expect(throws: (any Error).self) {
-            try AdvisorReport.decode(
-                from: data, against: input,
-                audit: audit(digest: input.canonicalDigest)
-            )
+            try AdvisorReport.decode(from: JSONSerialization.data(withJSONObject: root, options: [.sortedKeys]), against: input, audit: audit)
         }
+    }
+    private func jsonObject<T: Encodable>(_ value: T) throws -> [String: Any] {
+        try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as? [String: Any])
+    }
+    private func independentCatalogDigest(_ catalog: AdvisorEvidenceCatalog) throws -> String {
+        struct Payload: Encodable {
+            let sourceLedgerRevision: Int; let formulaVersion: String; let allowedMetricIDs: [String]
+            let allowedAllocationIDs: [String]; let allowedGoalIDs: [String]
+            let officialNewsItemIDs: [String]; let proposalTaskIDs: [String]
+            let inputDigest: String; let maximumAllowedConfidence: Double
+        }
+        let p = Payload(sourceLedgerRevision: catalog.sourceLedgerRevision, formulaVersion: catalog.formulaVersion,
+            allowedMetricIDs: catalog.allowedMetricIDs, allowedAllocationIDs: catalog.allowedAllocationIDs,
+            allowedGoalIDs: catalog.allowedGoalIDs, officialNewsItemIDs: catalog.officialNewsItemIDs,
+            proposalTaskIDs: catalog.proposalTaskIDs, inputDigest: catalog.inputDigest,
+            maximumAllowedConfidence: catalog.maximumAllowedConfidence)
+        let e = JSONEncoder(); e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return SHA256.hash(data: try e.encode(p)).map { String(format: "%02x", $0) }.joined()
     }
 }
