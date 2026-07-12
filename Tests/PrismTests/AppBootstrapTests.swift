@@ -135,7 +135,7 @@ struct AppBootstrapTests {
     }
 
 #if !PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
-    @Test("Unprovisioned runtimes create four distinct development keys")
+    @Test("Unprovisioned runtimes create five distinct development keys")
     @MainActor
     func developmentRuntimeKeyIsolation() async throws {
         let base = FileManager.default.temporaryDirectory
@@ -147,16 +147,22 @@ struct AppBootstrapTests {
         _ = try await AppBootstrap.makeMarketDataRuntime(applicationSupportURL: base)
         _ = try await AppBootstrap.makeIntelligenceRuntime(applicationSupportURL: base)
         _ = try await AppBootstrap.makeLocalDiagnosticsRuntime(applicationSupportURL: base)
+        _ = try await AppBootstrap.makeAdvisorRuntime(
+            applicationSupportURL: base,
+            store: store,
+            epochAnchor: InMemoryAdvisorReportEpochAnchor()
+        )
 
         let keyDirectory = base.appending(path: "Prism Development/DevelopmentKeys")
         let keyNames = try FileManager.default.contentsOfDirectory(atPath: keyDirectory.path).sorted()
         #expect(keyNames == [
-            "diagnostics.key", "intelligence-cache.key", "ledger.key", "market-cache.key",
+            "advisor-report.key", "diagnostics.key", "intelligence-cache.key", "ledger.key",
+            "market-cache.key",
         ])
         let keys = try keyNames.map {
             try Data(contentsOf: keyDirectory.appending(path: $0))
         }
-        #expect(Set(keys).count == 4)
+        #expect(Set(keys).count == 5)
     }
 #endif
 

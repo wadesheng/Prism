@@ -426,6 +426,33 @@ struct AdvisorAnalysisServiceTests {
         #expect(await provider.callCount == 0)
     }
 
+    @Test("Shutdown is terminal and later calls cannot reach provider or repository")
+    @MainActor
+    func shutdownIsTerminal() async throws {
+        let ledger = try PreviewData.sampleSnapshot()
+        let provider = RecordingAdvisorProvider()
+        let repository = AdvisorServiceRepository()
+        let service = makeService(
+            ledger: { ledger },
+            provider: provider,
+            repository: repository
+        )
+
+        await service.shutdown()
+        await #expect(throws: AdvisorAnalysisServiceError.cancelled) {
+            try await service.generate()
+        }
+        await #expect(throws: AdvisorAnalysisServiceError.cancelled) {
+            try await service.restoreLatest()
+        }
+        await #expect(throws: AdvisorAnalysisServiceError.cancelled) {
+            try await service.clearLatest()
+        }
+        #expect(await provider.callCount == 0)
+        #expect(await repository.loadCount == 0)
+        #expect(await repository.saveCount == 0)
+    }
+
     @MainActor
     private func makeService(
         ledger: @escaping @MainActor @Sendable () -> LedgerSnapshot?,
@@ -605,6 +632,7 @@ private actor AdvisorServiceRepository: LatestAdvisorReportRepository {
     private var receiptGeneration = 0
     private var currentCiphertextDigest: Data?
     private(set) var saveCount = 0
+    private(set) var loadCount = 0
 
     init(
         initial: StoredLatestAdvisorReport? = nil,
@@ -619,6 +647,7 @@ private actor AdvisorServiceRepository: LatestAdvisorReportRepository {
     }
 
     func load() async throws -> StoredLatestAdvisorReport? {
+        loadCount += 1
         if let loadError { throw mapped(loadError) }
         return stored
     }

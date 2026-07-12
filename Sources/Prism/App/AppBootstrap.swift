@@ -95,6 +95,14 @@ enum AppBootstrap {
         let manager: any LocalDiagnosticsManaging
     }
 
+    struct AdvisorRuntime: Sendable {
+        let credentials: any OpenAIAdvisorCredentialManaging
+        let provider: any AdvisorCandidateProviding
+        let repository: any LatestAdvisorReportRepository
+        let service: any AdvisorAnalysisServicing
+        let controller: AdvisorAnalysisController
+    }
+
     static var intelligenceUserAgent: String {
         let version = Bundle.main.object(
             forInfoDictionaryKey: "CFBundleShortVersionString"
@@ -167,6 +175,11 @@ enum AppBootstrap {
     static func localDiagnosticsURL(applicationSupportURL: URL) -> URL {
         storageRootURL(applicationSupportURL: applicationSupportURL)
             .appending(path: "diagnostics.enc")
+    }
+
+    static func advisorReportURL(applicationSupportURL: URL) -> URL {
+        storageRootURL(applicationSupportURL: applicationSupportURL)
+            .appending(path: EncryptedLatestAdvisorReportRepository.fileName)
     }
 
     private static func storageRootURL(applicationSupportURL: URL) -> URL {
@@ -253,6 +266,73 @@ enum AppBootstrap {
         }
         return try await makeLocalDiagnosticsRuntime(
             applicationSupportURL: applicationSupportURL
+        )
+    }
+
+    @MainActor
+    static func makeAdvisorRuntime(
+        store: AppStore,
+        fileManager: FileManager = .default
+    ) async throws -> AdvisorRuntime {
+        guard let applicationSupportURL = fileManager.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        return try await makeAdvisorRuntime(
+            applicationSupportURL: applicationSupportURL,
+            store: store
+        )
+    }
+
+    @MainActor
+    static func makeAdvisorRuntime(
+        applicationSupportURL: URL,
+        store: AppStore,
+        credentials: any OpenAIAdvisorCredentialManaging = KeychainOpenAIAdvisorCredentialStore(),
+        httpClient: any HTTPClient = URLSessionHTTPClient(redirectPolicy: .rejectAll),
+        keyProvider: (any AdvisorReportKeyProvider)? = nil,
+        epochAnchor: (any AdvisorReportEpochAnchor)? = nil,
+        clock: any AppClock = SystemAppClock(),
+        timeZone: TimeZone = .current
+    ) async throws -> AdvisorRuntime {
+        let storageRoot = storageRootURL(applicationSupportURL: applicationSupportURL)
+        let reportURL = advisorReportURL(applicationSupportURL: applicationSupportURL)
+        let resolvedKeyProvider = keyProvider ?? defaultAdvisorReportKeyProvider(
+            storageRoot: storageRoot,
+            createIfMissing: !FileManager.default.fileExists(atPath: reportURL.path)
+        )
+        let resolvedEpochAnchor = epochAnchor ?? KeychainAdvisorReportEpochAnchor()
+        let repository = try await Task.detached(priority: .userInitiated) {
+            try await EncryptedLatestAdvisorReportRepository.open(
+                storageDirectory: storageRoot,
+                keyProvider: resolvedKeyProvider,
+                epochAnchor: resolvedEpochAnchor
+            )
+        }.value
+        let provider = OpenAIResponsesAdvisorProvider(
+            credentials: credentials,
+            httpClient: httpClient
+        )
+        let service = AdvisorAnalysisService(
+            provider: provider,
+            repository: repository,
+            currentLedger: { @MainActor [weak store] in store?.snapshot },
+            clock: clock,
+            timeZone: timeZone
+        )
+        let controller = AdvisorAnalysisController(
+            credentials: credentials,
+            provider: provider,
+            service: service
+        )
+        return AdvisorRuntime(
+            credentials: credentials,
+            provider: provider,
+            repository: repository,
+            service: service,
+            controller: controller
         )
     }
 
@@ -396,6 +476,20 @@ enum AppBootstrap {
 #endif
     }
 
+    private static func defaultAdvisorReportKeyProvider(
+        storageRoot: URL,
+        createIfMissing: Bool
+    ) -> any AdvisorReportKeyProvider {
+#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
+        KeychainAdvisorReportKeyProvider(createIfMissing: createIfMissing)
+#else
+        DevelopmentAdvisorReportKeyProvider(
+            storageRoot: storageRoot,
+            createIfMissing: createIfMissing
+        )
+#endif
+    }
+
     private static func defaultLocalDiagnosticsKeyManager(
         applicationSupportURL: URL,
         createIfMissing: Bool
@@ -500,6 +594,12 @@ enum AppBootstrap {
 @MainActor
 @Observable
 final class SharedAppContext {
+    private struct AdvisorPreparation {
+        let id: UInt64
+        let task: Task<AppBootstrap.AdvisorRuntime, Error>
+    }
+    private struct StorePreparation { let id: UInt64; let task: Task<AppStore, Error> }
+    private struct DiagnosticsPreparation { let id: UInt64; let task: Task<AppBootstrap.LocalDiagnosticsRuntime, Error> }
     private static let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "Prism",
         category: "Bootstrap"
@@ -516,6 +616,9 @@ final class SharedAppContext {
     private(set) var localDiagnosticsController: LocalDiagnosticsController?
     private(set) var localDiagnosticsFailureMessage: String?
     private(set) var isPreparingLocalDiagnostics = false
+    private(set) var advisorController: AdvisorAnalysisController?
+    private(set) var advisorFailureMessage: String?
+    private(set) var isPreparingAdvisor = false
     private(set) var failure: AppBootstrapFailure?
     private(set) var isLoading = false
     private(set) var localDataDeletionState: LocalDataDeletionState = .idle
@@ -528,11 +631,25 @@ final class SharedAppContext {
         -> AppBootstrap.LocalDiagnosticsRuntime
     @ObservationIgnored private let recoverLocalDiagnosticsRuntime: @Sendable () async throws
         -> AppBootstrap.LocalDiagnosticsRuntime
+    @ObservationIgnored private let makeAdvisorRuntime: @MainActor (AppStore) async throws
+        -> AppBootstrap.AdvisorRuntime
     @ObservationIgnored private var marketDataRuntime: AppBootstrap.MarketDataRuntime?
     @ObservationIgnored private var marketDataPreparationGeneration: UInt64 = 0
     @ObservationIgnored private var intelligenceRuntime: AppBootstrap.IntelligenceRuntime?
     @ObservationIgnored private var localDiagnosticsRuntime: AppBootstrap.LocalDiagnosticsRuntime?
     @ObservationIgnored private var intelligencePreparationGeneration: UInt64 = 0
+    @ObservationIgnored private var advisorRuntime: AppBootstrap.AdvisorRuntime?
+    @ObservationIgnored private var advisorPreparationGeneration: UInt64 = 0
+    @ObservationIgnored private var advisorPreparation: AdvisorPreparation?
+    @ObservationIgnored private var isShuttingDown = false
+    @ObservationIgnored private var shutdownTask: Task<Void, Never>?
+    @ObservationIgnored private var localDataDeletionTask: Task<Bool, Never>?
+    @ObservationIgnored private var localDataDeletionGeneration: UInt64 = 0
+    @ObservationIgnored private var filePreparationGeneration: UInt64 = 0
+    @ObservationIgnored private var storePreparation: StorePreparation?
+    @ObservationIgnored private var marketPreparations: [UUID: Task<AppBootstrap.MarketDataRuntime, Error>] = [:]
+    @ObservationIgnored private var intelligencePreparations: [UUID: Task<AppBootstrap.IntelligenceRuntime, Error>] = [:]
+    @ObservationIgnored private var diagnosticsPreparation: DiagnosticsPreparation?
     @ObservationIgnored private var hasRecordedAppLaunch = false
 
     init(
@@ -554,6 +671,10 @@ final class SharedAppContext {
         recoverLocalDiagnosticsRuntime: @escaping @Sendable () async throws
             -> AppBootstrap.LocalDiagnosticsRuntime = {
                 try await AppBootstrap.recoverLocalDiagnosticsRuntime()
+        },
+        makeAdvisorRuntime: @escaping @MainActor (AppStore) async throws
+            -> AppBootstrap.AdvisorRuntime = { store in
+                try await AppBootstrap.makeAdvisorRuntime(store: store)
         }
     ) {
         self.makeStore = makeStore
@@ -561,9 +682,11 @@ final class SharedAppContext {
         self.makeIntelligenceRuntime = makeIntelligenceRuntime
         self.makeLocalDiagnosticsRuntime = makeLocalDiagnosticsRuntime
         self.recoverLocalDiagnosticsRuntime = recoverLocalDiagnosticsRuntime
+        self.makeAdvisorRuntime = makeAdvisorRuntime
     }
 
     func retry() async {
+        guard !isShuttingDown else { return }
         guard localDataDeletionState == .idle else { return }
         guard !isLoading else { return }
         isLoading = true
@@ -571,19 +694,32 @@ final class SharedAppContext {
         if localDiagnosticsController == nil {
             await prepareLocalDiagnostics()
         }
+        guard !isShuttingDown, localDataDeletionState == .idle else { return }
         do {
-            let resolvedStore = try await makeStore()
+            filePreparationGeneration &+= 1
+            let id = filePreparationGeneration
+            let preparation = StorePreparation(id: id, task: Task { try await makeStore() })
+            storePreparation = preparation
+            let resolvedStore = try await preparation.task.value
+            if storePreparation?.id == id { storePreparation = nil }
+            guard !isShuttingDown, localDataDeletionState == .idle else { return }
             if store !== resolvedStore {
                 marketDataPreparationGeneration &+= 1
                 intelligencePreparationGeneration &+= 1
                 isPreparingMarketData = false
                 isPreparingIntelligence = false
+                advisorPreparationGeneration &+= 1
+                isPreparingAdvisor = false
                 await marketDataController?.stopScheduling()
                 await intelligenceController?.stopScheduling()
+                await cancelAdvisorPreparation()
+                await advisorController?.shutdown()
                 marketDataController = nil
                 intelligenceController = nil
                 marketDataRuntime = nil
                 intelligenceRuntime = nil
+                advisorController = nil
+                advisorRuntime = nil
             }
             store = resolvedStore
             failure = nil
@@ -593,6 +729,13 @@ final class SharedAppContext {
                 failure: nil
             )
         } catch {
+            guard !isShuttingDown, localDataDeletionState == .idle else { return }
+            await cancelAdvisorPreparation()
+            await advisorController?.shutdown()
+            advisorPreparationGeneration &+= 1
+            isPreparingAdvisor = false
+            advisorController = nil
+            advisorRuntime = nil
             store = nil
             failure = AppBootstrap.classify(error)
             await recordDiagnostic(
@@ -605,8 +748,24 @@ final class SharedAppContext {
     }
 
     func deleteAllLocalData(using service: CompleteLocalDataDeletionService) async -> Bool {
-        guard localDataDeletionState != .deleting else { return false }
+        if let localDataDeletionTask { return await localDataDeletionTask.value }
+        guard !isShuttingDown, localDataDeletionState != .deleting,
+              localDataDeletionState != .completed else { return false }
+        localDataDeletionGeneration &+= 1
+        let id = localDataDeletionGeneration
         localDataDeletionState = .deleting
+        let task = Task { @MainActor [weak self] in
+            await self?.performDeleteAllLocalData(using: service) ?? false
+        }
+        localDataDeletionTask = task
+        let result = await task.value
+        if localDataDeletionGeneration == id { localDataDeletionTask = nil }
+        return result
+    }
+
+    private func performDeleteAllLocalData(
+        using service: CompleteLocalDataDeletionService
+    ) async -> Bool {
         await Self.diagnosticsLogger.logLifecycle(
             event: .allLocalDataDeletionStarted,
             result: .succeeded,
@@ -614,14 +773,21 @@ final class SharedAppContext {
         )
         marketDataPreparationGeneration &+= 1
         intelligencePreparationGeneration &+= 1
+        advisorPreparationGeneration &+= 1
         isPreparingMarketData = false
         isPreparingIntelligence = false
+        isPreparingAdvisor = false
+        await cancelFilePreparations()
         await marketDataController?.stopScheduling()
         await intelligenceController?.stopScheduling()
+        await cancelAdvisorPreparation()
+        await advisorController?.shutdown()
         marketDataController = nil
         intelligenceController = nil
         marketDataRuntime = nil
         intelligenceRuntime = nil
+        advisorController = nil
+        advisorRuntime = nil
         localDiagnosticsController = nil
         localDiagnosticsRuntime = nil
         store = nil
@@ -656,6 +822,7 @@ final class SharedAppContext {
     }
 
     func prepareLocalDiagnostics() async {
+        guard !isShuttingDown, localDataDeletionState == .idle else { return }
         guard localDiagnosticsController == nil else {
             await localDiagnosticsController?.load()
             await recordAppLaunchIfNeeded()
@@ -665,7 +832,15 @@ final class SharedAppContext {
         isPreparingLocalDiagnostics = true
         defer { isPreparingLocalDiagnostics = false }
         do {
-            let runtime = try await makeLocalDiagnosticsRuntime()
+            filePreparationGeneration &+= 1
+            let id = filePreparationGeneration
+            let preparation = DiagnosticsPreparation(
+                id: id, task: Task { try await makeLocalDiagnosticsRuntime() }
+            )
+            diagnosticsPreparation = preparation
+            let runtime = try await preparation.task.value
+            if diagnosticsPreparation?.id == id { diagnosticsPreparation = nil }
+            guard !isShuttingDown, localDataDeletionState == .idle else { return }
             let controller = LocalDiagnosticsController(manager: runtime.manager)
             localDiagnosticsRuntime = runtime
             localDiagnosticsController = controller
@@ -680,13 +855,137 @@ final class SharedAppContext {
         }
     }
 
+    func prepareAdvisor() async {
+        guard !isShuttingDown, localDataDeletionState == .idle else { return }
+        guard let store, store.snapshot != nil else { return }
+        if advisorController != nil || advisorPreparation != nil { return }
+        advisorPreparationGeneration &+= 1
+        let generation = advisorPreparationGeneration
+        let factory = makeAdvisorRuntime
+        let preparation = AdvisorPreparation(
+            id: generation,
+            task: Task { try await factory(store) }
+        )
+        advisorPreparation = preparation
+        isPreparingAdvisor = true
+        defer {
+            if advisorPreparation?.id == generation {
+                advisorPreparation = nil
+            }
+            if generation == advisorPreparationGeneration {
+                isPreparingAdvisor = false
+            }
+        }
+        do {
+            let runtime = try await preparation.task.value
+            let ownsPreparation = advisorPreparation?.id == generation
+            guard generation == advisorPreparationGeneration,
+                  ownsPreparation,
+                  self.store === store else {
+                if ownsPreparation {
+                    await runtime.controller.shutdown()
+                }
+                return
+            }
+            advisorPreparation = nil
+            advisorRuntime = runtime
+            advisorController = runtime.controller
+            advisorFailureMessage = nil
+            await runtime.controller.refreshKeyStatus()
+            await runtime.controller.restoreLatest()
+            guard generation == advisorPreparationGeneration,
+                  self.store === store else {
+                await runtime.controller.shutdown()
+                if advisorController === runtime.controller {
+                    advisorController = nil
+                    advisorRuntime = nil
+                }
+                return
+            }
+        } catch {
+            if generation == advisorPreparationGeneration {
+                advisorRuntime = nil
+                advisorController = nil
+                advisorFailureMessage = "云端财务分析初始化失败；本地账本仍可正常使用。"
+            }
+        }
+    }
+
+    func shutdown() async {
+        if let shutdownTask {
+            await shutdownTask.value
+            return
+        }
+        isShuttingDown = true
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.performShutdown()
+        }
+        shutdownTask = task
+        await task.value
+    }
+
+    private func performShutdown() async {
+        marketDataPreparationGeneration &+= 1
+        intelligencePreparationGeneration &+= 1
+        advisorPreparationGeneration &+= 1
+        isPreparingMarketData = false
+        isPreparingIntelligence = false
+        isPreparingAdvisor = false
+        await cancelFilePreparations()
+        await cancelAdvisorPreparation()
+        await advisorController?.shutdown()
+        advisorController = nil
+        advisorRuntime = nil
+        await marketDataController?.stopScheduling()
+        await intelligenceController?.stopScheduling()
+        marketDataController = nil
+        intelligenceController = nil
+        marketDataRuntime = nil
+        intelligenceRuntime = nil
+        _ = await localDataDeletionTask?.value
+    }
+
+    private func cancelAdvisorPreparation() async {
+        guard let preparation = advisorPreparation else { return }
+        advisorPreparation = nil
+        preparation.task.cancel()
+        if case .success(let runtime) = await preparation.task.result {
+            await runtime.controller.shutdown()
+        }
+    }
+
+    private func cancelFilePreparations() async {
+        filePreparationGeneration &+= 1
+        let store = storePreparation; storePreparation = nil; store?.task.cancel()
+        let markets = Array(marketPreparations.values); marketPreparations.removeAll()
+        markets.forEach { $0.cancel() }
+        let intelligences = Array(intelligencePreparations.values)
+        intelligencePreparations.removeAll(); intelligences.forEach { $0.cancel() }
+        let diagnostics = diagnosticsPreparation; diagnosticsPreparation = nil
+        diagnostics?.task.cancel()
+        if let store { _ = await store.task.result }
+        for task in markets { _ = await task.result }
+        for task in intelligences { _ = await task.result }
+        if let diagnostics { _ = await diagnostics.task.result }
+    }
+
     func discardUnavailableLocalDiagnostics() async -> Bool {
-        guard localDiagnosticsController == nil,
+        guard !isShuttingDown, localDataDeletionState == .idle,
+              localDiagnosticsController == nil,
               !isPreparingLocalDiagnostics else { return false }
         isPreparingLocalDiagnostics = true
         defer { isPreparingLocalDiagnostics = false }
         do {
-            let runtime = try await recoverLocalDiagnosticsRuntime()
+            filePreparationGeneration &+= 1
+            let id = filePreparationGeneration
+            let preparation = DiagnosticsPreparation(
+                id: id, task: Task { try await recoverLocalDiagnosticsRuntime() }
+            )
+            diagnosticsPreparation = preparation
+            let runtime = try await preparation.task.value
+            if diagnosticsPreparation?.id == id { diagnosticsPreparation = nil }
+            guard !isShuttingDown, localDataDeletionState == .idle else { return false }
             let controller = LocalDiagnosticsController(manager: runtime.manager)
             localDiagnosticsRuntime = runtime
             localDiagnosticsController = controller
@@ -761,6 +1060,7 @@ final class SharedAppContext {
         keyStore: any ProviderAPIKeyManaging = KeychainProviderAPIKeyStore(),
         httpClient: any HTTPClient = URLSessionHTTPClient()
     ) async {
+        guard !isShuttingDown, localDataDeletionState == .idle else { return }
         guard let store else { return }
         marketDataPreparationGeneration &+= 1
         let generation = marketDataPreparationGeneration
@@ -775,8 +1075,13 @@ final class SharedAppContext {
             if let marketDataRuntime {
                 runtime = marketDataRuntime
             } else {
-                runtime = try await makeMarketDataRuntime()
+                let id = UUID()
+                let task = Task { try await makeMarketDataRuntime() }
+                marketPreparations[id] = task
+                runtime = try await task.value
+                marketPreparations[id] = nil
                 guard generation == marketDataPreparationGeneration,
+                      !isShuttingDown, localDataDeletionState == .idle,
                       self.store === store else { return }
                 marketDataRuntime = runtime
             }
@@ -833,6 +1138,7 @@ final class SharedAppContext {
         retentionPolicy: IntelligenceRetentionPolicy = .standard,
         httpClient: any HTTPClient = URLSessionHTTPClient()
     ) async {
+        guard !isShuttingDown, localDataDeletionState == .idle else { return }
         guard let store else { return }
         intelligencePreparationGeneration &+= 1
         let generation = intelligencePreparationGeneration
@@ -847,8 +1153,13 @@ final class SharedAppContext {
             if let intelligenceRuntime {
                 runtime = intelligenceRuntime
             } else {
-                runtime = try await makeIntelligenceRuntime()
+                let id = UUID()
+                let task = Task { try await makeIntelligenceRuntime() }
+                intelligencePreparations[id] = task
+                runtime = try await task.value
+                intelligencePreparations[id] = nil
                 guard generation == intelligencePreparationGeneration,
+                      !isShuttingDown, localDataDeletionState == .idle,
                       self.store === store else { return }
                 intelligenceRuntime = runtime
             }

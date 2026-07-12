@@ -23,6 +23,9 @@ struct PrismApp: App {
                 reminderNotificationController: reminderNotificationController
             )
                 .frame(minWidth: 980, minHeight: 640)
+                .task {
+                    appDelegate.shutdownHandler = { await context.shutdown() }
+                }
         }
         .defaultSize(width: 1180, height: 760)
         .commands {
@@ -124,6 +127,9 @@ private struct BootstrapView: View {
                     if context.intelligenceController == nil {
                         await prepareIntelligence()
                     }
+                    if context.advisorController == nil {
+                        await context.prepareAdvisor()
+                    }
                     if scenePhase == .active {
                         context.marketDataController?.startScheduling()
                         context.intelligenceController?.startScheduling()
@@ -206,6 +212,7 @@ private struct BootstrapView: View {
     private func prepareExternalServices() async {
         await context.prepareMarketData(providerPreferences: providerPreferences)
         await prepareIntelligence()
+        await context.prepareAdvisor()
         if scenePhase == .active {
             context.marketDataController?.startScheduling()
             context.intelligenceController?.startScheduling()
@@ -213,9 +220,24 @@ private struct BootstrapView: View {
     }
 }
 
+@MainActor
 final class PrismAppDelegate: NSObject, NSApplicationDelegate {
+    var shutdownHandler: (@MainActor @Sendable () async -> Void)?
+    private var isTerminating = false
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let shutdownHandler else { return .terminateNow }
+        guard !isTerminating else { return .terminateLater }
+        isTerminating = true
+        Task {
+            await shutdownHandler()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 }

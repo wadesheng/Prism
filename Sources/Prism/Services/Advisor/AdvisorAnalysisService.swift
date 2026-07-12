@@ -87,6 +87,7 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
     private let clock: any AppClock
     private let timeZone: TimeZone
     private var activeGeneration: Generation?
+    private var isShutdown = false
 
     public init(
         provider: any AdvisorCandidateProviding,
@@ -105,6 +106,7 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
     }
 
     public func generate() async throws -> AdvisorReport {
+        guard !isShutdown else { throw AdvisorAnalysisServiceError.cancelled }
         let generation: Generation
         if let activeGeneration {
             generation = activeGeneration
@@ -146,6 +148,7 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
     }
 
     public func restoreLatest() async throws -> AdvisorRestoreResult {
+        guard !isShutdown else { throw AdvisorAnalysisServiceError.cancelled }
         let stored: StoredLatestAdvisorReport
         do {
             guard let value = try await repository.load() else { return .none }
@@ -190,10 +193,13 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
     }
 
     public func shutdown() async {
+        guard !isShutdown else { return }
+        isShutdown = true
         await cancel()
     }
 
     public func clearLatest() async throws {
+        guard !isShutdown else { throw AdvisorAnalysisServiceError.cancelled }
         do {
             try await repository.clear()
         } catch {

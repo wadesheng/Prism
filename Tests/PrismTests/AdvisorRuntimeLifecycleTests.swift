@@ -1,0 +1,553 @@
+import Foundation
+import Testing
+@testable import Prism
+
+@Suite("Advisor runtime lifecycle")
+@MainActor
+struct AdvisorRuntimeLifecycleTests {
+    @Test("Advisor report path is isolated inside the current build storage root")
+    func reportPath() {
+        let base = URL(fileURLWithPath: "/Library/Application Support", isDirectory: true)
+        let url = AppBootstrap.advisorReportURL(applicationSupportURL: base)
+        #expect(url.lastPathComponent == EncryptedLatestAdvisorReportRepository.fileName)
+        #expect(url.deletingLastPathComponent().lastPathComponent == AppBootstrap.storageDirectoryName)
+    }
+
+    @Test("Preparing after ledger load refreshes key state and restores but never generates")
+    func prepareRestoresWithoutGenerating() async throws {
+        let store = try makeStore()
+        let service = RuntimeAdvisorService()
+        let runtime = makeRuntime(service: service)
+        let factory = RuntimeAdvisorFactory(runtime)
+        let context = SharedAppContext(
+            makeStore: { store },
+            makeAdvisorRuntime: { _ in await factory.make() }
+        )
+
+        await context.retry()
+        await store.load()
+        await context.prepareAdvisor()
+
+        #expect(context.advisorController === runtime.controller)
+        #expect(context.advisorFailureMessage == nil)
+        #expect(!context.isPreparingAdvisor)
+        #expect(await service.restoreCount == 1)
+        #expect(await service.generateCount == 0)
+        #expect(runtime.controller.keyStatus == .configured)
+    }
+
+    @Test("Replacing store identity awaits old advisor shutdown before releasing runtime")
+    func storeReplacementShutdown() async throws {
+        let first = try makeStore()
+        let second = try makeStore()
+        let service = RuntimeAdvisorService(blockShutdown: true)
+        let runtime = makeRuntime(service: service)
+        let stores = RuntimeStoreSelection(first)
+        let context = SharedAppContext(
+            makeStore: { stores.current },
+            makeAdvisorRuntime: { _ in runtime }
+        )
+
+        await context.retry()
+        await first.load()
+        await context.prepareAdvisor()
+        stores.current = second
+        let retry = Task { await context.retry() }
+        await service.waitUntilShutdownStarted()
+        #expect(context.advisorController === runtime.controller)
+        #expect(context.store === first)
+        await service.finishShutdown()
+        await retry.value
+
+        #expect(context.advisorController == nil)
+        #expect(context.store === second)
+    }
+
+    @Test("Explicit app shutdown awaits advisor before dropping it")
+    func appShutdown() async throws {
+        let store = try makeStore()
+        let service = RuntimeAdvisorService(blockShutdown: true)
+        let runtime = makeRuntime(service: service)
+        let context = SharedAppContext(
+            makeStore: { store },
+            makeAdvisorRuntime: { _ in runtime }
+        )
+        await context.retry()
+        await store.load()
+        await context.prepareAdvisor()
+
+        let shutdown = Task { await context.shutdown() }
+        await service.waitUntilShutdownStarted()
+        #expect(context.advisorController === runtime.controller)
+        await service.finishShutdown()
+        await shutdown.value
+        #expect(context.advisorController == nil)
+    }
+
+    @Test("Complete deletion waits out a late advisor write before removing storage")
+    func deletionPreventsStorageRecreation() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("prism-advisor-delete-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let storageRoot = base.appendingPathComponent(
+            AppBootstrap.storageDirectoryName,
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(at: storageRoot, withIntermediateDirectories: true)
+        let marker = storageRoot.appendingPathComponent("late-advisor-write")
+        let store = try makeStore()
+        let service = LateWritingAdvisorService(marker: marker)
+        let runtime = makeRuntime(service: service)
+        let context = SharedAppContext(
+            makeStore: { store },
+            makeAdvisorRuntime: { _ in runtime }
+        )
+        await context.retry()
+        await store.load()
+        await context.prepareAdvisor()
+
+        let generation = Task { await runtime.controller.generate() }
+        await service.waitUntilGenerationStarted()
+        let deletionService = CompleteLocalDataDeletionService(
+            storage: PrismStoragePurger(applicationSupportURL: base),
+            keychain: NoopLocalDataComponentPurger(),
+            preferences: NoopLocalDataComponentPurger()
+        )
+        let deletion = Task { await context.deleteAllLocalData(using: deletionService) }
+        await service.waitUntilShutdownStarted()
+        #expect(FileManager.default.fileExists(atPath: storageRoot.path))
+        await service.releaseLateWrite()
+        #expect(await deletion.value)
+        await generation.value
+
+        #expect(!FileManager.default.fileExists(atPath: storageRoot.path))
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(!FileManager.default.fileExists(atPath: storageRoot.path))
+        #expect(await service.generateCount == 1)
+        #expect(await service.restoreCount == 1)
+        await runtime.controller.generate()
+        await runtime.controller.restoreLatest()
+        #expect(await service.generateCount == 1)
+        #expect(await service.restoreCount == 1)
+        #expect(!FileManager.default.fileExists(atPath: storageRoot.path))
+    }
+
+    @Test("Complete deletion also awaits an in-flight runtime factory")
+    func deletionAwaitsRuntimeFactory() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("prism-advisor-factory-delete-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let store = try makeStore()
+        let runtime = makeRuntime(service: RuntimeAdvisorService())
+        let factory = BlockingRuntimeAdvisorFactory(runtime: runtime, base: base)
+        let context = SharedAppContext(
+            makeStore: { store },
+            makeAdvisorRuntime: { _ in try await factory.make() }
+        )
+        await context.retry()
+        await store.load()
+        let preparation = Task { await context.prepareAdvisor() }
+        await factory.waitUntilStarted()
+
+        let deletionService = CompleteLocalDataDeletionService(
+            storage: PrismStoragePurger(applicationSupportURL: base),
+            keychain: NoopLocalDataComponentPurger(),
+            preferences: NoopLocalDataComponentPurger()
+        )
+        let deletion = Task { await context.deleteAllLocalData(using: deletionService) }
+        await Task.yield()
+        #expect(context.localDataDeletionState == .deleting)
+        await factory.release()
+        #expect(await deletion.value)
+        await preparation.value
+
+        let storageRoot = base.appendingPathComponent(
+            AppBootstrap.storageDirectoryName,
+            isDirectory: true
+        )
+        #expect(!FileManager.default.fileExists(atPath: storageRoot.path))
+    }
+
+    @Test("Context shutdown joins a late factory and permanently blocks preparation")
+    func shutdownJoinsFactoryAndIsTerminal() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("prism-advisor-shutdown-factory-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let store = try makeStore()
+        let runtime = makeRuntime(service: RuntimeAdvisorService())
+        let factory = BlockingRuntimeAdvisorFactory(runtime: runtime, base: base)
+        let context = SharedAppContext(
+            makeStore: { store },
+            makeAdvisorRuntime: { _ in try await factory.make() }
+        )
+        await context.retry(); await store.load()
+        let preparation = Task { await context.prepareAdvisor() }
+        await factory.waitUntilStarted()
+        let completions = RuntimeCompletionCounter()
+        let first = Task { await context.shutdown(); await completions.record() }
+        let second = Task { await context.shutdown(); await completions.record() }
+        for _ in 0..<10 { await Task.yield() }
+        #expect(await completions.value == 0)
+        await factory.release()
+        await first.value; await second.value; await preparation.value
+        #expect(await completions.value == 2)
+        #expect(context.advisorController == nil)
+        let calls = await factory.callCount
+        await context.prepareAdvisor()
+        await context.retry()
+        #expect(await factory.callCount == calls)
+    }
+
+    @Test("Context shutdown joins one retained complete deletion")
+    func shutdownJoinsDeletion() async throws {
+        let store = try makeStore()
+        let context = SharedAppContext(makeStore: { store })
+        await context.retry(); await store.load()
+        let storage = BlockingDeletionComponent()
+        let service = CompleteLocalDataDeletionService(
+            storage: storage,
+            keychain: NoopLocalDataComponentPurger(),
+            preferences: NoopLocalDataComponentPurger()
+        )
+        let firstDelete = Task { await context.deleteAllLocalData(using: service) }
+        await storage.waitUntilStarted()
+        let secondDelete = Task { await context.deleteAllLocalData(using: service) }
+        let completions = RuntimeCompletionCounter()
+        let shutdown = Task { await context.shutdown(); await completions.record() }
+        for _ in 0..<10 { await Task.yield() }
+        #expect(await completions.value == 0)
+        #expect(await storage.callCount == 1)
+        await storage.release()
+        #expect(await firstDelete.value)
+        #expect(await secondDelete.value)
+        await shutdown.value
+        #expect(await completions.value == 1)
+        #expect(await storage.callCount == 1)
+    }
+
+    @Test("A failed complete deletion clears its task identity and a real retry runs")
+    func deletionRetryIdentity() async throws {
+        let store = try makeStore()
+        let context = SharedAppContext(makeStore: { store })
+        await context.retry(); await store.load()
+        let storage = SequencedDeletionComponent()
+        let service = CompleteLocalDataDeletionService(
+            storage: storage,
+            keychain: NoopLocalDataComponentPurger(),
+            preferences: NoopLocalDataComponentPurger()
+        )
+        #expect(!(await context.deleteAllLocalData(using: service)))
+        #expect(await context.deleteAllLocalData(using: service))
+        #expect(await storage.callCount == 2)
+    }
+
+    @Test("Deletion joins every concurrent market and intelligence factory")
+    func deletionJoinsAllExternalFactories() async throws {
+        let store = try makeStore(); await store.load()
+        let market = DoubleBlockedMarketFactory()
+        let intelligence = DoubleBlockedIntelligenceFactory()
+        let context = SharedAppContext(
+            makeStore: { store },
+            makeMarketDataRuntime: { await market.make() },
+            makeIntelligenceRuntime: { await intelligence.make() }
+        )
+        await context.retry()
+        let suite = "advisor-multifactory-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = MarketDataProviderPreferences(defaults: defaults)
+        let tasks = [
+            Task { await context.prepareMarketData(providerPreferences: preferences) },
+            Task { await context.prepareMarketData(providerPreferences: preferences) },
+            Task { await context.prepareIntelligence() },
+            Task { await context.prepareIntelligence() }
+        ]
+        await market.waitForTwo(); await intelligence.waitForTwo()
+        let purger = CountingDeletionComponent()
+        let service = CompleteLocalDataDeletionService(
+            storage: purger, keychain: NoopLocalDataComponentPurger(),
+            preferences: NoopLocalDataComponentPurger()
+        )
+        let deletion = Task { await context.deleteAllLocalData(using: service) }
+        await market.releaseOne(); await intelligence.releaseOne()
+        for _ in 0..<10 { await Task.yield() }
+        #expect(await purger.callCount == 0)
+        await market.releaseAll(); await intelligence.releaseAll()
+        #expect(await deletion.value)
+        for task in tasks { await task.value }
+        #expect(await purger.callCount == 1)
+        #expect(context.marketDataController == nil)
+        #expect(context.intelligenceController == nil)
+    }
+
+    private func makeStore() throws -> AppStore {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let snapshot = try LedgerSnapshot(
+            portfolio: Portfolio(),
+            exchangeRateBook: ExchangeRateBook(rates: [], snapshotDate: now),
+            reportingCurrency: .cny,
+            revision: 0,
+            updatedAt: now
+        )
+        return AppStore(repository: InMemoryLedgerRepository(snapshot: snapshot))
+    }
+
+    private func makeRuntime(
+        service: any AdvisorAnalysisServicing
+    ) -> AppBootstrap.AdvisorRuntime {
+        let credentials = RuntimeCredentialStore()
+        let provider = RuntimeAdvisorProvider()
+        let repository = RuntimeAdvisorRepository()
+        let controller = AdvisorAnalysisController(
+            credentials: credentials,
+            provider: provider,
+            service: service
+        )
+        return AppBootstrap.AdvisorRuntime(
+            credentials: credentials,
+            provider: provider,
+            repository: repository,
+            service: service,
+            controller: controller
+        )
+    }
+}
+
+@MainActor
+private final class RuntimeStoreSelection {
+    var current: AppStore
+    init(_ current: AppStore) { self.current = current }
+}
+
+private actor LateWritingAdvisorService: AdvisorAnalysisServicing {
+    private let marker: URL
+    private var generationStarted = false
+    private var generationWaiters: [CheckedContinuation<Void, Never>] = []
+    private var shutdownStarted = false
+    private var shutdownWaiters: [CheckedContinuation<Void, Never>] = []
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+    private var released = false
+    private var generationFinished = false
+    private var finishWaiters: [CheckedContinuation<Void, Never>] = []
+    private(set) var generateCount = 0
+    private(set) var restoreCount = 0
+
+    init(marker: URL) { self.marker = marker }
+    func generate() async throws -> AdvisorReport {
+        generateCount += 1
+        generationStarted = true
+        generationWaiters.forEach { $0.resume() }
+        generationWaiters.removeAll()
+        if !released { await withCheckedContinuation { releaseWaiters.append($0) } }
+        try Data("late".utf8).write(to: marker)
+        generationFinished = true
+        finishWaiters.forEach { $0.resume() }
+        finishWaiters.removeAll()
+        throw AdvisorAnalysisServiceError.cancelled
+    }
+    func restoreLatest() async throws -> AdvisorRestoreResult {
+        restoreCount += 1
+        return .none
+    }
+    func cancel() async { await waitForGenerationFinish() }
+    func shutdown() async {
+        shutdownStarted = true
+        shutdownWaiters.forEach { $0.resume() }
+        shutdownWaiters.removeAll()
+        await waitForGenerationFinish()
+    }
+    func clearLatest() async throws {}
+    func waitUntilGenerationStarted() async {
+        if generationStarted { return }
+        await withCheckedContinuation { generationWaiters.append($0) }
+    }
+    func waitUntilShutdownStarted() async {
+        if shutdownStarted { return }
+        await withCheckedContinuation { shutdownWaiters.append($0) }
+    }
+    func releaseLateWrite() {
+        released = true
+        releaseWaiters.forEach { $0.resume() }
+        releaseWaiters.removeAll()
+    }
+    private func waitForGenerationFinish() async {
+        if generationFinished { return }
+        await withCheckedContinuation { finishWaiters.append($0) }
+    }
+}
+
+private final class RuntimeCredentialStore: OpenAIAdvisorCredentialManaging, @unchecked Sendable {
+    func apiKey() throws -> String { "configured" }
+    func save(_ apiKey: String) throws {}
+    func delete() throws {}
+}
+
+private struct RuntimeAdvisorProvider: AdvisorCandidateProviding {
+    func generateCandidate(for input: AdvisorAnalysisInput) async throws -> AdvisorCandidateResult {
+        throw AdvisorProviderError.serviceUnavailable
+    }
+    func testConnection() async throws {}
+}
+
+private actor RuntimeAdvisorService: AdvisorAnalysisServicing {
+    private(set) var restoreCount = 0
+    private(set) var generateCount = 0
+    private let blockShutdown: Bool
+    private var shutdownStarted = false
+    private var startWaiters: [CheckedContinuation<Void, Never>] = []
+    private var finishWaiters: [CheckedContinuation<Void, Never>] = []
+    private var finished = false
+
+    init(blockShutdown: Bool = false) { self.blockShutdown = blockShutdown }
+    func generate() async throws -> AdvisorReport {
+        generateCount += 1
+        throw AdvisorAnalysisServiceError.cancelled
+    }
+    func restoreLatest() async throws -> AdvisorRestoreResult {
+        restoreCount += 1
+        return .none
+    }
+    func cancel() async {}
+    func shutdown() async {
+        shutdownStarted = true
+        startWaiters.forEach { $0.resume() }
+        startWaiters.removeAll()
+        if blockShutdown && !finished {
+            await withCheckedContinuation { finishWaiters.append($0) }
+        }
+    }
+    func clearLatest() async throws {}
+    func waitUntilShutdownStarted() async {
+        if shutdownStarted { return }
+        await withCheckedContinuation { startWaiters.append($0) }
+    }
+    func finishShutdown() {
+        finished = true
+        finishWaiters.forEach { $0.resume() }
+        finishWaiters.removeAll()
+    }
+}
+
+private actor RuntimeAdvisorRepository: LatestAdvisorReportRepository {
+    func snapshot() async throws -> AdvisorReportRepositorySnapshot { fatalError() }
+    func load() async throws -> StoredLatestAdvisorReport? { nil }
+    func save(_ report: AdvisorReport) async throws -> AdvisorReportWriteReceipt { fatalError() }
+    func save(_ stored: StoredLatestAdvisorReport) async throws -> AdvisorReportWriteReceipt { fatalError() }
+    func save(_ stored: StoredLatestAdvisorReport, expected anchor: AdvisorReportReadAnchor) async throws -> AdvisorReportWriteReceipt { fatalError() }
+    func rollback(expected receipt: AdvisorReportWriteReceipt, restoring previous: StoredLatestAdvisorReport?) async throws {}
+    func clear() async throws {}
+}
+
+private actor RuntimeAdvisorFactory {
+    let runtime: AppBootstrap.AdvisorRuntime
+    init(_ runtime: AppBootstrap.AdvisorRuntime) { self.runtime = runtime }
+    func make() -> AppBootstrap.AdvisorRuntime { runtime }
+}
+
+private actor BlockingRuntimeAdvisorFactory {
+    let runtime: AppBootstrap.AdvisorRuntime
+    let base: URL
+    private var started = false
+    private var startWaiters: [CheckedContinuation<Void, Never>] = []
+    private var released = false
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+    private(set) var callCount = 0
+
+    init(runtime: AppBootstrap.AdvisorRuntime, base: URL) {
+        self.runtime = runtime
+        self.base = base
+    }
+    func make() async throws -> AppBootstrap.AdvisorRuntime {
+        callCount += 1
+        started = true
+        startWaiters.forEach { $0.resume() }
+        startWaiters.removeAll()
+        if !released { await withCheckedContinuation { releaseWaiters.append($0) } }
+        let root = base.appendingPathComponent(AppBootstrap.storageDirectoryName, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data("factory-late".utf8).write(to: root.appendingPathComponent("factory-marker"))
+        return runtime
+    }
+    func waitUntilStarted() async {
+        if started { return }
+        await withCheckedContinuation { startWaiters.append($0) }
+    }
+    func release() {
+        released = true
+        releaseWaiters.forEach { $0.resume() }
+        releaseWaiters.removeAll()
+    }
+}
+
+private actor RuntimeCompletionCounter {
+    private(set) var value = 0
+    func record() { value += 1 }
+}
+
+private actor BlockingDeletionComponent: LocalDataComponentDeleting {
+    private(set) var callCount = 0
+    private var started = false
+    private var startWaiters: [CheckedContinuation<Void, Never>] = []
+    private var released = false
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+    func delete() async throws {
+        callCount += 1; started = true
+        startWaiters.forEach { $0.resume() }; startWaiters.removeAll()
+        if !released { await withCheckedContinuation { releaseWaiters.append($0) } }
+    }
+    func waitUntilStarted() async {
+        if started { return }
+        await withCheckedContinuation { startWaiters.append($0) }
+    }
+    func release() {
+        released = true
+        releaseWaiters.forEach { $0.resume() }; releaseWaiters.removeAll()
+    }
+}
+
+private actor SequencedDeletionComponent: LocalDataComponentDeleting {
+    private(set) var callCount = 0
+    func delete() async throws {
+        callCount += 1
+        if callCount == 1 { throw CocoaError(.fileWriteUnknown) }
+    }
+}
+
+private actor RuntimeMarketRepository: MarketCacheRepository {
+    func load() async throws -> MarketCacheSnapshot? { nil }
+    func save(_ snapshot: MarketCacheSnapshot, expectedRevision: Int?) async throws {}
+}
+private actor RuntimeIntelligenceRepository: IntelligenceRepository {
+    func load() async throws -> IntelligenceState? { nil }
+    func save(_ state: IntelligenceState, expectedRevision: Int?) async throws {}
+    func resetAfterCorruption() async throws {}
+    func clear() async throws {}
+}
+private actor DoubleBlockedMarketFactory {
+    private var calls = 0; private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var releases: [CheckedContinuation<Void, Never>] = []
+    func make() async -> AppBootstrap.MarketDataRuntime {
+        calls += 1; waiters.forEach { $0.resume() }; waiters.removeAll()
+        await withCheckedContinuation { releases.append($0) }
+        return AppBootstrap.MarketDataRuntime(cacheRepository: RuntimeMarketRepository())
+    }
+    func waitForTwo() async { while calls < 2 { await withCheckedContinuation { waiters.append($0) } } }
+    func releaseOne() { if !releases.isEmpty { releases.removeFirst().resume() } }
+    func releaseAll() { releases.forEach { $0.resume() }; releases.removeAll() }
+}
+private actor DoubleBlockedIntelligenceFactory {
+    private var calls = 0; private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var releases: [CheckedContinuation<Void, Never>] = []
+    func make() async -> AppBootstrap.IntelligenceRuntime {
+        calls += 1; waiters.forEach { $0.resume() }; waiters.removeAll()
+        await withCheckedContinuation { releases.append($0) }
+        return AppBootstrap.IntelligenceRuntime(repository: RuntimeIntelligenceRepository())
+    }
+    func waitForTwo() async { while calls < 2 { await withCheckedContinuation { waiters.append($0) } } }
+    func releaseOne() { if !releases.isEmpty { releases.removeFirst().resume() } }
+    func releaseAll() { releases.forEach { $0.resume() }; releases.removeAll() }
+}
+private actor CountingDeletionComponent: LocalDataComponentDeleting {
+    private(set) var callCount = 0
+    func delete() async throws { callCount += 1 }
+}
