@@ -36,7 +36,7 @@ Sanitizer 结果只证明测试已执行路径没有触发其可检测的问题�
 | Non-authoritative | 诊断失败不得回滚、重试或改变财务操作；界面明确显示记录不完整 |
 | Isolation | `.prismbackup`、完整 JSON/CSV 和单份报告 Markdown 不含诊断；完整删除覆盖诊断文件与第五个精确 Keychain 服务 |
 
-2026-07-12 当次证据：Debug、Release、ASan 与 TSan 均为 730 项测试、83 个套件、零失败；官方五进程性能门禁通过。arm64-only 本地 Release 包通过严格 ad-hoc Hardened Runtime 签名校验并保持进程运行。实时统一日志捕获到 `app_launched`、`ledger_opened`、`market_data_refreshed` 和 `daily_brief_generated`，每条只包含固定事件码、结果与 `failure=none`。桌面控制桥读取 Prism 窗口时关闭，未形成可复核的 Settings 截图和交互证据，因此视觉门禁仍未完成。
+2026-07-12 当次证据：Debug、Release、ASan 与 TSan 均为 730 项测试、83 个套件、零失败；官方五进程性能门禁通过。arm64-only 本地 Release 包通过严格 ad-hoc Hardened Runtime 签名校验并保持进程运行。实时统一日志捕获到 `app_launched`、`ledger_opened`、`market_data_refreshed` 和 `daily_brief_generated`，每条只包含固定事件码、结果与 `failure=none`；AppKit 同时记录一个窗口已进入索引。桌面控制桥读取 Prism 窗口时关闭；用户同意当前个人 Beta 迭代先采用日志验收并在发现 UI 问题后反馈，因此视觉门禁仍未完成且不得据此放行商业发布。
 
 专项命令：
 

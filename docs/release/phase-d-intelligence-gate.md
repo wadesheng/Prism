@@ -37,7 +37,7 @@
 
 ## 自动化发布检查
 
-- [x] Debug 全量测试通过（587 tests / 56 suites）。
+- [x] Debug 与 Release 全量测试通过（730 tests / 83 suites）。
 - [x] `swift build -c release` 成功。
 - [x] `./script/build_and_run.sh --verify` 成功启动 `Prism.app` 前台进程。
 - [x] Phase D Release 最大负载基准通过；正式入口 `./script/run_performance_gates.sh` 固定启用阈值并使用独立过滤进程，避免全套并行测试污染进程生命周期 RSS。
@@ -68,7 +68,7 @@
 - [x] arm64 全量 730 项测试、83 个套件分别通过 Address Sanitizer 与 Thread Sanitizer，未报告内存错误或数据竞争；该证据不替代长期运行与人工 UI 验收。
 - [x] 原创 App 图标、版本号、公开支持入口、隐私政策与 EULA 草案已纳入仓库。
 - [x] 本地 arm64-only ad-hoc Release 包已验证 Hardened Runtime、严格签名、空 entitlement、精确包内容和完整版本元数据；该模式隔离使用 `Prism Development` 数据目录与 owner-only 开发密钥文件，不作为正式安全验收。
-- [x] 2026-07-12 本地发行包真实进程保持运行；实时统一日志捕获到启动、账本、行情和日报固定事件，未出现业务字段。桌面控制桥读取窗口时关闭，因此 Settings 视觉/交互项仍未勾选。
+- [x] 2026-07-12 本地发行包真实进程保持运行并创建一个 AppKit 窗口；实时统一日志捕获到账本、行情和日报固定事件，未出现业务字段或崩溃。桌面控制桥读取窗口时关闭；用户同意当前个人 Beta 迭代先采用日志验收并在发现 UI 问题后反馈，因此截图项仍保持未勾选，也不据此放行商业发布。
 - [x] 正式代码路径的 Data Protection Keychain 查询禁止隐式交互并在后台执行；API Key 与账本/缓存密钥采用相同策略。
 - [ ] Developer ID profile 已嵌入且授权 application/team identifier，并在干净 Mac 完成 Data Protection Keychain 新建、重启读取与删除 smoke test。
 - [ ] 发行方已完成隐私政策、EULA、法律主体和公开 URL 的最终法律审阅。
