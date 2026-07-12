@@ -55,7 +55,7 @@ swift test --filter PeriodicReportSearch
 swift test --filter PlanWorkspaceSearch
 ```
 
-2026-07-12 当前树证据：以上四个可复现专项命令均为零失败；全量 `swift test` 为 749 项测试、87 个套件、零失败。用户选择继续暂缓截图，因此本证据不声称已完成视觉验收，也不据此放行商业发布。
+2026-07-12 搜索功能批次当时树的历史证据：以上四个可复现专项命令均为零失败；当时全量 `swift test` 为 749 项测试、87 个套件、零失败。该数值不代表当前顾问契约树；当前树全量结果见上方顾问契约门禁。用户选择继续暂缓截图，因此本证据不声称已完成视觉验收，也不据此放行商业发布。
 
 ## 资产估值历史门禁
 
@@ -72,18 +72,18 @@ swift test --filter PlanWorkspaceSearch
 swift test --filter AssetValuationHistoryPresentationTests
 ```
 
-2026-07-12 当前树证据：专项命令为 3 项测试、1 个套件、零失败；全量 `swift test` 为 737 项测试、84 个套件、零失败。用户选择暂缓截图验证，因此当前不声称已完成视觉验收，商业发布视觉门仍开放。
+2026-07-12 资产估值历史批次当时树的历史证据：专项命令为 3 项测试、1 个套件、零失败；当时全量 `swift test` 为 737 项测试、84 个套件、零失败。该数值不代表当前顾问契约树；当前树全量结果见上方顾问契约门禁。用户选择暂缓截图验证，因此不声称已完成视觉验收，商业发布视觉门仍开放。
 
 ## 崩溃面与并发安全门禁
 
-2026-07-12 在 M4 / 48 GB、arm64 macOS 上以独立构建目录完成两次全量动态检查：
+2026-07-12 此前官方资讯边界当时树在 M4 / 48 GB、arm64 macOS 上以独立构建目录完成两次全量动态检查：
 
 ```bash
 swift test --scratch-path .build-asan --sanitize address
 swift test --scratch-path .build-tsan --sanitize thread
 ```
 
-Address Sanitizer 与 Thread Sanitizer 均为 734 项测试、83 个套件、零失败；运行期间没有报告越界访问、释放后使用、堆栈/堆内存错误或数据竞争。覆盖范围包含加密 SQLite、跨实例 CAS、开发密钥创建锁、诊断密钥轮换与初始化交错、市场/情报控制器调度、四类独立加密存储、提醒、备份恢复、周期报告、行动计划和本地诊断。
+该官方资讯边界当时树的 Address Sanitizer 与 Thread Sanitizer 均为 734 项测试、83 个套件、零失败；运行期间没有报告越界访问、释放后使用、堆栈/堆内存错误或数据竞争。覆盖范围包含加密 SQLite、跨实例 CAS、开发密钥创建锁、诊断密钥轮换与初始化交错、市场/情报控制器调度、四类独立加密存储、提醒、备份恢复、周期报告、行动计划和本地诊断。当前顾问契约树尚未重新运行这两条 sanitizer 命令，因此不得把该历史结果归因到当前树。
 
 Sanitizer 结果只证明测试已执行路径没有触发其可检测的问题，不代表不存在逻辑错误，也不能替代长时间运行、低磁盘空间、系统休眠唤醒、真实 Keychain、UI 或签名包验收。新增并发、C API/unsafe 内存或持久化边界后必须重新运行对应 sanitizer。
 
@@ -98,7 +98,7 @@ Sanitizer 结果只证明测试已执行路径没有触发其可检测的问题�
 | Non-authoritative | 诊断失败不得回滚、重试或改变财务操作；界面明确显示记录不完整 |
 | Isolation | `.prismbackup`、完整 JSON/CSV 和单份报告 Markdown 不含诊断；完整删除覆盖诊断文件与第五个精确 Keychain 服务 |
 
-2026-07-12 当前树证据：Debug、Release、ASan 与 TSan 均为 734 项测试、83 个套件、零失败；官方五进程 Release 性能门禁通过。`./script/package_release.sh --local` 完成 Release 构建和本地包验证；产物为 arm64-only Mach-O，`codesign --verify --deep --strict` 退出 0，最终 `git diff --check` 通过。arm64-only 本地 Release 包也已完成真实进程与固定日志事件验收：实时统一日志捕获到 `app_launched`、`ledger_opened`、`market_data_refreshed` 和 `daily_brief_generated`，每条只包含固定事件码、结果与 `failure=none`；AppKit 同时记录一个窗口已进入索引。桌面控制桥读取 Prism 窗口时关闭；用户同意当前个人 Beta 迭代先采用日志验收并在发现 UI 问题后反馈，因此视觉门禁仍未完成且不得据此放行商业发布。
+2026-07-12 此前官方资讯边界当时树的历史证据：Debug、Release、ASan 与 TSan 均为 734 项测试、83 个套件、零失败；官方五进程 Release 性能门禁通过。`./script/package_release.sh --local` 完成 Release 构建和本地包验证；产物为 arm64-only Mach-O，`codesign --verify --deep --strict` 退出 0，最终 `git diff --check` 通过。该当时树的 arm64-only 本地 Release 包也完成真实进程与固定日志事件验收：实时统一日志捕获到 `app_launched`、`ledger_opened`、`market_data_refreshed` 和 `daily_brief_generated`，每条只包含固定事件码、结果与 `failure=none`；AppKit 同时记录一个窗口已进入索引。当前顾问契约树已重新通过 Debug/Release 803 项测试/90 个套件与五进程性能门，但尚未重跑 ASan/TSan，也尚未重新打包、验证 arm64/Hardened Runtime/严格签名或完成真实进程与日志验收；不得把上述历史包和运行证据归因到当前树。桌面控制桥读取 Prism 窗口时关闭；用户同意个人 Beta 迭代先采用日志验收并在发现 UI 问题后反馈，因此视觉门禁仍未完成且不得据此放行商业发布。
 
 专项命令：
 
@@ -196,7 +196,7 @@ swift test --filter 'AssetEditorDraftTests|AssetValuationHistoryPresentationTest
 swift test --filter 'PrismBackupServiceTests|ReadableLedgerExportTests'
 ```
 
-2026-07-12 当前树证据：备份与可读导出联合专项为 10 项测试、2 个套件、零失败；全量 `swift test` 为 762 项测试、87 个套件、零失败。截图验收仍暂缓，因此本证据不声称视觉验收完成，也不据此放行商业发布。
+2026-07-12 估值证据批次当时树的历史证据：备份与可读导出联合专项为 10 项测试、2 个套件、零失败；当时全量 `swift test` 为 762 项测试、87 个套件、零失败。该数值不代表当前顾问契约树；当前树全量结果见上方顾问契约门禁。截图验收仍暂缓，因此本证据不声称视觉验收完成，也不据此放行商业发布。
 
 ## 周期报告中心门禁
 
@@ -277,7 +277,7 @@ swift test --filter RSSAtomNewsProviderTests.rejectsUnauthorizedSourcesBeforeNet
 swift test --filter 'IntelligenceSettingsTests|OfficialNewsSourcesTests|RSSAtomNewsProviderTests|SecureFeedURLPolicyTests|EncryptedIntelligenceRepositoryTests|OllamaBriefProviderTests|DistributionArchitectureTests|HoldingsIntelligenceServiceTests'
 ```
 
-2026-07-12 当前树将设置、审核目录、RSS/Atom、SSRF/DNS、加密情报仓库、loopback-only Ollama、arm64 分发和刷新服务合并为一个专项命令执行；47 项测试、8 个套件、零失败。覆盖了旧自定义来源删除、缓存来源对账、只启用审核通过且允许商业展示的官方来源、不可变描述精确比较，以及目录外/伪造/变更描述在 DNS 与 HTTP 前拒绝。
+2026-07-12 此前官方资讯边界当时树将设置、审核目录、RSS/Atom、SSRF/DNS、加密情报仓库、loopback-only Ollama、arm64 分发和刷新服务合并为一个专项命令执行；47 项测试、8 个套件、零失败。该专项数值保留为官方资讯边界历史证据，不代表当前顾问契约树的全量计数。覆盖了旧自定义来源删除、缓存来源对账、只启用审核通过且允许商业展示的官方来源、不可变描述精确比较，以及目录外/伪造/变更描述在 DNS 与 HTTP 前拒绝。
 
 2026-07-12 独立安全审查覆盖提交范围 `ecb0031^..f567794`，复核官方来源目录与许可边界、网络前授权、SSRF/DNS/重定向防护、情报密文与密钥隔离、本地 Ollama 边界及云端回退风险；结果为无 Critical、Important 或 Minor 发现。该结论关闭官方来源边界的独立安全审查项，但不替代发行当天来源条款复核、Developer ID/notarization、法律、视觉/键盘或干净 Mac 验收。
 
@@ -347,7 +347,7 @@ Phase C 基准同样使用已缓存的 Release 测试包。刷新路径覆盖 Pr
 
 ## macOS 运行时验收
 
-历史局部基线（2026-07-11，已由上方 2026-07-12 当前树证据取代）：八个已实现工作区按侧栏顺序提供 `⌘1`…`⌘8` 菜单快捷键，映射唯一性和类型安全的选择路由由 `SettingsTests` 覆盖；当时 arm64 本地发布包通过结构校验并能保持进程启动。该段仅保留为历史记录；桌面控制桥在验收期间断开，未形成可复核的完整截图与交互记录，因此下列首次引导、精确窗口尺寸、明暗/高对比度、Settings 和完整焦点顺序验收仍均不标记完成。
+历史局部基线（2026-07-11，后由此前官方资讯边界当时树的 2026-07-12 包与日志证据取代）：八个已实现工作区按侧栏顺序提供 `⌘1`…`⌘8` 菜单快捷键，映射唯一性和类型安全的选择路由由 `SettingsTests` 覆盖；当时 arm64 本地发布包通过结构校验并能保持进程启动。这些包与运行证据均尚未在当前顾问契约树重跑。该段仅保留为历史记录；桌面控制桥在验收期间断开，未形成可复核的完整截图与交互记录，因此下列首次引导、精确窗口尺寸、明暗/高对比度、Settings 和完整焦点顺序验收仍均不标记完成。
 
 1. 以全新空账本启动，完成四步首次引导；确认不能绕过保存关闭，引导前没有外部运行时启动，完成后币种与风险画像只增加一个 revision。再以已有账本启动，确认不重复显示。
 2. 从加密本地账本启动，确认主窗口、侧边栏和工具栏可用。
