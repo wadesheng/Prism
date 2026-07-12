@@ -465,6 +465,11 @@ public final class AppStore {
             guard let index = current.portfolio.assets.firstIndex(where: { $0.id == asset.id }) else {
                 throw AppStoreError.missingAsset(asset.id)
             }
+            if let existingValuation = current.portfolio.valuations.first(where: {
+                $0.id == valuation.id
+            }), existingValuation.assetID != asset.id {
+                throw AppStoreError.valuationAssetMismatch
+            }
             let original = current.portfolio.assets[index]
             if original.currency != asset.currency,
                current.portfolio.valuations.contains(where: { $0.assetID == asset.id })

@@ -269,6 +269,65 @@ struct AppStoreTests {
         #expect(await repository.saves().count == 1)
     }
 
+    @Test("Atomic asset update rejects a valuation identifier owned by another asset")
+    @MainActor
+    func updateAssetRejectsCrossAssetValuationIdentifier() async throws {
+        let firstAsset = try makeAsset(name: "Cash")
+        let secondAsset = try makeAsset(name: "Deposit")
+        let firstValuation = try Valuation(assetID: firstAsset.id, value: Money(10, currency: .cny), asOf: initialDate, source: "first", method: .manual)
+        let secondValuation = try Valuation(assetID: secondAsset.id, value: Money(20, currency: .cny), asOf: initialDate, source: "second", method: .manual)
+        let original = try LedgerSnapshot(
+            portfolio: Portfolio(
+                assets: [firstAsset, secondAsset],
+                valuations: [firstValuation, secondValuation]
+            ),
+            exchangeRateBook: ExchangeRateBook(rates: [], snapshotDate: initialDate),
+            reportingCurrency: .cny, revision: 4, updatedAt: initialDate
+        )
+        let repository = ControllableRepository(loadBehavior: .succeed(original))
+        let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
+        await store.load()
+        let updated = try makeAsset(id: firstAsset.id, name: "Updated")
+        let stolenIdentifier = try Valuation(
+            id: secondValuation.id,
+            assetID: firstAsset.id,
+            value: Money(30, currency: .cny),
+            asOf: mutationDate,
+            source: "wrong owner",
+            method: .manual
+        )
+
+        await store.updateAsset(updated, valuation: stolenIdentifier)
+
+        #expect(store.lastError == .valuationAssetMismatch)
+        #expect(store.snapshot == original)
+        #expect(await repository.saves().isEmpty)
+        #expect(await repository.saveExpectations().isEmpty)
+    }
+
+    @Test("Atomic asset update appends a valuation whose identifier is new")
+    @MainActor
+    func updateAssetAppendsNewValuationIdentifier() async throws {
+        let asset = try makeAsset(name: "Cash")
+        let existing = try Valuation(assetID: asset.id, value: Money(10, currency: .cny), asOf: initialDate, source: "first", method: .manual)
+        let original = try LedgerSnapshot(
+            portfolio: Portfolio(assets: [asset], valuations: [existing]),
+            exchangeRateBook: ExchangeRateBook(rates: [], snapshotDate: initialDate),
+            reportingCurrency: .cny, revision: 4, updatedAt: initialDate
+        )
+        let repository = ControllableRepository(loadBehavior: .succeed(original))
+        let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
+        await store.load()
+        let updated = try makeAsset(id: asset.id, name: "Updated")
+        let appended = try Valuation(assetID: asset.id, value: Money(30, currency: .cny), asOf: mutationDate, source: "new", method: .manual)
+
+        await store.updateAsset(updated, valuation: appended)
+
+        #expect(store.snapshot?.portfolio.valuations == [existing, appended])
+        #expect(store.lastError == nil)
+        #expect(await repository.saves().count == 1)
+    }
+
     @Test("Atomic asset update moves the edited valuation date and preserves other history")
     @MainActor
     func updateAssetMovesEditedValuationDate() async throws {
