@@ -4,6 +4,26 @@ import Testing
 
 @Suite("Periodic report search")
 struct PeriodicReportSearchTests {
+    @Test("A hidden generated report cannot replace the visible selection")
+    func hiddenPreferredSelection() {
+        let visibleIDs = ["visible-a", "visible-c"]
+
+        #expect(
+            PeriodicReportSearch.reconciledSelection(
+                current: "visible-a",
+                preferred: "hidden-b",
+                visibleIDs: visibleIDs
+            ) == "visible-a"
+        )
+        #expect(
+            PeriodicReportSearch.reconciledSelection(
+                current: "hidden-old",
+                preferred: "hidden-b",
+                visibleIDs: visibleIDs
+            ) == "visible-a"
+        )
+    }
+
     @Test("Visible report metadata is searchable")
     func visibleMetadata() throws {
         let generatedAt = Date(timeIntervalSince1970: 1_783_756_800)

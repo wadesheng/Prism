@@ -10,6 +10,16 @@ enum PeriodicReportSearch {
             "修订 \(report.sourceLedgerRevision)"
         ]
     }
+
+    static func reconciledSelection(
+        current: String?,
+        preferred: String?,
+        visibleIDs: [String]
+    ) -> String? {
+        if let preferred, visibleIDs.contains(preferred) { return preferred }
+        if let current, visibleIDs.contains(current) { return current }
+        return visibleIDs.first
+    }
 }
 
 struct PeriodicReportsView: View {
@@ -221,7 +231,19 @@ struct PeriodicReportsView: View {
                     $0.kind == selectedKind
                         && $0.reportingCurrency == snapshot.reportingCurrency
                 }
-                selectedReportID = matching?.id
+                let visibleIDs = store.snapshot?.reportHistory.reports.reversed()
+                    .filter {
+                        WorkspaceSearch.matches(
+                            query: query,
+                            fields: PeriodicReportSearch.fields(for: $0)
+                        )
+                    }
+                    .map(\.id) ?? reports.map(\.id)
+                selectedReportID = PeriodicReportSearch.reconciledSelection(
+                    current: selectedReportID,
+                    preferred: matching?.id,
+                    visibleIDs: visibleIDs
+                )
                 if let matching, existingReportIDs.contains(matching.id) {
                     statusMessage = "\(selectedKind.title)事实未变化，无需重复归档。"
                 } else {
@@ -249,10 +271,11 @@ struct PeriodicReportsView: View {
     }
 
     private func reconcileSelection() {
-        guard reports.contains(where: { $0.id == selectedReportID }) else {
-            selectedReportID = reports.first?.id
-            return
-        }
+        selectedReportID = PeriodicReportSearch.reconciledSelection(
+            current: selectedReportID,
+            preferred: nil,
+            visibleIDs: reports.map(\.id)
+        )
     }
 
     private func defaultFilename(_ report: PeriodicReport) -> String {
