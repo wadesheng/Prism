@@ -23,7 +23,7 @@
 
 ## Release 实测
 
-下表是 Builder-only 根输入改动前顾问契约树的历史性能基线；HEAD `34a5512` 尚未重新运行正式性能脚本，不得把这些数值归因到当前树。
+下表是 Builder-only 根输入改动前顾问契约树的历史性能基线；代码提交 `34a5512` 对应代码树尚未重新运行正式性能脚本，此后的纯文档提交不改变该代码状态，不得把这些数值归因到当前代码树。
 
 | 指标 | 中位数 | 最大值 | 门禁 |
 | --- | ---: | ---: | ---: |
@@ -56,10 +56,10 @@
 
 信任链固定为“不受信 `AdvisorReportCandidate` → 创建候选时的精确受信 `AdvisorAnalysisInput` 与证据目录 → 重新校验 revision、formula、digest、引用、置信度和本机 Ollama audit → 验证后的 `AdvisorReport`”。候选自身或自洽伪造目录不能成为授权根。置信度上限公式为 `min(completeness, freshness, consistency)`，具体分支与证据见 `docs/TESTING.md`。
 
-- [x] HEAD `34a5512` 三组顾问契约专项分别通过 8、15、7 项测试，共 30 项、零失败。此前 5 个根 decode 测试随根输入改为 Builder-only、不可 `Decodable` 而由安全 API 契约替代，不计入当前数量。
-- [x] HEAD `34a5512` 当前树 Debug 全量测试：798 项测试、90 个套件、零失败。
-- [ ] HEAD `34a5512` 当前树重新运行 Release 全量测试；此前 803 项/90 套件只属于 Builder-only 改动前顾问契约树。
-- [ ] HEAD `34a5512` 当前树重新运行 `./script/run_performance_gates.sh`；上方五门指标只属于 Builder-only 改动前顾问契约树。
+- [x] 代码提交 `34a5512` 对应代码树的三组顾问契约专项分别通过 8、15、7 项测试，共 30 项、零失败；此后的纯文档提交不改变受测代码。此前 5 个根 decode 测试随根输入改为 Builder-only、不可 `Decodable` 而由安全 API 契约替代，不计入当前数量。
+- [x] 代码提交 `34a5512` 对应代码树的 Debug 全量测试：798 项测试、90 个套件、零失败；此后的纯文档提交不改变受测代码。
+- [ ] 当前代码树重新运行 Release 全量测试；此前 803 项/90 套件只属于 Builder-only 改动前顾问契约树。
+- [ ] 当前代码树重新运行 `./script/run_performance_gates.sh`；上方五门指标只属于 Builder-only 改动前顾问契约树。
 - [ ] 当前顾问契约树重新运行 Address Sanitizer 与 Thread Sanitizer；此前 734 项/83 套件结果只属于官方资讯边界当时树。
 - [ ] 当前顾问契约树重新打包并验证 arm64-only 本地 Release、Hardened Runtime 与严格签名；此前包与签名结果只属于官方资讯边界当时树。
 - [ ] 完整财务顾问 Provider 调用本机 Ollama 并通过端到端输出守卫。
@@ -104,4 +104,4 @@
 
 ## 当前结论
 
-**未达到商业发布放行状态。** HEAD `34a5512` 当前顾问契约树的新鲜证据只有三组专项共 30 项测试与 Debug 全量 798 项测试/90 个套件，均零失败。Builder-only 改动前顾问契约树的 Release 803 项/90 套件与五个独立性能门，以及更早官方资讯边界当时树的 ASan/TSan 734 项/83 套件、本地 arm64 Release 包、Hardened Runtime、严格签名和真实进程/日志验收均仅为历史证据；当前树尚未重新运行这些门禁，因此不得归因到当前树。完整顾问 Provider、加密归档与 UI、视觉与键盘交互验收、发行日来源条款复核、法律审阅、Developer ID、notarization/stapling 与干净 Mac 验收仍未完成。所有未勾选项完成前不得描述为可商业发布。
+**未达到商业发布放行状态。** 代码提交 `34a5512` 对应代码树的新鲜证据只有三组专项共 30 项测试与 Debug 全量 798 项测试/90 个套件，均零失败；此后的纯文档提交不改变受测代码。Builder-only 改动前顾问契约树的 Release 803 项/90 套件与五个独立性能门，以及更早官方资讯边界当时树的 ASan/TSan 734 项/83 套件、本地 arm64 Release 包、Hardened Runtime、严格签名和真实进程/日志验收均仅为历史证据；当前代码树尚未重新运行这些门禁，因此不得归因到当前代码树。完整顾问 Provider、加密归档与 UI、视觉与键盘交互验收、发行日来源条款复核、法律审阅、Developer ID、notarization/stapling 与干净 Mac 验收仍未完成。所有未勾选项完成前不得描述为可商业发布。

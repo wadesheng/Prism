@@ -32,9 +32,9 @@ swift test --filter AdvisorReportDomainTests
 swift test --filter AdvisorInputBuilderTests
 ```
 
-2026-07-12 HEAD `34a5512` 当前树新鲜证据：三条命令分别为 8 项/1 套件、15 项/1 套件、7 项/1 套件，合计 30 项测试、零失败；Debug 全量为 798 项测试、90 个套件、零失败。`AdvisorAnalysisInput` 改为只有 Builder 可构造且不可解码后，此前 5 个根 decode 测试对应的入口已从生产 API 删除；当前 8 项根输入测试改为验证 Builder-only 构造、无 `Decodable` conformance、规范编码与摘要、边界及嵌套 wire 约束，不能把已删除的 5 项继续加进当前数量。报告候选的严格 decode 与受信再授权仍由 15 项报告领域测试覆盖。
+2026-07-12 代码提交 `34a5512` 对应代码树的新鲜证据：三条命令分别为 8 项/1 套件、15 项/1 套件、7 项/1 套件，合计 30 项测试、零失败；Debug 全量为 798 项测试、90 个套件、零失败。此后的提交只修改本文档与发布证据，不改变受测代码。`AdvisorAnalysisInput` 改为只有 Builder 可构造且不可解码后，此前 5 个根 decode 测试对应的入口已从生产 API 删除；当前 8 项根输入测试改为验证 Builder-only 构造、无 `Decodable` conformance、规范编码与摘要、边界及嵌套 wire 约束，不能把已删除的 5 项继续加进当前数量。报告候选的严格 decode 与受信再授权仍由 15 项报告领域测试覆盖。
 
-当前 HEAD 尚未新鲜运行 `swift test -c release`；Builder-only 改动前顾问契约树的 Release 803 项/90 套件与五个独立 Release 性能门仅保留为历史证据，不能归因到 `34a5512`。当前树必须重新运行 Release 与 `./script/run_performance_gates.sh` 后才能更新对应当前门禁。此前性能脚本首次在受限沙箱内因 SwiftPM 无法写入 `~/.cache/clang/ModuleCache` 而在首个基准编译前退出；同一命令在允许用户缓存写入的环境中完整重跑后通过，该环境权限失败不是产品或性能失败。
+当前代码树（生产代码最近变更为 `34a5512`，此后仅有文档提交）尚未新鲜运行 `swift test -c release`；Builder-only 改动前顾问契约树的 Release 803 项/90 套件与五个独立 Release 性能门仅保留为历史证据，不能归因到当前代码树。必须重新运行 Release 与 `./script/run_performance_gates.sh` 后才能更新对应当前门禁。此前性能脚本首次在受限沙箱内因 SwiftPM 无法写入 `~/.cache/clang/ModuleCache` 而在首个基准编译前退出；同一命令在允许用户缓存写入的环境中完整重跑后通过，该环境权限失败不是产品或性能失败。
 
 本批没有更新截图证据。用户已同意个人 Beta 先按日志和自动化验证、后续发现 UI 问题再反馈；浅色/深色/提高对比度截图以及完整键盘交互仍是开放的商业发布门禁。Provider、加密归档和顾问 UI 也仍为开放实现门禁，不能由本节契约测试代替。
 
@@ -100,7 +100,7 @@ Sanitizer 结果只证明测试已执行路径没有触发其可检测的问题�
 | Non-authoritative | 诊断失败不得回滚、重试或改变财务操作；界面明确显示记录不完整 |
 | Isolation | `.prismbackup`、完整 JSON/CSV 和单份报告 Markdown 不含诊断；完整删除覆盖诊断文件与第五个精确 Keychain 服务 |
 
-2026-07-12 此前官方资讯边界当时树的历史证据：Debug、Release、ASan 与 TSan 均为 734 项测试、83 个套件、零失败；官方五进程 Release 性能门禁通过。`./script/package_release.sh --local` 完成 Release 构建和本地包验证；产物为 arm64-only Mach-O，`codesign --verify --deep --strict` 退出 0，最终 `git diff --check` 通过。该当时树的 arm64-only 本地 Release 包也完成真实进程与固定日志事件验收：实时统一日志捕获到 `app_launched`、`ledger_opened`、`market_data_refreshed` 和 `daily_brief_generated`，每条只包含固定事件码、结果与 `failure=none`；AppKit 同时记录一个窗口已进入索引。Builder-only 改动前顾问契约树另有 Debug/Release 803 项测试/90 个套件与五进程性能门历史结果。HEAD `34a5512` 当前顾问契约树只新鲜重跑了 Debug 798 项/90 套件；Release、性能、ASan/TSan、重新打包、arm64/Hardened Runtime/严格签名及真实进程/日志均尚未重跑，不得把上述历史结果归因到当前树。桌面控制桥读取 Prism 窗口时关闭；用户同意个人 Beta 迭代先采用日志验收并在发现 UI 问题后反馈，因此视觉门禁仍未完成且不得据此放行商业发布。
+2026-07-12 此前官方资讯边界当时树的历史证据：Debug、Release、ASan 与 TSan 均为 734 项测试、83 个套件、零失败；官方五进程 Release 性能门禁通过。`./script/package_release.sh --local` 完成 Release 构建和本地包验证；产物为 arm64-only Mach-O，`codesign --verify --deep --strict` 退出 0，最终 `git diff --check` 通过。该当时树的 arm64-only 本地 Release 包也完成真实进程与固定日志事件验收：实时统一日志捕获到 `app_launched`、`ledger_opened`、`market_data_refreshed` 和 `daily_brief_generated`，每条只包含固定事件码、结果与 `failure=none`；AppKit 同时记录一个窗口已进入索引。Builder-only 改动前顾问契约树另有 Debug/Release 803 项测试/90 个套件与五进程性能门历史结果。代码提交 `34a5512` 对应代码树只新鲜重跑了 Debug 798 项/90 套件；此后的纯文档提交不改变该受测代码。Release、性能、ASan/TSan、重新打包、arm64/Hardened Runtime/严格签名及真实进程/日志均尚未重跑，不得把上述历史结果归因到当前代码树。桌面控制桥读取 Prism 窗口时关闭；用户同意个人 Beta 迭代先采用日志验收并在发现 UI 问题后反馈，因此视觉门禁仍未完成且不得据此放行商业发布。
 
 专项命令：
 
