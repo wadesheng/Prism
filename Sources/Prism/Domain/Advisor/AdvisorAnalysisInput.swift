@@ -29,9 +29,15 @@ public struct AdvisorMetric: Codable, Equatable, Sendable, Identifiable {
         self.unit = unit
     }
 
-    private enum CodingKeys: String, CodingKey { case id, value, unit }
+    private enum CodingKeys: String, CodingKey, CaseIterable { case id, value, unit }
 
     public init(from decoder: Decoder) throws {
+        try AdvisorInputValidation.requireKnownKeys(
+            decoder,
+            allowed: CodingKeys.allCases.map(\.rawValue),
+            requireAll: true,
+            field: "metric"
+        )
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let rawID = try container.decode(String.self, forKey: .id)
         let rawValue = try container.decode(String.self, forKey: .value)
@@ -93,7 +99,7 @@ public struct AdvisorAllocationFact: Codable, Equatable, Sendable {
         )
     }
 
-    private enum CodingKeys: String, CodingKey {
+    private enum CodingKeys: String, CodingKey, CaseIterable {
         case category
         case currentWeight
         case minimumWeight
@@ -105,6 +111,12 @@ public struct AdvisorAllocationFact: Codable, Equatable, Sendable {
     }
 
     public init(from decoder: Decoder) throws {
+        try AdvisorInputValidation.requireKnownKeys(
+            decoder,
+            allowed: CodingKeys.allCases.map(\.rawValue),
+            requireAll: false,
+            field: "allocation"
+        )
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let rawCurrentWeight = try container.decode(String.self, forKey: .currentWeight)
         let rawMinimumWeight = try container.decodeIfPresent(String.self, forKey: .minimumWeight)
@@ -193,7 +205,7 @@ public struct AdvisorGoalFact: Codable, Equatable, Sendable, Identifiable {
         self.planStatus = try AdvisorInputValidation.boundedValue(planStatus, field: "goal.planStatus")
     }
 
-    private enum CodingKeys: String, CodingKey {
+    private enum CodingKeys: String, CodingKey, CaseIterable {
         case id
         case kind
         case priority
@@ -204,6 +216,12 @@ public struct AdvisorGoalFact: Codable, Equatable, Sendable, Identifiable {
     }
 
     public init(from decoder: Decoder) throws {
+        try AdvisorInputValidation.requireKnownKeys(
+            decoder,
+            allowed: CodingKeys.allCases.map(\.rawValue),
+            requireAll: false,
+            field: "goal"
+        )
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let rawID = try container.decode(String.self, forKey: .id)
         let rawFundingGap = try container.decodeIfPresent(String.self, forKey: .fundingGap)
@@ -255,9 +273,15 @@ public struct AdvisorProposalTaskReference: Codable, Equatable, Sendable {
         self.priority = priority
     }
 
-    private enum CodingKeys: String, CodingKey { case id, category, priority }
+    private enum CodingKeys: String, CodingKey, CaseIterable { case id, category, priority }
 
     public init(from decoder: Decoder) throws {
+        try AdvisorInputValidation.requireKnownKeys(
+            decoder,
+            allowed: CodingKeys.allCases.map(\.rawValue),
+            requireAll: true,
+            field: "proposal.task"
+        )
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let rawID = try container.decode(String.self, forKey: .id)
         try self.init(
@@ -303,7 +327,10 @@ public struct AdvisorProposalReference: Codable, Equatable, Sendable {
         guard sourceLedgerRevision >= 0 else {
             throw AdvisorInputError.invalidField("proposal.sourceLedgerRevision")
         }
-        let validFormulaVersion = try AdvisorInputValidation.formulaVersion(formulaVersion)
+        let validFormulaVersion = try AdvisorInputValidation.formulaVersion(
+            formulaVersion,
+            field: "proposal.formulaVersion"
+        )
         guard tasks.count <= 24 else {
             throw AdvisorInputError.invalidCollection("proposal.tasks")
         }
@@ -325,7 +352,7 @@ public struct AdvisorProposalReference: Codable, Equatable, Sendable {
         self.tasks = canonicalTasks
     }
 
-    private enum CodingKeys: String, CodingKey {
+    private enum CodingKeys: String, CodingKey, CaseIterable {
         case fingerprint
         case sourceLedgerRevision
         case formulaVersion
@@ -333,6 +360,12 @@ public struct AdvisorProposalReference: Codable, Equatable, Sendable {
     }
 
     public init(from decoder: Decoder) throws {
+        try AdvisorInputValidation.requireKnownKeys(
+            decoder,
+            allowed: CodingKeys.allCases.map(\.rawValue),
+            requireAll: true,
+            field: "proposal"
+        )
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let rawFingerprint = try container.decode(String.self, forKey: .fingerprint)
         let rawFormulaVersion = try container.decode(String.self, forKey: .formulaVersion)
@@ -340,7 +373,12 @@ public struct AdvisorProposalReference: Codable, Equatable, Sendable {
             fingerprint: rawFingerprint,
             sourceLedgerRevision: container.decode(Int.self, forKey: .sourceLedgerRevision),
             formulaVersion: rawFormulaVersion,
-            tasks: container.decode([AdvisorProposalTaskReference].self, forKey: .tasks),
+            tasks: try AdvisorInputValidation.decodeBoundedArray(
+                from: container,
+                forKey: .tasks,
+                limit: 24,
+                field: "proposal.tasks"
+            ),
             requireCanonicalOrder: true
         )
         try AdvisorInputValidation.requireCanonical(
@@ -445,7 +483,10 @@ public struct AdvisorAnalysisInput: Codable, Equatable, Sendable {
         guard sourceLedgerRevision >= 0 else {
             throw AdvisorInputError.invalidField("sourceLedgerRevision")
         }
-        let validFormulaVersion = try AdvisorInputValidation.formulaVersion(formulaVersion)
+        let validFormulaVersion = try AdvisorInputValidation.formulaVersion(
+            formulaVersion,
+            field: "formulaVersion"
+        )
         guard BusinessDateValidator.isSupportedUTCInstant(generatedAt) else {
             throw AdvisorInputError.invalidField("generatedAt")
         }
@@ -571,6 +612,39 @@ public struct AdvisorAnalysisInput: Codable, Equatable, Sendable {
         let officialNewsItemIDs: [String]
         let maximumAllowedConfidence: Double
         let sentFieldNames: [String]
+
+        private enum CodingKeys: String, CodingKey {
+            case schemaVersion
+            case sourceLedgerRevision
+            case formulaVersion
+            case reportingCurrency
+            case generatedAt
+            case metrics
+            case allocations
+            case goals
+            case dataGapIDs
+            case proposal
+            case officialNewsItemIDs
+            case maximumAllowedConfidence
+            case sentFieldNames
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(schemaVersion, forKey: .schemaVersion)
+            try container.encode(sourceLedgerRevision, forKey: .sourceLedgerRevision)
+            try container.encode(formulaVersion, forKey: .formulaVersion)
+            try container.encode(reportingCurrency, forKey: .reportingCurrency)
+            try container.encode(generatedAt, forKey: .generatedAt)
+            try container.encode(metrics, forKey: .metrics)
+            try container.encode(allocations, forKey: .allocations)
+            try container.encode(goals, forKey: .goals)
+            try container.encode(dataGapIDs, forKey: .dataGapIDs)
+            try container.encode(proposal, forKey: .proposal)
+            try container.encode(officialNewsItemIDs, forKey: .officialNewsItemIDs)
+            try container.encode(maximumAllowedConfidence, forKey: .maximumAllowedConfidence)
+            try container.encode(sentFieldNames, forKey: .sentFieldNames)
+        }
     }
 
     private static func digest(_ payload: CanonicalPayload) throws -> String {
@@ -581,7 +655,7 @@ public struct AdvisorAnalysisInput: Codable, Equatable, Sendable {
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    private enum CodingKeys: String, CodingKey {
+    private enum CodingKeys: String, CodingKey, CaseIterable {
         case schemaVersion
         case sourceLedgerRevision
         case formulaVersion
@@ -599,7 +673,16 @@ public struct AdvisorAnalysisInput: Codable, Equatable, Sendable {
     }
 
     public init(from decoder: Decoder) throws {
+        try AdvisorInputValidation.requireKnownKeys(
+            decoder,
+            allowed: CodingKeys.allCases.map(\.rawValue),
+            requireAll: true,
+            field: "advisorInput"
+        )
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        guard container.contains(.proposal) else {
+            throw AdvisorInputError.invalidField("proposal")
+        }
         let rawFormulaVersion = try container.decode(String.self, forKey: .formulaVersion)
         try self.init(
             schemaVersion: container.decode(Int.self, forKey: .schemaVersion),
@@ -607,14 +690,44 @@ public struct AdvisorAnalysisInput: Codable, Equatable, Sendable {
             formulaVersion: rawFormulaVersion,
             reportingCurrency: container.decode(Currency.self, forKey: .reportingCurrency),
             generatedAt: container.decode(Date.self, forKey: .generatedAt),
-            metrics: container.decode([AdvisorMetric].self, forKey: .metrics),
-            allocations: container.decode([AdvisorAllocationFact].self, forKey: .allocations),
-            goals: container.decode([AdvisorGoalFact].self, forKey: .goals),
-            dataGapIDs: container.decode([String].self, forKey: .dataGapIDs),
+            metrics: try AdvisorInputValidation.decodeBoundedArray(
+                from: container,
+                forKey: .metrics,
+                limit: 200,
+                field: "metrics"
+            ),
+            allocations: try AdvisorInputValidation.decodeBoundedArray(
+                from: container,
+                forKey: .allocations,
+                limit: AssetCategory.allCases.count,
+                field: "allocations"
+            ),
+            goals: try AdvisorInputValidation.decodeBoundedArray(
+                from: container,
+                forKey: .goals,
+                limit: 100,
+                field: "goals"
+            ),
+            dataGapIDs: try AdvisorInputValidation.decodeBoundedArray(
+                from: container,
+                forKey: .dataGapIDs,
+                limit: 100,
+                field: "dataGapIDs"
+            ),
             proposal: container.decodeIfPresent(AdvisorProposalReference.self, forKey: .proposal),
-            officialNewsItemIDs: container.decode([String].self, forKey: .officialNewsItemIDs),
+            officialNewsItemIDs: try AdvisorInputValidation.decodeBoundedArray(
+                from: container,
+                forKey: .officialNewsItemIDs,
+                limit: 20,
+                field: "officialNewsItemIDs"
+            ),
             maximumAllowedConfidence: container.decode(Double.self, forKey: .maximumAllowedConfidence),
-            sentFieldNames: container.decode([String].self, forKey: .sentFieldNames),
+            sentFieldNames: try AdvisorInputValidation.decodeBoundedArray(
+                from: container,
+                forKey: .sentFieldNames,
+                limit: Self.versionOneSentFieldNames.count,
+                field: "sentFieldNames"
+            ),
             suppliedDigest: container.decode(String.self, forKey: .canonicalDigest),
             requireCanonicalOrder: true
         )
@@ -624,9 +737,59 @@ public struct AdvisorAnalysisInput: Codable, Equatable, Sendable {
             field: "formulaVersion"
         )
     }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(schemaVersion, forKey: .schemaVersion)
+        try container.encode(sourceLedgerRevision, forKey: .sourceLedgerRevision)
+        try container.encode(formulaVersion, forKey: .formulaVersion)
+        try container.encode(reportingCurrency, forKey: .reportingCurrency)
+        try container.encode(generatedAt, forKey: .generatedAt)
+        try container.encode(metrics, forKey: .metrics)
+        try container.encode(allocations, forKey: .allocations)
+        try container.encode(goals, forKey: .goals)
+        try container.encode(dataGapIDs, forKey: .dataGapIDs)
+        try container.encode(proposal, forKey: .proposal)
+        try container.encode(officialNewsItemIDs, forKey: .officialNewsItemIDs)
+        try container.encode(maximumAllowedConfidence, forKey: .maximumAllowedConfidence)
+        try container.encode(sentFieldNames, forKey: .sentFieldNames)
+        try container.encode(canonicalDigest, forKey: .canonicalDigest)
+    }
 }
 
 private enum AdvisorInputValidation {
+    static func requireKnownKeys(
+        _ decoder: Decoder,
+        allowed: [String],
+        requireAll: Bool,
+        field: String
+    ) throws {
+        let container = try decoder.container(keyedBy: AdvisorDynamicCodingKey.self)
+        let actual = Set(container.allKeys.map(\.stringValue))
+        let expected = Set(allowed)
+        guard actual.isSubset(of: expected), !requireAll || actual == expected else {
+            throw AdvisorInputError.invalidField("\(field).codingKeys")
+        }
+    }
+
+    static func decodeBoundedArray<Element: Decodable, Key: CodingKey>(
+        from container: KeyedDecodingContainer<Key>,
+        forKey key: Key,
+        limit: Int,
+        field: String
+    ) throws -> [Element] {
+        var unkeyed = try container.nestedUnkeyedContainer(forKey: key)
+        var values: [Element] = []
+        values.reserveCapacity(min(unkeyed.count ?? 0, limit))
+        while !unkeyed.isAtEnd {
+            guard values.count < limit else {
+                throw AdvisorInputError.invalidCollection(field)
+            }
+            values.append(try unkeyed.decode(Element.self))
+        }
+        return values
+    }
+
     static func requireCanonical(_ raw: String, equals normalized: String, field: String) throws {
         guard raw == normalized else {
             throw AdvisorInputError.invalidField(field)
@@ -663,7 +826,8 @@ private enum AdvisorInputValidation {
     static func boundedValue(_ value: String, field: String) throws -> String {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (1...128).contains(trimmed.utf8.count),
-              trimmed.rangeOfCharacter(from: .controlCharacters) == nil else {
+              trimmed.rangeOfCharacter(from: .controlCharacters) == nil,
+              trimmed.rangeOfCharacter(from: .newlines) == nil else {
             throw AdvisorInputError.invalidField(field)
         }
         return trimmed
@@ -674,11 +838,12 @@ private enum AdvisorInputValidation {
         return try boundedValue(value, field: field)
     }
 
-    static func formulaVersion(_ value: String) throws -> String {
+    static func formulaVersion(_ value: String, field: String) throws -> String {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (1...128).contains(trimmed.utf8.count),
-              trimmed.rangeOfCharacter(from: .controlCharacters) == nil else {
-            throw AdvisorInputError.invalidField("formulaVersion")
+              trimmed.rangeOfCharacter(from: .controlCharacters) == nil,
+              trimmed.rangeOfCharacter(from: .newlines) == nil else {
+            throw AdvisorInputError.invalidField(field)
         }
         return trimmed
     }
@@ -687,5 +852,20 @@ private enum AdvisorInputValidation {
         value.utf8.count == 64 && value.utf8.allSatisfy {
             (48...57).contains($0) || (97...102).contains($0)
         }
+    }
+}
+
+private struct AdvisorDynamicCodingKey: CodingKey {
+    let stringValue: String
+    let intValue: Int?
+
+    init?(stringValue: String) {
+        self.stringValue = stringValue
+        self.intValue = nil
+    }
+
+    init?(intValue: Int) {
+        self.stringValue = String(intValue)
+        self.intValue = intValue
     }
 }

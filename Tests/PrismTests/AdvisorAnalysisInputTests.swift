@@ -80,6 +80,11 @@ struct AdvisorAnalysisInputTests {
                 planStatus: "active"
             )
         }
+        for unsafeValue in ["line\nbreak", "line\u{2028}break", "line\u{2029}break"] {
+            #expect(throws: AdvisorInputError.self) {
+                try AdvisorMetric(id: "metric:valid", value: unsafeValue, unit: .text)
+            }
+        }
     }
 
     @Test("formula version and generated instant are validated")
@@ -95,6 +100,14 @@ struct AdvisorAnalysisInputTests {
         }
         #expect(throws: AdvisorInputError.self) {
             try makeInput(generatedAt: Date(timeIntervalSince1970: -100_000_000_000))
+        }
+        #expect(throws: AdvisorInputError.invalidField("proposal.formulaVersion")) {
+            try AdvisorProposalReference(
+                fingerprint: String(repeating: "a", count: 64),
+                sourceLedgerRevision: 7,
+                formulaVersion: "bad\nversion",
+                tasks: []
+            )
         }
     }
 
@@ -283,6 +296,51 @@ struct AdvisorAnalysisInputTests {
         #expect(throws: AdvisorInputError.self) { try decode(digest) }
     }
 
+    @Test("nil proposal remains an explicit audited wire field and missing keys fail closed")
+    func nilProposalWireContract() throws {
+        let input = try makeInput()
+        let object = try jsonObject(input)
+        #expect(Set(object.keys) == Set(AdvisorAnalysisInput.versionOneSentFieldNames))
+        #expect(object["proposal"] is NSNull)
+
+        var missingProposal = object
+        missingProposal.removeValue(forKey: "proposal")
+        #expect(throws: AdvisorInputError.self) { try decode(missingProposal) }
+    }
+
+    @Test("decoding rejects unknown root and nested fields outside the audited schema")
+    func unknownFieldsFailClosed() throws {
+        let input = try makeInput(metrics: [
+            try AdvisorMetric(id: "metric:a", value: "1", unit: .count)
+        ])
+        let pristine = try jsonObject(input)
+
+        var rootUnknown = pristine
+        rootUnknown["unknownSecret"] = "must-not-be-ignored"
+        #expect(throws: AdvisorInputError.self) { try decode(rootUnknown) }
+
+        var nestedUnknown = pristine
+        var metrics = nestedUnknown["metrics"] as! [[String: Any]]
+        metrics[0]["unknownSecret"] = "must-not-be-ignored"
+        nestedUnknown["metrics"] = metrics
+        #expect(throws: AdvisorInputError.self) { try decode(nestedUnknown) }
+    }
+
+    @Test("bounded decoding rejects limit plus one before touching later poison")
+    func boundedDecodeStopsBeforePoison() throws {
+        let pristine = try jsonObject(makeInput())
+        var oversized = pristine
+        var metrics: [[String: Any]] = (0...200).map { index in
+            ["id": "metric:\(index)", "value": "1", "unit": "count"] as [String: Any]
+        }
+        metrics.append(["id": 42, "value": ["poison": true], "unit": "unknown"])
+        oversized["metrics"] = metrics
+
+        #expect(throws: AdvisorInputError.invalidCollection("metrics")) {
+            try decode(oversized)
+        }
+    }
+
     @Test("decoding rejects every noncanonical normalized string")
     func decodingRejectsNonCanonicalStrings() throws {
         let fingerprint = String(repeating: "f", count: 64)
@@ -343,7 +401,7 @@ struct AdvisorAnalysisInputTests {
     @Test("canonical digest matches the independent version-one golden vector")
     func goldenDigest() throws {
         let input = try makeInput()
-        #expect(input.canonicalDigest == "4383671137386142f98f38a7f4768a086d108c3829a324a2e6dcd62ad2699a67")
+        #expect(input.canonicalDigest == "4a49619bee59baa2b7f0f941c1cc0321bc0b6a6d9cfa95ad315ec35197c9ca4b")
     }
 
     @Test("digest is deterministic and changes with canonical payload")
