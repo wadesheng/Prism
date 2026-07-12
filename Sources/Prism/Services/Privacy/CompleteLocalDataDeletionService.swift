@@ -135,6 +135,7 @@ enum PrismKeychainServices {
         KeychainLedgerKeyProvider.defaultService,
         KeychainMarketCacheKeyProvider.defaultService,
         KeychainIntelligenceCacheKeyProvider.defaultService,
+        KeychainLocalDiagnosticsKeyManager.defaultService,
         KeychainProviderAPIKeyStore.defaultService
     ]
 }

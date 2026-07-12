@@ -80,6 +80,7 @@ struct CompleteLocalDataDeletionTests {
             KeychainLedgerKeyProvider.defaultService,
             KeychainMarketCacheKeyProvider.defaultService,
             KeychainIntelligenceCacheKeyProvider.defaultService,
+            KeychainLocalDiagnosticsKeyManager.defaultService,
             KeychainProviderAPIKeyStore.defaultService
         ])
         for service in PrismKeychainServices.all {
