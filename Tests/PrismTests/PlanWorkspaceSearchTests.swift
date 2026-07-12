@@ -44,35 +44,53 @@ struct PlanWorkspaceSearchTests {
         #expect(WorkspaceSearch.matches(query: "股票", fields: fields))
     }
 
-    private func actionPlanFixture() throws -> (ActionPlanListRowPresentation, ActionPlan) {
+    @Test("Action-plan category fields match the category labels shown in plan details")
+    func actionPlanCategoryFieldsMatchVisibleDetail() throws {
+        let (row, plan) = try actionPlanFixture(categories: [.realEstate, .other])
+
+        let fields = ActionPlanWorkspaceSearch.fields(row: row, plan: plan)
+
+        #expect(WorkspaceSearch.matches(query: "房产", fields: fields))
+        #expect(WorkspaceSearch.matches(query: "其他资产", fields: fields))
+    }
+
+    @Test("Action-plan selection falls back when changing filters hides the selected row")
+    func actionPlanSelectionReconciliation() {
+        let first = UUID()
+        let second = UUID()
+
+        #expect(ActionPlanSelectionReconciler.reconcile(first, visibleIDs: [first, second]) == first)
+        #expect(ActionPlanSelectionReconciler.reconcile(first, visibleIDs: [second]) == second)
+        #expect(ActionPlanSelectionReconciler.reconcile(first, visibleIDs: []) == nil)
+    }
+
+    private func actionPlanFixture(
+        categories: [AssetCategory] = [.cash, .stock]
+    ) throws -> (ActionPlanListRowPresentation, ActionPlan) {
+        #expect(categories.count == 2)
         let referenceDate = Date(timeIntervalSince1970: 1_783_843_200)
-        let cash = try Asset(
-            name: "现金",
-            category: .cash,
-            market: .notApplicable,
-            currency: .cny,
-            liquidity: .high
-        )
-        let stock = try Asset(
-            name: "权益",
-            category: .stock,
-            market: .mainlandChina,
-            currency: .cny,
-            liquidity: .low
-        )
+        let assets = try categories.enumerated().map { index, category in
+            try Asset(
+                name: "测试资产 \(index)",
+                category: category,
+                market: .notApplicable,
+                currency: .cny,
+                liquidity: .low
+            )
+        }
         let ledger = try LedgerSnapshot(
             portfolio: Portfolio(
-                assets: [cash, stock],
+                assets: assets,
                 valuations: [
                     try Valuation(
-                        assetID: cash.id,
+                        assetID: assets[0].id,
                         value: Money(20_000, currency: .cny),
                         asOf: referenceDate,
                         source: "手动",
                         method: .manual
                     ),
                     try Valuation(
-                        assetID: stock.id,
+                        assetID: assets[1].id,
                         value: Money(80_000, currency: .cny),
                         asOf: referenceDate,
                         source: "手动",
@@ -87,13 +105,13 @@ struct PlanWorkspaceSearchTests {
                     effectiveAt: referenceDate,
                     ranges: [
                         CategoryAllocationRange(
-                            category: .cash,
+                            category: categories[0],
                             minimumWeight: 0.3,
                             targetWeight: 0.4,
                             maximumWeight: 0.5
                         ),
                         CategoryAllocationRange(
-                            category: .stock,
+                            category: categories[1],
                             minimumWeight: 0.5,
                             targetWeight: 0.6,
                             maximumWeight: 0.7

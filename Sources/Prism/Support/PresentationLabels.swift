@@ -18,6 +18,34 @@ extension AssetCategory {
         case .other: "其他"
         }
     }
+
+    var actionPlanDisplayName: String {
+        switch self {
+        case .cash: "现金"
+        case .deposit: "存款"
+        case .stock: "股票"
+        case .fund: "基金"
+        case .wealthManagement: "理财"
+        case .bond: "债券"
+        case .realEstate: "房产"
+        case .insuranceCashValue: "保险现金价值"
+        case .pension: "养老金"
+        case .other: "其他资产"
+        }
+    }
+}
+
+extension GoalKind {
+    var displayName: String {
+        switch self {
+        case .emergencyFund: "应急金"
+        case .housing: "住房"
+        case .education: "教育"
+        case .retirement: "养老"
+        case .majorPurchase: "大额消费"
+        case .custom: "自定义"
+        }
+    }
 }
 
 extension Market {

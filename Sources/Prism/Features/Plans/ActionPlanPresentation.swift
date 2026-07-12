@@ -152,7 +152,7 @@ public struct ActionPlanPresenter: Sendable {
         let tasks = plan.tasks.map { task in
             ActionPlanTaskPresentation(
                 id: task.id,
-                category: Self.categoryName(task.categorySnapshot.category),
+                category: task.categorySnapshot.category.actionPlanDisplayName,
                 direction: task.direction == .increase ? "提高类别配置" : "降低类别配置",
                 priority: Self.priorityText(task.priority),
                 status: task.status,
@@ -289,20 +289,5 @@ public struct ActionPlanPresenter: Sendable {
 
     private static func format(_ date: FinancialDate) -> String {
         String(format: "%04d-%02d-%02d", date.year, date.month, date.day)
-    }
-
-    private static func categoryName(_ category: AssetCategory) -> String {
-        switch category {
-        case .cash: "现金"
-        case .deposit: "存款"
-        case .stock: "股票"
-        case .fund: "基金"
-        case .wealthManagement: "理财"
-        case .bond: "债券"
-        case .realEstate: "房产"
-        case .insuranceCashValue: "保险现金价值"
-        case .pension: "养老金"
-        case .other: "其他资产"
-        }
     }
 }

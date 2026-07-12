@@ -22,8 +22,11 @@ struct ActionPlansView: View {
     }
 
     private var rows: [ActionPlanListRowPresentation] {
-        allRows.filter { row in
-            guard let plan = snapshot.actionPlanHistory.plans.first(where: { $0.id == row.id }) else {
+        let planByID = Dictionary(
+            uniqueKeysWithValues: snapshot.actionPlanHistory.plans.map { ($0.id, $0) }
+        )
+        return allRows.filter { row in
+            guard let plan = planByID[row.id] else {
                 return false
             }
             return WorkspaceSearch.matches(
@@ -61,6 +64,7 @@ struct ActionPlansView: View {
         .onAppear { repairSelection() }
         .onChange(of: snapshot.revision) { _, _ in repairSelection() }
         .onChange(of: query) { _, _ in repairSelection() }
+        .onChange(of: referenceDate) { _, _ in repairSelection() }
         .confirmationDialog(
             "归档这个行动计划？",
             isPresented: $showArchiveConfirmation
@@ -268,11 +272,17 @@ struct ActionPlansView: View {
 
     private var selectedPlan: ActionPlan? {
         guard let selection, rows.contains(where: { $0.id == selection }) else { return nil }
-        return snapshot.actionPlanHistory.plans.first { $0.id == selection }
+        let planByID = Dictionary(
+            uniqueKeysWithValues: snapshot.actionPlanHistory.plans.map { ($0.id, $0) }
+        )
+        return planByID[selection]
     }
 
     private func repairSelection() {
-        if selectedPlan == nil { selection = rows.first?.id }
+        selection = ActionPlanSelectionReconciler.reconcile(
+            selection,
+            visibleIDs: rows.map(\.id)
+        )
     }
 
     private func updateStatus(
@@ -340,7 +350,16 @@ enum ActionPlanWorkspaceSearch {
         plan: ActionPlan
     ) -> [String] {
         [row.title, row.status.title, row.progressText, row.reviewLabel]
-            + plan.tasks.map { $0.categorySnapshot.category.displayName }
+            + plan.tasks.map { $0.categorySnapshot.category.actionPlanDisplayName }
+    }
+}
+
+enum ActionPlanSelectionReconciler {
+    static func reconcile(_ selection: UUID?, visibleIDs: [UUID]) -> UUID? {
+        guard let selection, visibleIDs.contains(selection) else {
+            return visibleIDs.first
+        }
+        return selection
     }
 }
 

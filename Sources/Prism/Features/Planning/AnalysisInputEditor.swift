@@ -874,19 +874,6 @@ private extension FinancialDate {
     }
 }
 
-private extension GoalKind {
-    var displayName: String {
-        switch self {
-        case .emergencyFund: "应急金"
-        case .housing: "住房"
-        case .education: "教育"
-        case .retirement: "养老"
-        case .majorPurchase: "大额消费"
-        case .custom: "自定义"
-        }
-    }
-}
-
 private extension GoalPriority {
     var displayName: String {
         switch self {

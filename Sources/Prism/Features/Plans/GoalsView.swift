@@ -13,12 +13,15 @@ struct FinancialGoalsView: View {
     private let formatter = MoneyFormatter()
 
     private var visibleGoals: [GoalAnalysisPresentation] {
-        goals.filter { item in
+        let sourceByID = Dictionary(
+            uniqueKeysWithValues: snapshot.analysisInputState.goals.map { ($0.id, $0) }
+        )
+        return goals.filter { item in
             WorkspaceSearch.matches(
                 query: query,
                 fields: GoalWorkspaceSearch.fields(
                     item: item,
-                    source: snapshot.analysisInputState.goals.first { $0.id == item.id }
+                    source: sourceByID[item.id]
                 )
             )
         }
@@ -183,7 +186,7 @@ enum GoalWorkspaceSearch {
     ) -> [String] {
         [
             item.name,
-            source?.kind.workspaceDisplayName,
+            source?.kind.displayName,
             item.statusTitle,
             item.explanation,
         ].compactMap { $0 }
@@ -203,18 +206,5 @@ private enum GoalViewComputation: Sendable {
 private extension FinancialDate {
     var displayText: String {
         String(format: "%04d-%02d-%02d", year, month, day)
-    }
-}
-
-private extension GoalKind {
-    var workspaceDisplayName: String {
-        switch self {
-        case .emergencyFund: "应急金"
-        case .housing: "住房"
-        case .education: "教育"
-        case .retirement: "养老"
-        case .majorPurchase: "大额消费"
-        case .custom: "自定义"
-        }
     }
 }
