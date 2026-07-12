@@ -201,10 +201,12 @@ public actor EncryptedLatestAdvisorReportRepository: LatestAdvisorReportReposito
     private let storageDirectory: URL
     private let fileURL: URL
     private let encryptionKey: SymmetricKey
+    private let capabilityKey: SymmetricKey
     private let maximumCiphertextBytes: Int
     private let writer: any AdvisorReportAtomicWriting
     private let lockPolicy: AdvisorReportLockPolicy
     private let epochAnchor: any AdvisorReportEpochAnchor
+    private let storageIdentity: String
     private var observedToken = AdvisorReportRepositoryToken.missing
 
     private init(
@@ -218,6 +220,15 @@ public actor EncryptedLatestAdvisorReportRepository: LatestAdvisorReportReposito
         self.storageDirectory = storageDirectory
         fileURL = storageDirectory.appending(path: Self.fileName)
         encryptionKey = SymmetricKey(data: key)
+        capabilityKey = HKDF<SHA256>.deriveKey(
+            inputKeyMaterial: SymmetricKey(data: key),
+            salt: Data("PrismAdvisorCapabilitySaltV1".utf8),
+            info: Data("com.wadesheng.Prism.advisor-report-capability.v1".utf8),
+            outputByteCount: 32
+        )
+        storageIdentity = SHA256.hash(
+            data: Data(storageDirectory.standardizedFileURL.path.utf8)
+        ).map { String(format: "%02x", $0) }.joined()
         self.maximumCiphertextBytes = maximumCiphertextBytes
         self.writer = writer
         self.lockPolicy = lockPolicy
@@ -303,7 +314,7 @@ public actor EncryptedLatestAdvisorReportRepository: LatestAdvisorReportReposito
         )
     }
 
-    public func load() async throws -> StoredLatestAdvisorReport? {
+    public func snapshot() async throws -> AdvisorReportRepositorySnapshot {
         try Task.checkCancellation()
         let lock = try AdvisorReportAdvisoryFileLock(
             path: storageDirectory.appending(path: ".advisor-latest.lock").path,
@@ -313,14 +324,70 @@ public actor EncryptedLatestAdvisorReportRepository: LatestAdvisorReportReposito
             let state = try reconcileEpochAnchor()
             try Task.checkCancellation()
             observedToken = state.token
-            return state.payload?.report
+            let report = state.payload?.report
+            return AdvisorReportRepositorySnapshot(
+                report: report,
+                anchor: makeReadAnchor(token: state.token, previous: report)
+            )
         }
     }
 
-    public func save(_ report: AdvisorReport) async throws {
+    public func load() async throws -> StoredLatestAdvisorReport? {
+        try await snapshot().report
+    }
+
+    @discardableResult
+    public func save(_ report: AdvisorReport) async throws -> AdvisorReportWriteReceipt {
+        try await save(StoredLatestAdvisorReport(report: report))
+    }
+
+    @discardableResult
+    public func save(_ stored: StoredLatestAdvisorReport) async throws -> AdvisorReportWriteReceipt {
+        let read = try await snapshot()
+        return try await save(stored, expected: read.anchor)
+    }
+
+    @discardableResult
+    public func save(
+        _ stored: StoredLatestAdvisorReport,
+        expected anchor: AdvisorReportReadAnchor
+    ) async throws -> AdvisorReportWriteReceipt {
         try Task.checkCancellation()
-        let stored = try StoredLatestAdvisorReport(report: report)
-        let expectedToken = observedToken
+        let lock = try AdvisorReportAdvisoryFileLock(
+            path: storageDirectory.appending(path: ".advisor-latest.lock").path,
+            policy: lockPolicy
+        )
+        return try withExtendedLifetime(lock) {
+            try Task.checkCancellation()
+            let current = try reconcileEpochAnchor()
+            guard validate(
+                anchor, token: current.token, previous: current.payload?.report
+            ) else {
+                throw EncryptedLatestAdvisorReportRepositoryError.conflict
+            }
+            let payload = try EncryptedAdvisorReportPayload(
+                generation: try Self.nextGeneration(after: current.token.generation),
+                report: stored
+            )
+            let published = try publishAndVerify(
+                payload,
+                previousToken: current.token,
+                previousCiphertext: current.ciphertext
+            )
+            observedToken = published
+            return makeWriteReceipt(
+                before: current.token,
+                previous: current.payload?.report,
+                after: published
+            )
+        }
+    }
+
+    public func rollback(
+        expected receipt: AdvisorReportWriteReceipt,
+        restoring previous: StoredLatestAdvisorReport?
+    ) async throws {
+        try Task.checkCancellation()
         let lock = try AdvisorReportAdvisoryFileLock(
             path: storageDirectory.appending(path: ".advisor-latest.lock").path,
             policy: lockPolicy
@@ -328,12 +395,21 @@ public actor EncryptedLatestAdvisorReportRepository: LatestAdvisorReportReposito
         try withExtendedLifetime(lock) {
             try Task.checkCancellation()
             let current = try reconcileEpochAnchor()
-            guard current.token == expectedToken else {
+            guard current.token.ciphertextDigest != nil else {
+                throw EncryptedLatestAdvisorReportRepositoryError.conflict
+            }
+            let before = AdvisorReportRepositoryToken(
+                generation: receipt.beforeGeneration,
+                ciphertextDigest: receipt.beforeCiphertextDigest
+            )
+            guard validate(
+                receipt, before: before, previous: previous, after: current.token
+            ) else {
                 throw EncryptedLatestAdvisorReportRepositoryError.conflict
             }
             let payload = try EncryptedAdvisorReportPayload(
                 generation: try Self.nextGeneration(after: current.token.generation),
-                report: stored
+                report: previous
             )
             observedToken = try publishAndVerify(
                 payload,
@@ -376,6 +452,114 @@ public actor EncryptedLatestAdvisorReportRepository: LatestAdvisorReportReposito
         try withExtendedLifetime(lock) {
             observedToken = try reconcileEpochAnchor().token
         }
+    }
+
+    private func makeReadAnchor(
+        token: AdvisorReportRepositoryToken,
+        previous: StoredLatestAdvisorReport?
+    ) -> AdvisorReportReadAnchor {
+        let digest = try? envelopeDigest(previous)
+        let payload = capabilityPayload(
+            kind: "read", before: token, previousDigest: digest, after: nil
+        )
+        return AdvisorReportReadAnchor(
+            storageIdentity: storageIdentity,
+            generation: token.generation,
+            ciphertextDigest: token.ciphertextDigest,
+            previousEnvelopeDigest: digest,
+            authenticationCode: authenticationCode(for: payload)
+        )
+    }
+
+    private func makeWriteReceipt(
+        before: AdvisorReportRepositoryToken,
+        previous: StoredLatestAdvisorReport?,
+        after: AdvisorReportRepositoryToken
+    ) -> AdvisorReportWriteReceipt {
+        let previousDigest = try? envelopeDigest(previous)
+        let payload = capabilityPayload(
+            kind: "write", before: before, previousDigest: previousDigest, after: after
+        )
+        return AdvisorReportWriteReceipt(
+            storageIdentity: storageIdentity,
+            beforeGeneration: before.generation,
+            beforeCiphertextDigest: before.ciphertextDigest,
+            previousEnvelopeDigest: previousDigest,
+            afterGeneration: after.generation,
+            afterCiphertextDigest: after.ciphertextDigest!,
+            authenticationCode: authenticationCode(for: payload)
+        )
+    }
+
+    private func validate(
+        _ anchor: AdvisorReportReadAnchor,
+        token: AdvisorReportRepositoryToken,
+        previous: StoredLatestAdvisorReport?
+    ) -> Bool {
+        let digest = try? envelopeDigest(previous)
+        guard anchor.storageIdentity == storageIdentity,
+              anchor.generation == token.generation,
+              anchor.ciphertextDigest == token.ciphertextDigest,
+              anchor.previousEnvelopeDigest == digest else { return false }
+        let payload = capabilityPayload(
+            kind: "read", before: token, previousDigest: digest, after: nil
+        )
+        return HMAC<SHA256>.isValidAuthenticationCode(
+            anchor.authenticationCode, authenticating: payload, using: capabilityKey
+        )
+    }
+
+    private func validate(
+        _ receipt: AdvisorReportWriteReceipt,
+        before: AdvisorReportRepositoryToken,
+        previous: StoredLatestAdvisorReport?,
+        after: AdvisorReportRepositoryToken
+    ) -> Bool {
+        let digest = try? envelopeDigest(previous)
+        guard receipt.storageIdentity == storageIdentity,
+              receipt.beforeGeneration == before.generation,
+              receipt.beforeCiphertextDigest == before.ciphertextDigest,
+              receipt.previousEnvelopeDigest == digest,
+              receipt.afterGeneration == after.generation,
+              receipt.afterCiphertextDigest == after.ciphertextDigest else { return false }
+        let payload = capabilityPayload(
+            kind: "write", before: before, previousDigest: digest, after: after
+        )
+        return HMAC<SHA256>.isValidAuthenticationCode(
+            receipt.authenticationCode, authenticating: payload, using: capabilityKey
+        )
+    }
+
+    private func capabilityPayload(
+        kind: String,
+        before: AdvisorReportRepositoryToken,
+        previousDigest: String?,
+        after: AdvisorReportRepositoryToken?
+    ) -> Data {
+        let fields = [
+            "prism.advisor.repository.capability.v1", kind, storageIdentity,
+            String(before.generation), Self.hex(before.ciphertextDigest),
+            previousDigest ?? "-", String(after?.generation ?? -1),
+            Self.hex(after?.ciphertextDigest)
+        ]
+        return Data(fields.joined(separator: "\u{1f}").utf8)
+    }
+
+    private func authenticationCode(for payload: Data) -> Data {
+        Data(HMAC<SHA256>.authenticationCode(for: payload, using: capabilityKey))
+    }
+
+    private func envelopeDigest(_ stored: StoredLatestAdvisorReport?) throws -> String? {
+        guard let stored else { return nil }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        return SHA256.hash(data: try encoder.encode(stored))
+            .map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func hex(_ data: Data?) -> String {
+        data?.map { String(format: "%02x", $0) }.joined() ?? "-"
     }
 
     private func publishAndVerify(

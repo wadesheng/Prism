@@ -1,0 +1,757 @@
+import Foundation
+import Testing
+@testable import Prism
+
+@Suite("Advisor analysis service")
+struct AdvisorAnalysisServiceTests {
+    private let generatedAt = Date(timeIntervalSince1970: 1_900_000_000)
+
+    @Test("Manual generation uses one exact news-free input and saves only the final report")
+    @MainActor
+    func successfulGeneration() async throws {
+        let sourceLedger = try PreviewData.sampleSnapshot()
+        let provider = RecordingAdvisorProvider()
+        let repository = AdvisorServiceRepository()
+        let service = AdvisorAnalysisService(
+            provider: provider,
+            repository: repository,
+            currentLedger: { sourceLedger },
+            clock: AdvisorServiceClock(generatedAt),
+            timeZone: .gmt
+        )
+
+        let report = try await service.generate()
+        let inputs = await provider.inputs
+
+        #expect(inputs.count == 1)
+        #expect(inputs[0].officialNewsItemIDs.isEmpty)
+        #expect(report.audit.generatedAt == generatedAt)
+        #expect(report.audit.inputDigest == inputs[0].canonicalDigest)
+        #expect(report.audit.providerID == "openai.responses")
+        #expect(report.audit.requestModelID == "gpt-5.6-terra")
+        #expect(report.audit.responseModelID == "gpt-5.6-terra")
+        #expect(await repository.saveCount == 1)
+        #expect(try await repository.load()?.metadata.inputDigest == inputs[0].canonicalDigest)
+    }
+
+    @Test("Concurrent requests share one retained task and one provider call")
+    @MainActor
+    func singleFlight() async throws {
+        let sourceLedger = try PreviewData.sampleSnapshot()
+        let provider = RecordingAdvisorProvider(suspended: true)
+        let repository = AdvisorServiceRepository()
+        let service = makeService(ledger: { sourceLedger }, provider: provider, repository: repository)
+        let first = Task { try await service.generate() }
+        await provider.waitUntilCalled()
+
+        let second = Task { try await service.generate() }
+        await Task.yield()
+        #expect(await provider.callCount == 1)
+        await provider.resume()
+        #expect(try await first.value == second.value)
+    }
+
+    @Test("Cancelling one waiter does not cancel the shared generation task")
+    @MainActor
+    func waiterCancellationDoesNotCancelSharedTask() async throws {
+        let ledger = try PreviewData.sampleSnapshot()
+        let provider = RecordingAdvisorProvider(suspended: true)
+        let repository = AdvisorServiceRepository()
+        let service = makeService(ledger: { ledger }, provider: provider, repository: repository)
+        let first = Task { try await service.generate() }
+        await provider.waitUntilCalled()
+        let second = Task { try await service.generate() }
+        second.cancel()
+        await #expect(throws: AdvisorAnalysisServiceError.cancelled) {
+            try await second.value
+        }
+        #expect(await repository.saveCount == 0)
+
+        await provider.resume()
+        let firstReport = try await first.value
+        #expect(firstReport.audit.providerID == "openai.responses")
+        #expect(await provider.callCount == 1)
+        #expect(await repository.saveCount == 1)
+    }
+
+    @Test("Completion observer clears active generation after the sole waiter cancels")
+    @MainActor
+    func soleCancelledWaiterDoesNotPinCompletedGeneration() async throws {
+        let ledger = try PreviewData.sampleSnapshot()
+        let provider = RecordingAdvisorProvider(suspended: true)
+        let repository = AdvisorServiceRepository()
+        let service = makeService(ledger: { ledger }, provider: provider, repository: repository)
+        let first = Task { try await service.generate() }
+        await provider.waitUntilCallCount(1)
+        first.cancel()
+        await #expect(throws: AdvisorAnalysisServiceError.cancelled) { try await first.value }
+        await provider.resume()
+        while await repository.saveCount < 1 { await Task.yield() }
+        while await service.hasActiveGenerationForTesting() { await Task.yield() }
+
+        let second = Task { try await service.generate() }
+        await provider.waitUntilCallCount(2)
+        await provider.resume()
+        _ = try await second.value
+        #expect(await provider.callCount == 2)
+        #expect(await repository.saveCount == 2)
+    }
+
+    @Test("Completion observer clears active generation after all waiters cancel")
+    @MainActor
+    func allCancelledWaitersDoNotPinCompletedGeneration() async throws {
+        let ledger = try PreviewData.sampleSnapshot()
+        let provider = RecordingAdvisorProvider(suspended: true)
+        let repository = AdvisorServiceRepository()
+        let service = makeService(ledger: { ledger }, provider: provider, repository: repository)
+        let first = Task { try await service.generate() }
+        await provider.waitUntilCallCount(1)
+        let second = Task { try await service.generate() }
+        first.cancel(); second.cancel()
+        await #expect(throws: AdvisorAnalysisServiceError.cancelled) { try await first.value }
+        await #expect(throws: AdvisorAnalysisServiceError.cancelled) { try await second.value }
+        await provider.resume()
+        while await repository.saveCount < 1 { await Task.yield() }
+        while await service.hasActiveGenerationForTesting() { await Task.yield() }
+
+        let next = Task { try await service.generate() }
+        await provider.waitUntilCallCount(2)
+        await provider.resume()
+        _ = try await next.value
+        #expect(await provider.callCount == 2)
+    }
+
+    @Test("Cancellation waits for an uncooperative provider and prevents a late save")
+    @MainActor
+    func cancelAwaitPreventsLateWrite() async throws {
+        let ledger = try PreviewData.sampleSnapshot()
+        let provider = RecordingAdvisorProvider(suspended: true, ignoresCancellation: true)
+        let repository = AdvisorServiceRepository()
+        let service = makeService(ledger: { ledger }, provider: provider, repository: repository)
+        let generation = Task { try await service.generate() }
+        await provider.waitUntilCalled()
+        let cancellation = Task { await service.cancel() }
+        await Task.yield()
+        #expect(!cancellation.isCancelled)
+
+        await provider.resume()
+        await cancellation.value
+        await #expect(throws: AdvisorAnalysisServiceError.cancelled) { try await generation.value }
+        #expect(await repository.saveCount == 0)
+    }
+
+    @Test("Ledger revision changes after provider response reject stale output without replacing existing report")
+    @MainActor
+    func revisionRace() async throws {
+        let initial = try PreviewData.sampleSnapshot()
+        let box = AdvisorLedgerBox(initial)
+        let provider = RecordingAdvisorProvider(suspended: true)
+        let (_, previous) = try latestAdvisorFixture()
+        let repository = AdvisorServiceRepository(initial: try StoredLatestAdvisorReport(report: previous))
+        let service = makeService(ledger: { box.value }, provider: provider, repository: repository)
+        let generation = Task { try await service.generate() }
+        await provider.waitUntilCalled()
+        box.value = try copyLedger(initial, revision: initial.revision + 1)
+        await provider.resume()
+
+        await #expect(throws: AdvisorAnalysisServiceError.staleInput) { try await generation.value }
+        #expect(await repository.saveCount == 0)
+        #expect(try await repository.load()?.metadata.reportDigest == StoredLatestAdvisorReport(report: previous).metadata.reportDigest)
+    }
+
+    @Test("Ledger changes during persistence clear the just-saved report and return stale")
+    @MainActor
+    func persistenceRace() async throws {
+        let initial = try PreviewData.sampleSnapshot()
+        let box = AdvisorLedgerBox(initial)
+        let (_, previousReport) = try latestAdvisorFixture()
+        let previous = try StoredLatestAdvisorReport(report: previousReport)
+        let repository = AdvisorServiceRepository(
+            initial: previous,
+            suspendSaveAfterWrite: true
+        )
+        let service = makeService(
+            ledger: { box.value },
+            provider: RecordingAdvisorProvider(),
+            repository: repository
+        )
+        let generation = Task { try await service.generate() }
+        await repository.waitUntilSaveStarted()
+        box.value = try copyLedger(initial, revision: initial.revision + 1)
+        await repository.resumeSave()
+
+        await #expect(throws: AdvisorAnalysisServiceError.staleInput) {
+            try await generation.value
+        }
+        #expect(try await repository.load()?.metadata.reportDigest == previous.metadata.reportDigest)
+    }
+
+    @Test("Cancellation during an uncooperative save clears the late write before cancel returns")
+    @MainActor
+    func cancellationDuringSave() async throws {
+        let ledger = try PreviewData.sampleSnapshot()
+        let repository = AdvisorServiceRepository(suspendSaveAfterWrite: true)
+        let service = makeService(
+            ledger: { ledger },
+            provider: RecordingAdvisorProvider(),
+            repository: repository
+        )
+        let generation = Task { try await service.generate() }
+        await repository.waitUntilSaveStarted()
+        let cancellation = Task { await service.cancel() }
+        await repository.waitUntilSaveCancelled()
+        await repository.resumeSave()
+
+        await cancellation.value
+        await #expect(throws: AdvisorAnalysisServiceError.cancelled) {
+            try await generation.value
+        }
+        #expect(try await repository.load() == nil)
+    }
+
+    @Test("A concurrent CAS winner is never overwritten by stale rollback")
+    @MainActor
+    func concurrentWinnerSurvivesRollback() async throws {
+        let initial = try PreviewData.sampleSnapshot()
+        let box = AdvisorLedgerBox(initial)
+        let (_, previousReport) = try latestAdvisorFixture()
+        let previous = try StoredLatestAdvisorReport(report: previousReport)
+        let (_, concurrentReport) = try latestAdvisorFixture(
+            generatedAt: Date(timeIntervalSince1970: 1_700_000_100)
+        )
+        let concurrent = try StoredLatestAdvisorReport(report: concurrentReport)
+        let repository = AdvisorServiceRepository(
+            initial: previous,
+            suspendSaveAfterWrite: true
+        )
+        let service = makeService(
+            ledger: { box.value },
+            provider: RecordingAdvisorProvider(),
+            repository: repository
+        )
+        let generation = Task { try await service.generate() }
+        await repository.waitUntilSaveStarted()
+        box.value = try copyLedger(initial, revision: initial.revision + 1)
+        await repository.installConcurrentWinner(concurrent)
+        await repository.resumeSave()
+
+        await #expect(throws: AdvisorAnalysisServiceError.staleInput) {
+            try await generation.value
+        }
+        #expect(try await repository.load()?.metadata.reportDigest == concurrent.metadata.reportDigest)
+    }
+
+    @Test("Cancellation while returning from the MainActor ledger hop is observed before provider or save")
+    @MainActor
+    func cancellationAfterLedgerHop() async throws {
+        let reader = AdvisorSuspendingLedgerReader(try PreviewData.sampleSnapshot())
+        let provider = RecordingAdvisorProvider()
+        let repository = AdvisorServiceRepository()
+        let service = AdvisorAnalysisService(
+            provider: provider,
+            repository: repository,
+            currentLedger: { await reader.read() },
+            clock: AdvisorServiceClock(generatedAt),
+            timeZone: .gmt
+        )
+        let generation = Task { try await service.generate() }
+        await reader.waitUntilEntered()
+        let cancellation = Task { await service.cancel() }
+        await reader.waitUntilCancelled()
+        reader.release()
+
+        await cancellation.value
+        await #expect(throws: AdvisorAnalysisServiceError.cancelled) {
+            try await generation.value
+        }
+        #expect(await provider.callCount == 0)
+        #expect(await repository.saveCount == 0)
+    }
+
+    @Test("Rollback failures retain the stale or cancellation reason without reporting success")
+    @MainActor
+    func rollbackFailureClassification() async throws {
+        for (storageError, expected) in [
+            (
+                EncryptedLatestAdvisorReportRepositoryError.lockTimeout,
+                AdvisorAnalysisServiceError.rollbackFailed(
+                    reason: .staleInput,
+                    storageError: .lockTimeout
+                )
+            ),
+            (
+                .uncertainState,
+                .rollbackUncertain(reason: .staleInput)
+            )
+        ] {
+            let initial = try PreviewData.sampleSnapshot()
+            let box = AdvisorLedgerBox(initial)
+            let repository = AdvisorServiceRepository(suspendSaveAfterWrite: true)
+            let service = makeService(
+                ledger: { box.value },
+                provider: RecordingAdvisorProvider(),
+                repository: repository
+            )
+            let generation = Task { try await service.generate() }
+            await repository.waitUntilSaveStarted()
+            box.value = try copyLedger(initial, revision: initial.revision + 1)
+            await repository.installRollbackFailure(storageError)
+            await repository.resumeSave()
+
+            await #expect(throws: expected) { try await generation.value }
+        }
+    }
+
+    @Test("Invalid candidate and save conflict never erase the previous report")
+    @MainActor
+    func failureRetention() async throws {
+        let ledger = try PreviewData.sampleSnapshot()
+        let (_, previous) = try latestAdvisorFixture()
+        let old = try StoredLatestAdvisorReport(report: previous)
+
+        let invalidRepository = AdvisorServiceRepository(initial: old)
+        let invalid = RecordingAdvisorProvider(candidateMode: .unknownReference)
+        let invalidService = makeService(ledger: { ledger }, provider: invalid, repository: invalidRepository)
+        await #expect(throws: AdvisorAnalysisServiceError.invalidCandidate) {
+            try await invalidService.generate()
+        }
+        #expect(try await invalidRepository.load()?.metadata.reportDigest == old.metadata.reportDigest)
+
+        let conflictingRepository = AdvisorServiceRepository(initial: old, saveError: .conflict)
+        let conflictService = makeService(ledger: { ledger }, provider: RecordingAdvisorProvider(), repository: conflictingRepository)
+        await #expect(throws: AdvisorAnalysisServiceError.storageConflict) {
+            try await conflictService.generate()
+        }
+        #expect(try await conflictingRepository.load()?.metadata.reportDigest == old.metadata.reportDigest)
+    }
+
+    @Test("Provider model and prompt identity must match the fixed reviewed contract")
+    @MainActor
+    func providerIdentity() async throws {
+        let ledger = try PreviewData.sampleSnapshot()
+        for provider in [
+            RecordingAdvisorProvider(requestModelID: "other", responseModelID: "other"),
+            RecordingAdvisorProvider(promptVersion: 2)
+        ] {
+            let repository = AdvisorServiceRepository()
+            let service = makeService(
+                ledger: { ledger }, provider: provider, repository: repository
+            )
+            await #expect(throws: AdvisorAnalysisServiceError.invalidProviderIdentity) {
+                try await service.generate()
+            }
+            #expect(await repository.saveCount == 0)
+        }
+    }
+
+    @Test("Repository save or clear during provider work invalidates the read anchor")
+    @MainActor
+    func repositoryRaceBeforeSave() async throws {
+        for preserveWinner in [true, false] {
+            let ledger = try PreviewData.sampleSnapshot()
+            let (_, previousReport) = try latestAdvisorFixture()
+            let previous = try StoredLatestAdvisorReport(report: previousReport)
+            let (_, winnerReport) = try latestAdvisorFixture(
+                generatedAt: Date(timeIntervalSince1970: 1_700_000_100)
+            )
+            let winner = try StoredLatestAdvisorReport(report: winnerReport)
+            let provider = RecordingAdvisorProvider(suspended: true)
+            let repository = AdvisorServiceRepository(initial: previous)
+            let service = makeService(
+                ledger: { ledger }, provider: provider, repository: repository
+            )
+            let generation = Task { try await service.generate() }
+            await provider.waitUntilCalled()
+            if preserveWinner {
+                await repository.installConcurrentWinner(winner)
+            } else {
+                try await repository.clear()
+            }
+            await provider.resume()
+
+            await #expect(throws: AdvisorAnalysisServiceError.storageConflict) {
+                try await generation.value
+            }
+            let stored = try await repository.load()
+            #expect(stored?.metadata.reportDigest == (preserveWinner ? winner.metadata.reportDigest : nil))
+        }
+    }
+
+    @Test("Restore regenerates the exact original input and classifies missing and stale records")
+    @MainActor
+    func restore() async throws {
+        let ledger = try PreviewData.sampleSnapshot()
+        let provider = RecordingAdvisorProvider()
+        let repository = AdvisorServiceRepository()
+        let service = makeService(ledger: { ledger }, provider: provider, repository: repository)
+        #expect(try await service.restoreLatest() == .none)
+
+        let report = try await service.generate()
+        #expect(try await service.restoreLatest() == .current(report))
+
+        let changed = try copyLedger(ledger, revision: ledger.revision + 1)
+        let staleService = makeService(ledger: { changed }, provider: provider, repository: repository)
+        let result = try await staleService.restoreLatest()
+        #expect(result == .stale((try #require(await repository.load())).metadata))
+        #expect(await provider.callCount == 1)
+    }
+
+    @Test("Restore exposes stable corrupt locked and replay errors")
+    @MainActor
+    func restoreErrors() async throws {
+        let ledger = try PreviewData.sampleSnapshot()
+        for (error, expected) in [
+            (AdvisorServiceRepository.Failure.corrupt, AdvisorAnalysisServiceError.corruptStorage),
+            (.locked, .storageLocked),
+            (.replay, .replayDetected)
+        ] {
+            let repository = AdvisorServiceRepository(loadError: error)
+            let service = makeService(ledger: { ledger }, provider: RecordingAdvisorProvider(), repository: repository)
+            await #expect(throws: expected) { try await service.restoreLatest() }
+        }
+    }
+
+    @Test("Clear latest is explicit and does not start or cancel provider work")
+    @MainActor
+    func clearLatest() async throws {
+        let ledger = try PreviewData.sampleSnapshot()
+        let provider = RecordingAdvisorProvider()
+        let (_, report) = try latestAdvisorFixture()
+        let repository = AdvisorServiceRepository(initial: try StoredLatestAdvisorReport(report: report))
+        let service = makeService(ledger: { ledger }, provider: provider, repository: repository)
+
+        try await service.clearLatest()
+
+        #expect(try await repository.load() == nil)
+        #expect(await provider.callCount == 0)
+    }
+
+    @MainActor
+    private func makeService(
+        ledger: @escaping @MainActor @Sendable () -> LedgerSnapshot?,
+        provider: RecordingAdvisorProvider,
+        repository: AdvisorServiceRepository
+    ) -> AdvisorAnalysisService {
+        AdvisorAnalysisService(
+            provider: provider,
+            repository: repository,
+            currentLedger: ledger,
+            clock: AdvisorServiceClock(generatedAt),
+            timeZone: .gmt
+        )
+    }
+
+    private func copyLedger(_ source: LedgerSnapshot, revision: Int) throws -> LedgerSnapshot {
+        try LedgerSnapshot(
+            portfolio: source.portfolio,
+            exchangeRateBook: source.exchangeRateBook,
+            reportingCurrency: source.reportingCurrency,
+            analysisInputState: source.analysisInputState,
+            importHistory: source.importHistory,
+            reportHistory: source.reportHistory,
+            actionPlanHistory: source.actionPlanHistory,
+            revision: revision,
+            updatedAt: source.updatedAt
+        )
+    }
+}
+
+private struct AdvisorServiceClock: AppClock {
+    let date: Date
+    init(_ date: Date) { self.date = date }
+    func now() -> Date { date }
+}
+
+@MainActor
+private final class AdvisorLedgerBox {
+    var value: LedgerSnapshot
+    init(_ value: LedgerSnapshot) { self.value = value }
+}
+
+@MainActor
+private final class AdvisorSuspendingLedgerReader {
+    private let ledger: LedgerSnapshot
+    private var entered = false
+    private var enteredContinuation: CheckedContinuation<Void, Never>?
+    private var releaseContinuation: CheckedContinuation<Void, Never>?
+    private var cancelled = false
+    private var cancelledContinuation: CheckedContinuation<Void, Never>?
+
+    init(_ ledger: LedgerSnapshot) { self.ledger = ledger }
+
+    func read() async -> LedgerSnapshot? {
+        entered = true
+        enteredContinuation?.resume()
+        enteredContinuation = nil
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { releaseContinuation = $0 }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.recordCancellation() }
+        }
+        return ledger
+    }
+
+    func waitUntilEntered() async {
+        guard !entered else { return }
+        await withCheckedContinuation { enteredContinuation = $0 }
+    }
+
+    func release() {
+        releaseContinuation?.resume()
+        releaseContinuation = nil
+    }
+
+
+    func waitUntilCancelled() async {
+        guard !cancelled else { return }
+        await withCheckedContinuation { cancelledContinuation = $0 }
+    }
+
+    private func recordCancellation() {
+        cancelled = true
+        cancelledContinuation?.resume()
+        cancelledContinuation = nil
+    }
+}
+
+private actor RecordingAdvisorProvider: AdvisorCandidateProviding {
+    enum CandidateMode { case valid, unknownReference }
+    private(set) var inputs: [AdvisorAnalysisInput] = []
+    private var continuation: CheckedContinuation<Void, Never>?
+    private let suspended: Bool
+    private let ignoresCancellation: Bool
+    private let candidateMode: CandidateMode
+    private let requestModelID: String
+    private let responseModelID: String
+    private let promptVersion: Int
+
+    init(
+        suspended: Bool = false,
+        ignoresCancellation: Bool = false,
+        candidateMode: CandidateMode = .valid,
+        requestModelID: String = OpenAIAdvisorConfiguration.requestModelID,
+        responseModelID: String = OpenAIAdvisorConfiguration.requestModelID,
+        promptVersion: Int = OpenAIAdvisorRequestFactory.promptVersion
+    ) {
+        self.suspended = suspended
+        self.ignoresCancellation = ignoresCancellation
+        self.candidateMode = candidateMode
+        self.requestModelID = requestModelID
+        self.responseModelID = responseModelID
+        self.promptVersion = promptVersion
+    }
+
+    var callCount: Int { inputs.count }
+
+    func generateCandidate(for input: AdvisorAnalysisInput) async throws -> AdvisorCandidateResult {
+        inputs.append(input)
+        if suspended {
+            if ignoresCancellation {
+                await withCheckedContinuation { continuation = $0 }
+            } else {
+                await withTaskCancellationHandler {
+                    await withCheckedContinuation { continuation = $0 }
+                } onCancel: {
+                    Task { await self.resume() }
+                }
+            }
+        }
+        let metricID = candidateMode == .valid ? "balance.netWorth" : "private.asset.name"
+        let object: [String: Any] = [
+            "schemaVersion": 1,
+            "conclusion": ["templateID": "overallBalance", "metricIDs": [metricID], "allocationIDs": [], "goalIDs": []],
+            "support": [], "counterevidence": [], "advantages": [], "risks": [], "dataGaps": [],
+            "scenarios": [], "plans": [], "triggers": [], "reviewConditions": [], "confidence": 0.1
+        ]
+        let candidate = try JSONDecoder().decode(
+            AdvisorReportCandidate.self,
+            from: JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        )
+        return AdvisorCandidateResult(
+            candidate: candidate,
+            requestModelID: requestModelID,
+            responseModelID: responseModelID,
+            promptVersion: promptVersion
+        )
+    }
+
+    func testConnection() async throws {}
+
+    func waitUntilCalled() async {
+        while inputs.isEmpty { await Task.yield() }
+    }
+
+    func waitUntilCallCount(_ count: Int) async {
+        while inputs.count < count { await Task.yield() }
+    }
+
+    func resume() {
+        continuation?.resume()
+        continuation = nil
+    }
+}
+
+private actor AdvisorServiceRepository: LatestAdvisorReportRepository {
+    enum Failure: Error { case conflict, corrupt, locked, replay }
+    private var stored: StoredLatestAdvisorReport?
+    private let saveError: Failure?
+    private let loadError: Failure?
+    private let suspendSaveAfterWrite: Bool
+    private var saveContinuation: CheckedContinuation<Void, Never>?
+    private var saveStarted = false
+    private var saveCancelled = false
+    private var hasSuspendedSave = false
+    private var rollbackFailure: EncryptedLatestAdvisorReportRepositoryError?
+    private var receiptGeneration = 0
+    private var currentCiphertextDigest: Data?
+    private(set) var saveCount = 0
+
+    init(
+        initial: StoredLatestAdvisorReport? = nil,
+        saveError: Failure? = nil,
+        loadError: Failure? = nil,
+        suspendSaveAfterWrite: Bool = false
+    ) {
+        stored = initial
+        self.saveError = saveError
+        self.loadError = loadError
+        self.suspendSaveAfterWrite = suspendSaveAfterWrite
+    }
+
+    func load() async throws -> StoredLatestAdvisorReport? {
+        if let loadError { throw mapped(loadError) }
+        return stored
+    }
+
+    func snapshot() async throws -> AdvisorReportRepositorySnapshot {
+        if let loadError { throw mapped(loadError) }
+        return AdvisorReportRepositorySnapshot(report: stored, anchor: makeAnchor())
+    }
+
+    func save(_ report: AdvisorReport) async throws -> AdvisorReportWriteReceipt {
+        if let saveError { throw mapped(saveError) }
+        return try await save(StoredLatestAdvisorReport(report: report))
+    }
+
+    func save(_ replacement: StoredLatestAdvisorReport) async throws -> AdvisorReportWriteReceipt {
+        let read = try await snapshot()
+        return try await save(replacement, expected: read.anchor)
+    }
+
+    func save(
+        _ replacement: StoredLatestAdvisorReport,
+        expected anchor: AdvisorReportReadAnchor
+    ) async throws -> AdvisorReportWriteReceipt {
+        if let rollbackFailure {
+            self.rollbackFailure = nil
+            throw rollbackFailure
+        }
+        if let saveError { throw mapped(saveError) }
+        guard anchor == makeAnchor() else {
+            throw EncryptedLatestAdvisorReportRepositoryError.conflict
+        }
+        let beforeGeneration = receiptGeneration
+        let beforeDigest = currentCiphertextDigest
+        let previousDigest = stored?.metadata.reportDigest
+        stored = replacement
+        saveCount += 1
+        receiptGeneration += 1
+        currentCiphertextDigest = Data(replacement.metadata.reportDigest.utf8)
+        let receipt = AdvisorReportWriteReceipt(
+            storageIdentity: "fake",
+            beforeGeneration: beforeGeneration,
+            beforeCiphertextDigest: beforeDigest,
+            previousEnvelopeDigest: previousDigest,
+            afterGeneration: receiptGeneration,
+            afterCiphertextDigest: currentCiphertextDigest!,
+            authenticationCode: Data("fake-write".utf8)
+        )
+        if suspendSaveAfterWrite, !hasSuspendedSave {
+            hasSuspendedSave = true
+            saveStarted = true
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { saveContinuation = $0 }
+            } onCancel: {
+                Task { await self.recordSaveCancellation() }
+            }
+        }
+        return receipt
+    }
+
+    func rollback(
+        expected receipt: AdvisorReportWriteReceipt,
+        restoring previous: StoredLatestAdvisorReport?
+    ) async throws {
+        try Task.checkCancellation()
+        if let rollbackFailure {
+            self.rollbackFailure = nil
+            throw rollbackFailure
+        }
+        guard receipt.storageIdentity == "fake",
+              receipt.afterGeneration == receiptGeneration,
+              receipt.afterCiphertextDigest == currentCiphertextDigest,
+              receipt.previousEnvelopeDigest == previous?.metadata.reportDigest else {
+            throw EncryptedLatestAdvisorReportRepositoryError.conflict
+        }
+        stored = previous
+        receiptGeneration += 1
+        currentCiphertextDigest = Data((previous?.metadata.reportDigest ?? "cleared").utf8)
+    }
+
+    func clear() async throws {
+        try Task.checkCancellation()
+        if let rollbackFailure {
+            self.rollbackFailure = nil
+            throw rollbackFailure
+        }
+        stored = nil
+        receiptGeneration += 1
+        currentCiphertextDigest = Data("cleared".utf8)
+    }
+
+    func waitUntilSaveStarted() async {
+        while !saveStarted { await Task.yield() }
+    }
+
+    func waitUntilSaveCancelled() async {
+        while !saveCancelled { await Task.yield() }
+    }
+
+    private func recordSaveCancellation() {
+        saveCancelled = true
+    }
+
+    func resumeSave() {
+        saveContinuation?.resume()
+        saveContinuation = nil
+    }
+
+    func installConcurrentWinner(_ winner: StoredLatestAdvisorReport) {
+        stored = winner
+        receiptGeneration += 1
+        currentCiphertextDigest = Data(winner.metadata.reportDigest.utf8)
+    }
+
+    func installRollbackFailure(_ error: EncryptedLatestAdvisorReportRepositoryError) {
+        rollbackFailure = error
+    }
+
+    private func mapped(_ failure: Failure) -> Error {
+        switch failure {
+        case .conflict: EncryptedLatestAdvisorReportRepositoryError.conflict
+        case .corrupt: EncryptedLatestAdvisorReportRepositoryError.corruptState
+        case .locked: EncryptedLatestAdvisorReportRepositoryError.lockTimeout
+        case .replay: EncryptedLatestAdvisorReportRepositoryError.replayDetected
+        }
+    }
+
+    private func makeAnchor() -> AdvisorReportReadAnchor {
+        AdvisorReportReadAnchor(
+            storageIdentity: "fake",
+            generation: receiptGeneration,
+            ciphertextDigest: currentCiphertextDigest,
+            previousEnvelopeDigest: stored?.metadata.reportDigest,
+            authenticationCode: Data("fake-read".utf8)
+        )
+    }
+}

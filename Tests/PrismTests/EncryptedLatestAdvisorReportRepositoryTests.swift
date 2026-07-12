@@ -1,4 +1,5 @@
 import Darwin
+import CryptoKit
 import Foundation
 import Testing
 @testable import Prism
@@ -231,9 +232,11 @@ struct EncryptedLatestAdvisorReportRepositoryTests {
         let (inputB, reportB) = try latestAdvisorFixture(
             generatedAt: Date(timeIntervalSince1970: 1_700_001_000)
         )
+        let anchorA = try await first.snapshot().anchor
+        let anchorB = try await second.snapshot().anchor
 
-        async let saveA = saveResult(first, reportA)
-        async let saveB = saveResult(second, reportB)
+        async let saveA = saveResult(first, reportA, expected: anchorA)
+        async let saveB = saveResult(second, reportB, expected: anchorB)
         let results = await [saveA, saveB]
         #expect(results.filter(\.success).count == 1)
         #expect(results.filter { $0.error == .conflict }.count == 1)
@@ -258,10 +261,14 @@ struct EncryptedLatestAdvisorReportRepositoryTests {
             epochAnchor: testEpochAnchor(root)
         )
         let (_, report) = try latestAdvisorFixture()
+        let staleAnchor = try await staleWriter.snapshot().anchor
 
         try await clearer.clear()
         await #expect(throws: EncryptedLatestAdvisorReportRepositoryError.conflict) {
-            try await staleWriter.save(report)
+            try await staleWriter.save(
+                StoredLatestAdvisorReport(report: report),
+                expected: staleAnchor
+            )
         }
         #expect(try await clearer.load() == nil)
         try await clearer.clear()
@@ -483,6 +490,228 @@ struct EncryptedLatestAdvisorReportRepositoryTests {
         await #expect(throws: CancellationError.self) { try await task.value }
         #expect(try await repository.load() == nil)
     }
+
+    @Test("Explicit rollback receipt cannot overwrite a later save on the same repository instance")
+    func rollbackConflictsWithLaterSave() async throws {
+        let root = temporaryRoot("advisor-report-receipt-save")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try await EncryptedLatestAdvisorReportRepository.open(
+            storageDirectory: root,
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: testEpochAnchor(root)
+        )
+        let (_, reportA) = try latestAdvisorFixture()
+        let (_, reportB) = try latestAdvisorFixture(
+            generatedAt: Date(timeIntervalSince1970: 1_700_000_100)
+        )
+        let receiptA = try await repository.save(reportA)
+        _ = try await repository.save(reportB)
+
+        await #expect(throws: EncryptedLatestAdvisorReportRepositoryError.conflict) {
+            try await repository.rollback(expected: receiptA, restoring: nil)
+        }
+        #expect(try await repository.load()?.metadata.reportDigest == StoredLatestAdvisorReport(report: reportB).metadata.reportDigest)
+    }
+
+    @Test("Explicit rollback receipt cannot revive a report after a later clear")
+    func rollbackConflictsWithLaterClear() async throws {
+        let root = temporaryRoot("advisor-report-receipt-clear")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try await EncryptedLatestAdvisorReportRepository.open(
+            storageDirectory: root,
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: testEpochAnchor(root)
+        )
+        let (_, report) = try latestAdvisorFixture()
+        let receipt = try await repository.save(report)
+        try await repository.clear()
+
+        await #expect(throws: EncryptedLatestAdvisorReportRepositoryError.conflict) {
+            try await repository.rollback(
+                expected: receipt,
+                restoring: try StoredLatestAdvisorReport(report: report)
+            )
+        }
+        #expect(try await repository.load() == nil)
+    }
+
+    @Test("Matching receipt atomically restores the previous envelope or tombstone")
+    func matchingReceiptRollsBack() async throws {
+        let root = temporaryRoot("advisor-report-receipt-match")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try await EncryptedLatestAdvisorReportRepository.open(
+            storageDirectory: root,
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: testEpochAnchor(root)
+        )
+        let (_, previousReport) = try latestAdvisorFixture()
+        let previous = try StoredLatestAdvisorReport(report: previousReport)
+        let (_, invalidReport) = try latestAdvisorFixture(
+            generatedAt: Date(timeIntervalSince1970: 1_700_000_100)
+        )
+        _ = try await repository.save(previous)
+        let restoreReceipt = try await repository.save(invalidReport)
+        try await repository.rollback(expected: restoreReceipt, restoring: previous)
+        #expect(try await repository.load()?.metadata.reportDigest == previous.metadata.reportDigest)
+
+        try await repository.clear()
+        let clearReceipt = try await repository.save(invalidReport)
+        try await repository.rollback(expected: clearReceipt, restoring: nil)
+        #expect(try await repository.load() == nil)
+    }
+
+    @Test("A forged receipt is rejected by authenticated current-state identity")
+    func forgedReceiptFailsClosed() async throws {
+        let root = temporaryRoot("advisor-report-receipt-forged")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try await EncryptedLatestAdvisorReportRepository.open(
+            storageDirectory: root,
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: testEpochAnchor(root)
+        )
+        let (_, report) = try latestAdvisorFixture()
+        let stored = try StoredLatestAdvisorReport(report: report)
+        let receipt = try await repository.save(stored)
+        let forged = AdvisorReportWriteReceipt(
+            storageIdentity: receipt.storageIdentity,
+            beforeGeneration: receipt.beforeGeneration,
+            beforeCiphertextDigest: receipt.beforeCiphertextDigest,
+            previousEnvelopeDigest: receipt.previousEnvelopeDigest,
+            afterGeneration: receipt.afterGeneration,
+            afterCiphertextDigest: receipt.afterCiphertextDigest,
+            authenticationCode: Data(repeating: 0x41, count: receipt.authenticationCode.count)
+        )
+
+        await #expect(throws: EncryptedLatestAdvisorReportRepositoryError.conflict) {
+            try await repository.rollback(expected: forged, restoring: nil)
+        }
+        #expect(try await repository.load()?.metadata.reportDigest == stored.metadata.reportDigest)
+    }
+
+    @Test("Read anchors and write receipts are bound to one storage namespace")
+    func capabilitiesRejectCrossRepositoryReplay() async throws {
+        let rootA = temporaryRoot("advisor-capability-a")
+        let rootB = temporaryRoot("advisor-capability-b")
+        defer {
+            try? FileManager.default.removeItem(at: rootA)
+            try? FileManager.default.removeItem(at: rootB)
+        }
+        let repositoryA = try await EncryptedLatestAdvisorReportRepository.open(
+            storageDirectory: rootA,
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: testEpochAnchor(rootA)
+        )
+        let repositoryB = try await EncryptedLatestAdvisorReportRepository.open(
+            storageDirectory: rootB,
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: testEpochAnchor(rootB)
+        )
+        let (_, report) = try latestAdvisorFixture()
+        let stored = try StoredLatestAdvisorReport(report: report)
+        let snapshotA = try await repositoryA.snapshot()
+        await #expect(throws: EncryptedLatestAdvisorReportRepositoryError.conflict) {
+            try await repositoryB.save(stored, expected: snapshotA.anchor)
+        }
+
+        let receiptA = try await repositoryA.save(stored, expected: snapshotA.anchor)
+        await #expect(throws: EncryptedLatestAdvisorReportRepositoryError.conflict) {
+            try await repositoryB.rollback(expected: receiptA, restoring: nil)
+        }
+        #expect(try await repositoryB.load() == nil)
+    }
+
+    @Test("Write receipt rejects a different previous envelope")
+    func receiptBindsPreviousEnvelope() async throws {
+        let root = temporaryRoot("advisor-capability-previous")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try await EncryptedLatestAdvisorReportRepository.open(
+            storageDirectory: root,
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: testEpochAnchor(root)
+        )
+        let (_, previousReport) = try latestAdvisorFixture()
+        let previous = try StoredLatestAdvisorReport(report: previousReport)
+        let (_, invalidReport) = try latestAdvisorFixture(
+            generatedAt: Date(timeIntervalSince1970: 1_700_000_100)
+        )
+        let invalid = try StoredLatestAdvisorReport(report: invalidReport)
+        let (_, wrongReport) = try latestAdvisorFixture(
+            generatedAt: Date(timeIntervalSince1970: 1_700_000_200)
+        )
+        let wrong = try StoredLatestAdvisorReport(report: wrongReport)
+        _ = try await repository.save(previous)
+        let receipt = try await repository.save(invalid)
+
+        await #expect(throws: EncryptedLatestAdvisorReportRepositoryError.conflict) {
+            try await repository.rollback(expected: receipt, restoring: wrong)
+        }
+        #expect(try await repository.load()?.metadata.reportDigest == invalid.metadata.reportDigest)
+    }
+
+    @Test("Receipt binds the complete previous envelope, not only reportData digest")
+    func receiptRejectsMetadataTamper() async throws {
+        let root = temporaryRoot("advisor-capability-envelope")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try await EncryptedLatestAdvisorReportRepository.open(
+            storageDirectory: root, keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: testEpochAnchor(root)
+        )
+        let (_, previousReport) = try latestAdvisorFixture()
+        let previous = try StoredLatestAdvisorReport(report: previousReport)
+        var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(previous)) as? [String: Any])
+        var metadata = object["metadata"] as! [String: Any]
+        metadata["inputDigest"] = String(repeating: "f", count: 64)
+        object["metadata"] = metadata
+        let tampered = try JSONDecoder().decode(
+            StoredLatestAdvisorReport.self,
+            from: JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        )
+        let (_, invalidReport) = try latestAdvisorFixture(
+            generatedAt: Date(timeIntervalSince1970: 1_700_000_100)
+        )
+        let invalid = try StoredLatestAdvisorReport(report: invalidReport)
+        _ = try await repository.save(previous)
+        let receipt = try await repository.save(invalid)
+
+        await #expect(throws: EncryptedLatestAdvisorReportRepositoryError.conflict) {
+            try await repository.rollback(expected: receipt, restoring: tampered)
+        }
+        #expect(try await repository.load()?.metadata.reportDigest == invalid.metadata.reportDigest)
+    }
+
+    @Test("Raw encryption key cannot authenticate the capability HMAC domain")
+    func capabilityKeyIsDomainSeparated() async throws {
+        let root = temporaryRoot("advisor-capability-domain")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try await EncryptedLatestAdvisorReportRepository.open(
+            storageDirectory: root, keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: testEpochAnchor(root)
+        )
+        let snapshot = try await repository.snapshot()
+        let anchor = snapshot.anchor
+        let hex = anchor.ciphertextDigest?.map { String(format: "%02x", $0) }.joined() ?? "-"
+        let fields = [
+            "prism.advisor.repository.capability.v1", "read", anchor.storageIdentity,
+            String(anchor.generation), hex, anchor.previousEnvelopeDigest ?? "-", "-1", "-"
+        ]
+        let rawKeyMAC = Data(HMAC<SHA256>.authenticationCode(
+            for: Data(fields.joined(separator: "\u{1f}").utf8),
+            using: SymmetricKey(data: key)
+        ))
+        let forged = AdvisorReportReadAnchor(
+            storageIdentity: anchor.storageIdentity, generation: anchor.generation,
+            ciphertextDigest: anchor.ciphertextDigest,
+            previousEnvelopeDigest: anchor.previousEnvelopeDigest,
+            authenticationCode: rawKeyMAC
+        )
+        let (_, report) = try latestAdvisorFixture()
+        await #expect(throws: EncryptedLatestAdvisorReportRepositoryError.conflict) {
+            try await repository.save(
+                StoredLatestAdvisorReport(report: report), expected: forged
+            )
+        }
+        #expect(try await repository.load() == nil)
+    }
 }
 
 private struct AdvisorSaveResult: Sendable {
@@ -492,10 +721,18 @@ private struct AdvisorSaveResult: Sendable {
 
 private func saveResult(
     _ repository: EncryptedLatestAdvisorReportRepository,
-    _ report: AdvisorReport
+    _ report: AdvisorReport,
+    expected anchor: AdvisorReportReadAnchor? = nil
 ) async -> AdvisorSaveResult {
     do {
-        try await repository.save(report)
+        if let anchor {
+            try await repository.save(
+                StoredLatestAdvisorReport(report: report),
+                expected: anchor
+            )
+        } else {
+            try await repository.save(report)
+        }
         return AdvisorSaveResult(success: true, error: nil)
     } catch let error as EncryptedLatestAdvisorReportRepositoryError {
         return AdvisorSaveResult(success: false, error: error)
