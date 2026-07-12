@@ -68,6 +68,31 @@ struct AssetEditorDraftTests {
         #expect(try draft.build().asset.instrumentIdentifier == identifier)
     }
 
+    @Test("Editing an existing asset preserves valuation provenance")
+    func existingValuationProvenance() throws {
+        let asset = try Asset(
+            name: "自住房",
+            category: .realEstate,
+            market: .notApplicable,
+            currency: .cny,
+            liquidity: .illiquid
+        )
+        let valuation = try Valuation(
+            assetID: asset.id,
+            value: Money(2_000_000, currency: .cny),
+            asOf: Date(timeIntervalSinceReferenceDate: 456),
+            source: "独立评估报告",
+            method: .appraisal
+        )
+        var draft = AssetEditorDraft(asset: asset, valuation: valuation)
+        draft.currentValue = "2100000"
+
+        let rebuilt = try draft.build().valuation
+
+        #expect(rebuilt.source == valuation.source)
+        #expect(rebuilt.method == valuation.method)
+    }
+
     @Test("Draft preserves maturity and renewal evidence for reminders")
     func reminderDates() throws {
         let maturity = try FinancialDate(year: 2027, month: 1, day: 15)

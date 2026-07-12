@@ -46,6 +46,8 @@ public struct AssetEditorDraft: Identifiable, Sendable {
     public var hasRenewalDate = false
     public var renewalDate = Date()
     private var originalCurrency: Currency?
+    private var valuationSource = "手动录入"
+    private var valuationMethod: ValuationMethod = .manual
     public var isCurrencyLocked: Bool { originalCurrency != nil }
     public var supportsInstrumentMapping: Bool {
         category == .stock || category == .fund || category == .bond
@@ -74,6 +76,8 @@ public struct AssetEditorDraft: Identifiable, Sendable {
         costBasis = asset.costBasis.map { NSDecimalNumber(decimal: $0.amount).stringValue } ?? ""
         quantity = asset.quantity.map { NSDecimalNumber(decimal: $0).stringValue } ?? ""
         valuationDate = valuation?.asOf ?? Date()
+        valuationSource = valuation?.source ?? valuationSource
+        valuationMethod = valuation?.method ?? valuationMethod
         tradingVenue = asset.instrumentIdentifier?.venue
         instrumentSymbol = asset.instrumentIdentifier?.symbol ?? ""
         if let date = asset.maturityDate,
@@ -138,7 +142,13 @@ public struct AssetEditorDraft: Identifiable, Sendable {
             renewalDate: hasRenewalDate && supportsRenewalDate
                 ? try Self.financialDate(from: renewalDate) : nil
         )
-        let valuation = try Valuation(assetID: id, value: Money(value, currency: currency), asOf: valuationDate, source: "手动录入", method: .manual)
+        let valuation = try Valuation(
+            assetID: id,
+            value: Money(value, currency: currency),
+            asOf: valuationDate,
+            source: valuationSource,
+            method: valuationMethod
+        )
         return AssetEditorBuildResult(asset: asset, valuation: valuation)
     }
 
