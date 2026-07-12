@@ -14,6 +14,8 @@
 
 ### Task 0: Complete citations and replace model prose with template candidates
 
+**Atomicity note:** Tasks 0 and 1 are one buildable implementation batch. Removing Candidate prose makes the old Candidate-to-Report path impossible before the deterministic renderer exists. Write both tasks' failing tests first, then implement them together; do not create an intermediate production adapter, temporary free-text path, commit, or release. Reviewers still assess the citation/DTO contract and sealed renderer/finalization as separate specification checkpoints on the combined diff.
+
 **Files:**
 - Modify: `Sources/Prism/Domain/Advisor/AdvisorAnalysisInput.swift`
 - Modify: `Sources/Prism/Domain/Advisor/AdvisorEvidenceCatalog.swift`
@@ -61,9 +63,9 @@ Require:
 
 This is the structural enforcement of the permanent “no specific security recommendation” boundary: the model can select only app-owned semantics and citations, never free text. No probabilistic NER, keyword heuristic, homoglyph detector, or numeric substring validator is a trust control.
 
-- [ ] **Step 3: Verify RED, implement, and review**
+- [ ] **Step 3: Verify RED, then continue directly through Task 1**
 
-Run focused input/report/builder tests and `git diff --check`. Preserve current raw finalization only until Task 1; no Provider work begins before Task 1 seals it. Require spec then quality/security review. Commit `feat: structure advisor report candidates` after approval.
+Run focused input/report/builder tests to capture RED, then write Task 1's failing tests before production implementation. Implement Tasks 0 and 1 atomically. No Provider work, production commit, or green intermediate adapter exists before Task 1 seals finalization.
 
 ### Task 1: Deterministic renderer and sealed report finalization
 
@@ -113,7 +115,7 @@ Add a complete template-catalog snapshot/audit test proving no literal contains 
 
 - [ ] **Step 4: Verify, review, and commit**
 
-Run Candidate validator, renderer, report, input, and builder suites plus `git diff --check`. Require spec then quality/security review. Reviewers must prove all raw/free-text bypasses are gone before Provider work starts. Commit `fix: seal advisor report rendering` after approval.
+Run Candidate validator, renderer, report, input, and builder suites plus `git diff --check`. Require separate Task 0 contract review and Task 1 sealing/renderer review, followed by combined code-quality/security review. Reviewers must prove all raw/free-text bypasses are gone before Provider work starts. Commit the atomic batch as `feat: structure and seal advisor reports` after approval.
 
 ### Task 2: Untrusted provider contract and strict JSON preflight
 
