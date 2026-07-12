@@ -6,6 +6,7 @@ struct AssetValuationHistoryRow: Identifiable, Equatable, Sendable {
     let asOf: Date
     let source: String
     let method: ValuationMethod
+    let note: String?
 }
 
 enum AssetValuationHistoryPresentation {
@@ -27,7 +28,8 @@ enum AssetValuationHistoryPresentation {
                     value: $0.value,
                     asOf: $0.asOf,
                     source: $0.source,
-                    method: $0.method
+                    method: $0.method,
+                    note: $0.note
                 )
             }
     }

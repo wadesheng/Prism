@@ -50,7 +50,8 @@ struct AssetValuationHistoryPresentationTests {
             value: Money(88, currency: .cny),
             asOf: asOf,
             source: "Manual review",
-            method: .appraisal
+            method: .appraisal,
+            note: "Independent appraisal report"
         )
 
         let row = try #require(
@@ -65,6 +66,29 @@ struct AssetValuationHistoryPresentationTests {
         #expect(row.asOf == asOf)
         #expect(row.source == "Manual review")
         #expect(row.method == .appraisal)
+        #expect(row.note == "Independent appraisal report")
+    }
+
+    @Test("History preserves a missing valuation note")
+    func keepsMissingNote() throws {
+        let assetID = UUID()
+        let item = try Valuation(
+            assetID: assetID,
+            value: Money(88, currency: .cny),
+            asOf: Date(timeIntervalSince1970: 400),
+            source: "Manual review",
+            method: .appraisal,
+            note: nil
+        )
+
+        let row = try #require(
+            AssetValuationHistoryPresentation.build(
+                assetID: assetID,
+                valuations: [item]
+            ).first
+        )
+
+        #expect(row.note == nil)
     }
 
     @Test("Every valuation method has a stable user-facing label")

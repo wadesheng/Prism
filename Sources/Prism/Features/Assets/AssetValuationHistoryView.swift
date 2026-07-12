@@ -50,9 +50,16 @@ struct AssetValuationHistoryView: View {
                         Text(row.method.displayName)
                     }
                     TableColumn("来源", value: \.source)
+                    TableColumn("备注") { row in
+                        Text(row.note ?? "—")
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .help(row.note ?? "—")
+                    }
+                    .width(min: 120, ideal: 220)
                 }
             }
         }
-        .frame(minWidth: 680, minHeight: 460)
+        .frame(minWidth: 560, idealWidth: 820, minHeight: 420, idealHeight: 500)
     }
 }
