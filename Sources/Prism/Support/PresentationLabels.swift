@@ -3,6 +3,16 @@ import Foundation
 extension Asset: Identifiable {}
 extension Liability: Identifiable {}
 
+extension ValuationMethod {
+    var displayName: String {
+        switch self {
+        case .marketPrice: "市场价格"
+        case .manual: "手工录入"
+        case .appraisal: "评估值"
+        }
+    }
+}
+
 extension AssetCategory {
     var displayName: String {
         switch self {

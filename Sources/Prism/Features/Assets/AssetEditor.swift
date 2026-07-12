@@ -202,6 +202,13 @@ public struct AssetEditorDraft: Identifiable, Sendable {
     }
 }
 
+enum AssetEditorLayout {
+    static let width: CGFloat = 540
+    static let minimumHeight: CGFloat = 560
+    static let idealHeight: CGFloat = 680
+    static let maximumHeight: CGFloat = 760
+}
+
 struct AssetEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State var draft: AssetEditorDraft
@@ -291,7 +298,14 @@ struct AssetEditor: View {
             }
             .padding()
         }
-        .frame(width: 540, height: 760)
+        .frame(
+            minWidth: AssetEditorLayout.width,
+            idealWidth: AssetEditorLayout.width,
+            maxWidth: AssetEditorLayout.width,
+            minHeight: AssetEditorLayout.minimumHeight,
+            idealHeight: AssetEditorLayout.idealHeight,
+            maxHeight: AssetEditorLayout.maximumHeight
+        )
         .navigationTitle(title)
         .interactiveDismissDisabled(state.isSaving)
         .onChange(of: draft.tradingVenue) { _, _ in

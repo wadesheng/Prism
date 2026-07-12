@@ -4,6 +4,18 @@ import Testing
 
 @Suite("AssetEditorDraftTests")
 struct AssetEditorDraftTests {
+    @Test("Editor layout accepts a compact viewport without fixing the tall ideal height")
+    func adaptiveEditorLayout() {
+        let compactViewportHeight: CGFloat = 600
+
+        #expect(AssetEditorLayout.width == 540)
+        #expect(AssetEditorLayout.minimumHeight <= AssetEditorLayout.idealHeight)
+        #expect(AssetEditorLayout.idealHeight <= AssetEditorLayout.maximumHeight)
+        #expect(AssetEditorLayout.minimumHeight <= compactViewportHeight)
+        #expect(compactViewportHeight < AssetEditorLayout.idealHeight)
+        #expect(AssetEditorLayout.maximumHeight <= 760)
+    }
+
     @Test("New drafts default to manual valuation evidence")
     func newValuationEvidenceDefaults() {
         let draft = AssetEditorDraft()
