@@ -21,7 +21,7 @@ swift test --scratch-path .build-asan --sanitize address
 swift test --scratch-path .build-tsan --sanitize thread
 ```
 
-Address Sanitizer 与 Thread Sanitizer 均为 730 项测试、83 个套件、零失败；运行期间没有报告越界访问、释放后使用、堆栈/堆内存错误或数据竞争。覆盖范围包含加密 SQLite、跨实例 CAS、开发密钥创建锁、诊断密钥轮换与初始化交错、市场/情报控制器调度、四类独立加密存储、提醒、备份恢复、周期报告、行动计划和本地诊断。
+Address Sanitizer 与 Thread Sanitizer 均为 734 项测试、83 个套件、零失败；运行期间没有报告越界访问、释放后使用、堆栈/堆内存错误或数据竞争。覆盖范围包含加密 SQLite、跨实例 CAS、开发密钥创建锁、诊断密钥轮换与初始化交错、市场/情报控制器调度、四类独立加密存储、提醒、备份恢复、周期报告、行动计划和本地诊断。
 
 Sanitizer 结果只证明测试已执行路径没有触发其可检测的问题，不代表不存在逻辑错误，也不能替代长时间运行、低磁盘空间、系统休眠唤醒、真实 Keychain、UI 或签名包验收。新增并发、C API/unsafe 内存或持久化边界后必须重新运行对应 sanitizer。
 
@@ -36,7 +36,7 @@ Sanitizer 结果只证明测试已执行路径没有触发其可检测的问题�
 | Non-authoritative | 诊断失败不得回滚、重试或改变财务操作；界面明确显示记录不完整 |
 | Isolation | `.prismbackup`、完整 JSON/CSV 和单份报告 Markdown 不含诊断；完整删除覆盖诊断文件与第五个精确 Keychain 服务 |
 
-2026-07-12 当次证据：Debug、Release、ASan 与 TSan 均为 730 项测试、83 个套件、零失败；官方五进程性能门禁通过。arm64-only 本地 Release 包通过严格 ad-hoc Hardened Runtime 签名校验并保持进程运行。实时统一日志捕获到 `app_launched`、`ledger_opened`、`market_data_refreshed` 和 `daily_brief_generated`，每条只包含固定事件码、结果与 `failure=none`；AppKit 同时记录一个窗口已进入索引。桌面控制桥读取 Prism 窗口时关闭；用户同意当前个人 Beta 迭代先采用日志验收并在发现 UI 问题后反馈，因此视觉门禁仍未完成且不得据此放行商业发布。
+2026-07-12 当前树证据：Debug、Release、ASan 与 TSan 均为 734 项测试、83 个套件、零失败；官方五进程 Release 性能门禁通过。`./script/package_release.sh --local` 完成 Release 构建和本地包验证；产物为 arm64-only Mach-O，`codesign --verify --deep --strict` 退出 0，最终 `git diff --check` 通过。arm64-only 本地 Release 包也已完成真实进程与固定日志事件验收：实时统一日志捕获到 `app_launched`、`ledger_opened`、`market_data_refreshed` 和 `daily_brief_generated`，每条只包含固定事件码、结果与 `failure=none`；AppKit 同时记录一个窗口已进入索引。桌面控制桥读取 Prism 窗口时关闭；用户同意当前个人 Beta 迭代先采用日志验收并在发现 UI 问题后反馈，因此视觉门禁仍未完成且不得据此放行商业发布。
 
 专项命令：
 
@@ -190,8 +190,10 @@ swift test --filter IntelligenceSettingsTests
 swift test --filter HoldingsIntelligenceServiceTests.reconcilesCachedSourcesToConfiguredSources
 swift test --filter OfficialNewsSourcesTests
 swift test --filter RSSAtomNewsProviderTests.rejectsUnauthorizedSourcesBeforeNetworkAccess
-swift test --filter 'IntelligenceSettingsTests|HoldingsIntelligenceServiceTests|OfficialNewsSourcesTests|RSSAtomNewsProviderTests|DistributionArchitectureTests'
+swift test --filter 'IntelligenceSettingsTests|OfficialNewsSourcesTests|RSSAtomNewsProviderTests|SecureFeedURLPolicyTests|EncryptedIntelligenceRepositoryTests|OllamaBriefProviderTests|DistributionArchitectureTests|HoldingsIntelligenceServiceTests'
 ```
+
+2026-07-12 当前树将设置、审核目录、RSS/Atom、SSRF/DNS、加密情报仓库、loopback-only Ollama、arm64 分发和刷新服务合并为一个专项命令执行；47 项测试、8 个套件、零失败。覆盖了旧自定义来源删除、缓存来源对账、只启用审核通过且允许商业展示的官方来源、不可变描述精确比较，以及目录外/伪造/变更描述在 DNS 与 HTTP 前拒绝。
 
 ## 本地提醒与系统投递门禁
 
@@ -242,6 +244,11 @@ Phase B 固定负载：
 | 2026-07-11 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 600k PBKDF2-HMAC-SHA256 + ChaChaPoly 账本备份往返，Release | seal 91.298 ms；open 90.609 ms；样本密文 2,528 bytes | 独立测试进程 | `./script/run_performance_gates.sh` |
 | 2026-07-11 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 10k CSV 资产行解析、指纹、提案与单次内存 CAS 应用，Release | 预览 2,280.883 ms；应用 12.664 ms | 独立测试进程 | `./script/run_performance_gates.sh` |
 | 2026-07-11 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 10k 资讯、50k 关系、365 份简报、500 条 RSS 与五次独立加密缓存往返，Release | 关系中位 1,769.230 ms、最慢 1,773.291 ms；冷加载 1,968.715 ms；RSS 最慢 120.835 ms | 独立进程 max RSS 461,144,064 bytes | `./script/run_performance_gates.sh` |
+| 2026-07-12 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 10k 交易（买/卖/费用）+ 5k 估值，Release，5 次 | 中位 22.452 ms；最慢 23.464 ms | 独立测试进程 | `./script/run_performance_gates.sh` |
+| 2026-07-12 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 1k 映射持仓提案 + 10k 加密行情缓存，Release，5 次 | 应用刷新中位 20.016 ms、最慢 21.087 ms；加密缓存中位 346.145 ms、最慢 347.487 ms；密文 4,439,002 bytes | 独立测试进程 | `./script/run_performance_gates.sh` |
+| 2026-07-12 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 600k PBKDF2-HMAC-SHA256 + ChaChaPoly 账本备份往返，Release | seal 91.320 ms；open 90.848 ms；样本密文 2,524 bytes | 独立测试进程 | `./script/run_performance_gates.sh` |
+| 2026-07-12 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 10k CSV 资产行解析、指纹、提案与单次内存 CAS 应用，Release | 预览 2,262.162 ms；应用 13.987 ms | 独立测试进程 | `./script/run_performance_gates.sh` |
+| 2026-07-12 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 10k 资讯、50k 关系、365 份简报、500 条 RSS 与五次独立加密缓存往返，Release | 关系中位 1,754.502 ms、最慢 1,771.679 ms；简报中位 94.605 ms、最慢 95.994 ms；加密中位 318.430 ms、最慢 322.577 ms；保存中位 305.940 ms、最慢 310.634 ms；加载中位 12.486 ms、最慢 14.247 ms；冷加载 1,965.630 ms；RSS 中位 116.999 ms、最慢 118.526 ms；密文 30,612,498 bytes | 独立进程 max RSS 467,468,288 bytes | `./script/run_performance_gates.sh` |
 
 内存数据来自已缓存 Release 构建的第二次运行，避免把 Swift 编译器的峰值计入应用基准。首次含编译运行的引擎中位延迟为 22.172 ms，与缓存运行一致。
 
