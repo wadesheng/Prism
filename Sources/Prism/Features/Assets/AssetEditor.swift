@@ -51,6 +51,7 @@ public struct AssetEditorDraft: Identifiable, Sendable {
     public var valuationSource = "手动录入"
     public var valuationNote = ""
     private var originalCurrency: Currency?
+    private var originalValuationID: UUID?
     public var isCurrencyLocked: Bool { originalCurrency != nil }
     public var supportsInstrumentMapping: Bool {
         category == .stock || category == .fund || category == .bond
@@ -74,6 +75,7 @@ public struct AssetEditorDraft: Identifiable, Sendable {
         market = asset.market
         currency = asset.currency
         originalCurrency = asset.currency
+        originalValuationID = valuation?.id
         liquidity = asset.liquidity
         currentValue = valuation.map { NSDecimalNumber(decimal: $0.value.amount).stringValue } ?? ""
         costBasis = asset.costBasis.map { NSDecimalNumber(decimal: $0.amount).stringValue } ?? ""
@@ -155,6 +157,7 @@ public struct AssetEditorDraft: Identifiable, Sendable {
         let valuation: Valuation
         do {
             valuation = try Valuation(
+                id: originalValuationID ?? UUID(),
                 assetID: id,
                 value: Money(value, currency: currency),
                 asOf: valuationDate,

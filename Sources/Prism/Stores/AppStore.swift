@@ -11,6 +11,7 @@ public enum AppStoreError: Error, Equatable, Sendable {
     case invalidPortfolio
     case invalidSnapshot
     case valuationAssetMismatch
+    case valuationDateConflict(assetID: UUID, asOf: Date)
     case assetCurrencyChangeRequiresMigration
     case duplicatePositionTransaction(UUID)
     case missingPositionTransaction(UUID)
@@ -474,8 +475,18 @@ public final class AppStore {
             }
             var assets = current.portfolio.assets
             assets[index] = asset
+            if current.portfolio.valuations.contains(where: {
+                $0.id != valuation.id
+                    && $0.assetID == valuation.assetID
+                    && $0.asOf == valuation.asOf
+            }) {
+                throw AppStoreError.valuationDateConflict(
+                    assetID: valuation.assetID,
+                    asOf: valuation.asOf
+                )
+            }
             let valuations = current.portfolio.valuations.filter {
-                !($0.assetID == valuation.assetID && $0.asOf == valuation.asOf)
+                $0.id != valuation.id
             } + [valuation]
             return try self.replacingPortfolio(
                 in: current,

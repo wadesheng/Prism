@@ -9,6 +9,8 @@ extension AppStoreError {
             "已有历史估值的资产不能直接更改币种，请使用后续迁移流程。"
         case .valuationAssetMismatch:
             "估值与资产或币种不匹配，请检查输入。"
+        case .valuationDateConflict:
+            "该日期已有另一条估值记录，请选择其他日期。"
         case .duplicateImportFile:
             "这份文件已导入且仍然生效，无需重复导入。"
         case .duplicateImportBatch, .invalidImportProposal:

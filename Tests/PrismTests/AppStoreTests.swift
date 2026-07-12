@@ -246,7 +246,7 @@ struct AppStoreTests {
         #expect(store.lastError == .valuationAssetMismatch)
     }
 
-    @Test("Atomic asset update replaces a valuation at the same timestamp")
+    @Test("Atomic asset update replaces the edited valuation at the same timestamp")
     @MainActor
     func updateAssetReplacesSameTimestampValuation() async throws {
         let asset = try makeAsset(name: "Cash")
@@ -260,13 +260,69 @@ struct AppStoreTests {
         let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
         await store.load()
         let updated = try makeAsset(id: asset.id, name: "Updated")
-        let replacement = try Valuation(assetID: asset.id, value: Money(30, currency: .cny), asOf: initialDate, source: "new", method: .manual)
+        let replacement = try Valuation(id: old.id, assetID: asset.id, value: Money(30, currency: .cny), asOf: initialDate, source: "new", method: .manual)
 
         await store.updateAsset(updated, valuation: replacement)
 
         #expect(store.snapshot?.portfolio.valuations == [replacement])
         #expect(store.snapshot?.revision == 5)
         #expect(await repository.saves().count == 1)
+    }
+
+    @Test("Atomic asset update moves the edited valuation date and preserves other history")
+    @MainActor
+    func updateAssetMovesEditedValuationDate() async throws {
+        let asset = try makeAsset(name: "Cash")
+        let first = try Valuation(assetID: asset.id, value: Money(10, currency: .cny), asOf: initialDate, source: "first", method: .manual)
+        let latestDate = initialDate.addingTimeInterval(60)
+        let latest = try Valuation(assetID: asset.id, value: Money(20, currency: .cny), asOf: latestDate, source: "latest", method: .manual)
+        let original = try LedgerSnapshot(
+            portfolio: Portfolio(assets: [asset], valuations: [first, latest]),
+            exchangeRateBook: ExchangeRateBook(rates: [], snapshotDate: latestDate),
+            reportingCurrency: .cny, revision: 4, updatedAt: latestDate
+        )
+        let repository = ControllableRepository(loadBehavior: .succeed(original))
+        let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
+        await store.load()
+        let updated = try makeAsset(id: asset.id, name: "Updated")
+        let movedDate = latestDate.addingTimeInterval(60)
+        let moved = try Valuation(id: latest.id, assetID: asset.id, value: Money(30, currency: .cny), asOf: movedDate, source: "moved", method: .manual)
+
+        await store.updateAsset(updated, valuation: moved)
+
+        let valuations = try #require(store.snapshot?.portfolio.valuations)
+        #expect(valuations == [first, moved])
+        #expect(!valuations.contains(where: { $0.asOf == latestDate }))
+        #expect(Set(valuations.map(\.id)).count == valuations.count)
+        #expect(Set(valuations.map(\.asOf)).count == valuations.count)
+        #expect(await repository.saves().count == 1)
+    }
+
+    @Test("Atomic asset update rejects moving a valuation onto another valuation date")
+    @MainActor
+    func updateAssetRejectsValuationDateConflict() async throws {
+        let asset = try makeAsset(name: "Cash")
+        let first = try Valuation(assetID: asset.id, value: Money(10, currency: .cny), asOf: initialDate, source: "first", method: .manual)
+        let latestDate = initialDate.addingTimeInterval(60)
+        let latest = try Valuation(assetID: asset.id, value: Money(20, currency: .cny), asOf: latestDate, source: "latest", method: .manual)
+        let original = try LedgerSnapshot(
+            portfolio: Portfolio(assets: [asset], valuations: [first, latest]),
+            exchangeRateBook: ExchangeRateBook(rates: [], snapshotDate: latestDate),
+            reportingCurrency: .cny, revision: 4, updatedAt: latestDate
+        )
+        let repository = ControllableRepository(loadBehavior: .succeed(original))
+        let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
+        await store.load()
+        let updated = try makeAsset(id: asset.id, name: "Updated")
+        let conflicting = try Valuation(id: latest.id, assetID: asset.id, value: Money(30, currency: .cny), asOf: first.asOf, source: "conflict", method: .manual)
+
+        await store.updateAsset(updated, valuation: conflicting)
+
+        #expect(store.lastError == .valuationDateConflict(assetID: asset.id, asOf: first.asOf))
+        #expect(store.lastError?.userFacingDescription == "该日期已有另一条估值记录，请选择其他日期。")
+        #expect(store.snapshot == original)
+        #expect(await repository.saves().isEmpty)
+        #expect(await repository.saveExpectations().isEmpty)
     }
 
     @Test("Asset currency change with valuation history requires migration")

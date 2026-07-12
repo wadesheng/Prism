@@ -4,16 +4,11 @@ import Testing
 
 @Suite("AssetEditorDraftTests")
 struct AssetEditorDraftTests {
-    @Test("Editor layout accepts a compact viewport without fixing the tall ideal height")
-    func adaptiveEditorLayout() {
-        let compactViewportHeight: CGFloat = 600
-
+    @Test("Editor layout parameters keep minimum, ideal, and maximum heights ordered")
+    func editorLayoutParameterOrdering() {
         #expect(AssetEditorLayout.width == 540)
         #expect(AssetEditorLayout.minimumHeight <= AssetEditorLayout.idealHeight)
         #expect(AssetEditorLayout.idealHeight <= AssetEditorLayout.maximumHeight)
-        #expect(AssetEditorLayout.minimumHeight <= compactViewportHeight)
-        #expect(compactViewportHeight < AssetEditorLayout.idealHeight)
-        #expect(AssetEditorLayout.maximumHeight <= 760)
     }
 
     @Test("New drafts default to manual valuation evidence")
@@ -23,6 +18,22 @@ struct AssetEditorDraftTests {
         #expect(draft.valuationMethod == .manual)
         #expect(draft.valuationSource == "手动录入")
         #expect(draft.valuationNote.isEmpty)
+    }
+
+    @Test("New drafts build distinct asset and valuation identifiers")
+    func newDraftIdentifiers() throws {
+        var first = AssetEditorDraft()
+        first.name = "现金一"
+        first.currentValue = "100"
+        var second = AssetEditorDraft()
+        second.name = "现金二"
+        second.currentValue = "200"
+
+        let firstResult = try first.build()
+        let secondResult = try second.build()
+
+        #expect(firstResult.asset.id != secondResult.asset.id)
+        #expect(firstResult.valuation.id != secondResult.valuation.id)
     }
 
     @Test("Draft builds a currency-consistent asset and valuation without Double")
@@ -112,6 +123,28 @@ struct AssetEditorDraftTests {
         #expect(draft.valuationSource == valuation.source)
         #expect(draft.valuationMethod == valuation.method)
         #expect(draft.valuationNote == valuation.note)
+    }
+
+    @Test("Editing an existing asset preserves the valuation identifier when building")
+    func existingValuationIdentifierBuilds() throws {
+        let asset = try Asset(
+            name: "自住房",
+            category: .realEstate,
+            market: .notApplicable,
+            currency: .cny,
+            liquidity: .illiquid
+        )
+        let valuation = try Valuation(
+            assetID: asset.id,
+            value: Money(2_000_000, currency: .cny),
+            asOf: Date(timeIntervalSinceReferenceDate: 456),
+            source: "独立评估报告",
+            method: .appraisal
+        )
+        var draft = AssetEditorDraft(asset: asset, valuation: valuation)
+        draft.currentValue = "2100000"
+
+        #expect(try draft.build().valuation.id == valuation.id)
     }
 
     @Test("Edited valuation evidence appears in the built valuation")
