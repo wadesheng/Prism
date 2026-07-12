@@ -1,5 +1,7 @@
 # First-Run Onboarding Plan
 
+> **SUPERSEDED（仅限 Ollama 引导）。** 当前引导不配置模型；OpenAI BYOK 在设置中独立完成。请以 [云端 MVP 计划](2026-07-12-openai-cloud-advisor-mvp.md) 和 [设计](../specs/2026-07-12-openai-cloud-advisor-mvp-design.md) 为准。其余引导记录保留。
+
 **Goal:** Give a new Prism owner a polished, truthful first-run flow that establishes privacy boundaries, report currency, five-dimensional risk profile, and optional loopback-only Ollama before any external data runtime starts.
 
 **Architecture:** Persist only a strict onboarding-completed boolean in `AppPreferences`. Existing non-empty ledgers migrate silently. A pure `OnboardingDraft` validates the versioned risk profile and Ollama configuration. `AppStore` commits report currency and risk profile in one CAS revision; only after that succeeds are preferences completed and external market/intelligence runtimes prepared.

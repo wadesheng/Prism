@@ -453,19 +453,26 @@ struct EncryptedLatestAdvisorReportRepositoryTests {
     func lockCancellation() async throws {
         let root = temporaryRoot("advisor-report-lock-cancel")
         defer { try? FileManager.default.removeItem(at: root) }
+        let contention = AdvisorReportLockContentionGate()
+        defer { contention.release() }
         let repository = try await EncryptedLatestAdvisorReportRepository.openForTesting(
             storageDirectory: root,
             keyProvider: FixedAdvisorReportKeyProvider(key: key),
             epochAnchor: testEpochAnchor(root),
             writer: SystemAdvisorReportAtomicWriter(),
-            lockPolicy: AdvisorReportLockPolicy(maximumAttempts: 500, retryMicroseconds: 1_000)
+            lockPolicy: AdvisorReportLockPolicy(
+                maximumAttempts: 500,
+                retryMicroseconds: 1_000,
+                contentionObserver: { _ in contention.reachAndWaitForRelease() }
+            )
         )
         let lock = try HeldAdvisorReportTestLock(root: root)
         _ = lock
         let (_, report) = try latestAdvisorFixture()
         let task = Task.detached { try await repository.save(report) }
-        try await Task.sleep(for: .milliseconds(20))
+        await contention.waitUntilReached()
         task.cancel()
+        contention.release()
 
         await #expect(throws: CancellationError.self) { try await task.value }
         #expect(!FileManager.default.fileExists(
@@ -711,6 +718,46 @@ struct EncryptedLatestAdvisorReportRepositoryTests {
             )
         }
         #expect(try await repository.load() == nil)
+    }
+}
+
+private final class AdvisorReportLockContentionGate: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var reached = false
+    private var released = false
+    private var reachedContinuation: CheckedContinuation<Void, Never>?
+
+    func reachAndWaitForRelease() {
+        condition.lock()
+        reached = true
+        let continuation = reachedContinuation
+        reachedContinuation = nil
+        condition.unlock()
+        continuation?.resume()
+
+        condition.lock()
+        while !released { condition.wait() }
+        condition.unlock()
+    }
+
+    func waitUntilReached() async {
+        await withCheckedContinuation { continuation in
+            condition.lock()
+            if reached {
+                condition.unlock()
+                continuation.resume()
+            } else {
+                reachedContinuation = continuation
+                condition.unlock()
+            }
+        }
+    }
+
+    func release() {
+        condition.lock()
+        released = true
+        condition.broadcast()
+        condition.unlock()
     }
 }
 

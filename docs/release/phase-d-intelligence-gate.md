@@ -1,6 +1,6 @@
-# Phase D：持仓情报商业发布门禁
+# Phase D：持仓情报与 OpenAI 云端顾问发布门禁
 
-**基准日期：** 2026-07-12
+**基准日期：** 2026-07-13
 
 **硬件：** MacBook Pro（Apple M4 Pro，14 核，48 GB）
 
@@ -23,18 +23,20 @@
 
 ## Release 实测
 
-下表是代码提交 `34a5512` 对应代码树（此后仅有文档提交）的当前性能证据；正式五进程 Release 性能脚本全部通过。
+下表是 2026-07-13 当前云端 MVP 最终树的性能证据；正式五进程 Release 性能脚本全部通过。
 
 | 指标 | 中位数 | 最大值 | 门禁 |
 | --- | ---: | ---: | ---: |
-| Provider 规范化、去重、关系构建与快照验证 | 1,761.521 ms | 1,778.961 ms | < 2,000 ms |
-| 事实简报生成 | 93.328 ms | 96.183 ms | < 500 ms |
-| 加密缓存往返 | 316.551 ms | 320.528 ms | < 2,000 ms |
-| 加密 CAS 保存 | 304.642 ms | 308.737 ms | < 2,000 ms |
-| 热读取 | 11.905 ms | 13.790 ms | < 2,000 ms |
-| 独立仓库冷启动解密验证 | — | 1,950.940 ms | < 2,500 ms |
-| 500 条 RSS 解析 | 113.678 ms | 115.887 ms | < 500 ms |
-| 进程最大常驻内存 | — | 466,583,552 bytes | < 512 MiB |
+| Provider 规范化、去重、关系构建与快照验证 | 1,723.100 ms | 1,737.490 ms | < 2,000 ms |
+| 事实简报生成 | 77.840 ms | 79.903 ms | < 500 ms |
+| 加密缓存往返 | 310.041 ms | 316.330 ms | < 2,000 ms |
+| 加密 CAS 保存 | 298.071 ms | 303.781 ms | < 2,000 ms |
+| 热读取 | 11.967 ms | 14.231 ms | < 2,000 ms |
+| 独立仓库冷启动解密验证 | — | 1,935.607 ms | < 2,500 ms |
+| 500 条 RSS 解析 | 114.837 ms | 116.089 ms | < 500 ms |
+| 进程最大常驻内存 | — | 469,254,144 bytes | < 512 MiB |
+
+同一次五进程脚本的其余门：Phase B 中位 22.918 ms、最大 23.724 ms；Phase C 应用中位 20.006 ms、最大 20.365 ms，加密中位 341.586 ms、最大 342.247 ms；CSV Import 预览 2,225.373 ms、应用 12.386 ms；Backup seal 90.666 ms、open 92.128 ms。全部通过各自门槛，完整表见 `docs/TESTING.md`。
 
 热读取每次重新读取有界密文并计算 SHA-256；只有密文指纹与上次已认证内容一致时，才复用 actor 内的已验证状态。元数据被伪造也不能绕过密文变更检测。冷启动指标使用新建仓库实例，覆盖真实解密、JSON 解码和全部领域校验。保存路径使用 owner-only advisory lock 包住跨实例 CAS 读取、revision 检查和原子替换。
 
@@ -49,23 +51,25 @@
 - [x] 官方资讯边界 Task 4 在当时树运行 `./script/package_release.sh --local`；Release 构建和包内校验通过，产物为 arm64-only Mach-O，严格深度签名校验退出 0。
 - [x] 官方资讯边界 Task 4 在当时树完成最终 `git diff --check`。
 
-### 完整财务顾问契约当前批次
+### OpenAI BYOK 云端顾问 MVP 当前批次
 
-本批只完成安全输入/报告领域/隐私投影，不调用模型、不归档顾问报告、不暴露顾问 UI。完整夹具固定为 66 个白名单指标（含 25 个压力测试指标），并通过负面测试排除账本实体名称、证券标识、估值/汇率来源、备注、UUID、交易原始及归一化金额和内部领域结构。根输入只允许 `AdvisorInputBuilder` 构造、仅可编码且不可从外部 JSON 解码。当前输入与证据目录的独立 golden digest 分别为 `fe44d6cfcd93ca5e0d32e0eaeb7b009e4ff95e248b56498c286a39545c17c786` 和 `56a6627ca2ca1ac74e923a182fee3172f69448426f8a0c10de34b6969788e6e4`。
+当前实现采用 OpenAI Responses API-only，固定 `openai.responses` / `gpt-5.6-terra`。用户自备 API Key 并承担其 OpenAI 账户费用；Key 使用独立 Data Protection Keychain 项目，仅留当前 Mac。只在用户手动操作时生成，不存在每日自动顾问调度或资讯联合分析。
 
-信任链固定为“不受信 `AdvisorReportCandidate` → 创建候选时的精确受信 `AdvisorAnalysisInput` 与证据目录 → 重新校验 revision、formula、digest、引用、置信度和请求/响应模型 audit → 验证后的 `AdvisorReport`”。候选自身或自洽伪造目录不能成为授权根。置信度上限公式为 `min(completeness, freshness, consistency)`，具体分支与证据见 `docs/TESTING.md`。
+发送输入的完整字段路径、类型、允许匿名 metric ID、禁止字段、`store:false` 边界与信任链见 `docs/TESTING.md` 和应用内可展开披露。UI 明确会发送相应脱敏值类别，但不展示本次请求的当前 exact 数值预览。请求拒绝全部重定向，云端 Candidate 只能选择闭集模板与受信证据 ID；中文展示文本和数值由本地确定性渲染。最近一份验证后报告容量为 1，以独立密钥加密保存在 `advisor-latest.enc`，不进入备份或导出。
 
-- [x] 代码提交 `34a5512` 对应代码树的三组顾问契约专项分别通过 8、15、7 项测试，共 30 项、零失败；此后的纯文档提交不改变受测代码。此前 5 个根 decode 测试随根输入改为 Builder-only、不可 `Decodable` 而由安全 API 契约替代，不计入当前数量。
-- [x] 代码提交 `34a5512` 对应代码树的 Debug 全量测试：798 项测试、90 个套件、零失败；此后的纯文档提交不改变受测代码。
-- [x] 当前代码树重新运行 Release 全量测试：798 项测试、90 个套件、零失败。
-- [x] 当前代码树重新运行 `./script/run_performance_gates.sh`；五个独立 Release 性能进程及上方当前指标全部通过。
-- [x] 当前顾问契约树重新运行 Address Sanitizer 与 Thread Sanitizer：两者均为 798 项测试、90 个套件、零失败，退出码 0 且无 sanitizer 报告。
-- [x] 当前顾问契约树重新打包并验证 `dist/release/Prism.app`：`file` 为 Mach-O arm64，`lipo -archs` 仅含 `arm64`，`codesign --verify --deep --strict` 退出 0。
-- [ ] 完整财务顾问 Provider 通过云端 API 调用与端到端输出守卫。
-- [ ] 验证后的顾问报告进入独立加密归档，并覆盖恢复与导出边界。
-- [ ] “分析”页顾问报告、手动生成和运行时每日生成入口完成 UI 与交互验收。
+- [x] Tasks 1–8 已完成并分别提交：结构化信任链、本地模型移除、Keychain、严格 Responses Provider、加密最新报告、生成/恢复 actor、生命周期/彻底删除、设置与分析 UI。
+- [x] 当前云端 MVP Debug 全量：958 项测试、107 个套件、零失败。
+- [x] 当前云端 MVP Release 全量：958 项测试、107 个套件、零失败。
+- [x] 当前最终树 Address Sanitizer：958 项/107 套件/零失败，无 sanitizer 报告。
+- [x] 当前最终树 Thread Sanitizer 最终复跑：958 项/107 套件/零失败，无 race 报告；此前文档中间态 3 个断言和 lock 取消时序 1 个失败均修复后再完整复跑。
+- [x] 当前最终树五进程 Release 性能门通过；Phase B/C、Import、Backup 与 Phase D 数值已记录。
+- [x] `package_release --local` 通过；Mach-O 64-bit arm64、`lipo` 仅 `arm64`，严格 codesign 有效并满足 designated requirement。该产物为 ad-hoc local，不是 Developer ID/notarized。
+- [x] `build_and_run.sh --verify` 的 build、launch 与 `pgrep` 通过；脚本不读取日志或断言 fault。
+- [x] 已记录 2026-07-13 单次手工 `/usr/bin/log show` 证据：在当次有界窗口观察到 `app_launched`、`ledger_opened`、`market_data_refreshed`、`daily_brief_generated` 为 succeeded，且未观察到 Prism 自有 fault。该观察依赖当时账本/配置，不是可重复脚本门禁。系统 AppIntents `com.apple.linkd.autoShortcut` Code 4097 为非阻断环境日志。见 `docs/release/evidence/2026-07-13-openai-advisor-mvp-log-smoke.md`。
+- [x] 最终三路独立审查均 READY：产品范围 27 项/3 套件、隐私安全 202 项/23 套件、代码质量 60 项/5 套件；三路均无 Critical / Important。
+- [ ] 截图按用户决定跳过；浅色/深色/提高对比度和完整键盘交互不在本轮证据中。
 
-本批没有新增截图证据。用户允许个人 Beta 暂按日志与自动化验证，浅色/深色/提高对比度截图和完整键盘交互仍保持开放；顾问 Provider、归档和 UI 也不得因上述契约门禁通过而视为完成或商业放行。
+上述自动化与日志门已在当前最终树新鲜复跑，不依赖 2026-07-12 的 798/90 历史证据。当前目标仍是高质量个人 Beta MVP，不是商业发布放行。
 
 ## 安全、隐私与许可
 
@@ -74,12 +78,12 @@
 - [x] RSS/Atom 具备 HTTPS、DNS/SSRF、同源重定向、2 MiB、XML 实体与复杂度边界。
 - [x] Beta 已移除任意用户 RSS/Atom 输入；升级时删除旧偏好，新刷新以审核目录重建来源集合，不再请求缓存中的旧来源。
 - [x] Provider 在网络之前比较完整不可变审核描述；目录外、同 ID 伪造、端点/许可变更或禁用的描述均返回 `licenseNotPermitted`，自动化证据确认 DNS resolver 与 HTTP client 调用数均为零。
-- [x] 本地模型、loopback AI 与资讯 narrative 生产路径已移除。
+- [x] 本地模型、Ollama、loopback AI 与资讯 narrative 生产路径已移除。
 - [x] 资讯只保存与展示确定性事实；旧 narrative 仅保留解码兼容且新编码省略。
 - [x] 情报缓存使用独立 Keychain 密钥、ChaChaPoly、SHA-256 密文指纹、owner-only 权限与跨实例 CAS 锁；清除操作不影响账本和行情缓存。
 - [x] 双层本地诊断仅保存在当前 Mac：固定统一日志事件 + 独立加密 `diagnostics.enc`；最近 100 条、无复制/分享/导出，且备份和可读导出均排除诊断。
 - [ ] 发行当天重新复核所有启用来源条款、端点与 User-Agent 联系方式。
-- [x] 独立安全审查覆盖 `ecb0031^..f567794`，确认没有硬编码密钥、隐蔽抓取、明文情报或云端回退；无 Critical、Important 或 Minor 发现。
+- [x] 历史官方资讯安全审查覆盖 `ecb0031^..f567794`，确认没有硬编码密钥、隐蔽抓取或明文情报；该审查早于 OpenAI 云端 MVP，不能替代本批最终隐私/安全复核。
 
 2026-07-12 官方来源专项还覆盖旧自定义来源删除、缓存来源按审核目录对账、商业展示许可默认值、精确端点固定、公共 HTTPS/SSRF/DNS/同源重定向策略、加密情报仓库、loopback-only Ollama 和刷新服务的 fail-closed 行为；47 项测试、8 个套件全部通过。独立审查随后复核提交范围 `ecb0031^..f567794`，未发现 Critical、Important 或 Minor 问题，因而关闭上方独立安全审查项。
 
@@ -92,10 +96,10 @@
 - VoiceOver：不适用（用户明确不要求该能力，不作为发布门禁）。
 - [x] 缓存损坏先显示错误，只有显式操作才允许重建；用户清除后仓库可继续保存。
 - [x] 离线、部分失败、过期关系与未授权来源均有显式降级状态。
-- [x] 独立代码审查无 Critical 或 Important 发现。
+- [x] 当前最终文档/证据 diff 的独立产品范围、隐私安全和代码质量审查均 READY，且无 Critical 或 Important；详细专项计数见上方当前批次。
 - [x] 原创 App 图标、版本号、公开支持入口、隐私政策与 EULA 草案已纳入仓库。
-- [x] 当前顾问契约树的本地 arm64-only ad-hoc Release 包已通过包内校验、架构检查和严格深度签名验证。该模式隔离使用 `Prism Development` 数据目录与 owner-only 开发密钥文件，不作为正式 Developer ID、notarization 或干净 Mac 安全验收。
-- [x] 2026-07-12 此前官方资讯边界当时树的本地发行包真实进程保持运行并创建一个 AppKit 窗口；实时统一日志捕获到账本、行情和日报固定事件，未出现业务字段或崩溃。该历史结果尚未归因到当前顾问契约树。桌面控制桥读取窗口时关闭；用户同意当前个人 Beta 迭代先采用日志验收并在发现 UI 问题后反馈，因此截图项仍保持未勾选，也不据此放行商业发布。
+- [x] 当前云端 MVP 最终树的本地 arm64-only ad-hoc Release 包已通过包内、架构和严格深度签名验证；仅用于本地验证，不是 Developer ID、notarized 或干净 Mac 发行证据。
+- [x] 当前云端 MVP `build_and_run.sh --verify` 的 build、launch 与 `pgrep` 通过。另有一次单独手工日志窗口观察到四项固定事件 succeeded 且未观察到 Prism 自有 fault；系统 AppIntents Code 4097 为非阻断环境噪声。该日志观察不是脚本门禁。截图按用户决定跳过且仍不据此放行商业发布。
 - [x] 正式代码路径的 Data Protection Keychain 查询禁止隐式交互并在后台执行；API Key 与账本/缓存密钥采用相同策略。
 - [ ] Developer ID profile 已嵌入且授权 application/team identifier，并在干净 Mac 完成 Data Protection Keychain 新建、重启读取与删除 smoke test。
 - [ ] 发行方已完成隐私政策、EULA、法律主体和公开 URL 的最终法律审阅。
@@ -103,4 +107,4 @@
 
 ## 当前结论
 
-**未达到商业发布放行状态。** 代码提交 `34a5512` 对应代码树（此后仅有文档提交）的三组专项共 30 项、Debug/Release/ASan/TSan 全量各 798 项测试/90 个套件、五个独立 Release 性能门以及 arm64-only 本地包与严格签名验证均已通过；两个 sanitizer 退出码为 0 且无报告。此前官方资讯边界当时树的真实进程/日志验收仍只属于历史证据，本次没有重新执行；截图按用户决定暂缓。完整顾问 Provider、加密归档与 UI、视觉与键盘交互验收、发行日来源条款复核、法律审阅、Developer ID、notarization/stapling 与干净 Mac 验收仍未完成。所有未勾选项完成前不得描述为可商业发布。
+**已完成 OpenAI BYOK 手动顾问的个人 Beta MVP 实现、当前树自动化收口和三路独立审查，但未达到商业发布放行状态。** Debug、Release、ASan、TSan 均为 958 项/107 套件零失败；性能门、本地 arm64 包、严格 ad-hoc codesign，以及 `--verify` 的 build/launch/`pgrep` 均通过。产品范围、隐私安全和代码质量审查均 READY 且无 Critical / Important；这不等于法律或商业发布批准。另记录一次非自动化、配置相关的手工日志 smoke，不把它描述为脚本门禁。截图按用户决定跳过。完整历史/导出、每日自动生成、资讯联合分析、Account 模型、高级负债预测、发行日来源与 OpenAI 条款复核、法律审阅、Developer ID、notarization/stapling 和干净 Mac 验收仍开放或延后；所有商业发布门禁完成前不得描述为可商业发布。

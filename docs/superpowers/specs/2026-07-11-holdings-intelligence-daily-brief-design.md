@@ -1,5 +1,7 @@
 # Prism 持仓情报与每日简报设计
 
+> **SUPERSEDED（仅限 Ollama / 本地 narrative 部分）。** 资讯获取、许可、安全与确定性事实简报仍适用；Ollama、本地模型、narrative 和资讯联合 AI 分析已退役。当前云端顾问以 [云端设计](2026-07-12-openai-cloud-advisor-mvp-design.md) 与 [实施计划](../plans/2026-07-12-openai-cloud-advisor-mvp.md) 为准。本文件不重写，以保留历史记录。
+
 **日期：** 2026-07-11
 
 **状态：** 已批准，待实施计划

@@ -1,5 +1,7 @@
 # Prism Beta 官方资讯来源限定设计
 
+> **SUPERSEDED（仅限 Ollama / “无云端 AI”表述）。** 官方来源 allowlist 与网络安全设计仍适用；本地模型路径已移除，云端顾问不接收资讯。当前顾问边界见 [云端设计](2026-07-12-openai-cloud-advisor-mvp-design.md) 与 [实施计划](../plans/2026-07-12-openai-cloud-advisor-mvp.md)。本文件其余原文作为历史记录保留。
+
 **日期：** 2026-07-12  
 **状态：** 待书面确认  
 **适用版本：** 个人日常使用的高质量 macOS Beta

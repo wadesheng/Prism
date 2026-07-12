@@ -1,5 +1,7 @@
 # Prism Developer ID 直发设计
 
+> **SUPERSEDED（仅限本地模型 / 无云端 AI 披露）。** 分发、签名与 Keychain 设计仍适用；当前产品采用 OpenAI Responses API-only BYOK 顾问，详见 [云端设计](2026-07-12-openai-cloud-advisor-mvp-design.md) 与 [实施计划](../plans/2026-07-12-openai-cloud-advisor-mvp.md)。旧 AI 文案仅保留为历史记录。
+
 - 状态：已确认实施
 - 日期：2026-07-11
 - 首发渠道：Developer ID 官网直发

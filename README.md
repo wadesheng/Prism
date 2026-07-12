@@ -21,20 +21,26 @@ Prism 是一款面向 macOS 的本地优先个人财务分析、持仓情报与�
 - 本地提醒中心覆盖理财到期、保险续期、目标复核、应急金不足、配置越界和数据过期；可选 macOS 通知只显示待复核数量；
 - 可显式启用 macOS 登录项，让 Prism 在登录后运行并更新日报与提醒；
 - 经审核的官方来源、保留期与独立资讯缓存管理；Beta 不接受任意自定义 RSS/Atom 地址。
+- 使用个人 OpenAI API Key 手动生成脱敏财务顾问报告，经严格结构验证和本地确定性模板渲染后，仅在当前 Mac 加密保存最近一份。
 
 Prism 永远不提供银行或券商直连、自动交易、具体证券推荐、税务申报或家庭多成员协作。
 
 ## 云端财务顾问状态
 
-当前树已保留 Provider 无关的安全契约基础：把确定性分析报告投影为脱敏、规范化且带摘要的顾问输入；严格解码不受信任的报告候选；再用创建该候选时的精确受信输入、证据目录和独立请求/响应模型审计元数据验证，验证后才得到可使用的报告领域对象。根顾问输入只允许受信 `AdvisorInputBuilder` 构造并且仅可编码，不接受外部 JSON 解码。完整证据夹具固定覆盖 66 个白名单指标，其中 25 个为压力测试指标；置信度上限取完整性、新鲜度和一致性三个上限的最小值。
+当前 Beta 已实现 OpenAI Responses API-only 的手动财务顾问：在“设置 → 云分析”保存用户自己的 OpenAI API Key、测试连接；在“分析”页手动生成并查看报告。固定 Provider 为 `openai.responses`，固定模型为 `gpt-5.6-terra`。API 用量和费用计入用户自己的 OpenAI 账户；API Key 使用独立 Data Protection Keychain 项目，仅留在当前 Mac 且不通过 iCloud 同步。
 
-本地模型与每日资讯解释路径已经移除；每日资讯只生成并展示确定性事实简报。OpenAI Responses API 的 BYOK Provider、当前 Mac 加密报告保存与手动生成 UI 将在后续批次分别实现和验收。
+发送内容是由受信 Builder 生成的脱敏结构化聚合输入：根版本/修订/公式/报告币种/生成时间/规范摘要/字段清单，66 个白名单匿名指标，类别配置，匿名目标，确定性类别计划引用，数据缺口和置信上限。首版资讯 ID 固定为空。Prism 不发送资产名称、证券代码、交易明细、账户信息、备注、本地路径、API Key 或其他凭据。完整发送结构可在应用的顾问说明中展开查看。
+
+请求明确设置 `store:false`、`background:false`、`stream:false` 和空工具列表，并拒绝全部重定向；这不等同于保证 OpenAI 的所有数据保留均关闭，仍适用 OpenAI 的滥用监控和组织数据策略。云端只返回严格结构化的模板/证据候选，全部中文文案和数值由 Prism 在本地确定性渲染并再次验证。
+
+最近一份验证后报告以容量 1 的独立加密文件 `Application Support/Prism/advisor-latest.enc` 保存在当前 Mac，不进入账本备份或 JSON/CSV 导出。生成只由用户手动触发，不存在每日自动顾问调度，也不联合资讯分析。本地模型、Ollama 和资讯 narrative 路径已移除；资讯只生成确定性事实简报。
 
 ## 隐私与数据边界
 
 - 财务账本：`Application Support/Prism/prism.sqlite3`，本地加密 SQLite；
 - 行情缓存：`Application Support/Prism/market-cache.enc`，独立密钥；
 - 资讯缓存：`Application Support/Prism/intelligence-cache.enc`，独立密钥与 ChaChaPoly；
+- 最近云端顾问报告：`Application Support/Prism/advisor-latest.enc`，容量 1、独立密钥与 ChaChaPoly；
 - 正式签名发行包的密钥保存在 macOS Data Protection Keychain 且不通过 iCloud 同步。
 
 数据来源许可记录见 [行情来源](docs/DATA_PROVIDER_LICENSES.md) 与 [资讯来源](docs/compliance/intelligence-sources.md)。
@@ -45,7 +51,7 @@ Prism 永远不提供银行或券商直连、自动交易、具体证券推荐�
 
 ## 加密备份
 
-在“设置 → 数据”中创建或恢复 `.prismbackup`。备份包含完整财务账本（含估值方式、来源和备注）、汇率、分析输入、导入审计、周期报告历史和行动计划历史，不包含可重建的行情/资讯缓存、Provider API Key 或应用偏好。口令至少 12 个 UTF-8 字节；Prism 不保存口令，遗失后无法恢复。恢复会先验证并显示摘要，只有再次确认后才创建一个新的本地账本修订。
+在“设置 → 数据”中创建或恢复 `.prismbackup`。备份包含完整财务账本（含估值方式、来源和备注）、汇率、分析输入、导入审计、周期报告历史和行动计划历史，不包含可重建的行情/资讯缓存、最近云端顾问报告、Provider API Key 或应用偏好。口令至少 12 个 UTF-8 字节；Prism 不保存口令，遗失后无法恢复。恢复会先验证并显示摘要，只有再次确认后才创建一个新的本地账本修订。
 
 ## 可读账本导出
 
@@ -54,7 +60,7 @@ Prism 永远不提供银行或券商直连、自动交易、具体证券推荐�
 - 完整 JSON：版本化、排序且带毫秒级 ISO 8601 时间，包含财务账本、估值方式/来源/备注、汇率、分析输入、导入历史、周期报告历史和行动计划历史；
 - 完整 CSV：包含便于电子表格查看的资产、全部估值和负债行，并在 `completeSnapshot` 行的 `detailsJSON` 字段中精确保留完整账本及估值方式、来源和备注。
 
-两个格式都不包含行情/资讯缓存、Provider API Key 或应用偏好。它们是未加密明文文件，适合数据检查和迁移，但不能替代可恢复的加密 `.prismbackup`；请只保存到可信位置。CSV 使用 UTF-8、RFC 4180 和 CRLF，并对可能被电子表格解释为公式的文本添加安全前缀。
+两个格式都不包含行情/资讯缓存、最近云端顾问报告、Provider API Key 或应用偏好。它们是未加密明文文件，适合数据检查和迁移，但不能替代可恢复的加密 `.prismbackup`；请只保存到可信位置。CSV 使用 UTF-8、RFC 4180 和 CRLF，并对可能被电子表格解释为公式的文本添加安全前缀。
 
 ## 周期报告中心
 
@@ -107,6 +113,8 @@ swift test
 swift build -c release
 ```
 
+2026-07-13 当前云端 MVP 最终树的 Debug、Release、Address Sanitizer 与 Thread Sanitizer 均为 958 项测试、107 个套件、零失败；五进程性能门、本地 arm64-only ad-hoc 包和严格签名验证通过。`build_and_run.sh --verify` 只验证 build、launch 与 `pgrep`；另有一次配置相关的手工统一日志观察记录，不是自动化脚本门禁。截图按用户决定跳过；这些结果不等于 Developer ID、公证、法律或商业发布验收完成。
+
 ## 运行
 
 ```bash
@@ -125,4 +133,4 @@ swift build -c release
 
 `--local` 生成带版本、图标和 Hardened Runtime 的 ad-hoc 签名包。为避免无 provisioning profile 的构建阻塞或误用正式数据，它把账本与缓存隔离到 `Application Support/Prism Development`，并使用仅供开发验证的 owner-only 本地密钥文件；它不能对外分发，也不能替代真实 Data Protection Keychain 验收。Developer ID 签名、公证和干净 Mac 验收流程见 [发行手册](docs/release/developer-id-runbook.md)。隐私政策与 EULA 草案位于 [docs/legal](docs/legal)，正式发布前仍需发行方法律审阅。
 
-详细产品需求见 [Prism 个人财务决策系统需求设计](docs/superpowers/specs/2026-07-10-prism-personal-finance-design.md)。Phase D 发布状态见 [持仓情报商业发布门禁](docs/release/phase-d-intelligence-gate.md)。
+详细产品需求见 [Prism 个人财务决策系统需求设计](docs/superpowers/specs/2026-07-10-prism-personal-finance-design.md)。Phase D 发布状态见 [持仓情报与 OpenAI 云端顾问发布门禁](docs/release/phase-d-intelligence-gate.md)。

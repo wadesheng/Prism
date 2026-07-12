@@ -25,9 +25,15 @@ struct AdvisorReportLockPolicy: Sendable {
     static let standard = AdvisorReportLockPolicy(maximumAttempts: 500, retryMicroseconds: 10_000)
     let maximumAttempts: Int
     let retryMicroseconds: useconds_t
-    init(maximumAttempts: Int, retryMicroseconds: useconds_t) {
+    let contentionObserver: (@Sendable (Int) -> Void)?
+    init(
+        maximumAttempts: Int,
+        retryMicroseconds: useconds_t,
+        contentionObserver: (@Sendable (Int) -> Void)? = nil
+    ) {
         self.maximumAttempts = max(1, maximumAttempts)
         self.retryMicroseconds = retryMicroseconds
+        self.contentionObserver = contentionObserver
     }
 }
 
@@ -1095,6 +1101,7 @@ private final class AdvisorReportAdvisoryFileLock {
                     Darwin.close(opened)
                     throw EncryptedLatestAdvisorReportRepositoryError.lockTimeout
                 }
+                policy.contentionObserver?(attempts)
                 Darwin.usleep(policy.retryMicroseconds)
                 continue
             }

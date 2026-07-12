@@ -1,5 +1,7 @@
 # Developer ID Distribution Implementation Plan
 
+> **SUPERSEDED（仅限本地模型 / 无云端 AI 披露）。** 分发实现历史继续有效；当前云端顾问与 Keychain 边界见 [云端 MVP 计划](2026-07-12-openai-cloud-advisor-mvp.md) 和 [设计](../specs/2026-07-12-openai-cloud-advisor-mvp-design.md)。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Produce a versioned, branded, Hardened Runtime macOS app bundle with deterministic local validation and parameterized Developer ID notarization.

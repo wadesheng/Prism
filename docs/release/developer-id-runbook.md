@@ -2,6 +2,8 @@
 
 本手册面向发行负责人。普通开发运行不需要 Developer ID 或公证；只有准备向其他 Mac 分发时才执行真实签名流程。
 
+当前 OpenAI BYOK 云端顾问版本仍是个人 Beta MVP，不是已完成商业发行验收的版本。截图按用户决定暂缓；法律审阅、OpenAI 当日数据边界、Developer ID、公证、stapling 和干净 Mac 验收完成前不得对外发布。
+
 ## 1. 三种产物状态
 
 | 状态 | 命令 | 可否对外发布 |
@@ -12,7 +14,7 @@
 
 所有产物位于 `dist/release/`，主二进制仅包含 Apple Silicon `arm64`，不支持 Intel Mac。脚本不会读取或保存 Apple ID、密码、私钥或 API key。
 
-当前 `0.1.0` 是首个商业发行格式。`--local` 与普通开发构建使用隔离的 `Application Support/Prism Development` 数据目录，以及账本、行情缓存、资讯缓存和本地诊断四个权限严格的开发密钥文件；Provider API Key 仍不允许落入文件。Developer ID 发行包使用 `Application Support/Prism` 与 Apple 推荐的 Data Protection Keychain，要求签名中的 application/team identifier 由嵌入的 Developer ID provisioning profile 授权。两类数据不会自动互相读取或迁移。早期开发包曾使用传统本机 Keychain；若需要保留其数据，应先使用创建该数据的旧开发包完成受控导出。不得通过清空目录伪造迁移成功。
+当前 `0.1.0` 是首个商业发行格式。`--local` 与普通开发构建使用隔离的 `Application Support/Prism Development` 数据目录，以及账本、行情缓存、资讯缓存、云端顾问最新报告和本地诊断五个权限严格的开发密钥文件；Provider API Key（包括独立 OpenAI 顾问 Key）仍不允许落入文件。Developer ID 发行包使用 `Application Support/Prism` 与 Apple 推荐的 Data Protection Keychain，要求签名中的 application/team identifier 由嵌入的 Developer ID provisioning profile 授权。OpenAI 顾问 Key、顾问报告密钥和其他 Provider/存储密钥使用不同 service。两类数据不会自动互相读取或迁移。早期开发包曾使用传统本机 Keychain；若需要保留其数据，应先使用创建该数据的旧开发包完成受控导出。不得通过清空目录伪造迁移成功。
 
 ## 2. 准备签名 identity
 
@@ -85,6 +87,8 @@ codesign -dvvv --entitlements - --xml dist/release/Prism.app
 
 签名模式会生成 `dist/release/Prism-0.1.0-1.zip`，但没有公证 ticket，不能作为最终下载文件。
 
+2026-07-13 当前云端 MVP 已执行本地结构验证：`package_release --local` 通过；`file` 为 Mach-O 64-bit arm64，`lipo` 仅返回 `arm64`，严格 codesign 验证有效并满足 designated requirement。`build_and_run.sh --verify` 也通过，但它只验证 build、launch 与 `pgrep`，不读取日志或自动判断 fault。四项固定 succeeded 事件与未观察到 Prism 自有 fault 来自随后单独执行的一次手工 `/usr/bin/log show` 时间窗，受当时账本/配置影响；证据见 [2026-07-13 手工日志 smoke](evidence/2026-07-13-openai-advisor-mvp-log-smoke.md)。这些结果仍是 ad-hoc local 证据，不能勾选下面的 Developer ID、公证、stapling、Gatekeeper 或干净 Mac 项。
+
 ## 6. 公证、stapling 与最终归档
 
 ```bash
@@ -112,7 +116,10 @@ xcrun notarytool log "$SUBMISSION_ID" --keychain-profile "Prism-Notary"
 1. 从真实发布地址下载最终 ZIP，不使用 AirDrop 或本地文件共享替代下载路径。
 2. 解压后检查 `xattr -l Prism.app`，确认下载隔离属性存在。
 3. 双击启动并确认 Gatekeeper 没有“开发者无法验证”或“应用已损坏”提示。
-4. 完成新建账本、退出后重开并读取账本、API Key 新建/读取/删除、CSV 选择、官方来源失败降级和事实简报 smoke test；任一 Keychain 操作出现 `errSecMissingEntitlement` 都必须停止发布。
-5. 退出并重新打开，确认本地加密数据仍可读取。
+4. 完成新建账本、退出后重开并读取账本、行情 Provider API Key 新建/读取/删除、CSV 选择、官方来源失败降级和事实简报 smoke test；任一 Keychain 操作出现 `errSecMissingEntitlement` 都必须停止发布。
+5. 在“设置 → 云分析”保存个人 OpenAI API Key、测试固定 `gpt-5.6-terra` 连接；确认 UI 披露 BYOK 费用、完整字段路径/类型/允许的匿名 metric ID、会发送脱敏数值/日期/布尔/枚举但不提供当前 exact 数值预览、`store:false` 但不保证 OpenAI 全部保留关闭，以及不发送名称/代码/交易/账户/备注/路径。
+6. 在“分析”页手动生成报告；确认只在点击后请求、不会由资讯或调度自动触发，报告由本地模板显示并在退出重开后从当前 Mac 的容量 1 加密文件恢复。
+7. 删除 OpenAI API Key，确认在途生成被取消但最近报告保留；执行彻底删除，确认 API Key、`advisor-latest.enc` 与独立报告密钥均删除且不会被晚到任务重建。
+8. 退出并重新打开，确认其余本地加密数据仍可读取。
 
 只有签名、公证、stapling、Gatekeeper 和上述 smoke test 均有当次发行证据时，才可勾选商业发布门禁。

@@ -37,7 +37,7 @@
 - Create: `Tests/PrismTests/AdvisorCandidateValidatorTests.swift`
 - Create: `Tests/PrismTests/AdvisorTemplateRendererTests.swift`
 
-- [ ] **Step 1: Preserve the recorded RED/GREEN evidence and inspect the current uncommitted diff**
+- [x] **Step 1: Preserve the recorded RED/GREEN evidence and inspect the current uncommitted diff**
 
 The provider-neutral implementation already recorded RED for missing allocation IDs, Candidate DTOs, Renderer, guarded capability, and sealed finalization, then GREEN with 30 tests in 5 suites. Do not revert or rewrite it. Inspect every changed file and map the former 15 report-domain security tests to Report (11), Validator (2), and Renderer (2).
 
@@ -54,7 +54,7 @@ swift test --filter AdvisorAnalysisInputTests \
 
 Expected: 30 tests / 5 suites pass before cloud audit changes.
 
-- [ ] **Step 2: Write RED audit tests for the OpenAI-only contract**
+- [x] **Step 2: Write RED audit tests for the OpenAI-only contract**
 
 Add tests requiring exact provider ID and separate model identities:
 
@@ -79,7 +79,7 @@ Run: `swift test --filter 'AdvisorReportDomainTests|AdvisorCandidateValidatorTes
 
 Expected RED: current audit initializer accepts only `modelID` and hard-codes `ollama.local`.
 
-- [ ] **Step 3: Implement provider-neutral structured types and OpenAI audit metadata**
+- [x] **Step 3: Implement provider-neutral structured types and OpenAI audit metadata**
 
 Use this public shape:
 
@@ -105,7 +105,7 @@ Keep these enforced properties from the current diff:
 - `AdvisorReport.finalize(guarded:audit:)` is the only finalization path;
 - restore re-renders with the persisted renderer version and compares exact content.
 
-- [ ] **Step 4: Verify, independently review, and commit**
+- [x] **Step 4: Verify, independently review, and commit**
 
 Run the five focused suites, `swift test`, and `git diff --check`. Require separate specification and security/quality reviews with zero Critical/Important findings.
 
@@ -141,7 +141,7 @@ git commit -m "feat: structure and seal cloud advisor reports"
 - Modify: `Tests/PrismTests/AppBootstrapTests.swift`
 - Modify: `Tests/PrismTests/DistributionArchitectureTests.swift`
 
-- [ ] **Step 1: Write RED migration and architecture tests**
+- [x] **Step 1: Write RED migration and architecture tests**
 
 Require startup to remove all legacy preference keys:
 
@@ -159,7 +159,7 @@ Add architecture assertions that active `Sources/Prism`, onboarding, and setting
 
 Preserve one compatibility test: a schema-1 encrypted Intelligence state containing legacy narrative decodes, Presentation ignores it, and the next refresh saves facts-only briefs with `narrative:nil` and `aiPromptVersion:nil`.
 
-- [ ] **Step 2: Make Holdings Intelligence facts-only**
+- [x] **Step 2: Make Holdings Intelligence facts-only**
 
 Remove narrative generation from protocols, service, controller, presentation, and view. Keep legacy `DailyBrief` narrative Codable types/fields only to decode old encrypted state; never generate or display them. Rebuild retained briefs as facts-only during the next successful save.
 
@@ -173,7 +173,7 @@ func makeRefreshService(
 ) -> HoldingsIntelligenceService
 ```
 
-- [ ] **Step 3: Remove local-model settings, onboarding, and bootstrap injection**
+- [x] **Step 3: Remove local-model settings, onboarding, and bootstrap injection**
 
 Make onboarding three pages: privacy/network boundary, reporting currency, and five risk dimensions. Cloud API configuration is optional later and never blocks onboarding. Remove Ollama fields/methods from `IntelligencePreferences`; always delete the three legacy keys at initialization.
 
@@ -181,7 +181,7 @@ After removing the Ollama settings section, retain an explicit “应用资讯�
 
 Update privacy UI to say deterministic calculations remain local and only a manual OpenAI generation sends the documented safe projection.
 
-- [ ] **Step 4: Delete provider files, verify compatibility, review, and commit**
+- [x] **Step 4: Delete provider files, verify compatibility, review, and commit**
 
 Run:
 
@@ -206,7 +206,7 @@ Commit: `feat: remove local model capability`.
 - Create: `Tests/PrismTests/OpenAIAdvisorCredentialStoreTests.swift`
 - Create: `Tests/PrismTests/HTTPClientTests.swift`
 
-- [ ] **Step 1: Write RED credential-isolation tests**
+- [x] **Step 1: Write RED credential-isolation tests**
 
 Use a fixed account and independent service:
 
@@ -226,7 +226,7 @@ struct KeychainOpenAIAdvisorCredentialStore {
 
 Test save/read/delete, whitespace/control rejection, missing/locked/denied mapping, Data Protection Keychain, `WhenUnlockedThisDeviceOnly`, `synchronizable=false`, noninteractive reads, background access, redacted description, and no secret in errors. Prove Twelve Data and OpenAI accounts/services cannot read each other.
 
-- [ ] **Step 2: Implement the wrapper without duplicating Keychain code**
+- [x] **Step 2: Implement the wrapper without duplicating Keychain code**
 
 Wrap `KeychainProviderAPIKeyStore(service:)`; do not create a second Security client. The wrapper exposes only fixed-provider methods:
 
@@ -240,7 +240,7 @@ protocol OpenAIAdvisorCredentialManaging: Sendable {
 
 All UI-facing calls use detached/background helpers. A key-status probe returns only configured/missing/locked/error, never the key value.
 
-- [ ] **Step 3: Write RED redirect-policy tests and implement reject-all**
+- [x] **Step 3: Write RED redirect-policy tests and implement reject-all**
 
 Add:
 
@@ -253,7 +253,7 @@ public enum HTTPRedirectPolicy: Sendable {
 
 `URLSessionHTTPClient` defaults to `.sameOriginOnce` for existing RSS/market callers. OpenAI constructs it with `.rejectAll`. Test one same-origin 30x: default follows once, reject-all cancels and maps to `.invalidResponse`; cross-origin remains rejected in both modes.
 
-- [ ] **Step 4: Verify, review, and commit**
+- [x] **Step 4: Verify, review, and commit**
 
 Run credential, HTTP client, Provider API key regression, Complete Deletion regression, full tests, and `git diff --check`. Commit `feat: secure OpenAI advisor credentials` after two-stage review.
 
@@ -270,7 +270,7 @@ Run credential, HTTP client, Provider API key regression, Complete Deletion regr
 - Create: `Tests/PrismTests/OpenAIAdvisorRequestFactoryTests.swift`
 - Create: `Tests/PrismTests/OpenAIResponsesAdvisorProviderTests.swift`
 
-- [ ] **Step 1: Define RED provider contract tests**
+- [x] **Step 1: Define RED provider contract tests**
 
 Use these types:
 
@@ -297,11 +297,11 @@ public protocol AdvisorCandidateProviding: Sendable {
 
 `OpenAIResponsesAdvisorProvider` receives an `OpenAIAdvisorCredentialManaging` dependency and reads the Key only immediately before constructing a request. The result has no audit, validation status, catalog, guarded capability, final report, raw response, or response ID.
 
-- [ ] **Step 2: Implement bounded duplicate-key JSON preflight**
+- [x] **Step 2: Implement bounded duplicate-key JSON preflight**
 
 Write RED tests for valid JSON and duplicate semantic keys including `"id"`/`"\u0069d"`, invalid UTF-8, malformed escapes, depth >32, trailing bytes, and >128 KiB. Implement a byte-bounded parser used on extracted Candidate JSON before `JSONDecoder`.
 
-- [ ] **Step 3: Build and test dynamic Structured Outputs Schema**
+- [x] **Step 3: Build and test dynamic Structured Outputs Schema**
 
 The schema uses `$defs/$ref` so each exact input enum is declared once. Every object has `additionalProperties:false`; every property is required. Candidate has no prose, arbitrary IDs, numeric arguments, or news fields. Empty goal/allocation/proposal sets force corresponding arrays to `maxItems:0`, not `enum:[]`.
 
@@ -313,7 +313,7 @@ Test:
 - schema drift fails when a DTO/template changes;
 - nonempty `officialNewsItemIDs` causes request construction to fail closed.
 
-- [ ] **Step 4: Build exact request and privacy golden tests**
+- [x] **Step 4: Build exact request and privacy golden tests**
 
 Generation body must contain exactly the approved state-bearing fields:
 
@@ -334,7 +334,7 @@ Generation body must contain exactly the approved state-bearing fields:
 
 Reject fields for previous response, conversation, metadata, file/image, include, web/file/MCP tools, and nonempty news. Canonical input and complete request body each have a 64 KiB ceiling. Privacy fixtures must prove names, symbols, UUIDs, transactions, notes, sources, paths, account data, API Key, and normalized secret amounts are absent.
 
-- [ ] **Step 5: Implement Responses envelope and HTTP error handling**
+- [x] **Step 5: Implement Responses envelope and HTTP error handling**
 
 Use `POST /v1/responses`, `Authorization: Bearer`, 90-second timeout, reject-all redirect, no automatic retry, and 128 KiB response limit. Accept a completed response containing zero or more reasoning items and exactly one completed assistant message with exactly one `output_text`. Reject refusal, incomplete/failed status, API error, tool/function/web/file items, duplicate messages/text, unknown output types, model mismatch outside the allowlist, oversized Candidate, and malformed Candidate.
 
@@ -342,7 +342,7 @@ Map 401/403/429/408/5xx and `HTTPClientError` to the stable enum without preserv
 
 Connection test is `GET /v1/models/gpt-5.6-terra`, empty body, no financial input, same Keychain and redirect rules; require 200 and exact model identity.
 
-- [ ] **Step 6: Verify, review, and commit**
+- [x] **Step 6: Verify, review, and commit**
 
 Run all four new suites, Advisor domain suites, HTTP/Keychain regression, full tests, and `git diff --check`. Require spec then security/quality review. Commit `feat: add strict OpenAI advisor provider`.
 
@@ -357,7 +357,7 @@ Run all four new suites, Advisor domain suites, HTTP/Keychain regression, full t
 - Create: `Tests/PrismTests/EncryptedLatestAdvisorReportRepositoryTests.swift`
 - Create: `Tests/PrismTests/AdvisorReportKeyProviderTests.swift`
 
-- [ ] **Step 1: Write RED recovery-envelope tests**
+- [x] **Step 1: Write RED recovery-envelope tests**
 
 Use a typed record constructible only from a final report:
 
@@ -386,7 +386,7 @@ public struct AdvisorReportMetadata: Codable, Equatable, Sendable {
 
 Strictly validate keys, byte limits, dates, digests, revision, formula/renderer metadata, and consistency with the encoded report. `restore` must call `AdvisorReport.decode`; the record is not a new report trust root.
 
-- [ ] **Step 2: Define repository and key contracts**
+- [x] **Step 2: Define repository and key contracts**
 
 ```swift
 public protocol LatestAdvisorReportRepository: Sendable {
@@ -402,13 +402,13 @@ public protocol AdvisorReportKeyProvider: Sendable {
 
 Implement `FixedAdvisorReportKeyProvider` and `KeychainAdvisorReportKeyProvider`. Use `advisor-latest.enc`, `KeychainAdvisorReportKeyProvider.defaultService = "com.wadesheng.Prism.advisor-report-key"`, account `primary`, and development file `DevelopmentKeys/advisor-report.key`.
 
-- [ ] **Step 3: Implement and test authenticated capacity-one storage**
+- [x] **Step 3: Implement and test authenticated capacity-one storage**
 
 Follow existing hardened store properties: ChaChaPoly with schema/magic AAD, 0700 directory, 0600 regular file owned by current uid, reject symlinks/nonregular files, bounded ciphertext, advisory lock, unique temp file, fsync file + directory, atomic rename, cached ciphertext digest only after authenticated load, and idempotent clear.
 
 Test empty load, encrypted roundtrip/exact restore, second save replaces first, wrong key/tamper/unknown schema, size limits, symlink/permissions/uid checks, writer failure retaining the prior report, and clear. Assert plaintext report text, input digest, model IDs, and other recognizable fields do not appear in the file.
 
-- [ ] **Step 4: Verify, review, and commit**
+- [x] **Step 4: Verify, review, and commit**
 
 Run the three new suites plus existing encrypted repository/key suites, full tests, sanitizer-relevant focused tests, and `git diff --check`. Commit `feat: encrypt latest advisor report` after review.
 
@@ -418,7 +418,7 @@ Run the three new suites plus existing encrypted repository/key suites, full tes
 - Create: `Sources/Prism/Services/Advisor/AdvisorAnalysisService.swift`
 - Create: `Tests/PrismTests/AdvisorAnalysisServiceTests.swift`
 
-- [ ] **Step 1: Write RED success and exact-input tests**
+- [x] **Step 1: Write RED success and exact-input tests**
 
 The actor depends on provider, credential status, repository, pipeline/builders, clock, and current ledger reader:
 
@@ -466,17 +466,17 @@ let input = try AdvisorInputBuilder().build(
 
 Prove exact safe input reaches the Provider, Candidate is validated against it, caller constructs audit with both model IDs, final report saves once, and no raw Candidate/request/response is persisted.
 
-- [ ] **Step 2: Write RED concurrency/cancellation/race tests**
+- [x] **Step 2: Write RED concurrency/cancellation/race tests**
 
 Cover concurrent generate calls merging into one provider request; explicit cancellation; Key deletion/shutdown cancellation; Provider refusal/invalid Candidate no save; ledger revision/digest change after Provider no finalize/save; change during save causes clear and stale error; save failure does not publish; configuration fingerprint change invalidates; no automatic retry.
 
-- [ ] **Step 3: Write RED restore tests**
+- [x] **Step 3: Write RED restore tests**
 
 `restoreLatest` reads only encrypted final data. Use stored `generatedAt` and current ledger with `.empty` evidence to rebuild report/proposal/input. Return `.current(report)`, `.stale(metadata)`, or `.none`; corrupt storage is an explicit error. A revision/formula/digest mismatch never displays old body as current.
 
 Deleting only the OpenAI Key cancels generation but does not delete or hide a verified current/stale local report. Only complete local deletion clears both.
 
-- [ ] **Step 4: Implement actor and verify**
+- [x] **Step 4: Implement actor and verify**
 
 Use one retained `Task<AdvisorReport, Error>` with `defer` identity-safe clearing. Check `Task.checkCancellation()` before Keychain/network, after Provider, after validation, and after save. Rebuild the current input with the original `generatedAt` before finalize and again around persistence.
 
@@ -493,7 +493,7 @@ Run service, Provider, domain, store, and full tests; obtain two-stage review. C
 - Modify: `Tests/PrismTests/AppBootstrapTests.swift`
 - Modify: `Tests/PrismTests/CompleteLocalDataDeletionTests.swift`
 
-- [ ] **Step 1: Write RED controller-state tests**
+- [x] **Step 1: Write RED controller-state tests**
 
 Keep independent state so connection/generation errors never erase a report:
 
@@ -529,17 +529,17 @@ enum AdvisorUserError: Equatable {
 
 Test all states, API Key never retained/exposed after save, delete cancels but preserves report, connection failure preserves report, generation failure preserves prior report, restore current/stale, and shutdown waits for cancellation.
 
-- [ ] **Step 2: Add AppBootstrap runtime**
+- [x] **Step 2: Add AppBootstrap runtime**
 
 Add `advisorReportURL`, development/formal key selection, `AdvisorRuntime`, and `makeAdvisorRuntime` overloads. `SharedAppContext` owns Controller and isolated failure/preparing state. Advisor initialization occurs after ledger load/onboarding but never auto-generates.
 
 Store identity replacement, retry, app shutdown, and complete deletion call `await advisorController.shutdown()` before releasing runtime.
 
-- [ ] **Step 3: Extend complete deletion exactly**
+- [x] **Step 3: Extend complete deletion exactly**
 
 Add `KeychainAdvisorReportKeyProvider.defaultService` and `KeychainOpenAIAdvisorCredentialStore.service` to `PrismKeychainServices.all`. Storage-root deletion already covers `advisor-latest.enc` and development key. Test the exact service set and prove no in-flight task recreates storage after deletion.
 
-- [ ] **Step 4: Verify, review, and commit**
+- [x] **Step 4: Verify, review, and commit**
 
 Run Controller, Bootstrap, deletion, Keychain, repository, service, and full tests. Commit `feat: coordinate cloud advisor lifecycle` after review.
 
@@ -557,7 +557,7 @@ Run Controller, Bootstrap, deletion, Keychain, repository, service, and full tes
 - Create: `Tests/PrismTests/AdvisorAnalysisPresentationTests.swift`
 - Modify: `Tests/PrismTests/SettingsTests.swift`
 
-- [ ] **Step 1: Write RED presentation tests**
+- [x] **Step 1: Write RED presentation tests**
 
 Cover combined states with this priority:
 
@@ -570,21 +570,21 @@ Cover combined states with this priority:
 
 Map stable errors to concise Chinese copy without raw Provider text. Include disclosure that manual generation sends a deidentified aggregate to OpenAI, `store:false` does not override all platform retention policy, and cancellation may not prevent accepted API usage.
 
-- [ ] **Step 2: Build Cloud Advisor settings**
+- [x] **Step 2: Build Cloud Advisor settings**
 
 Create a dedicated Settings tab “云分析” containing `SecureField`, save/delete/test actions, fixed Provider/model, configured status, BYOK fee ownership, current-Mac report storage, and OpenAI data-policy link. Clear the draft immediately after save and never display the full stored Key.
 
-- [ ] **Step 3: Build Analysis card and report sections**
+- [x] **Step 3: Build Analysis card and report sections**
 
 Insert the card after the deterministic analysis header. Render missing-key, ready, generating/cancel, success, stale, and error/retry states. Report sections are conclusion, support, counterevidence, advantages, risks, gaps, scenario, category plans, triggers, and review conditions.
 
 Plan actions only open the existing `ActionPlanConfirmationView` when the current deterministic proposal contains the exact referenced task; otherwise disable with “数据已变化”. Never mutate ledger data from model output.
 
-- [ ] **Step 4: Wire navigation and lifecycle**
+- [x] **Step 4: Wire navigation and lifecycle**
 
 Pass the shared Controller through `ContentView` to `AnalysisView`; restore on Advisor runtime preparation. Use `SettingsLink` from the missing-key card. Do not schedule generation on launch, scene activation, timers, or app close.
 
-- [ ] **Step 5: Verify, review, and commit**
+- [x] **Step 5: Verify, review, and commit**
 
 Run presentation, settings, analysis, controller, and full tests. Perform log-based arm64 app launch and interaction smoke tests; screenshots remain waived. Obtain spec then UI/code-quality review. Commit `feat: add cloud advisor MVP interface`.
 
@@ -598,6 +598,7 @@ Run presentation, settings, analysis, controller, and full tests. Perform log-ba
 - Modify: `docs/legal/EULA.md`
 - Modify: `docs/release/developer-id-runbook.md`
 - Modify: `docs/release/phase-d-intelligence-gate.md`
+- Create: `docs/release/evidence/2026-07-13-openai-advisor-mvp-log-smoke.md`
 - Modify: `docs/compliance/intelligence-sources.md`
 - Modify: `docs/superpowers/specs/2026-07-10-prism-personal-finance-design.md`
 - Modify: `docs/superpowers/specs/2026-07-11-holdings-intelligence-daily-brief-design.md`
@@ -610,17 +611,17 @@ Run presentation, settings, analysis, controller, and full tests. Perform log-ba
 - Modify: `docs/superpowers/plans/2026-07-12-official-news-only-security.md`
 - Modify: `docs/superpowers/plans/2026-07-12-advisor-provider.md`
 
-- [ ] **Step 1: Update active product/privacy/legal copy**
+- [x] **Step 1: Update active product/privacy/legal copy**
 
 State cloud-only manual OpenAI analysis, exact deidentified fields, BYOK billing, Keychain isolation, `store:false` boundary, current-Mac encrypted latest report, no automatic generation, no news joint analysis, and permanent excluded capabilities. Remove current claims of local AI/no-cloud fallback.
 
 Do not rewrite historical design records. Add a visible superseded header that points to the approved cloud spec and this plan.
 
-- [ ] **Step 2: Record exact tests and residual gates**
+- [x] **Step 2: Record exact tests and residual gates**
 
 Document focused counts, full Debug/Release, sanitizer results, performance gates, arm64-only package/signature, and log smoke result. Keep screenshots, full history/export, automatic generation, news joint analysis, Account/debt work, legal review, Developer ID/notarization, and commercial release as open gates.
 
-- [ ] **Step 3: Run final verification**
+- [x] **Step 3: Run final verification**
 
 ```bash
 swift test
@@ -637,7 +638,7 @@ git diff --check
 
 Run residual scans over active code/docs for Ollama/local-model claims, raw API Key paths, `store:true`, automatic Advisor scheduling, Candidate prose fields, and unencrypted report storage.
 
-- [ ] **Step 4: Final independent review and commit**
+- [x] **Step 4: Final independent review and commit**
 
 Require product-scope, privacy/security, and code-quality reviews with zero Critical/Important findings. Commit `docs: record OpenAI advisor MVP evidence`.
 

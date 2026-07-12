@@ -1,6 +1,6 @@
 # Local Advisor Ollama Provider and Guarded Template Report Plan
 
-> **Status: superseded — do not execute.** Product direction changed to cloud API only. Continue with `2026-07-12-openai-cloud-advisor-mvp.md`; only the provider-neutral Candidate/Renderer work is retained.
+> **SUPERSEDED / 已取代 — DO NOT EXECUTE.** Product direction changed to OpenAI Responses API-only. Continue with [the cloud MVP plan](2026-07-12-openai-cloud-advisor-mvp.md) and [approved cloud design](../specs/2026-07-12-openai-cloud-advisor-mvp-design.md); only the already-adapted provider-neutral Candidate/Renderer work is retained. The Ollama details below are historical.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development task-by-task and superpowers:test-driven-development for every production change. Each task requires specification review before code-quality/security review.
 

@@ -1,5 +1,7 @@
 # Prism 完整本地财务顾问设计
 
+> **SUPERSEDED / 已取代 — 不再作为当前产品要求执行。** 2026-07-12 产品已改为 OpenAI Responses API-only 手动顾问 MVP；请以 [云端设计](2026-07-12-openai-cloud-advisor-mvp-design.md) 与 [实施计划](../plans/2026-07-12-openai-cloud-advisor-mvp.md) 为准。本文件仅保留历史决策记录。
+
 ## 1. 目标
 
 在现有确定性财务分析、官方资讯简报和 loopback-only Ollama 基础上，新增可归档、可审计、严格引用证据的本地财务顾问报告。报告解释用户整体财务状况、优势、风险、反证、数据缺口、压力情景、类别级计划和复核条件，但不计算新金额、不推荐具体证券、不自动创建计划或执行交易。

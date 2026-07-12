@@ -1,5 +1,7 @@
 # Official-News-Only Security Boundary Implementation Plan
 
+> **SUPERSEDED（仅限 Ollama 保留项与测试）。** 官方资讯 allowlist 工作仍有效；本地模型与 narrative 已移除，当前云端顾问不接收资讯。请以 [云端 MVP 计划](2026-07-12-openai-cloud-advisor-mvp.md) 和 [设计](../specs/2026-07-12-openai-cloud-advisor-mvp-design.md) 为准。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Remove arbitrary custom RSS/Atom inputs from Prism Beta and enforce an exact reviewed-source allowlist before DNS or HTTP work.
