@@ -1,5 +1,7 @@
 # Local Advisor Ollama Provider and Guarded Template Report Plan
 
+> **Status: superseded — do not execute.** Product direction changed to cloud API only. Continue with `2026-07-12-openai-cloud-advisor-mvp.md`; only the provider-neutral Candidate/Renderer work is retained.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development task-by-task and superpowers:test-driven-development for every production change. Each task requires specification review before code-quality/security review.
 
 **Goal:** Let the local model select financial conclusions, evidence relationships, counterevidence, scenarios, and category plans while structurally preventing model-authored security recommendations, transaction instructions, names, and numbers from entering a trusted report.
