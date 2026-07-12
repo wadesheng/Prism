@@ -34,7 +34,7 @@ swift test --filter AdvisorInputBuilderTests
 
 2026-07-12 代码提交 `34a5512` 对应代码树的新鲜证据：三条命令分别为 8 项/1 套件、15 项/1 套件、7 项/1 套件，合计 30 项测试、零失败；Debug 全量为 798 项测试、90 个套件、零失败。此后的提交只修改本文档与发布证据，不改变受测代码。`AdvisorAnalysisInput` 改为只有 Builder 可构造且不可解码后，此前 5 个根 decode 测试对应的入口已从生产 API 删除；当前 8 项根输入测试改为验证 Builder-only 构造、无 `Decodable` conformance、规范编码与摘要、边界及嵌套 wire 约束，不能把已删除的 5 项继续加进当前数量。报告候选的严格 decode 与受信再授权仍由 15 项报告领域测试覆盖。
 
-当前代码树（生产代码最近变更为 `34a5512`，此后仅有文档提交）尚未新鲜运行 `swift test -c release`；Builder-only 改动前顾问契约树的 Release 803 项/90 套件与五个独立 Release 性能门仅保留为历史证据，不能归因到当前代码树。必须重新运行 Release 与 `./script/run_performance_gates.sh` 后才能更新对应当前门禁。此前性能脚本首次在受限沙箱内因 SwiftPM 无法写入 `~/.cache/clang/ModuleCache` 而在首个基准编译前退出；同一命令在允许用户缓存写入的环境中完整重跑后通过，该环境权限失败不是产品或性能失败。
+当前代码树（生产代码最近变更为 `34a5512`，此后仅有文档提交）已新鲜运行 `swift test -c release`：798 项测试、90 个套件、零失败；`./script/run_performance_gates.sh` 的五个独立 Release 进程也全部通过，当前实测见下方性能表。Builder-only 改动前顾问契约树的 Release 803 项/90 套件与旧性能数值仍只保留为历史证据。此前性能脚本首次在受限沙箱内因 SwiftPM 无法写入 `~/.cache/clang/ModuleCache` 而在首个基准编译前退出；本次证据来自允许用户缓存写入环境中的完整成功重跑，该环境权限失败不是产品或性能失败。
 
 本批没有更新截图证据。用户已同意个人 Beta 先按日志和自动化验证、后续发现 UI 问题再反馈；浅色/深色/提高对比度截图以及完整键盘交互仍是开放的商业发布门禁。Provider、加密归档和顾问 UI 也仍为开放实现门禁，不能由本节契约测试代替。
 
@@ -78,14 +78,14 @@ swift test --filter AssetValuationHistoryPresentationTests
 
 ## 崩溃面与并发安全门禁
 
-2026-07-12 此前官方资讯边界当时树在 M4 / 48 GB、arm64 macOS 上以独立构建目录完成两次全量动态检查：
+2026-07-12 当前代码树在 M4 / 48 GB、arm64 macOS 上完成两次全量动态检查：
 
 ```bash
-swift test --scratch-path .build-asan --sanitize address
-swift test --scratch-path .build-tsan --sanitize thread
+swift test --sanitize=address
+swift test --sanitize=thread
 ```
 
-该官方资讯边界当时树的 Address Sanitizer 与 Thread Sanitizer 均为 734 项测试、83 个套件、零失败；运行期间没有报告越界访问、释放后使用、堆栈/堆内存错误或数据竞争。覆盖范围包含加密 SQLite、跨实例 CAS、开发密钥创建锁、诊断密钥轮换与初始化交错、市场/情报控制器调度、四类独立加密存储、提醒、备份恢复、周期报告、行动计划和本地诊断。当前顾问契约树尚未重新运行这两条 sanitizer 命令，因此不得把该历史结果归因到当前树。
+当前代码树的 Address Sanitizer 与 Thread Sanitizer 均为 798 项测试、90 个套件、零失败，命令退出码均为 0，运行期间没有 sanitizer 报告。覆盖范围包含加密 SQLite、跨实例 CAS、开发密钥创建锁、诊断密钥轮换与初始化交错、市场/情报控制器调度、四类独立加密存储、提醒、备份恢复、周期报告、行动计划、本地诊断及顾问契约。此前官方资讯边界当时树的 734 项/83 套件结果仅保留为历史证据。
 
 Sanitizer 结果只证明测试已执行路径没有触发其可检测的问题，不代表不存在逻辑错误，也不能替代长时间运行、低磁盘空间、系统休眠唤醒、真实 Keychain、UI 或签名包验收。新增并发、C API/unsafe 内存或持久化边界后必须重新运行对应 sanitizer。
 
@@ -100,7 +100,7 @@ Sanitizer 结果只证明测试已执行路径没有触发其可检测的问题�
 | Non-authoritative | 诊断失败不得回滚、重试或改变财务操作；界面明确显示记录不完整 |
 | Isolation | `.prismbackup`、完整 JSON/CSV 和单份报告 Markdown 不含诊断；完整删除覆盖诊断文件与第五个精确 Keychain 服务 |
 
-2026-07-12 此前官方资讯边界当时树的历史证据：Debug、Release、ASan 与 TSan 均为 734 项测试、83 个套件、零失败；官方五进程 Release 性能门禁通过。`./script/package_release.sh --local` 完成 Release 构建和本地包验证；产物为 arm64-only Mach-O，`codesign --verify --deep --strict` 退出 0，最终 `git diff --check` 通过。该当时树的 arm64-only 本地 Release 包也完成真实进程与固定日志事件验收：实时统一日志捕获到 `app_launched`、`ledger_opened`、`market_data_refreshed` 和 `daily_brief_generated`，每条只包含固定事件码、结果与 `failure=none`；AppKit 同时记录一个窗口已进入索引。Builder-only 改动前顾问契约树另有 Debug/Release 803 项测试/90 个套件与五进程性能门历史结果。代码提交 `34a5512` 对应代码树只新鲜重跑了 Debug 798 项/90 套件；此后的纯文档提交不改变该受测代码。Release、性能、ASan/TSan、重新打包、arm64/Hardened Runtime/严格签名及真实进程/日志均尚未重跑，不得把上述历史结果归因到当前代码树。桌面控制桥读取 Prism 窗口时关闭；用户同意个人 Beta 迭代先采用日志验收并在发现 UI 问题后反馈，因此视觉门禁仍未完成且不得据此放行商业发布。
+2026-07-12 当前代码树的新鲜证据：Debug、Release、ASan 与 TSan 均为 798 项测试、90 个套件、零失败，两个 sanitizer 命令退出码均为 0 且无报告；官方五进程 Release 性能门禁通过。`./script/package_release.sh --local` 完成 Release 构建和本地包验证；`dist/release/Prism.app` 的可执行文件经 `file` 验证为 Mach-O arm64，`lipo -archs` 只返回 `arm64`，`codesign --verify --deep --strict` 退出 0。此前官方资讯边界当时树的 734 项/83 套件及其真实进程与固定日志事件验收，以及 Builder-only 改动前顾问契约树的 803 项/90 套件，均只保留为历史证据；本次没有重新声称真实进程/日志或截图验收。桌面控制桥读取 Prism 窗口时关闭；用户同意个人 Beta 迭代先采用日志验收并在发现 UI 问题后反馈，因此视觉门禁仍未完成且不得据此放行商业发布。完整顾问 Provider、加密归档和顾问 UI 也仍未实现。
 
 专项命令：
 
@@ -342,6 +342,11 @@ Phase B 固定负载：
 | 2026-07-12 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | Builder-only 改动前顾问契约树历史基线；600k PBKDF2-HMAC-SHA256 + ChaChaPoly 账本备份往返，Release | seal 90.458 ms；open 90.940 ms；样本密文 2,612 bytes | 独立测试进程 | `./script/run_performance_gates.sh` |
 | 2026-07-12 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | Builder-only 改动前顾问契约树历史基线；10k CSV 资产行解析、指纹、提案与单次内存 CAS 应用，Release | 预览 2,257.023 ms；应用 12.683 ms | 独立测试进程 | `./script/run_performance_gates.sh` |
 | 2026-07-12 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | Builder-only 改动前顾问契约树历史基线；10k 资讯、50k 关系、365 份简报、500 条 RSS 与五次独立加密缓存往返，Release | 关系中位 1,760.624 ms、最慢 1,781.280 ms；简报中位 90.871 ms、最慢 98.780 ms；加密中位 317.007 ms、最慢 317.826 ms；保存中位 304.152 ms、最慢 305.613 ms；加载中位 12.018 ms、最慢 13.670 ms；冷加载 1,962.071 ms；RSS 中位 115.803 ms、最慢 120.432 ms；密文 30,612,498 bytes | 独立进程 max RSS 466,796,544 bytes | `./script/run_performance_gates.sh` |
+| 2026-07-12 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 当前顾问契约树；10k 交易（买/卖/费用）+ 5k 估值，Release，5 次 | 中位 22.388 ms；最慢 23.434 ms | 独立测试进程 | `./script/run_performance_gates.sh` |
+| 2026-07-12 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 当前顾问契约树；1k 映射持仓提案 + 10k 加密行情缓存，Release，5 次 | 应用刷新中位 20.235 ms、最慢 20.989 ms；加密缓存中位 335.295 ms、最慢 337.550 ms | 独立测试进程 | `./script/run_performance_gates.sh` |
+| 2026-07-12 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 当前顾问契约树；600k PBKDF2-HMAC-SHA256 + ChaChaPoly 账本备份往返，Release | seal 88.708 ms；open 87.882 ms | 独立测试进程 | `./script/run_performance_gates.sh` |
+| 2026-07-12 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 当前顾问契约树；10k CSV 资产行解析、指纹、提案与单次内存 CAS 应用，Release | 预览 2,217.174 ms；应用 12.578 ms | 独立测试进程 | `./script/run_performance_gates.sh` |
+| 2026-07-12 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 当前顾问契约树；10k 资讯、50k 关系、365 份简报与五次独立加密缓存往返，Release | 关系中位 1,761.521 ms、最慢 1,778.961 ms；简报中位 93.328 ms、最慢 96.183 ms；加密中位 316.551 ms、最慢 320.528 ms；保存中位 304.642 ms、最慢 308.737 ms；加载中位 11.905 ms、最慢 13.790 ms；冷加载 1,950.940 ms | RSS 中位 113.678 ms、最慢 115.887 ms；独立进程 max RSS 466,583,552 bytes | `./script/run_performance_gates.sh` |
 
 内存数据来自已缓存 Release 构建的第二次运行，避免把 Swift 编译器的峰值计入应用基准。首次含编译运行的引擎中位延迟为 22.172 ms，与缓存运行一致。
 
@@ -349,7 +354,7 @@ Phase C 基准同样使用已缓存的 Release 测试包。刷新路径覆盖 Pr
 
 ## macOS 运行时验收
 
-历史局部基线（2026-07-11，后由此前官方资讯边界当时树的 2026-07-12 包与日志证据取代）：八个已实现工作区按侧栏顺序提供 `⌘1`…`⌘8` 菜单快捷键，映射唯一性和类型安全的选择路由由 `SettingsTests` 覆盖；当时 arm64 本地发布包通过结构校验并能保持进程启动。这些包与运行证据均尚未在当前顾问契约树重跑。该段仅保留为历史记录；桌面控制桥在验收期间断开，未形成可复核的完整截图与交互记录，因此下列首次引导、精确窗口尺寸、明暗/高对比度、Settings 和完整焦点顺序验收仍均不标记完成。
+历史局部基线（2026-07-11，后由此前官方资讯边界当时树的 2026-07-12 包与日志证据取代）：八个已实现工作区按侧栏顺序提供 `⌘1`…`⌘8` 菜单快捷键，映射唯一性和类型安全的选择路由由 `SettingsTests` 覆盖；当时真实进程保持运行。本次当前顾问契约树已重新打包并验证本地包为 arm64-only 且严格签名有效，但没有重新执行真实进程/日志验收。桌面控制桥在验收期间断开，未形成可复核的完整截图与交互记录，因此下列首次引导、精确窗口尺寸、明暗/高对比度、Settings 和完整焦点顺序验收仍均不标记完成。
 
 1. 以全新空账本启动，完成四步首次引导；确认不能绕过保存关闭，引导前没有外部运行时启动，完成后币种与风险画像只增加一个 revision。再以已有账本启动，确认不重复显示。
 2. 从加密本地账本启动，确认主窗口、侧边栏和工具栏可用。
