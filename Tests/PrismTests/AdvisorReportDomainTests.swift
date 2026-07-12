@@ -14,8 +14,7 @@ struct AdvisorReportDomainTests {
     @Test("complete validated report canonicalizes and round trips")
     func completeRoundTrip() throws {
         let input = try makeInput()
-        let catalog = try AdvisorEvidenceCatalog(input: input)
-        let report = try makeReport(catalog: catalog, trustedInput: input)
+        let report = try makeReport(input: input)
 
         #expect(report.schemaVersion == 1)
         #expect(report.support.map(\.id) == ["support:a", "support:z"])
@@ -31,14 +30,61 @@ struct AdvisorReportDomainTests {
         try report.validate(against: input)
 
         let encoded = try JSONEncoder().encode(report)
-        let decoded = try JSONDecoder().decode(AdvisorReport.self, from: encoded)
+        let decoded = try AdvisorReport.decode(
+            from: encoded, against: input, audit: report.audit
+        )
         #expect(decoded == report)
+    }
+
+    @Test("wire decoding yields only an untrusted candidate until trusted validation")
+    func candidateTrustBoundary() throws {
+        #expect(!(AdvisorReport.self is any Decodable.Type))
+        let input = try makeInput()
+        let candidateData = try candidateJSON(
+            conclusionMetricIDs: ["metric:forged"]
+        )
+        let candidate = try JSONDecoder().decode(AdvisorReportCandidate.self, from: candidateData)
+        #expect(throws: AdvisorReportError.self) {
+            try candidate.validate(
+                against: input,
+                audit: audit(digest: input.canonicalDigest)
+            )
+        }
+    }
+
+    @Test("candidate decoding is strict, bounded, canonical, and rejects claimed audit")
+    func candidateStructuralBoundary() throws {
+        let validData = try candidateJSON(conclusionMetricIDs: [metricA])
+        let validObject = try #require(
+            JSONSerialization.jsonObject(with: validData) as? [String: Any]
+        )
+        _ = try JSONDecoder().decode(AdvisorReportCandidate.self, from: validData)
+
+        var claimedAudit = validObject
+        claimedAudit["audit"] = ["validationStatus": "validated"]
+        #expect(throws: (any Error).self) { try decodeCandidate(claimedAudit) }
+
+        var noncanonical = validObject
+        var reversed = noncanonical["support"] as! [[String: Any]]
+        reversed.reverse()
+        noncanonical["support"] = reversed
+        #expect(throws: AdvisorReportError.self) { try decodeCandidate(noncanonical) }
+
+        var oversized = validObject
+        let one = try #require((oversized["advantages"] as? [[String: Any]])?.first)
+        oversized["advantages"] = Array(repeating: one, count: 20) + [["poison": true]]
+        do {
+            _ = try decodeCandidate(oversized)
+            Issue.record("expected candidate bound failure")
+        } catch let error as AdvisorReportError {
+            #expect(error == .invalidCollection("advantages"))
+        }
     }
 
     @Test("trusted input rejects a self-consistent forged catalog and synchronized references")
     func trustedInputIsAuthorizationRoot() throws {
         let input = try makeInput()
-        let report = try makeReport(catalog: AdvisorEvidenceCatalog(input: input))
+        let report = try makeReport(input: input)
         var root = try jsonObject(report)
         var catalog = root["catalog"] as! [String: Any]
         catalog["allowedMetricIDs"] = [metricA, metricB, "metric:forged"]
@@ -48,32 +94,29 @@ struct AdvisorReportDomainTests {
         conclusion["metricIDs"] = ["metric:forged"]
         root["conclusion"] = conclusion
 
-        let forged = try decode(root)
         #expect(throws: AdvisorReportError.self) {
-            try forged.validate(against: input)
+            try decode(root, against: input)
         }
     }
 
     @Test("catalog binds revision and formula to trusted input")
     func trustedRevisionAndFormula() throws {
         let input = try makeInput()
-        let report = try makeReport(catalog: AdvisorEvidenceCatalog(input: input))
+        let report = try makeReport(input: input)
         var revisionRoot = try jsonObject(report)
         var revisionCatalog = revisionRoot["catalog"] as! [String: Any]
         revisionCatalog["sourceLedgerRevision"] = 8
         revisionCatalog["integrityDigest"] = try independentCatalogDigest(revisionCatalog)
         revisionRoot["catalog"] = revisionCatalog
         revisionRoot["sourceLedgerRevision"] = 8
-        let forgedRevision = try decode(revisionRoot)
-        #expect(throws: AdvisorReportError.self) { try forgedRevision.validate(against: input) }
+        #expect(throws: AdvisorReportError.self) { try decode(revisionRoot, against: input) }
 
         var formulaRoot = try jsonObject(report)
         var formulaCatalog = formulaRoot["catalog"] as! [String: Any]
         formulaCatalog["formulaVersion"] = "analysis-v2"
         formulaCatalog["integrityDigest"] = try independentCatalogDigest(formulaCatalog)
         formulaRoot["catalog"] = formulaCatalog
-        let forgedFormula = try decode(formulaRoot)
-        #expect(throws: AdvisorReportError.self) { try forgedFormula.validate(against: input) }
+        #expect(throws: AdvisorReportError.self) { try decode(formulaRoot, against: input) }
     }
 
     @Test("catalog rejects negative zero and has an independent golden digest")
@@ -90,22 +133,22 @@ struct AdvisorReportDomainTests {
 
     @Test("statements require known, unique, nonempty evidence")
     func statementEvidence() throws {
-        let catalog = try AdvisorEvidenceCatalog(input: makeInput())
+        let input = try makeInput()
         #expect(throws: AdvisorReportError.self) {
             try makeReport(
-                catalog: catalog,
+                input: input,
                 conclusion: try statement("conclusion", metrics: [], news: [])
             )
         }
         #expect(throws: AdvisorReportError.self) {
             try makeReport(
-                catalog: catalog,
+                input: input,
                 conclusion: try statement("conclusion", metrics: ["metric:unknown"])
             )
         }
         #expect(throws: AdvisorReportError.self) {
             try makeReport(
-                catalog: catalog,
+                input: input,
                 conclusion: try statement("conclusion", news: [String(repeating: "c", count: 64)])
             )
         }
@@ -119,36 +162,36 @@ struct AdvisorReportDomainTests {
 
     @Test("plans bind exactly one catalog proposal and disappear without proposals")
     func planEvidence() throws {
-        let catalog = try AdvisorEvidenceCatalog(input: makeInput())
+        let input = try makeInput()
         #expect(throws: AdvisorReportError.self) {
             try makeReport(
-                catalog: catalog,
+                input: input,
                 plans: [try plan(proposalTaskID: "proposal:\(fingerprint):stock")]
             )
         }
         #expect(throws: AdvisorReportError.self) {
             try makeReport(
-                catalog: catalog,
+                input: input,
                 plans: [try plan(metricIDs: ["metric:unknown"])]
             )
         }
 
-        let noProposal = try AdvisorEvidenceCatalog(input: makeInput(includeProposal: false))
+        let noProposalInput = try makeInput(includeProposal: false)
         #expect(throws: AdvisorReportError.self) {
-            try makeReport(catalog: noProposal, plans: [try plan()])
+            try makeReport(input: noProposalInput, plans: [try plan()])
         }
-        _ = try makeReport(catalog: noProposal, plans: [])
+        _ = try makeReport(input: noProposalInput, plans: [])
     }
 
     @Test("confidence cannot exceed the evidence ceiling")
     func confidenceCeiling() throws {
-        let catalog = try AdvisorEvidenceCatalog(input: makeInput(maximumAllowedConfidence: 0.4))
+        let input = try makeInput(maximumAllowedConfidence: 0.4)
         #expect(throws: AdvisorReportError.self) {
-            try makeReport(catalog: catalog, confidence: 0.400_000_1)
+            try makeReport(input: input, confidence: 0.400_000_1)
         }
-        _ = try makeReport(catalog: catalog, confidence: 0.4)
+        _ = try makeReport(input: input, confidence: 0.4)
         #expect(throws: AdvisorReportError.self) {
-            try makeReport(catalog: catalog, confidence: .nan)
+            try makeReport(input: input, confidence: .nan)
         }
     }
 
@@ -193,19 +236,19 @@ struct AdvisorReportDomainTests {
             )
         }
 
-        let catalog = try AdvisorEvidenceCatalog(input: makeInput())
+        let input = try makeInput()
         let entries = try (0...20).map { try statement("item:\($0)") }
         #expect(throws: AdvisorReportError.self) {
-            try makeReport(catalog: catalog, advantages: entries)
+            try makeReport(input: input, advantages: entries)
         }
     }
 
     @Test("duplicate item IDs and noncanonical decoded ordering fail closed")
     func duplicatesAndCanonicalOrdering() throws {
-        let catalog = try AdvisorEvidenceCatalog(input: makeInput())
+        let input = try makeInput()
         let duplicate = try statement("same")
         #expect(throws: AdvisorReportError.self) {
-            try makeReport(catalog: catalog, support: [duplicate], risks: [duplicate])
+            try makeReport(input: input, support: [duplicate], risks: [duplicate])
         }
         let scenario = try AdvisorScenarioInterpretation(
             id: "scenario:a", scenarioID: "stress:duplicate", text: "解释 A",
@@ -217,14 +260,14 @@ struct AdvisorReportDomainTests {
         )
         #expect(throws: AdvisorReportError.self) {
             try makeCustomReport(
-                catalog: catalog,
+                input: input,
                 scenarios: [scenario, duplicateScenario],
                 plans: [try plan()]
             )
         }
         #expect(throws: AdvisorReportError.self) {
             try makeCustomReport(
-                catalog: catalog,
+                input: input,
                 scenarios: [scenario],
                 plans: [
                     try plan(),
@@ -236,7 +279,7 @@ struct AdvisorReportDomainTests {
             )
         }
 
-        let pristine = try jsonObject(makeReport(catalog: catalog))
+        let pristine = try jsonObject(makeReport(input: input))
         try expectDecodeFailure(pristine) { root in
             var support = root["support"] as! [[String: Any]]
             support.reverse()
@@ -251,7 +294,7 @@ struct AdvisorReportDomainTests {
 
     @Test("unknown root and nested keys fail closed")
     func unknownKeys() throws {
-        let pristine = try jsonObject(makeReport(catalog: AdvisorEvidenceCatalog(input: makeInput())))
+        let pristine = try jsonObject(makeReport(input: makeInput()))
         try expectDecodeFailure(pristine) { $0["surprise"] = true }
         try expectDecodeFailure(pristine) { root in
             var conclusion = root["conclusion"] as! [String: Any]
@@ -272,7 +315,7 @@ struct AdvisorReportDomainTests {
 
     @Test("schema, revision, audit digest, and catalog integrity revalidate on decode")
     func derivedAndRootValidation() throws {
-        let pristine = try jsonObject(makeReport(catalog: AdvisorEvidenceCatalog(input: makeInput())))
+        let pristine = try jsonObject(makeReport(input: makeInput()))
         try expectDecodeFailure(pristine) { $0["schemaVersion"] = 2 }
         try expectDecodeFailure(pristine) { $0["sourceLedgerRevision"] = -1 }
         try expectDecodeFailure(pristine) { root in
@@ -294,15 +337,19 @@ struct AdvisorReportDomainTests {
 
     @Test("bounded decode rejects limit plus one before decoding poison")
     func boundedDecodeStopsBeforePoison() throws {
-        var root = try jsonObject(makeReport(catalog: AdvisorEvidenceCatalog(input: makeInput())))
+        var root = try jsonObject(makeReport(input: makeInput()))
         let valid = try #require((root["advantages"] as? [[String: Any]])?.first)
         var oversized = Array(repeating: valid, count: 20)
         oversized.append(["poison": true])
         root["advantages"] = oversized
 
         let data = try JSONSerialization.data(withJSONObject: root, options: [.fragmentsAllowed])
+        let input = try makeInput()
         do {
-            _ = try JSONDecoder().decode(AdvisorReport.self, from: data)
+            _ = try AdvisorReport.decode(
+                from: data, against: input,
+                audit: audit(digest: input.canonicalDigest)
+            )
             Issue.record("expected bounded decode failure")
         } catch let error as AdvisorReportError {
             #expect(error == .invalidCollection("advantages"))
@@ -382,8 +429,7 @@ struct AdvisorReportDomainTests {
     }
 
     private func makeReport(
-        catalog: AdvisorEvidenceCatalog,
-        trustedInput: AdvisorAnalysisInput? = nil,
+        input: AdvisorAnalysisInput,
         conclusion: AdvisorCitedStatement? = nil,
         support: [AdvisorCitedStatement]? = nil,
         advantages: [AdvisorCitedStatement]? = nil,
@@ -391,35 +437,14 @@ struct AdvisorReportDomainTests {
         plans: [AdvisorPlanInterpretation]? = nil,
         confidence: Double = 0.7
     ) throws -> AdvisorReport {
+        let catalog = try AdvisorEvidenceCatalog(input: input)
         let conclusion = try conclusion ?? statement("conclusion", news: [newsA])
         let support = try support ?? [statement("support:z"), statement("support:a", metrics: [metricB])]
         let advantages = try advantages ?? [statement("advantage:a")]
         let plans = try plans ?? (catalog.proposalTaskIDs.isEmpty ? [] : [plan(metricIDs: [metricA])])
-        if let trustedInput {
-            return try AdvisorReport(
-                id: "advisor:report:1",
-                against: trustedInput,
-                conclusion: conclusion,
-                support: support,
-                counterevidence: [try statement("counter:a", news: [newsB])],
-                advantages: advantages,
-                risks: risks,
-                dataGaps: [try statement("gap:a")],
-                scenarios: [try AdvisorScenarioInterpretation(
-                    id: "scenario:item:a", scenarioID: "stress:baseline", text: "压力情景解释",
-                    metricIDs: [metricA], officialNewsItemIDs: []
-                )],
-                plans: plans,
-                triggers: [try statement("trigger:a")],
-                reviewConditions: [try statement("review:a")],
-                confidence: confidence,
-                audit: audit(digest: catalog.inputDigest)
-            )
-        }
         return try AdvisorReport(
             id: "advisor:report:1",
-            sourceLedgerRevision: 7,
-            catalog: catalog,
+            against: input,
             conclusion: conclusion,
             support: support,
             counterevidence: [try statement("counter:a", news: [newsB])],
@@ -434,21 +459,21 @@ struct AdvisorReportDomainTests {
             triggers: [try statement("trigger:a")],
             reviewConditions: [try statement("review:a")],
             confidence: confidence,
-            audit: audit(digest: catalog.inputDigest)
+            audit: audit(digest: input.canonicalDigest)
         )
     }
 
     private func makeCustomReport(
-        catalog: AdvisorEvidenceCatalog,
+        input: AdvisorAnalysisInput,
         scenarios: [AdvisorScenarioInterpretation],
         plans: [AdvisorPlanInterpretation]
     ) throws -> AdvisorReport {
         try AdvisorReport(
-            id: "advisor:report:custom", sourceLedgerRevision: 7, catalog: catalog,
+            id: "advisor:report:custom", against: input,
             conclusion: statement("conclusion:custom"), support: [], counterevidence: [],
             advantages: [], risks: [], dataGaps: [], scenarios: scenarios, plans: plans,
             triggers: [], reviewConditions: [], confidence: 0.7,
-            audit: audit(digest: catalog.inputDigest)
+            audit: audit(digest: input.canonicalDigest)
         )
     }
 
@@ -460,9 +485,33 @@ struct AdvisorReportDomainTests {
         try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(catalog)) as? [String: Any])
     }
 
-    private func decode(_ object: [String: Any]) throws -> AdvisorReport {
+    private func candidateJSON(conclusionMetricIDs: [String]) throws -> Data {
+        let input = try makeInput()
+        let report = try makeReport(input: input)
+        var object = try jsonObject(report)
+        object.removeValue(forKey: "sourceLedgerRevision")
+        object.removeValue(forKey: "catalog")
+        object.removeValue(forKey: "audit")
+        var conclusion = object["conclusion"] as! [String: Any]
+        conclusion["metricIDs"] = conclusionMetricIDs
+        object["conclusion"] = conclusion
+        return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    }
+
+    private func decode(
+        _ object: [String: Any],
+        against input: AdvisorAnalysisInput
+    ) throws -> AdvisorReport {
+        try AdvisorReport.decode(
+            from: JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+            against: input,
+            audit: audit(digest: input.canonicalDigest)
+        )
+    }
+
+    private func decodeCandidate(_ object: [String: Any]) throws -> AdvisorReportCandidate {
         try JSONDecoder().decode(
-            AdvisorReport.self,
+            AdvisorReportCandidate.self,
             from: JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
         )
     }
@@ -499,8 +548,12 @@ struct AdvisorReportDomainTests {
         var object = pristine
         mutate(&object)
         let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        let input = try makeInput()
         #expect(throws: (any Error).self) {
-            try JSONDecoder().decode(AdvisorReport.self, from: data)
+            try AdvisorReport.decode(
+                from: data, against: input,
+                audit: audit(digest: input.canonicalDigest)
+            )
         }
     }
 }
