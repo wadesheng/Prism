@@ -6,7 +6,7 @@ enum PrivacySettingsCopy {
     static let networkBoundary =
         "联网仅用于你启用的行情 Provider、参考汇率与经过许可复核的资讯来源。"
     static let noTelemetry =
-        "Prism 当前不收集、上传或共享产品使用分析与诊断遥测。"
+        "Prism 不上传或共享使用分析与诊断数据；加密诊断历史仅保存在当前 Mac，并可随时清除。"
 }
 
 struct PrivacySettingsView: View {
@@ -20,7 +20,10 @@ struct PrivacySettingsView: View {
 
             Section("本地保护") {
                 LabeledContent("本地加密存储", value: "已启用")
-                Text(AppBootstrap.keyProtectionDisplayName + " 三类存储使用独立密钥。")
+                Text(
+                    AppBootstrap.keyProtectionDisplayName
+                        + " 账本、行情缓存、资讯缓存与本地诊断使用独立密钥。"
+                )
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

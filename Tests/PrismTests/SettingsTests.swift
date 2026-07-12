@@ -182,7 +182,18 @@ struct SettingsTests {
         #expect(PrivacySettingsCopy.localAI.contains("不会发送到云端 AI"))
         #expect(PrivacySettingsCopy.networkBoundary.contains("行情"))
         #expect(PrivacySettingsCopy.networkBoundary.contains("资讯"))
-        #expect(PrivacySettingsCopy.noTelemetry.contains("不收集"))
+        #expect(PrivacySettingsCopy.noTelemetry.contains("不上传"))
+        #expect(PrivacySettingsCopy.noTelemetry.contains("当前 Mac"))
+    }
+
+    @Test("Diagnostics settings policy is local-only, bounded, and non-exportable")
+    func diagnosticsSettingsPolicy() {
+        #expect(LocalDiagnosticsSettingsCopy.localOnly.contains("当前 Mac"))
+        #expect(LocalDiagnosticsSettingsCopy.retention.contains("100"))
+        #expect(LocalDiagnosticsSettingsCopy.noSensitiveContent.contains("金额"))
+        #expect(!LocalDiagnosticsSettingsPolicy.allowsCopy)
+        #expect(!LocalDiagnosticsSettingsPolicy.allowsShare)
+        #expect(!LocalDiagnosticsSettingsPolicy.allowsExport)
     }
 
     @Test("Focused scene actions expose import only when its workspace supplies it")

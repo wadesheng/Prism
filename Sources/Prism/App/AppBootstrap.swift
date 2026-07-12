@@ -99,6 +99,10 @@ enum AppBootstrap {
         }
     }
 
+    struct LocalDiagnosticsRuntime: Sendable {
+        let manager: any LocalDiagnosticsManaging
+    }
+
     static var intelligenceUserAgent: String {
         let version = Bundle.main.object(
             forInfoDictionaryKey: "CFBundleShortVersionString"
@@ -166,6 +170,11 @@ enum AppBootstrap {
     static func intelligenceCacheURL(applicationSupportURL: URL) -> URL {
         storageRootURL(applicationSupportURL: applicationSupportURL)
             .appending(path: "intelligence-cache.enc")
+    }
+
+    static func localDiagnosticsURL(applicationSupportURL: URL) -> URL {
+        storageRootURL(applicationSupportURL: applicationSupportURL)
+            .appending(path: "diagnostics.enc")
     }
 
     private static func storageRootURL(applicationSupportURL: URL) -> URL {
@@ -241,6 +250,71 @@ enum AppBootstrap {
         )
     }
 
+    static func makeLocalDiagnosticsRuntime(
+        fileManager: FileManager = .default
+    ) async throws -> LocalDiagnosticsRuntime {
+        guard let applicationSupportURL = fileManager.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        return try await makeLocalDiagnosticsRuntime(
+            applicationSupportURL: applicationSupportURL
+        )
+    }
+
+    static func makeLocalDiagnosticsRuntime(
+        applicationSupportURL: URL,
+        keyManager: (any LocalDiagnosticsKeyManaging)? = nil,
+        replacementKeyManager: (@Sendable () -> any LocalDiagnosticsKeyManaging)? = nil,
+        appVersion: String? = nil
+    ) async throws -> LocalDiagnosticsRuntime {
+        let diagnosticsURL = localDiagnosticsURL(
+            applicationSupportURL: applicationSupportURL
+        )
+        let initialKeyManager = keyManager ?? defaultLocalDiagnosticsKeyManager(
+            applicationSupportURL: applicationSupportURL,
+            createIfMissing: !FileManager.default.fileExists(
+                atPath: diagnosticsURL.path
+            )
+        )
+        let replacementFactory: @Sendable () -> any LocalDiagnosticsKeyManaging
+        if let replacementKeyManager {
+            replacementFactory = replacementKeyManager
+        } else if keyManager != nil {
+            replacementFactory = { initialKeyManager }
+        } else {
+            replacementFactory = {
+                defaultLocalDiagnosticsKeyManager(
+                    applicationSupportURL: applicationSupportURL,
+                    createIfMissing: true
+                )
+            }
+        }
+        let repository = try await EncryptedLocalDiagnosticsRepository.open(
+            fileURL: diagnosticsURL,
+            keyManager: initialKeyManager
+        )
+        let resolvedVersion = boundedAppVersion(
+            appVersion ?? Bundle.main.object(
+                forInfoDictionaryKey: "CFBundleShortVersionString"
+            ) as? String ?? "development"
+        )
+        let manager = LocalDiagnosticsRecorder(
+            repository: repository,
+            keyManager: initialKeyManager,
+            reopenRepository: {
+                try await EncryptedLocalDiagnosticsRepository.open(
+                    fileURL: diagnosticsURL,
+                    keyManager: replacementFactory()
+                )
+            },
+            appVersion: resolvedVersion
+        )
+        return LocalDiagnosticsRuntime(manager: manager)
+    }
+
     static func makeIntelligenceRuntime(
         applicationSupportURL: URL,
         keyProvider: (any IntelligenceCacheKeyProvider)? = nil
@@ -305,6 +379,34 @@ enum AppBootstrap {
             createIfMissing: createIfMissing
         )
 #endif
+    }
+
+    private static func defaultLocalDiagnosticsKeyManager(
+        applicationSupportURL: URL,
+        createIfMissing: Bool
+    ) -> any LocalDiagnosticsKeyManaging {
+#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
+        KeychainLocalDiagnosticsKeyManager(createIfMissing: createIfMissing)
+#else
+        DevelopmentLocalDiagnosticsKeyManager(
+            fileURL: developmentKeyURL(
+                applicationSupportURL: applicationSupportURL,
+                name: "diagnostics.key"
+            ),
+            createIfMissing: createIfMissing
+        )
+#endif
+    }
+
+    private static func boundedAppVersion(_ value: String) -> String {
+        let normalized = value.precomposedStringWithCanonicalMapping
+        guard normalized == value,
+              !value.isEmpty,
+              Data(value.utf8).count <= LocalDiagnosticRecord.maximumAppVersionBytes,
+              value.trimmingCharacters(in: .whitespacesAndNewlines) == value else {
+            return "development"
+        }
+        return value
     }
 
     static func classify(_ error: Error) -> AppBootstrapFailure {
@@ -395,6 +497,9 @@ final class SharedAppContext {
     private(set) var intelligenceController: HoldingsIntelligenceController?
     private(set) var intelligenceFailureMessage: String?
     private(set) var isPreparingIntelligence = false
+    private(set) var localDiagnosticsController: LocalDiagnosticsController?
+    private(set) var localDiagnosticsFailureMessage: String?
+    private(set) var isPreparingLocalDiagnostics = false
     private(set) var failure: AppBootstrapFailure?
     private(set) var isLoading = false
     private(set) var localDataDeletionState: LocalDataDeletionState = .idle
@@ -403,9 +508,12 @@ final class SharedAppContext {
         -> AppBootstrap.MarketDataRuntime
     @ObservationIgnored private let makeIntelligenceRuntime: @Sendable () async throws
         -> AppBootstrap.IntelligenceRuntime
+    @ObservationIgnored private let makeLocalDiagnosticsRuntime: @Sendable () async throws
+        -> AppBootstrap.LocalDiagnosticsRuntime
     @ObservationIgnored private var marketDataRuntime: AppBootstrap.MarketDataRuntime?
     @ObservationIgnored private var marketDataPreparationGeneration: UInt64 = 0
     @ObservationIgnored private var intelligenceRuntime: AppBootstrap.IntelligenceRuntime?
+    @ObservationIgnored private var localDiagnosticsRuntime: AppBootstrap.LocalDiagnosticsRuntime?
     @ObservationIgnored private var intelligencePreparationGeneration: UInt64 = 0
 
     init(
@@ -419,11 +527,16 @@ final class SharedAppContext {
         makeIntelligenceRuntime: @escaping @Sendable () async throws
             -> AppBootstrap.IntelligenceRuntime = {
                 try await AppBootstrap.makeIntelligenceRuntime()
+        },
+        makeLocalDiagnosticsRuntime: @escaping @Sendable () async throws
+            -> AppBootstrap.LocalDiagnosticsRuntime = {
+                try await AppBootstrap.makeLocalDiagnosticsRuntime()
         }
     ) {
         self.makeStore = makeStore
         self.makeMarketDataRuntime = makeMarketDataRuntime
         self.makeIntelligenceRuntime = makeIntelligenceRuntime
+        self.makeLocalDiagnosticsRuntime = makeLocalDiagnosticsRuntime
     }
 
     func retry() async {
@@ -431,6 +544,9 @@ final class SharedAppContext {
         guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
+        if localDiagnosticsController == nil {
+            await prepareLocalDiagnostics()
+        }
         do {
             let resolvedStore = try await makeStore()
             if store !== resolvedStore {
@@ -467,6 +583,8 @@ final class SharedAppContext {
         intelligenceController = nil
         marketDataRuntime = nil
         intelligenceRuntime = nil
+        localDiagnosticsController = nil
+        localDiagnosticsRuntime = nil
         store = nil
         failure = nil
         await Task.yield()
@@ -480,6 +598,29 @@ final class SharedAppContext {
         } catch {
             localDataDeletionState = .failed(Set(LocalDataDeletionComponent.allCases))
             return false
+        }
+    }
+
+    func prepareLocalDiagnostics() async {
+        guard localDiagnosticsController == nil else {
+            await localDiagnosticsController?.load()
+            return
+        }
+        guard !isPreparingLocalDiagnostics else { return }
+        isPreparingLocalDiagnostics = true
+        defer { isPreparingLocalDiagnostics = false }
+        do {
+            let runtime = try await makeLocalDiagnosticsRuntime()
+            let controller = LocalDiagnosticsController(manager: runtime.manager)
+            localDiagnosticsRuntime = runtime
+            localDiagnosticsController = controller
+            localDiagnosticsFailureMessage = nil
+            await controller.load()
+        } catch {
+            localDiagnosticsRuntime = nil
+            localDiagnosticsController = nil
+            localDiagnosticsFailureMessage =
+                "本地诊断初始化失败；财务账本仍可正常使用。"
         }
     }
 

@@ -21,6 +21,13 @@ struct SettingsView: View {
             PrivacySettingsView()
                 .tabItem { Label("隐私", systemImage: "hand.raised") }
 
+            LocalDiagnosticsSettingsView(
+                controller: context.localDiagnosticsController,
+                initializationFailureMessage: context.localDiagnosticsFailureMessage,
+                retryInitialization: { await context.prepareLocalDiagnostics() }
+            )
+            .tabItem { Label("诊断", systemImage: "stethoscope") }
+
             BackupSettingsView(context: context)
                 .tabItem { Label("数据", systemImage: "externaldrive") }
 

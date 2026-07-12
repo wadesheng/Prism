@@ -109,6 +109,7 @@ struct AppBootstrapTests {
         let database = AppBootstrap.databaseURL(applicationSupportURL: base)
         let market = AppBootstrap.marketCacheURL(applicationSupportURL: base)
         let intelligence = AppBootstrap.intelligenceCacheURL(applicationSupportURL: base)
+        let diagnostics = AppBootstrap.localDiagnosticsURL(applicationSupportURL: base)
 
 #if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
         let expectedDirectory = "/Library/Application Support/Prism"
@@ -118,10 +119,11 @@ struct AppBootstrapTests {
         #expect(database.path == "\(expectedDirectory)/prism.sqlite3")
         #expect(market.path == "\(expectedDirectory)/market-cache.enc")
         #expect(intelligence.path == "\(expectedDirectory)/intelligence-cache.enc")
+        #expect(diagnostics.path == "\(expectedDirectory)/diagnostics.enc")
     }
 
 #if !PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
-    @Test("Unprovisioned runtimes create three distinct development keys")
+    @Test("Unprovisioned runtimes create four distinct development keys")
     @MainActor
     func developmentRuntimeKeyIsolation() async throws {
         let base = FileManager.default.temporaryDirectory
@@ -132,14 +134,17 @@ struct AppBootstrapTests {
         await store.load()
         _ = try await AppBootstrap.makeMarketDataRuntime(applicationSupportURL: base)
         _ = try await AppBootstrap.makeIntelligenceRuntime(applicationSupportURL: base)
+        _ = try await AppBootstrap.makeLocalDiagnosticsRuntime(applicationSupportURL: base)
 
         let keyDirectory = base.appending(path: "Prism Development/DevelopmentKeys")
         let keyNames = try FileManager.default.contentsOfDirectory(atPath: keyDirectory.path).sorted()
-        #expect(keyNames == ["intelligence-cache.key", "ledger.key", "market-cache.key"])
+        #expect(keyNames == [
+            "diagnostics.key", "intelligence-cache.key", "ledger.key", "market-cache.key",
+        ])
         let keys = try keyNames.map {
             try Data(contentsOf: keyDirectory.appending(path: $0))
         }
-        #expect(Set(keys).count == 3)
+        #expect(Set(keys).count == 4)
     }
 #endif
 
@@ -211,6 +216,55 @@ struct AppBootstrapTests {
             sources: OfficialNewsSources.all,
             httpClient: BootstrapFailingHTTPClient()
         )
+    }
+
+    @Test("Local diagnostics runtime uses an independent encrypted current-Mac file")
+    func diagnosticsRuntimeComposition() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("prism-bootstrap-diagnostics-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let expectedURL = AppBootstrap.localDiagnosticsURL(applicationSupportURL: base)
+        let runtime = try await AppBootstrap.makeLocalDiagnosticsRuntime(
+            applicationSupportURL: base,
+            keyManager: FixedLocalDiagnosticsKeyManager(
+                key: Data(repeating: 0x71, count: 32)
+            ),
+            replacementKeyManager: {
+                FixedLocalDiagnosticsKeyManager(key: Data(repeating: 0x72, count: 32))
+            },
+            appVersion: "1.0.0"
+        )
+
+        #expect(try await runtime.manager.load() == nil)
+        let outcome = await runtime.manager.record(
+            event: .appLaunched,
+            result: .succeeded,
+            failure: nil
+        )
+        guard case .recorded(let history) = outcome else {
+            Issue.record("Expected diagnostics recording to succeed")
+            return
+        }
+        #expect(history.records.count == 1)
+        #expect(FileManager.default.fileExists(atPath: expectedURL.path))
+        #expect(expectedURL.lastPathComponent == "diagnostics.enc")
+        #expect(expectedURL.lastPathComponent != "prism.sqlite3")
+    }
+
+    @Test("Diagnostics bootstrap failure leaves the ledger usable")
+    @MainActor
+    func diagnosticsFailureIsolation() async throws {
+        let expectedStore = try makeStore()
+        let context = SharedAppContext(
+            makeStore: { expectedStore },
+            makeLocalDiagnosticsRuntime: { throw Failure.expected }
+        )
+
+        await context.retry()
+
+        #expect(context.store === expectedStore)
+        #expect(context.localDiagnosticsController == nil)
+        #expect(context.localDiagnosticsFailureMessage?.contains("账本仍可正常使用") == true)
     }
 
     @Test("Intelligence bootstrap failure leaves the ledger usable")
