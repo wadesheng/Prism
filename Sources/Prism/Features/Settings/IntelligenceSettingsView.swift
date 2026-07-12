@@ -7,11 +7,6 @@ struct IntelligenceSettingsView: View {
     @State private var ollamaEnabled: Bool
     @State private var ollamaEndpoint: String
     @State private var ollamaModel: String
-    @State private var customName = ""
-    @State private var customFeedURL = ""
-    @State private var customHomepageURL = ""
-    @State private var customTermsURL = ""
-    @State private var customRightsConfirmed = false
     @State private var statusMessage: String?
     @State private var errorMessage: String?
     @State private var isWorking = false
@@ -28,7 +23,6 @@ struct IntelligenceSettingsView: View {
     var body: some View {
         Form {
             officialSources
-            customSources
             ollama
             retention
             cache
@@ -88,50 +82,6 @@ struct IntelligenceSettingsView: View {
                         .foregroundStyle(.orange)
                 }
             }
-        }
-    }
-
-    private var customSources: some View {
-        Section("自定义 RSS / Atom") {
-            if preferences.customSources.isEmpty {
-                Text("没有自定义订阅。添加前会实际验证 HTTPS、响应大小与 RSS/Atom 格式。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(preferences.customSources, id: \.sourceID) { source in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(source.displayName)
-                            Text(source.feedURL.absoluteString)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer()
-                        Button("移除", role: .destructive) {
-                            Task {
-                                preferences.removeCustomSource(source.sourceID)
-                                await prepareRuntime()
-                            }
-                        }
-                        .controlSize(.small)
-                    }
-                }
-            }
-
-            TextField("名称", text: $customName)
-            TextField("Feed HTTPS 地址", text: $customFeedURL)
-            TextField("来源主页 HTTPS 地址", text: $customHomepageURL)
-            TextField("使用条款 HTTPS 地址", text: $customTermsURL)
-            Toggle("我确认有权在本机获取和显示此订阅", isOn: $customRightsConfirmed)
-            Button("测试并添加") {
-                Task { await testAndAddCustomSource() }
-            }
-            .disabled(
-                customName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    || customFeedURL.isEmpty || customHomepageURL.isEmpty
-                    || customTermsURL.isEmpty || !customRightsConfirmed
-            )
         }
     }
 
@@ -214,32 +164,6 @@ struct IntelligenceSettingsView: View {
         }
     }
 
-    private func testAndAddCustomSource() async {
-        await perform {
-            let source = try preferences.makeCustomSource(
-                displayName: customName,
-                feedURL: customFeedURL,
-                homepageURL: customHomepageURL,
-                termsURL: customTermsURL
-            )
-            let provider = RSSAtomNewsProvider(
-                userAgent: AppBootstrap.intelligenceUserAgent
-            )
-            try await preferences.testAndAddCustomSource(
-                source,
-                provider: provider,
-                rightsConfirmed: customRightsConfirmed
-            )
-            customName = ""
-            customFeedURL = ""
-            customHomepageURL = ""
-            customTermsURL = ""
-            customRightsConfirmed = false
-            await prepareRuntime()
-            statusMessage = "自定义订阅已验证并添加。"
-        }
-    }
-
     private func clearCache() async {
         await perform {
             guard await context.clearIntelligenceCache() else {
@@ -272,10 +196,6 @@ struct IntelligenceSettingsView: View {
             try await operation()
         } catch OllamaConfigurationError.nonLoopbackEndpoint {
             errorMessage = "Ollama 仅允许 localhost、127.0.0.1 或 ::1 的 HTTP 地址。"
-        } catch NewsSourceValidationError.invalidFeedURL {
-            errorMessage = "Feed 必须是有效的公共 HTTPS 地址。"
-        } catch NewsProviderError.unsupportedFormat {
-            errorMessage = "该地址没有返回可解析的 RSS 或 Atom。"
         } catch {
             errorMessage = "操作失败；原设置和本地数据保持不变。"
         }

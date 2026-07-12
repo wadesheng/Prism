@@ -104,4 +104,29 @@ struct DistributionArchitectureTests {
             }
         }
     }
+
+    @Test("Beta settings expose only reviewed official news sources")
+    func officialNewsOnlySettings() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let preferencesSource = try String(
+            contentsOf: root.appending(
+                path: "Sources/Prism/Features/Settings/IntelligencePreferences.swift"
+            ),
+            encoding: .utf8
+        )
+        let settingsSource = try String(
+            contentsOf: root.appending(
+                path: "Sources/Prism/Features/Settings/IntelligenceSettingsView.swift"
+            ),
+            encoding: .utf8
+        )
+
+        #expect(!preferencesSource.contains("makeCustomSource"))
+        #expect(!preferencesSource.contains("testAndAddCustomSource"))
+        #expect(!settingsSource.contains("自定义 RSS / Atom"))
+        #expect(!settingsSource.contains("测试并添加"))
+    }
 }

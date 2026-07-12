@@ -1,12 +1,6 @@
 import CoreFoundation
-import CryptoKit
 import Foundation
 import Observation
-
-enum IntelligencePreferencesError: Error, Equatable, Sendable {
-    case rightsNotConfirmed
-    case duplicateSource
-}
 
 @MainActor
 @Observable
@@ -22,7 +16,6 @@ final class IntelligencePreferences {
     }
 
     private(set) var enabledOfficialSourceIDs: Set<String>
-    private(set) var customSources: [NewsSourceDescriptor]
     private(set) var ollamaEnabled: Bool
     private(set) var ollamaEndpoint: String
     private(set) var ollamaModel: String
@@ -55,18 +48,7 @@ final class IntelligencePreferences {
             resolvedOfficialIDs = Set(OfficialNewsSources.all.filter(\.isEnabled).map(\.sourceID))
             defaults.set(resolvedOfficialIDs.sorted(), forKey: StorageKey.enabledOfficialSourceIDs)
         }
-        let resolvedCustomSources: [NewsSourceDescriptor]
-        if let data = defaults.data(forKey: StorageKey.customSources),
-           let decoded = try? JSONDecoder().decode([NewsSourceDescriptor].self, from: data),
-           decoded.count <= IntelligenceState.maximumSources,
-           decoded.allSatisfy({
-               $0.sourceKind == .userSupplied && $0.permittedUse == .personalOnly
-           }), Set(decoded.map(\.sourceID)).count == decoded.count {
-            resolvedCustomSources = decoded.sorted { $0.sourceID < $1.sourceID }
-        } else {
-            resolvedCustomSources = []
-            defaults.removeObject(forKey: StorageKey.customSources)
-        }
+        defaults.removeObject(forKey: StorageKey.customSources)
         let resolvedEndpoint = defaults.string(forKey: StorageKey.ollamaEndpoint)
             ?? "http://127.0.0.1:11434"
         let resolvedModel = defaults.string(forKey: StorageKey.ollamaModel) ?? "qwen3:8b"
@@ -87,7 +69,6 @@ final class IntelligencePreferences {
         )
         self.defaults = defaults
         enabledOfficialSourceIDs = resolvedOfficialIDs
-        customSources = resolvedCustomSources
         ollamaEnabled = resolvedOllamaEnabled
         ollamaEndpoint = resolvedEndpoint
         ollamaModel = resolvedModel
@@ -98,14 +79,14 @@ final class IntelligencePreferences {
     }
 
     var configuredSources: [NewsSourceDescriptor] {
-        let official = OfficialNewsSources.all.map { source in
+        OfficialNewsSources.all.map { source in
             Self.copy(
                 source,
                 enabled: source.permittedUse == .commercialDisplay
                     && enabledOfficialSourceIDs.contains(source.sourceID)
             )
         }
-        return (official + customSources).sorted { $0.sourceID < $1.sourceID }
+        .sorted { $0.sourceID < $1.sourceID }
     }
 
     var ollamaConfiguration: OllamaConfiguration? {
@@ -146,69 +127,6 @@ final class IntelligencePreferences {
         defaults.set(enabled, forKey: StorageKey.ollamaEnabled)
         defaults.set(ollamaEndpoint, forKey: StorageKey.ollamaEndpoint)
         defaults.set(ollamaModel, forKey: StorageKey.ollamaModel)
-    }
-
-    func makeCustomSource(
-        displayName: String,
-        feedURL: String,
-        homepageURL: String,
-        termsURL: String
-    ) throws -> NewsSourceDescriptor {
-        let feed = URL(string: feedURL) ?? URL(fileURLWithPath: "/")
-        let homepage = URL(string: homepageURL) ?? URL(fileURLWithPath: "/")
-        let terms = URL(string: termsURL) ?? URL(fileURLWithPath: "/")
-        let digest = SHA256.hash(data: Data(feed.absoluteString.utf8))
-            .map { String(format: "%02x", $0) }.joined()
-        return try NewsSourceDescriptor(
-            sourceID: "user.rss.\(digest.prefix(32))",
-            displayName: displayName,
-            feedURL: feed,
-            homepageURL: homepage,
-            termsURL: terms,
-            sourceKind: .userSupplied,
-            languages: ["en"],
-            licenseID: "USER-SUPPLIED-RIGHTS-UNVERIFIED",
-            permittedUse: .personalOnly,
-            attributionText: "用户添加：\(displayName)；请确认使用权限",
-            minimumRefreshSeconds: 21_600,
-            maximumEntriesPerResponse: 500,
-            isEnabled: true
-        )
-    }
-
-    func testAndAddCustomSource(
-        _ source: NewsSourceDescriptor,
-        provider: any NewsProvider,
-        rightsConfirmed: Bool = true,
-        now: Date = Date()
-    ) async throws {
-        guard rightsConfirmed else { throw IntelligencePreferencesError.rightsNotConfirmed }
-        guard !configuredSources.contains(where: { $0.sourceID == source.sourceID }) else {
-            throw IntelligencePreferencesError.duplicateSource
-        }
-        _ = try await provider.fetch(try NewsProviderRequest(
-            source: source,
-            conditionalState: nil,
-            cutoff: now.addingTimeInterval(-30 * 86_400),
-            maximumEntries: min(50, source.maximumEntriesPerResponse),
-            requestedAt: now
-        ))
-        customSources.append(source)
-        customSources.sort { $0.sourceID < $1.sourceID }
-        persistCustomSources()
-    }
-
-    func removeCustomSource(_ sourceID: String) {
-        customSources.removeAll { $0.sourceID == sourceID }
-        persistCustomSources()
-    }
-
-    private func persistCustomSources() {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        if let data = try? encoder.encode(customSources) {
-            defaults.set(data, forKey: StorageKey.customSources)
-        }
     }
 
     private static func copy(

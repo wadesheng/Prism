@@ -54,43 +54,40 @@ struct IntelligenceSettingsTests {
         #expect(preferences.ollamaConfiguration == nil)
     }
 
-    @Test("Custom feed is stored only after HTTPS construction and a successful provider test")
-    func validatesCustomFeedBeforeSave() async throws {
+    @Test("Legacy custom feeds are discarded and never enter configured sources")
+    func discardsLegacyCustomFeeds() throws {
         let fixture = try IntelligenceDefaultsFixture()
         defer { fixture.remove() }
+        let source = try NewsSourceDescriptor(
+            sourceID: "user.rss.legacy",
+            displayName: "Legacy",
+            feedURL: #require(URL(string: "https://example.com/feed.xml")),
+            homepageURL: #require(URL(string: "https://example.com")),
+            termsURL: #require(URL(string: "https://example.com/terms")),
+            sourceKind: .userSupplied,
+            languages: ["en"],
+            licenseID: "LEGACY",
+            permittedUse: .personalOnly,
+            attributionText: "Legacy",
+            minimumRefreshSeconds: 21_600,
+            maximumEntriesPerResponse: 50,
+            isEnabled: true
+        )
+        fixture.defaults.set(
+            try JSONEncoder().encode([source]),
+            forKey: IntelligencePreferences.StorageKey.customSources
+        )
+
         let preferences = IntelligencePreferences(defaults: fixture.defaults)
 
-        #expect(throws: NewsSourceValidationError.invalidFeedURL) {
-            _ = try preferences.makeCustomSource(
-                displayName: "Unsafe",
-                feedURL: "http://example.com/feed.xml",
-                homepageURL: "https://example.com",
-                termsURL: "https://example.com/terms"
-            )
-        }
-        let source = try preferences.makeCustomSource(
-            displayName: "My Official Watchlist",
-            feedURL: "https://example.com/feed.xml",
-            homepageURL: "https://example.com",
-            termsURL: "https://example.com/terms"
-        )
-        let failed = IntelligenceSettingsNewsProvider(result: .failure(.unsupportedFormat))
-        await #expect(throws: NewsProviderError.unsupportedFormat) {
-            try await preferences.testAndAddCustomSource(source, provider: failed)
-        }
-        #expect(preferences.customSources.isEmpty)
-
-        let success = IntelligenceSettingsNewsProvider(result: .success(NewsProviderResponse(
-            status: .modified, entries: [], conditionalState: nil,
-            retrievedAt: Date(timeIntervalSince1970: 1_783_741_200)
-        )))
-        try await preferences.testAndAddCustomSource(
-            source,
-            provider: success,
-            now: Date(timeIntervalSince1970: 1_783_741_200)
-        )
-        #expect(preferences.customSources.map(\.sourceID) == [source.sourceID])
-        #expect(preferences.configuredSources.contains { $0.sourceID == source.sourceID })
+        #expect(fixture.defaults.object(
+            forKey: IntelligencePreferences.StorageKey.customSources
+        ) == nil)
+        #expect(preferences.configuredSources.allSatisfy {
+            $0.sourceKind == .officialBuiltIn
+        })
+        #expect(Set(preferences.configuredSources.map(\.sourceID))
+            == Set(OfficialNewsSources.all.map(\.sourceID)))
     }
 }
 
@@ -105,11 +102,4 @@ private struct IntelligenceDefaultsFixture {
     }
 
     func remove() { defaults.removePersistentDomain(forName: suiteName) }
-}
-
-private struct IntelligenceSettingsNewsProvider: NewsProvider {
-    let result: Result<NewsProviderResponse, NewsProviderError>
-    func fetch(_ request: NewsProviderRequest) async throws -> NewsProviderResponse {
-        try result.get()
-    }
 }
