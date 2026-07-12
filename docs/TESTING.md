@@ -12,6 +12,30 @@ git diff --check
 
 `swift test` 覆盖金额与汇率、加密 SQLite 账本、CAS 并发写入、旧账本迁移、PBKDF2 + ChaChaPoly 加密备份/恢复、财务健康、持仓盈亏、收益率、风险、目标投影、再平衡、压力测试、版本化报告、行动计划/复盘和展示模型。
 
+## 本地财务顾问契约门禁
+
+本批只完成安全输入、报告领域与隐私投影，不调用 Ollama 或任何其他模型，不把顾问报告归档到加密账本，也不暴露顾问 UI、自动生成或手动生成入口。现有日报 Ollama Provider 不等同于完整财务顾问 Provider。后续 Provider 必须只把这里生成的规范输入交给本机回环 Ollama；后续归档和 UI 必须继续消费验证后的报告，不能绕过本节边界。
+
+| 类别 | 要求 |
+| --- | --- |
+| Privacy projection | `AdvisorInputBuilder` 只能投影稳定聚合事实。完整夹具的固定白名单为 66 个 metric ID，其中 25 个是 `stress.baseline`、`stress.stressed` 与 `stress.impact` 指标；缺失可选证据时保持缺失并记录 data gap，不伪造指标、提案或资讯引用 |
+| Forbidden fields | 规范 JSON 的负面测试必须排除资产、负债和目标名称，证券标识，估值来源/备注，汇率来源，资产/负债/目标/估值/配置策略/交易 UUID，交易原始金额及领域归一化后的金额，以及 `portfolioInput`、`canonicalInput`、`entityID`、`instrumentIdentifier`、`orderedTransactions`、`allocationPolicyID`、`snapshot`、`portfolioAnalysis` 等内部结构名 |
+| Trust boundary | Provider JSON 只能先严格解码为 `AdvisorReportCandidate`；候选的结构有效性不授予引用权限。只有以创建候选时的精确 `AdvisorAnalysisInput` 建立证据目录，并校验 revision、formula、input digest、metric/news/proposal 引用、置信度和本机 Ollama audit 后，才能得到验证后的 `AdvisorReport`。从持久化解码时也必须重新对相同受信输入授权，候选或自洽伪造目录不能成为信任根 |
+| Canonical integrity | 输入、集合和目录顺序均规范化，未知字段、重复、重排、越界集合、派生字段篡改和非规范字符串 fail closed。独立 golden digest 固定为输入 `4a49619bee59baa2b7f0f941c1cc0321bc0b6a6d9cfa95ad315ec35197c9ca4b`、证据目录 `e1c85b669fb191a9bfd461f639135487c083ab13936e23875489306e64ae6d41` |
+| Confidence | `maximumAllowedConfidence = min(completeness, freshness, consistency)`。完整/部分/降级完整性上限为 0.8/0.6/0.35；关键缺估值或汇率、过期估值、正常新鲜度上限为 0.35/0.5/0.8；无缺口、计算不可用或缺压力测试、其他缺口的一致性上限为 0.8/0.5/0.6。验证后的报告置信度不得超过该上限 |
+
+可复现专项命令：
+
+```bash
+swift test --filter AdvisorAnalysisInputTests
+swift test --filter AdvisorReportDomainTests
+swift test --filter AdvisorInputBuilderTests
+```
+
+2026-07-12 当前树证据：三条命令分别为 13 项/1 套件、15 项/1 套件、7 项/1 套件，合计 35 项测试、零失败；Debug 全量与 Release 全量均为 803 项测试、90 个套件、零失败。`./script/run_performance_gates.sh` 的五个独立 Release 进程全部通过，指标记录于下方性能表。首次在受限沙箱内启动性能脚本时，SwiftPM 因无法写入 `~/.cache/clang/ModuleCache` 而在首个基准编译前退出；同一命令在允许 SwiftPM 用户缓存写入的环境中完整重跑后通过，因此未把该环境权限失败记作产品或性能失败。
+
+本批没有更新截图证据。用户已同意个人 Beta 先按日志和自动化验证、后续发现 UI 问题再反馈；浅色/深色/提高对比度截图以及完整键盘交互仍是开放的商业发布门禁。Provider、加密归档和顾问 UI 也仍为开放实现门禁，不能由本节契约测试代替。
+
 ## 工作区工具栏搜索门禁
 
 | 类别 | 要求 |
@@ -311,6 +335,11 @@ Phase B 固定负载：
 | 2026-07-12 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 600k PBKDF2-HMAC-SHA256 + ChaChaPoly 账本备份往返，Release | seal 91.320 ms；open 90.848 ms；样本密文 2,524 bytes | 独立测试进程 | `./script/run_performance_gates.sh` |
 | 2026-07-12 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 10k CSV 资产行解析、指纹、提案与单次内存 CAS 应用，Release | 预览 2,262.162 ms；应用 13.987 ms | 独立测试进程 | `./script/run_performance_gates.sh` |
 | 2026-07-12 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 10k 资讯、50k 关系、365 份简报、500 条 RSS 与五次独立加密缓存往返，Release | 关系中位 1,754.502 ms、最慢 1,771.679 ms；简报中位 94.605 ms、最慢 95.994 ms；加密中位 318.430 ms、最慢 322.577 ms；保存中位 305.940 ms、最慢 310.634 ms；加载中位 12.486 ms、最慢 14.247 ms；冷加载 1,965.630 ms；RSS 中位 116.999 ms、最慢 118.526 ms；密文 30,612,498 bytes | 独立进程 max RSS 467,468,288 bytes | `./script/run_performance_gates.sh` |
+| 2026-07-12 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 顾问契约当前树；10k 交易（买/卖/费用）+ 5k 估值，Release，5 次 | 中位 22.787 ms；最慢 23.196 ms | 独立测试进程 | `./script/run_performance_gates.sh` |
+| 2026-07-12 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 顾问契约当前树；1k 映射持仓提案 + 10k 加密行情缓存，Release，5 次 | 应用刷新中位 20.442 ms、最慢 21.086 ms；加密缓存中位 337.704 ms、最慢 341.581 ms；密文 4,439,002 bytes | 独立测试进程 | `./script/run_performance_gates.sh` |
+| 2026-07-12 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 顾问契约当前树；600k PBKDF2-HMAC-SHA256 + ChaChaPoly 账本备份往返，Release | seal 90.458 ms；open 90.940 ms；样本密文 2,612 bytes | 独立测试进程 | `./script/run_performance_gates.sh` |
+| 2026-07-12 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 顾问契约当前树；10k CSV 资产行解析、指纹、提案与单次内存 CAS 应用，Release | 预览 2,257.023 ms；应用 12.683 ms | 独立测试进程 | `./script/run_performance_gates.sh` |
+| 2026-07-12 | M4 / 48 GB, macOS 26.5.2, Swift 6.3.3 | 顾问契约当前树；10k 资讯、50k 关系、365 份简报、500 条 RSS 与五次独立加密缓存往返，Release | 关系中位 1,760.624 ms、最慢 1,781.280 ms；简报中位 90.871 ms、最慢 98.780 ms；加密中位 317.007 ms、最慢 317.826 ms；保存中位 304.152 ms、最慢 305.613 ms；加载中位 12.018 ms、最慢 13.670 ms；冷加载 1,962.071 ms；RSS 中位 115.803 ms、最慢 120.432 ms；密文 30,612,498 bytes | 独立进程 max RSS 466,796,544 bytes | `./script/run_performance_gates.sh` |
 
 内存数据来自已缓存 Release 构建的第二次运行，避免把 Swift 编译器的峰值计入应用基准。首次含编译运行的引擎中位延迟为 22.172 ms，与缓存运行一致。
 
