@@ -1,0 +1,149 @@
+import Foundation
+import Testing
+@testable import Prism
+
+@Suite("Plan workspace search")
+struct PlanWorkspaceSearchTests {
+    @Test("Goal fields expose the title, localized kind, status, and explanation")
+    func goalFields() throws {
+        let goal = try FinancialGoal(
+            name: "孩子大学教育金",
+            kind: .education,
+            targetAmount: Money(500_000, currency: .cny),
+            preparedAmount: Money(80_000, currency: .cny),
+            targetDate: FinancialDate(year: 2035, month: 9, day: 1),
+            priority: .high,
+            acceptableDelayDays: 30
+        )
+        let item = GoalAnalysisPresentation(
+            id: goal.id,
+            name: goal.name,
+            targetDate: goal.targetDate,
+            fundingGap: try Money(420_000, currency: .cny),
+            suggestedMonthlyContribution: try Money(3_500, currency: .cny),
+            statusTitle: "计划不足",
+            explanation: "按当前投入速度无法按期完成。",
+            severity: .warning
+        )
+
+        let fields = GoalWorkspaceSearch.fields(item: item, source: goal)
+
+        #expect(fields == ["孩子大学教育金", "教育", "计划不足", "按当前投入速度无法按期完成。"])
+        #expect(WorkspaceSearch.matches(query: "教育", fields: fields))
+        #expect(WorkspaceSearch.matches(query: "无法按期", fields: fields))
+    }
+
+    @Test("Action-plan fields expose summary text and localized task categories")
+    func actionPlanFields() throws {
+        let (row, plan) = try actionPlanFixture()
+
+        let fields = ActionPlanWorkspaceSearch.fields(row: row, plan: plan)
+
+        #expect(fields == ["降低权益集中度", "执行中", "0/2 项已处理", "14 天后复盘", "现金", "股票"])
+        #expect(WorkspaceSearch.matches(query: "执行中", fields: fields))
+        #expect(WorkspaceSearch.matches(query: "股票", fields: fields))
+    }
+
+    private func actionPlanFixture() throws -> (ActionPlanListRowPresentation, ActionPlan) {
+        let referenceDate = Date(timeIntervalSince1970: 1_783_843_200)
+        let cash = try Asset(
+            name: "现金",
+            category: .cash,
+            market: .notApplicable,
+            currency: .cny,
+            liquidity: .high
+        )
+        let stock = try Asset(
+            name: "权益",
+            category: .stock,
+            market: .mainlandChina,
+            currency: .cny,
+            liquidity: .low
+        )
+        let ledger = try LedgerSnapshot(
+            portfolio: Portfolio(
+                assets: [cash, stock],
+                valuations: [
+                    try Valuation(
+                        assetID: cash.id,
+                        value: Money(20_000, currency: .cny),
+                        asOf: referenceDate,
+                        source: "手动",
+                        method: .manual
+                    ),
+                    try Valuation(
+                        assetID: stock.id,
+                        value: Money(80_000, currency: .cny),
+                        asOf: referenceDate,
+                        source: "手动",
+                        method: .manual
+                    ),
+                ]
+            ),
+            exchangeRateBook: ExchangeRateBook(rates: [], snapshotDate: referenceDate),
+            reportingCurrency: .cny,
+            analysisInputState: AnalysisInputState(
+                allocationPolicy: try AllocationPolicy(
+                    effectiveAt: referenceDate,
+                    ranges: [
+                        CategoryAllocationRange(
+                            category: .cash,
+                            minimumWeight: 0.3,
+                            targetWeight: 0.4,
+                            maximumWeight: 0.5
+                        ),
+                        CategoryAllocationRange(
+                            category: .stock,
+                            minimumWeight: 0.5,
+                            targetWeight: 0.6,
+                            maximumWeight: 0.7
+                        ),
+                    ]
+                )
+            ),
+            revision: 12,
+            updatedAt: referenceDate
+        )
+        let proposal = try ActionPlanProposalBuilder(timeZone: TimeZone(secondsFromGMT: 0)!)
+            .build(ledger: ledger, referenceDate: referenceDate)
+        let reviewDate = try FinancialDate(year: 2026, month: 7, day: 25)
+        let targetDate = try FinancialDate(year: 2026, month: 8, day: 10)
+        let tasks = try proposal.tasks.map {
+            try ActionPlanTask(
+                id: UUID(),
+                categorySnapshot: $0.categorySnapshot,
+                priority: $0.priority,
+                status: .pending,
+                statusUpdatedAt: referenceDate,
+                targetDate: targetDate,
+                reviewDate: reviewDate
+            )
+        }
+        let plan = try ActionPlan(
+            id: UUID(),
+            title: "降低权益集中度",
+            createdAt: referenceDate,
+            targetDate: targetDate,
+            reviewDate: reviewDate,
+            sourceLedgerRevision: proposal.sourceLedgerRevision,
+            reportingCurrency: proposal.reportingCurrency,
+            formulaVersion: proposal.formulaVersion,
+            allocationPolicyID: proposal.allocationPolicyID,
+            proposalFingerprint: proposal.fingerprint,
+            dataQuality: proposal.dataQuality,
+            dataGaps: proposal.dataGaps,
+            tasks: tasks,
+            reviews: [],
+            archivedAt: nil
+        )
+        let row = ActionPlanListRowPresentation(
+            id: plan.id,
+            title: plan.title,
+            status: .active,
+            progress: 0,
+            progressText: "0/2 项已处理",
+            reviewLabel: "14 天后复盘"
+        )
+        return (row, plan)
+    }
+}

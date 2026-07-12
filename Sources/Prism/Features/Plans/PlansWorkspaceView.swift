@@ -10,6 +10,7 @@ struct PlansWorkspaceView: View {
     let snapshot: LedgerSnapshot
     let referenceDate: Date
     let diagnostics: LocalDiagnosticsController?
+    let query: String
 
     @State private var mode: PlansWorkspaceMode = .goals
 
@@ -32,14 +33,16 @@ struct PlansWorkspaceView: View {
                 FinancialGoalsView(
                     store: store,
                     snapshot: snapshot,
-                    referenceDate: referenceDate
+                    referenceDate: referenceDate,
+                    query: query
                 )
             case .actions:
                 ActionPlansView(
                     store: store,
                     snapshot: snapshot,
                     referenceDate: referenceDate,
-                    diagnostics: diagnostics
+                    diagnostics: diagnostics,
+                    query: query
                 )
             }
         }

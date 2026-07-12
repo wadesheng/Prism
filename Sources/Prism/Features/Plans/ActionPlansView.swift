@@ -5,13 +5,14 @@ struct ActionPlansView: View {
     let snapshot: LedgerSnapshot
     let referenceDate: Date
     let diagnostics: LocalDiagnosticsController?
+    let query: String
 
     @State private var selection: UUID?
     @State private var isWorking = false
     @State private var showArchiveConfirmation = false
     @State private var localError: String?
 
-    private var rows: [ActionPlanListRowPresentation] {
+    private var allRows: [ActionPlanListRowPresentation] {
         ActionPlanPresenter().listRows(
             history: snapshot.actionPlanHistory,
             ledger: snapshot,
@@ -20,14 +21,33 @@ struct ActionPlansView: View {
         )
     }
 
+    private var rows: [ActionPlanListRowPresentation] {
+        allRows.filter { row in
+            guard let plan = snapshot.actionPlanHistory.plans.first(where: { $0.id == row.id }) else {
+                return false
+            }
+            return WorkspaceSearch.matches(
+                query: query,
+                fields: ActionPlanWorkspaceSearch.fields(row: row, plan: plan)
+            )
+        }
+    }
+
     var body: some View {
         Group {
-            if rows.isEmpty {
+            if allRows.isEmpty {
                 ContentUnavailableView {
                     Label("还没有行动计划", systemImage: "checklist")
                 } description: {
                     Text("当类别配置超出你设定的区间时，可在“分析”中明确确认并创建计划。")
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if rows.isEmpty {
+                ContentUnavailableView(
+                    "没有匹配的行动计划",
+                    systemImage: "magnifyingglass",
+                    description: Text("请尝试其他关键词。")
+                )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 HSplitView {
@@ -40,6 +60,7 @@ struct ActionPlansView: View {
         }
         .onAppear { repairSelection() }
         .onChange(of: snapshot.revision) { _, _ in repairSelection() }
+        .onChange(of: query) { _, _ in repairSelection() }
         .confirmationDialog(
             "归档这个行动计划？",
             isPresented: $showArchiveConfirmation
@@ -246,7 +267,7 @@ struct ActionPlansView: View {
     }
 
     private var selectedPlan: ActionPlan? {
-        guard let selection else { return nil }
+        guard let selection, rows.contains(where: { $0.id == selection }) else { return nil }
         return snapshot.actionPlanHistory.plans.first { $0.id == selection }
     }
 
@@ -310,6 +331,16 @@ struct ActionPlansView: View {
             result: saved ? .succeeded : .failed,
             failure: saved ? nil : .validationFailed
         )
+    }
+}
+
+enum ActionPlanWorkspaceSearch {
+    static func fields(
+        row: ActionPlanListRowPresentation,
+        plan: ActionPlan
+    ) -> [String] {
+        [row.title, row.status.title, row.progressText, row.reviewLabel]
+            + plan.tasks.map { $0.categorySnapshot.category.displayName }
     }
 }
 

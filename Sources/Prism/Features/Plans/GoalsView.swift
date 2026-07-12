@@ -4,12 +4,25 @@ struct FinancialGoalsView: View {
     let store: AppStore
     let snapshot: LedgerSnapshot
     let referenceDate: Date
+    let query: String
 
     @State private var showEditor = false
     @State private var goals: [GoalAnalysisPresentation] = []
     @State private var errorText: String?
     @State private var isLoading = true
     private let formatter = MoneyFormatter()
+
+    private var visibleGoals: [GoalAnalysisPresentation] {
+        goals.filter { item in
+            WorkspaceSearch.matches(
+                query: query,
+                fields: GoalWorkspaceSearch.fields(
+                    item: item,
+                    source: snapshot.analysisInputState.goals.first { $0.id == item.id }
+                )
+            )
+        }
+    }
 
     var body: some View {
         ScrollView {
@@ -47,8 +60,15 @@ struct FinancialGoalsView: View {
                         description: Text("添加目标金额、日期、优先级和月度投入计划。")
                     )
                     .frame(minHeight: 280)
+                } else if visibleGoals.isEmpty {
+                    ContentUnavailableView(
+                        "没有匹配的财务目标",
+                        systemImage: "magnifyingglass",
+                        description: Text("请尝试其他关键词。")
+                    )
+                    .frame(minHeight: 280)
                 } else {
-                    ForEach(goals) { goal in
+                    ForEach(visibleGoals) { goal in
                         goalCard(goal)
                     }
                 }
@@ -156,6 +176,20 @@ struct FinancialGoalsView: View {
     }
 }
 
+enum GoalWorkspaceSearch {
+    static func fields(
+        item: GoalAnalysisPresentation,
+        source: FinancialGoal?
+    ) -> [String] {
+        [
+            item.name,
+            source?.kind.workspaceDisplayName,
+            item.statusTitle,
+            item.explanation,
+        ].compactMap { $0 }
+    }
+}
+
 private struct GoalViewTaskID: Hashable {
     let revision: Int
     let date: Date
@@ -169,5 +203,18 @@ private enum GoalViewComputation: Sendable {
 private extension FinancialDate {
     var displayText: String {
         String(format: "%04d-%02d-%02d", year, month, day)
+    }
+}
+
+private extension GoalKind {
+    var workspaceDisplayName: String {
+        switch self {
+        case .emergencyFund: "应急金"
+        case .housing: "住房"
+        case .education: "教育"
+        case .retirement: "养老"
+        case .majorPurchase: "大额消费"
+        case .custom: "自定义"
+        }
     }
 }
