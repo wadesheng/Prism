@@ -156,8 +156,8 @@ struct IntelligenceDomainModelTests {
         }
     }
 
-    @Test("Daily briefs bind facts and narratives to selected evidence")
-    func dailyBriefReferentialIntegrity() throws {
+    @Test("Daily briefs decode legacy narratives but omit them from new encodings")
+    func dailyBriefLegacyNarrativeCompatibility() throws {
         let item = try makeItem()
         let relationship = try makeRelationship(itemID: item.id)
         let fact = try DailyBriefFact(
@@ -175,30 +175,117 @@ struct IntelligenceDomainModelTests {
             sourceOpinions: [],
             inferences: [], advantages: [], risks: [], dataGaps: ["Single source"],
             confidence: 0.7, maximumAllowedConfidence: 0.8,
-            modelID: "qwen3:8b", providerID: "ollama.loopback",
+            modelID: "legacy-model", providerID: "legacy.provider",
             promptVersion: 1, generatedAt: retrievedAt,
             allowedNewsItemIDs: [item.id], allowedExposureIDs: [relationship.entityID!]
         )
-        let brief = try makeBrief(item: item, relationship: relationship, fact: fact, narrative: narrative)
+        let brief = try makeBrief(item: item, relationship: relationship, fact: fact)
         #expect(brief.selectedItemIDs == [item.id])
 
+        var object = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(brief)) as? [String: Any]
+        )
+        #expect(object["narrative"] == nil)
+        #expect(object["aiPromptVersion"] == nil)
+        object["narrative"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(narrative))
+        object["aiPromptVersion"] = narrative.promptVersion
+        let decoded = try JSONDecoder().decode(
+            DailyBrief.self,
+            from: JSONSerialization.data(withJSONObject: object)
+        )
+        #expect(decoded.narrative?.providerID == narrative.providerID)
+        #expect(decoded.narrative?.sourceReportedFacts == narrative.sourceReportedFacts)
+        #expect(decoded.aiPromptVersion == narrative.promptVersion)
+
         #expect(throws: DailyBriefValidationError.factNotSelected) {
-            try makeBrief(item: item, relationship: relationship, fact: fact, narrative: narrative, selectedItemIDs: [])
+            try makeBrief(item: item, relationship: relationship, fact: fact, selectedItemIDs: [])
         }
     }
 
-    @Test("Validated narratives cannot exceed the deterministic confidence ceiling")
-    func narrativeConfidenceCeiling() throws {
+    @Test("Legacy narrative decoding still enforces its historical confidence ceiling")
+    func legacyNarrativeConfidenceCeiling() throws {
         let item = try makeItem()
         #expect(throws: BriefNarrativeValidationError.confidenceExceedsMaximum) {
             try ValidatedBriefNarrative(
                 sourceReportedFacts: [try NarrativeStatement(text: "Published.", newsItemIDs: [item.id])],
                 sourceOpinions: [], inferences: [], advantages: [], risks: [], dataGaps: [],
                 confidence: 0.9, maximumAllowedConfidence: 0.8,
-                modelID: "qwen3:8b", providerID: "ollama.loopback",
+                modelID: "legacy-model", providerID: "legacy.provider",
                 promptVersion: 1, generatedAt: retrievedAt,
                 allowedNewsItemIDs: [item.id], allowedExposureIDs: []
             )
+        }
+    }
+
+    @Test("Legacy statement decoding rejects oversized UTF-8 text before construction")
+    func legacyStatementDecodeBoundsText() throws {
+        let payload: [String: Any] = [
+            "text": String(repeating: "界", count: 1_366),
+            "newsItemIDs": [String(repeating: "a", count: 64)]
+        ]
+        #expect(throws: (any Error).self) {
+            try JSONDecoder().decode(
+                NarrativeStatement.self,
+                from: JSONSerialization.data(withJSONObject: payload)
+            )
+        }
+    }
+
+    @Test("Legacy statement decoding rejects empty references and malformed IDs")
+    func legacyStatementDecodeValidatesReferences() throws {
+        for references in [[], ["not-a-digest"]] {
+            let payload: [String: Any] = ["text": "Published.", "newsItemIDs": references]
+            #expect(throws: (any Error).self) {
+                try JSONDecoder().decode(
+                    NarrativeStatement.self,
+                    from: JSONSerialization.data(withJSONObject: payload)
+                )
+            }
+        }
+    }
+
+    @Test("Legacy narrative decoding rejects oversized bound ID arrays")
+    func legacyNarrativeDecodeBoundsIDs() throws {
+        let item = try makeItem()
+        let valid = try ValidatedBriefNarrative(
+            sourceReportedFacts: [try NarrativeStatement(
+                text: "Published.", newsItemIDs: [item.id]
+            )],
+            sourceOpinions: [], inferences: [], advantages: [], risks: [], dataGaps: [],
+            confidence: 0.5, maximumAllowedConfidence: 0.8,
+            modelID: "legacy-model", providerID: "legacy.provider",
+            promptVersion: 1, generatedAt: retrievedAt,
+            allowedNewsItemIDs: [item.id], allowedExposureIDs: []
+        )
+        var object = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(valid)) as? [String: Any]
+        )
+        object["boundNewsItemIDs"] = [item.id]
+            + (0..<9_999).map { String(format: "%064x", $0 + 1) }
+
+        #expect(throws: (any Error).self) {
+            try JSONDecoder().decode(
+                ValidatedBriefNarrative.self,
+                from: JSONSerialization.data(withJSONObject: object)
+            )
+        }
+    }
+
+    @Test("Legacy inference decoding rejects empty support and invalid exposure IDs")
+    func legacyInferenceDecodeValidatesReferences() throws {
+        let digest = String(repeating: "a", count: 64)
+        for payload in [
+            ["text": "May matter.", "supportingNewsItemIDs": [],
+             "counterevidenceNewsItemIDs": [], "exposureIDs": ["category:cash"]],
+            ["text": "May matter.", "supportingNewsItemIDs": [digest],
+             "counterevidenceNewsItemIDs": [], "exposureIDs": [""]]
+        ] as [[String: Any]] {
+            #expect(throws: (any Error).self) {
+                try JSONDecoder().decode(
+                    NarrativeInference.self,
+                    from: JSONSerialization.data(withJSONObject: payload)
+                )
+            }
         }
     }
 
@@ -287,7 +374,6 @@ struct IntelligenceDomainModelTests {
         item: NewsItem,
         relationship: NewsRelationship,
         fact: DailyBriefFact,
-        narrative: ValidatedBriefNarrative?,
         selectedItemIDs: [String]? = nil
     ) throws -> DailyBrief {
         try DailyBrief(
@@ -304,10 +390,8 @@ struct IntelligenceDomainModelTests {
                 successfulSourceCount: 1, totalSourceCount: 1,
                 failedSourceIDs: [], dataGaps: []
             ),
-            narrative: narrative,
             generatedAt: retrievedAt,
-            briefRuleVersion: 1,
-            aiPromptVersion: narrative == nil ? nil : 1
+            briefRuleVersion: 1
         )
     }
 }

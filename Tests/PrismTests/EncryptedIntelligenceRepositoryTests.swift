@@ -1,4 +1,5 @@
 import Darwin
+import CryptoKit
 import Foundation
 import Security
 import Testing
@@ -293,10 +294,8 @@ struct EncryptedIntelligenceRepositoryTests {
                 successfulSourceCount: 1, totalSourceCount: 1,
                 failedSourceIDs: [], dataGaps: []
             ),
-            narrative: nil,
             generatedAt: now.addingTimeInterval(-86_400),
-            briefRuleVersion: 1,
-            aiPromptVersion: nil
+            briefRuleVersion: 1
         )
         let state = try IntelligenceState(
             revision: 0, updatedAt: now, sources: [source],
@@ -348,6 +347,167 @@ struct EncryptedIntelligenceRepositoryTests {
         }
     }
 
+    @Test("Schema-one legacy narrative migrates through refresh to facts-only ciphertext")
+    func legacyNarrativeMigration() async throws {
+        let location = temporaryLocation()
+        try FileManager.default.createDirectory(
+            at: location.directory,
+            withIntermediateDirectories: true
+        )
+        let source = try makeSource()
+        let item = try makeItem(id: "legacy", publishedAt: now.addingTimeInterval(-60))
+        let asset = try Asset(
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
+            name: "Migration fixture",
+            category: .stock,
+            market: .unitedStates,
+            currency: .usd,
+            liquidity: .high,
+            instrumentIdentifier: InstrumentIdentifier(venue: .nasdaq, symbol: "TEST"),
+            quantity: 1,
+            costBasis: Money(1, currency: .usd),
+            isArchived: false
+        )
+        let ledger = try LedgerSnapshot(
+            portfolio: Portfolio(assets: [asset]),
+            exchangeRateBook: ExchangeRateBook(rates: [], snapshotDate: now),
+            reportingCurrency: .cny,
+            revision: 4,
+            updatedAt: now
+        )
+        let exposures = try ExposureIndex(
+            snapshot: ledger,
+            confirmedMetadata: [],
+            enabledMacroTopics: Set(MacroTopic.allCases)
+        )
+        let relationship = try NewsRelationship(
+            newsItemID: item.id,
+            kind: .assetCategory,
+            entityID: "category:stock",
+            strength: .moderate,
+            evidence: "official-category:stock",
+            ruleID: "category.official-classification",
+            ruleVersion: 1
+        )
+        let snapshot = try NewsSnapshot(
+            revision: 0,
+            generatedAt: now,
+            sourceResults: [try NewsSourceRefreshResult(
+                sourceID: source.sourceID,
+                status: .success,
+                retrievedAt: now,
+                itemCount: 1,
+                errorCode: nil,
+                retryAfter: nil
+            )],
+            items: [item],
+            deduplicationDecisions: [],
+            relationships: [relationship],
+            ledgerRevision: exposures.ledgerRevision,
+            exposureDigest: exposures.digest
+        )
+        let fact = try DailyBriefFact(
+            newsItemID: item.id,
+            relationshipIDs: [relationship.id],
+            title: item.title,
+            excerpt: item.excerpt,
+            sourceID: item.sourceID,
+            sourceName: item.sourceName,
+            originalURL: item.originalURL,
+            publishedAt: item.publishedAt
+        )
+        let brief = try DailyBrief(
+            date: FinancialDate(year: 2026, month: 7, day: 11),
+            timeZoneID: "UTC",
+            revision: 0,
+            ledgerRevision: exposures.ledgerRevision,
+            newsSnapshotRevision: snapshot.revision,
+            inputDigest: String(repeating: "b", count: 64),
+            selectedItemIDs: [item.id],
+            relationshipIDs: [relationship.id],
+            facts: [fact],
+            sourceCoverage: try BriefSourceCoverage(
+                successfulSourceCount: 1,
+                totalSourceCount: 1,
+                failedSourceIDs: [],
+                dataGaps: []
+            ),
+            generatedAt: now,
+            briefRuleVersion: 1
+        )
+        let state = try IntelligenceState(
+            revision: 0,
+            updatedAt: now,
+            sources: [source],
+            snapshot: snapshot,
+            briefs: [brief],
+            conditionalStates: [:]
+        )
+        let narrative = try ValidatedBriefNarrative(
+            sourceReportedFacts: [try NarrativeStatement(
+                text: "Legacy fact.", newsItemIDs: [item.id]
+            )],
+            sourceOpinions: [],
+            inferences: [],
+            advantages: [],
+            risks: [],
+            dataGaps: [],
+            confidence: 0.5,
+            maximumAllowedConfidence: 0.8,
+            modelID: "legacy-model",
+            providerID: "legacy.provider",
+            promptVersion: 1,
+            generatedAt: now,
+            allowedNewsItemIDs: [item.id],
+            allowedExposureIDs: ["category:stock"]
+        )
+        try writeLegacySchemaOneFixture(
+            state: state,
+            narrative: narrative,
+            key: key,
+            to: location.file
+        )
+
+        let repository = try await EncryptedIntelligenceRepository.open(
+            fileURL: location.file,
+            keyProvider: FixedIntelligenceCacheKeyProvider(key: key)
+        )
+        let loaded = try #require(try await repository.load())
+        #expect(loaded.briefs.first?.narrative?.providerID == "legacy.provider")
+        #expect(loaded.briefs.first?.facts == [fact])
+
+        let service = HoldingsIntelligenceService(
+            repository: repository,
+            provider: NotModifiedMigrationProvider(),
+            classifier: StockMigrationClassifier(),
+            configuredSources: [source]
+        )
+        let refreshed = try await service.refresh(
+            exposures: exposures,
+            timeZone: .gmt,
+            now: now.addingTimeInterval(60),
+            force: true
+        )
+        #expect(refreshed.brief.narrative == nil)
+        #expect(refreshed.brief.aiPromptVersion == nil)
+        #expect(refreshed.brief.facts.map(\.title) == [item.title])
+
+        let reopened = try await EncryptedIntelligenceRepository.open(
+            fileURL: location.file,
+            keyProvider: FixedIntelligenceCacheKeyProvider(key: key)
+        )
+        let migrated = try #require(try await reopened.load())
+        #expect(migrated.briefs.allSatisfy { $0.narrative == nil && $0.aiPromptVersion == nil })
+        #expect(migrated.briefs.allSatisfy { $0.facts == [fact] })
+        let plaintext = try decryptSchemaOneFixture(
+            try Data(contentsOf: location.file),
+            key: key
+        )
+        let encoded = try #require(String(data: plaintext, encoding: .utf8))
+        #expect(!encoded.contains("\"narrative\""))
+        #expect(!encoded.contains("\"aiPromptVersion\""))
+    }
+
     private func makeState(revision: Int) throws -> IntelligenceState {
         let source = try makeSource()
         return try IntelligenceState(
@@ -397,6 +557,67 @@ struct EncryptedIntelligenceRepositoryTests {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("prism-intelligence-\(UUID().uuidString)", isDirectory: true)
         return (directory, directory.appendingPathComponent("intelligence-cache.enc"))
+    }
+
+    private func writeLegacySchemaOneFixture(
+        state: IntelligenceState,
+        narrative: ValidatedBriefNarrative,
+        key: Data,
+        to url: URL
+    ) throws {
+        var object = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(state)) as? [String: Any]
+        )
+        var briefs = try #require(object["briefs"] as? [[String: Any]])
+        briefs[0]["narrative"] = try JSONSerialization.jsonObject(
+            with: JSONEncoder().encode(narrative)
+        )
+        briefs[0]["aiPromptVersion"] = narrative.promptVersion
+        object["briefs"] = briefs
+        let plaintext = try JSONSerialization.data(withJSONObject: object)
+        let header = Data("PrismIntelligence".utf8) + Data([0, 0, 0, 1])
+        let sealed = try ChaChaPoly.seal(
+            plaintext,
+            using: SymmetricKey(data: key),
+            authenticating: header
+        )
+        try (header + sealed.combined).write(to: url)
+    }
+
+    private func decryptSchemaOneFixture(_ data: Data, key: Data) throws -> Data {
+        let header = Data("PrismIntelligence".utf8) + Data([0, 0, 0, 1])
+        let box = try ChaChaPoly.SealedBox(combined: data.dropFirst(header.count))
+        return try ChaChaPoly.open(
+            box,
+            using: SymmetricKey(data: key),
+            authenticating: header
+        )
+    }
+}
+
+private struct NotModifiedMigrationProvider: NewsProvider {
+    func fetch(_ request: NewsProviderRequest) async throws -> NewsProviderResponse {
+        NewsProviderResponse(
+            status: .notModified,
+            entries: [],
+            conditionalState: request.conditionalState,
+            retrievedAt: request.requestedAt
+        )
+    }
+}
+
+private struct StockMigrationClassifier: NewsClassifying {
+    func classify(_ items: [NewsItem]) throws -> [NewsClassificationEvidence] {
+        try items.map {
+            try NewsClassificationEvidence(
+                newsItemID: $0.id,
+                entityNames: [],
+                providerIdentifiers: [:],
+                categoryKeys: [AssetCategory.stock.rawValue],
+                currencyCodes: [],
+                macroTopics: []
+            )
+        }
     }
 }
 

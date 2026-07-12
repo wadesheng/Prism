@@ -24,12 +24,28 @@ public struct NarrativeStatement: Codable, Hashable, Sendable {
     public init(text: String, newsItemIDs: [String]) throws {
         guard let text = IntelligenceValidation.boundedText(text, maximumBytes: 4_096),
               !newsItemIDs.isEmpty, newsItemIDs.count <= 20,
-              Set(newsItemIDs).count == newsItemIDs.count,
-              newsItemIDs.allSatisfy(IntelligenceValidation.isSHA256) else {
+              newsItemIDs.allSatisfy(IntelligenceValidation.isSHA256),
+              Set(newsItemIDs).count == newsItemIDs.count else {
             throw BriefNarrativeValidationError.invalidStatement
         }
         self.text = text
         self.newsItemIDs = newsItemIDs.sorted()
+    }
+
+    private enum CodingKeys: String, CodingKey { case text, newsItemIDs }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            text: values.decode(String.self, forKey: .text),
+            newsItemIDs: prismDecodeBoundedArray(
+                String.self,
+                from: values,
+                forKey: .newsItemIDs,
+                maximumCount: 20,
+                description: "Legacy narrative statement has too many citations."
+            )
+        )
     }
 }
 
@@ -47,6 +63,9 @@ public struct NarrativeInference: Codable, Hashable, Sendable {
     ) throws {
         guard let text = IntelligenceValidation.boundedText(text, maximumBytes: 4_096),
               !supportingNewsItemIDs.isEmpty, !exposureIDs.isEmpty,
+              supportingNewsItemIDs.count <= 20,
+              counterevidenceNewsItemIDs.count <= 20,
+              exposureIDs.count <= 1_000,
               supportingNewsItemIDs.allSatisfy(IntelligenceValidation.isSHA256),
               counterevidenceNewsItemIDs.allSatisfy(IntelligenceValidation.isSHA256),
               exposureIDs.allSatisfy({ IntelligenceValidation.boundedText($0, maximumBytes: 256) != nil }) else {
@@ -56,6 +75,38 @@ public struct NarrativeInference: Codable, Hashable, Sendable {
         self.supportingNewsItemIDs = Array(Set(supportingNewsItemIDs)).sorted()
         self.counterevidenceNewsItemIDs = Array(Set(counterevidenceNewsItemIDs)).sorted()
         self.exposureIDs = Array(Set(exposureIDs)).sorted()
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case text, supportingNewsItemIDs, counterevidenceNewsItemIDs, exposureIDs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            text: values.decode(String.self, forKey: .text),
+            supportingNewsItemIDs: prismDecodeBoundedArray(
+                String.self,
+                from: values,
+                forKey: .supportingNewsItemIDs,
+                maximumCount: 20,
+                description: "Legacy narrative inference has too many supporting citations."
+            ),
+            counterevidenceNewsItemIDs: prismDecodeBoundedArray(
+                String.self,
+                from: values,
+                forKey: .counterevidenceNewsItemIDs,
+                maximumCount: 20,
+                description: "Legacy narrative inference has too much counterevidence."
+            ),
+            exposureIDs: prismDecodeBoundedArray(
+                String.self,
+                from: values,
+                forKey: .exposureIDs,
+                maximumCount: 1_000,
+                description: "Legacy narrative inference has too many exposure references."
+            )
+        )
     }
 }
 
@@ -94,6 +145,12 @@ public struct ValidatedBriefNarrative: Codable, Hashable, Sendable {
         let collections = [advantages, risks, dataGaps]
         guard sourceReportedFacts.count <= 20, sourceOpinions.count <= 20,
               inferences.count <= 20, collections.allSatisfy({ $0.count <= 20 }),
+              allowedNewsItemIDs.count <= 20,
+              allowedExposureIDs.count <= 1_000,
+              allowedNewsItemIDs.allSatisfy(IntelligenceValidation.isSHA256),
+              allowedExposureIDs.allSatisfy({
+                  IntelligenceValidation.boundedText($0, maximumBytes: 256) != nil
+              }),
               collections.joined().allSatisfy({ IntelligenceValidation.boundedText($0, maximumBytes: 2_048) != nil }) else {
             throw BriefNarrativeValidationError.tooManyEntries
         }
@@ -148,21 +205,71 @@ public struct ValidatedBriefNarrative: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        let sourceReportedFacts = try prismDecodeBoundedArray(
+            NarrativeStatement.self, from: values, forKey: .sourceReportedFacts,
+            maximumCount: 20, description: "Legacy narrative has too many reported facts."
+        )
+        let sourceOpinions = try prismDecodeBoundedArray(
+            NarrativeStatement.self, from: values, forKey: .sourceOpinions,
+            maximumCount: 20, description: "Legacy narrative has too many source opinions."
+        )
+        let inferences = try prismDecodeBoundedArray(
+            NarrativeInference.self, from: values, forKey: .inferences,
+            maximumCount: 20, description: "Legacy narrative has too many inferences."
+        )
+        let advantages = try prismDecodeBoundedArray(
+            String.self, from: values, forKey: .advantages,
+            maximumCount: 20, description: "Legacy narrative has too many advantages."
+        )
+        let risks = try prismDecodeBoundedArray(
+            String.self, from: values, forKey: .risks,
+            maximumCount: 20, description: "Legacy narrative has too many risks."
+        )
+        let dataGaps = try prismDecodeBoundedArray(
+            String.self, from: values, forKey: .dataGaps,
+            maximumCount: 20, description: "Legacy narrative has too many data gaps."
+        )
+        let boundNewsItemIDs = try prismDecodeBoundedArray(
+            String.self, from: values, forKey: .boundNewsItemIDs,
+            maximumCount: 20, description: "Legacy narrative has too many bound news IDs."
+        )
+        let boundExposureIDs = try prismDecodeBoundedArray(
+            String.self, from: values, forKey: .boundExposureIDs,
+            maximumCount: 1_000, description: "Legacy narrative has too many bound exposure IDs."
+        )
+        guard boundNewsItemIDs.allSatisfy(IntelligenceValidation.isSHA256),
+              Set(boundNewsItemIDs).count == boundNewsItemIDs.count else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .boundNewsItemIDs,
+                in: values,
+                debugDescription: "Legacy narrative contains invalid bound news IDs."
+            )
+        }
+        guard boundExposureIDs.allSatisfy({
+                  IntelligenceValidation.boundedText($0, maximumBytes: 256) != nil
+              }),
+              Set(boundExposureIDs).count == boundExposureIDs.count else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .boundExposureIDs,
+                in: values,
+                debugDescription: "Legacy narrative contains invalid bound exposure IDs."
+            )
+        }
         try self.init(
-            sourceReportedFacts: values.decode([NarrativeStatement].self, forKey: .sourceReportedFacts),
-            sourceOpinions: values.decode([NarrativeStatement].self, forKey: .sourceOpinions),
-            inferences: values.decode([NarrativeInference].self, forKey: .inferences),
-            advantages: values.decode([String].self, forKey: .advantages),
-            risks: values.decode([String].self, forKey: .risks),
-            dataGaps: values.decode([String].self, forKey: .dataGaps),
+            sourceReportedFacts: sourceReportedFacts,
+            sourceOpinions: sourceOpinions,
+            inferences: inferences,
+            advantages: advantages,
+            risks: risks,
+            dataGaps: dataGaps,
             confidence: values.decode(Decimal.self, forKey: .confidence),
             maximumAllowedConfidence: values.decode(Decimal.self, forKey: .maximumAllowedConfidence),
             modelID: values.decode(String.self, forKey: .modelID),
             providerID: values.decode(String.self, forKey: .providerID),
             promptVersion: values.decode(Int.self, forKey: .promptVersion),
             generatedAt: values.decode(Date.self, forKey: .generatedAt),
-            allowedNewsItemIDs: Set(values.decode([String].self, forKey: .boundNewsItemIDs)),
-            allowedExposureIDs: Set(values.decode([String].self, forKey: .boundExposureIDs))
+            allowedNewsItemIDs: Set(boundNewsItemIDs),
+            allowedExposureIDs: Set(boundExposureIDs)
         )
     }
 }
@@ -254,12 +361,32 @@ public struct DailyBrief: Codable, Hashable, Sendable {
     public let relationshipIDs: [String]
     public let facts: [DailyBriefFact]
     public let sourceCoverage: BriefSourceCoverage
+    /// Read-only compatibility for encrypted brief revisions written by older builds.
+    /// Current refresh, presentation, and encoding paths never produce or consume this value.
     public let narrative: ValidatedBriefNarrative?
     public let generatedAt: Date
     public let briefRuleVersion: Int
+    /// Read-only compatibility paired with `narrative` for legacy decoding.
     public let aiPromptVersion: Int?
 
     public init(
+        date: FinancialDate, timeZoneID: String, revision: Int, ledgerRevision: Int,
+        newsSnapshotRevision: Int, inputDigest: String, selectedItemIDs: [String],
+        relationshipIDs: [String], facts: [DailyBriefFact],
+        sourceCoverage: BriefSourceCoverage, generatedAt: Date, briefRuleVersion: Int
+    ) throws {
+        try self.init(
+            date: date, timeZoneID: timeZoneID, revision: revision,
+            ledgerRevision: ledgerRevision, newsSnapshotRevision: newsSnapshotRevision,
+            inputDigest: inputDigest, selectedItemIDs: selectedItemIDs,
+            relationshipIDs: relationshipIDs, facts: facts,
+            sourceCoverage: sourceCoverage, narrative: nil,
+            generatedAt: generatedAt, briefRuleVersion: briefRuleVersion,
+            aiPromptVersion: nil
+        )
+    }
+
+    private init(
         date: FinancialDate, timeZoneID: String, revision: Int, ledgerRevision: Int,
         newsSnapshotRevision: Int, inputDigest: String, selectedItemIDs: [String],
         relationshipIDs: [String], facts: [DailyBriefFact],
@@ -331,5 +458,21 @@ public struct DailyBrief: Codable, Hashable, Sendable {
             briefRuleVersion: values.decode(Int.self, forKey: .briefRuleVersion),
             aiPromptVersion: values.decodeIfPresent(Int.self, forKey: .aiPromptVersion)
         )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(date, forKey: .date)
+        try values.encode(timeZoneID, forKey: .timeZoneID)
+        try values.encode(revision, forKey: .revision)
+        try values.encode(ledgerRevision, forKey: .ledgerRevision)
+        try values.encode(newsSnapshotRevision, forKey: .newsSnapshotRevision)
+        try values.encode(inputDigest, forKey: .inputDigest)
+        try values.encode(selectedItemIDs, forKey: .selectedItemIDs)
+        try values.encode(relationshipIDs, forKey: .relationshipIDs)
+        try values.encode(facts, forKey: .facts)
+        try values.encode(sourceCoverage, forKey: .sourceCoverage)
+        try values.encode(generatedAt, forKey: .generatedAt)
+        try values.encode(briefRuleVersion, forKey: .briefRuleVersion)
     }
 }

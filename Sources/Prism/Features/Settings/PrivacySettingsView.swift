@@ -1,8 +1,6 @@
 import SwiftUI
 
 enum PrivacySettingsCopy {
-    static let localAI =
-        "财务账本、持仓与模型输入只交给本地 Ollama；Prism 不会发送到云端 AI，也没有云端回退。"
     static let networkBoundary =
         "联网仅用于你启用的行情 Provider、参考汇率与经过许可复核的资讯来源。"
     static let noTelemetry =
@@ -12,12 +10,6 @@ enum PrivacySettingsCopy {
 struct PrivacySettingsView: View {
     var body: some View {
         Form {
-            Section("本地 AI") {
-                LabeledContent("分析边界", value: "仅限本机")
-                Label(PrivacySettingsCopy.localAI, systemImage: "desktopcomputer")
-                    .foregroundStyle(.secondary)
-            }
-
             Section("本地保护") {
                 LabeledContent("本地加密存储", value: "已启用")
                 Text(

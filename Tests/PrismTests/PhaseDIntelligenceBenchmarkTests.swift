@@ -390,10 +390,8 @@ private enum IntelligenceBenchmarkRunner {
                 relationshipIDs: template.relationshipIDs,
                 facts: template.facts,
                 sourceCoverage: template.sourceCoverage,
-                narrative: nil,
                 generatedAt: generatedAt,
-                briefRuleVersion: template.briefRuleVersion,
-                aiPromptVersion: nil
+                briefRuleVersion: template.briefRuleVersion
             )
         }
     }

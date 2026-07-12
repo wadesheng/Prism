@@ -50,7 +50,7 @@ struct SettingsTests {
         #expect(preferences.hasCompletedOnboarding)
     }
 
-    @Test("Onboarding draft builds all five risk dimensions and loopback-only AI")
+    @Test("Onboarding draft builds all five risk dimensions without an AI configuration")
     func onboardingDraftValidation() throws {
         var draft = OnboardingDraft()
         draft.riskCapacityScore = 65
@@ -68,13 +68,6 @@ struct SettingsTests {
         #expect(profile.liquidityNeedScore == 70)
         #expect(profile.maximumAcceptableDrawdown == 0.2)
 
-        draft.enableLocalAI = true
-        draft.ollamaEndpoint = "http://192.168.1.5:11434"
-        #expect(throws: OllamaConfigurationError.nonLoopbackEndpoint) {
-            try draft.makeOllamaConfiguration()
-        }
-        draft.ollamaEndpoint = "http://127.0.0.1:11434"
-        #expect(try draft.makeOllamaConfiguration()?.model == "qwen3:8b")
     }
 
     @Test("An invalid stored currency falls back to CNY and repairs persistence")
@@ -164,9 +157,9 @@ struct SettingsTests {
         #expect(preferences.analyticsSharing == false)
     }
 
-    @Test("Legacy cloud consent is removed because cloud AI is not a product capability")
+    @Test("Deprecated broad cloud-consent format is removed before scoped BYOK settings")
     @MainActor
-    func legacyCloudConsentIsRemoved() throws {
+    func deprecatedCloudConsentFormatIsRemoved() throws {
         let fixture = try DefaultsFixture()
         defer { fixture.remove() }
         fixture.defaults.set(true, forKey: AppPreferences.StorageKey.legacyCloudAnalysisConsent)
@@ -176,12 +169,11 @@ struct SettingsTests {
         #expect(fixture.defaults.object(forKey: AppPreferences.StorageKey.legacyCloudAnalysisConsent) == nil)
     }
 
-    @Test("Privacy copy states the local-only AI and narrow network boundary")
+    @Test("Privacy copy states the narrow external-data and telemetry boundary")
     func privacyCopyIsExplicit() {
-        #expect(PrivacySettingsCopy.localAI.contains("本地"))
-        #expect(PrivacySettingsCopy.localAI.contains("不会发送到云端 AI"))
         #expect(PrivacySettingsCopy.networkBoundary.contains("行情"))
         #expect(PrivacySettingsCopy.networkBoundary.contains("资讯"))
+        #expect(PrivacySettingsCopy.noTelemetry.contains("当前 Mac"))
         #expect(PrivacySettingsCopy.noTelemetry.contains("不上传"))
         #expect(PrivacySettingsCopy.noTelemetry.contains("当前 Mac"))
     }

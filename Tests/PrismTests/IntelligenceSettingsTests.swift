@@ -25,33 +25,19 @@ struct IntelligenceSettingsTests {
         }!.isEnabled)
     }
 
-    @Test("Ollama settings reject LAN and persist only validated loopback configuration")
-    func validatesOllama() throws {
+    @Test("Legacy Ollama preferences are removed during initialization")
+    func removesLegacyOllamaPreferences() throws {
         let fixture = try IntelligenceDefaultsFixture()
         defer { fixture.remove() }
-        let preferences = IntelligencePreferences(defaults: fixture.defaults)
+        fixture.defaults.set(true, forKey: "intelligence.ollamaEnabled")
+        fixture.defaults.set("http://127.0.0.1:11434", forKey: "intelligence.ollamaEndpoint")
+        fixture.defaults.set("qwen3:8b", forKey: "intelligence.ollamaModel")
 
-        #expect(throws: OllamaConfigurationError.nonLoopbackEndpoint) {
-            try preferences.saveOllama(
-                enabled: true,
-                endpoint: "http://192.168.1.8:11434",
-                model: "qwen3:8b"
-            )
-        }
-        try preferences.saveOllama(
-            enabled: true,
-            endpoint: "http://127.0.0.1:11434",
-            model: "qwen3:8b"
-        )
-        #expect(preferences.ollamaConfiguration?.model == "qwen3:8b")
-        #expect(preferences.noCloudFallbackCopy.contains("不会切换到云端"))
+        _ = IntelligencePreferences(defaults: fixture.defaults)
 
-        try preferences.saveOllama(
-            enabled: false,
-            endpoint: "not a valid endpoint",
-            model: ""
-        )
-        #expect(preferences.ollamaConfiguration == nil)
+        #expect(fixture.defaults.object(forKey: "intelligence.ollamaEnabled") == nil)
+        #expect(fixture.defaults.object(forKey: "intelligence.ollamaEndpoint") == nil)
+        #expect(fixture.defaults.object(forKey: "intelligence.ollamaModel") == nil)
     }
 
     @Test("Legacy custom feeds are discarded and never enter configured sources")

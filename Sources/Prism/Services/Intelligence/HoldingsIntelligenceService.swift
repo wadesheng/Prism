@@ -6,12 +6,6 @@ public struct HoldingsIntelligenceRefreshResult: Sendable {
     public let brief: DailyBrief
 }
 
-public enum HoldingsIntelligenceNarrativeError: Error, Equatable, Sendable {
-    case notConfigured
-    case missingState
-    case staleInput
-}
-
 public protocol HoldingsIntelligenceRefreshing: Sendable {
     func refresh(
         exposures: ExposureIndex,
@@ -19,24 +13,6 @@ public protocol HoldingsIntelligenceRefreshing: Sendable {
         now: Date,
         force: Bool
     ) async throws -> HoldingsIntelligenceRefreshResult
-
-    func generateNarrative(
-        snapshot: NewsSnapshot,
-        brief: DailyBrief,
-        exposures: ExposureIndex,
-        now: Date
-    ) async throws -> HoldingsIntelligenceRefreshResult
-}
-
-public extension HoldingsIntelligenceRefreshing {
-    func generateNarrative(
-        snapshot: NewsSnapshot,
-        brief: DailyBrief,
-        exposures: ExposureIndex,
-        now: Date
-    ) async throws -> HoldingsIntelligenceRefreshResult {
-        throw HoldingsIntelligenceNarrativeError.notConfigured
-    }
 }
 
 public protocol NewsClassifying: Sendable {
@@ -86,8 +62,6 @@ public struct HoldingsIntelligenceService: HoldingsIntelligenceRefreshing {
     private let repository: any IntelligenceRepository
     private let provider: any NewsProvider
     private let classifier: any NewsClassifying
-    private let narrativeProvider: (any BriefNarrativeProviding)?
-    private let narrativeValidator: BriefNarrativeValidator
     private let retentionPolicy: IntelligenceRetentionPolicy
     private let configuredSources: [NewsSourceDescriptor]
     private let deduplicator = NewsDeduplicator()
@@ -98,16 +72,12 @@ public struct HoldingsIntelligenceService: HoldingsIntelligenceRefreshing {
         repository: any IntelligenceRepository,
         provider: any NewsProvider,
         classifier: any NewsClassifying = OfficialNewsClassifier(),
-        narrativeProvider: (any BriefNarrativeProviding)? = nil,
-        narrativeValidator: BriefNarrativeValidator = BriefNarrativeValidator(),
         retentionPolicy: IntelligenceRetentionPolicy = .standard,
         configuredSources: [NewsSourceDescriptor] = OfficialNewsSources.all
     ) {
         self.repository = repository
         self.provider = provider
         self.classifier = classifier
-        self.narrativeProvider = narrativeProvider
-        self.narrativeValidator = narrativeValidator
         self.retentionPolicy = retentionPolicy
         self.configuredSources = configuredSources.sorted { $0.sourceID < $1.sourceID }
     }
@@ -226,133 +196,6 @@ public struct HoldingsIntelligenceService: HoldingsIntelligenceRefreshing {
         try Task.checkCancellation()
         try await repository.save(state, expectedRevision: current?.revision)
         return HoldingsIntelligenceRefreshResult(state: state, snapshot: snapshot, brief: brief)
-    }
-
-    public func generateNarrative(
-        snapshot: NewsSnapshot,
-        brief: DailyBrief,
-        exposures: ExposureIndex,
-        now: Date
-    ) async throws -> HoldingsIntelligenceRefreshResult {
-        guard let narrativeProvider else {
-            throw HoldingsIntelligenceNarrativeError.notConfigured
-        }
-        guard BusinessDateValidator.isSupportedUTCInstant(now) else {
-            throw HoldingsIntelligenceNarrativeError.staleInput
-        }
-        guard let current = try await repository.load(),
-              let persistedSnapshot = current.snapshot else {
-            throw HoldingsIntelligenceNarrativeError.missingState
-        }
-        guard now >= current.updatedAt,
-              persistedSnapshot.revision == snapshot.revision,
-              persistedSnapshot.ledgerRevision == snapshot.ledgerRevision,
-              persistedSnapshot.exposureDigest == snapshot.exposureDigest,
-              exposures.ledgerRevision == snapshot.ledgerRevision,
-              exposures.digest == snapshot.exposureDigest,
-              current.briefs.contains(where: {
-                  $0.date == brief.date && $0.timeZoneID == brief.timeZoneID
-                      && $0.revision == brief.revision && $0.inputDigest == brief.inputDigest
-              }) else {
-            throw HoldingsIntelligenceNarrativeError.staleInput
-        }
-        let input = try narrativeInput(
-            snapshot: snapshot,
-            brief: brief,
-            exposures: exposures,
-            generatedAt: now
-        )
-        let output = try await narrativeProvider.generate(input: input)
-        try Task.checkCancellation()
-        guard output.generatedAt <= now else {
-            throw HoldingsIntelligenceNarrativeError.staleInput
-        }
-        let narrative = try narrativeValidator.validate(output, against: input)
-        let revision = (current.briefs.filter {
-            $0.date == brief.date && $0.timeZoneID == brief.timeZoneID
-        }.map(\.revision).max() ?? -1) + 1
-        let narratedBrief = try DailyBrief(
-            date: brief.date,
-            timeZoneID: brief.timeZoneID,
-            revision: revision,
-            ledgerRevision: brief.ledgerRevision,
-            newsSnapshotRevision: brief.newsSnapshotRevision,
-            inputDigest: brief.inputDigest,
-            selectedItemIDs: brief.selectedItemIDs,
-            relationshipIDs: brief.relationshipIDs,
-            facts: brief.facts,
-            sourceCoverage: brief.sourceCoverage,
-            narrative: narrative,
-            generatedAt: now,
-            briefRuleVersion: brief.briefRuleVersion,
-            aiPromptVersion: narrative.promptVersion
-        )
-        var briefs = current.briefs
-        if briefs.count >= IntelligenceState.maximumBriefRevisions {
-            briefs.removeFirst(briefs.count - IntelligenceState.maximumBriefRevisions + 1)
-        }
-        briefs.append(narratedBrief)
-        let state = try IntelligenceState(
-            revision: try nextRevision(current.revision),
-            updatedAt: now,
-            sources: current.sources,
-            snapshot: persistedSnapshot,
-            briefs: briefs,
-            conditionalStates: current.conditionalStates
-        )
-        try Task.checkCancellation()
-        try await repository.save(state, expectedRevision: current.revision)
-        return HoldingsIntelligenceRefreshResult(
-            state: state,
-            snapshot: persistedSnapshot,
-            brief: narratedBrief
-        )
-    }
-
-    private func narrativeInput(
-        snapshot: NewsSnapshot,
-        brief: DailyBrief,
-        exposures: ExposureIndex,
-        generatedAt: Date
-    ) throws -> BriefAnalysisInput {
-        let selected = Set(brief.selectedItemIDs)
-        let entityIDs = Set(snapshot.relationships.compactMap {
-            selected.contains($0.newsItemID) ? $0.entityID : nil
-        })
-        let exposureValues = try entityIDs.sorted().map { entityID in
-            let displayName: String
-            if entityID.hasPrefix("asset:"),
-               let uuid = UUID(uuidString: String(entityID.dropFirst("asset:".count))),
-               let record = exposures.records.first(where: { $0.assetID == uuid }) {
-                displayName = record.displayName
-            } else {
-                displayName = entityID.split(separator: ":", maxSplits: 1).last.map(String.init)
-                    ?? entityID
-            }
-            return try BriefAnalysisExposure(
-                id: entityID,
-                displayName: displayName,
-                kind: entityID.split(separator: ":", maxSplits: 1).first.map(String.init)
-                    ?? "exposure"
-            )
-        }
-        let maximumConfidence = brief.sourceCoverage.failedSourceIDs.isEmpty
-            ? Decimal(string: "0.8")! : Decimal(string: "0.6")!
-        return try BriefAnalysisInput(
-            newsItems: brief.facts.map {
-                try BriefAnalysisNewsItem(
-                    id: $0.newsItemID,
-                    title: $0.title,
-                    excerpt: $0.excerpt,
-                    sourceName: $0.sourceName,
-                    publishedAt: $0.publishedAt
-                )
-            },
-            exposures: exposureValues,
-            metrics: [],
-            maximumAllowedConfidence: maximumConfidence,
-            generatedAt: generatedAt
-        )
     }
 
     private func fetchSources(
@@ -588,10 +431,8 @@ public struct HoldingsIntelligenceService: HoldingsIntelligenceRefreshing {
             relationshipIDs: brief.relationshipIDs,
             facts: brief.facts,
             sourceCoverage: brief.sourceCoverage,
-            narrative: brief.narrative,
             generatedAt: brief.generatedAt,
-            briefRuleVersion: brief.briefRuleVersion,
-            aiPromptVersion: brief.aiPromptVersion
+            briefRuleVersion: brief.briefRuleVersion
         )
     }
 }

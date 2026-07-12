@@ -7,9 +7,6 @@ struct OnboardingDraft: Equatable, Sendable {
     var investmentHorizonYears = 10
     var liquidityNeedScore = 50
     var maximumAcceptableDrawdown: Decimal = 0.2
-    var enableLocalAI = false
-    var ollamaEndpoint = "http://127.0.0.1:11434"
-    var ollamaModel = "qwen3:8b"
 
     func makeRiskProfile(effectiveAt: Date) throws -> RiskProfileVersion {
         try RiskProfileVersion(
@@ -23,19 +20,11 @@ struct OnboardingDraft: Equatable, Sendable {
         )
     }
 
-    func makeOllamaConfiguration() throws -> OllamaConfiguration? {
-        guard enableLocalAI else { return nil }
-        return try OllamaConfiguration(
-            endpoint: URL(string: ollamaEndpoint) ?? URL(fileURLWithPath: "/"),
-            model: ollamaModel
-        )
-    }
 }
 
 struct OnboardingView: View {
     let store: AppStore
     let preferences: AppPreferences
-    let intelligencePreferences: IntelligencePreferences
     let onCompleted: () async -> Void
 
     @State private var draft = OnboardingDraft()
@@ -43,7 +32,7 @@ struct OnboardingView: View {
     @State private var isSaving = false
     @State private var errorMessage: String?
 
-    private let pageCount = 4
+    private let pageCount = 3
 
     var body: some View {
         VStack(spacing: 0) {
@@ -74,7 +63,7 @@ struct OnboardingView: View {
                 case 0: privacyPage
                 case 1: currencyPage
                 case 2: riskPage
-                default: localAIPage
+                default: riskPage
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -141,11 +130,6 @@ struct OnboardingView: View {
                     "有限外部数据",
                     detail: "只有已配置的行情和资讯来源会联网；财务账本不会发送给这些来源。",
                     symbol: "network"
-                )
-                boundaryCard(
-                    "仅本机 AI",
-                    detail: "AI 只允许连接 loopback Ollama，不提供云端模型回退。",
-                    symbol: "desktopcomputer"
                 )
             }
             Text("Prism 提供财务分析和决策支持，不执行交易，也不推荐具体证券。")
@@ -221,34 +205,6 @@ struct OnboardingView: View {
         }
     }
 
-    private var localAIPage: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Toggle("启用本机 Ollama 解释", isOn: $draft.enableLocalAI)
-                .font(.title3.weight(.semibold))
-            Text("不启用时，所有确定性财务计算、压力测试和事实简报仍然可用。你可以稍后在设置中开启。")
-                .foregroundStyle(.secondary)
-            GroupBox {
-                VStack(alignment: .leading, spacing: 12) {
-                    TextField("端点", text: $draft.ollamaEndpoint)
-                    TextField("模型", text: $draft.ollamaModel)
-                    Label(
-                        "只接受 localhost、127.0.0.1 或 ::1 的 HTTP 地址。默认模型为 qwen3:8b。",
-                        systemImage: "lock"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
-                .padding(6)
-            }
-            .disabled(!draft.enableLocalAI)
-            Label(
-                "本地模型不可用或输出未通过校验时，Prism 不会切换到云端 AI。",
-                systemImage: "icloud.slash"
-            )
-            .font(.callout)
-        }
-    }
-
     private func boundaryCard(_ title: String, detail: String, symbol: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Image(systemName: symbol).font(.title2).foregroundStyle(.tint)
@@ -299,10 +255,6 @@ struct OnboardingView: View {
         let profile: RiskProfileVersion
         do {
             profile = try draft.makeRiskProfile(effectiveAt: Date())
-            _ = try draft.makeOllamaConfiguration()
-        } catch is OllamaConfigurationError {
-            errorMessage = "Ollama 只能使用本机 loopback HTTP 地址，并且模型名称不能为空。"
-            return
         } catch {
             errorMessage = "风险画像输入无效，请返回检查后重试。"
             return
@@ -319,16 +271,6 @@ struct OnboardingView: View {
                     ?? "首次设置未能保存，现有账本没有变化。"
                 return
             }
-            do {
-                try intelligencePreferences.saveOllama(
-                    enabled: draft.enableLocalAI,
-                    endpoint: draft.ollamaEndpoint,
-                    model: draft.ollamaModel
-                )
-            } catch {
-                errorMessage = "本地模型设置无效；账本配置已保存，请修正地址后再次完成。"
-                return
-            }
             preferences.preferredReportCurrency = draft.reportingCurrency
             preferences.completeOnboarding()
             await onCompleted()
@@ -336,14 +278,14 @@ struct OnboardingView: View {
     }
 
     private var pageTitle: String {
-        ["欢迎使用 Prism", "选择报告币种", "建立风险画像", "本机 AI（可选）"][page]
+        ["欢迎使用 Prism", "选择报告币种", "建立风险画像"][page]
     }
 
     private var pageSubtitle: String {
-        ["先确认数据边界，再开始建立个人财务账本。", "决定汇总口径，不改变原始金额。", "让分析匹配你的真实承受能力与需求。", "可随时跳过，绝不自动连接云端模型。"][page]
+        ["先确认数据边界，再开始建立个人财务账本。", "决定汇总口径，不改变原始金额。", "让分析匹配你的真实承受能力与需求。"][page]
     }
 
     private var pageSymbol: String {
-        ["sparkles", "yensign.circle", "gauge.with.dots.needle.50percent", "cpu"][page]
+        ["sparkles", "yensign.circle", "gauge.with.dots.needle.50percent"][page]
     }
 }

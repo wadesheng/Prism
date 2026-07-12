@@ -98,10 +98,8 @@ public struct DailyBriefEngine: Sendable {
                 failedSourceIDs: failedIDs,
                 dataGaps: gaps
             ),
-            narrative: nil,
             generatedAt: generatedAt,
-            briefRuleVersion: Self.ruleVersion,
-            aiPromptVersion: nil
+            briefRuleVersion: Self.ruleVersion
         )
     }
 

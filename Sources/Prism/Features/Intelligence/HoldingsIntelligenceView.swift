@@ -29,17 +29,6 @@ struct HoldingsIntelligenceView: View {
                 }
                 .disabled(controller == nil || controller?.isRefreshing == true)
                 .help("刷新与当前持仓相关的官方资讯")
-
-                Button {
-                    Task { await controller?.generateNarrative() }
-                } label: {
-                    Label("本地分析", systemImage: "sparkles")
-                }
-                .disabled(
-                    controller == nil || controller?.latestBrief == nil
-                        || controller?.isRefreshing == true
-                )
-                .help("使用已配置的本地 Ollama 解释当前事实简报；不会切换云端")
             }
         }
     }
@@ -146,15 +135,9 @@ struct HoldingsIntelligenceView: View {
                 Text("每日简报")
                     .font(.title2.weight(.semibold))
                 Spacer()
-                if let model = presentation.narrativeSummary.modelID {
-                    Label(model, systemImage: "desktopcomputer")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text("事实模式")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                Text("事实模式")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             if presentation.briefSections.isEmpty {
@@ -168,7 +151,6 @@ struct HoldingsIntelligenceView: View {
                 ForEach(presentation.briefSections) { section in
                     IntelligenceBriefSectionView(section: section)
                 }
-                NarrativeEvidenceFooter(summary: presentation.narrativeSummary)
                 FailedSourcesDisclosure(sources: presentation.failedSources)
             }
         }
@@ -354,7 +336,7 @@ private struct IntelligenceBriefSectionView: View {
         VStack(alignment: .leading, spacing: 11) {
             Label(section.kind.title, systemImage: section.kind.systemImage)
                 .font(.headline)
-                .foregroundStyle(section.kind == .localInferences ? .purple : .primary)
+                .foregroundStyle(.primary)
             ForEach(section.items) { item in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.text)
@@ -375,30 +357,6 @@ private struct IntelligenceBriefSectionView: View {
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 15))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(section.accessibilityLabel)
-    }
-}
-
-private struct NarrativeEvidenceFooter: View {
-    let summary: IntelligenceNarrativeSummary
-
-    var body: some View {
-        if !summary.risks.isEmpty || !summary.dataGaps.isEmpty || summary.confidence != nil {
-            VStack(alignment: .leading, spacing: 8) {
-                if let confidence = summary.confidence {
-                    LabeledContent("本地推断置信度", value: "\(confidence)")
-                }
-                if !summary.risks.isEmpty {
-                    LabeledContent("风险", value: summary.risks.joined(separator: "；"))
-                }
-                if !summary.dataGaps.isEmpty {
-                    LabeledContent("数据缺口", value: summary.dataGaps.joined(separator: "；"))
-                }
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .padding(14)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
-        }
     }
 }
 
@@ -439,7 +397,6 @@ private extension IntelligenceAvailability {
         case .partial, .stale: .orange
         case .unavailable: .secondary
         case .unlicensed: .red
-        case .aiUnavailable: .purple
         }
     }
 }

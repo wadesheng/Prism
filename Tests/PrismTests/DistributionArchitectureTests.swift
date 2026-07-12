@@ -155,12 +155,55 @@ struct DistributionArchitectureTests {
         #expect(privacy.contains("不会在官方来源失败时静默回退"))
         #expect(eula.contains("Beta 仅获取审核目录中的官方资讯"))
         #expect(eula.contains("Prism 获取官方资讯时"))
-        #expect(eula.contains("用户配置第三方行情或 Ollama 时"))
+        #expect(eula.contains("用户配置第三方行情或云端 API 时"))
         #expect(eula.contains("许可、隐私和使用限制"))
         #expect(eula.contains("仅提供信息整理、确定性计算、情景分析和决策支持"))
         #expect(eula.contains("不是投资顾问"))
         #expect(compliance.contains("任意自定义 RSS/Atom 已从 Beta 移除"))
         #expect(compliance.contains("已认证的历史证据可能仍加密保留在本机"))
         #expect(compliance.contains("不会再被调度或请求"))
+    }
+
+    @Test("Production sources contain no local-model entry point beyond exact preference cleanup keys")
+    func noLocalModelEntryPoint() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let sources = root.appending(path: "Sources/Prism")
+        let files = try #require(
+            FileManager.default.enumerator(
+                at: sources,
+                includingPropertiesForKeys: nil
+            )?.allObjects as? [URL]
+        ).filter { $0.pathExtension == "swift" }
+        var ollamaLines: Set<String> = []
+        var legacyNarrativeFiles: Set<String> = []
+        var combined = ""
+        for file in files {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            combined += source
+            if source.contains("ValidatedBriefNarrative")
+                || source.contains("aiPromptVersion") {
+                legacyNarrativeFiles.insert(file.lastPathComponent)
+            }
+            for line in source.split(separator: "\n")
+            where line.localizedCaseInsensitiveContains("ollama") {
+                ollamaLines.insert(line.trimmingCharacters(in: .whitespaces))
+            }
+        }
+        #expect(ollamaLines == [
+            "\"intelligence.ollamaEnabled\",",
+            "\"intelligence.ollamaEndpoint\",",
+            "\"intelligence.ollamaModel\"",
+        ])
+        #expect(legacyNarrativeFiles == ["DailyBrief.swift"])
+        for banned in [
+            "OllamaConfiguration", "generateNarrative", "BriefNarrativeProviding",
+            "ollamaConfiguration", "saveOllama", "aiUnavailable", "localInferences",
+            "11434", "ollama.local", "本地模型", "本地 Ollama", "本地 AI",
+        ] {
+            #expect(!combined.contains(banned), "Unexpected local-model entry point: \(banned)")
+        }
     }
 }

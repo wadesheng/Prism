@@ -98,7 +98,6 @@ private struct BootstrapView: View {
                 OnboardingView(
                     store: store,
                     preferences: preferences,
-                    intelligencePreferences: intelligencePreferences,
                     onCompleted: {
                         showOnboarding = false
                         await prepareExternalServices()
@@ -190,7 +189,6 @@ private struct BootstrapView: View {
         )) ?? .standard
         await context.prepareIntelligence(
             sources: intelligencePreferences.configuredSources,
-            ollamaConfiguration: intelligencePreferences.ollamaConfiguration,
             retentionPolicy: retention
         )
     }

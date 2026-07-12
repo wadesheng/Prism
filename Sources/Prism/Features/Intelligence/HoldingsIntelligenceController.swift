@@ -7,7 +7,6 @@ public enum IntelligenceAvailability: String, Equatable, Sendable {
     case stale
     case unavailable
     case unlicensed
-    case aiUnavailable
 }
 
 @MainActor
@@ -84,59 +83,6 @@ final class HoldingsIntelligenceController {
         storedStatus = .unavailable
         lastRefreshAt = nil
         lastErrorMessage = nil
-    }
-
-    func generateNarrative() async {
-        guard refreshAllowed else { return }
-        if let activeOperationTask {
-            await activeOperationTask.value
-        }
-        guard activeOperationTask == nil,
-              let snapshot,
-              let brief = latestBrief,
-              let ledger = store.snapshot else { return }
-        let operationID = UUID()
-        let token = serviceToken
-        let activeService = service
-        activeOperationID = operationID
-        isRefreshing = true
-        let task = Task { [weak self] in
-            guard let self else { return }
-            do {
-                let exposures = try ExposureIndex(
-                    snapshot: ledger,
-                    confirmedMetadata: [],
-                    enabledMacroTopics: Set(MacroTopic.allCases)
-                )
-                let result = try await activeService.generateNarrative(
-                    snapshot: snapshot,
-                    brief: brief,
-                    exposures: exposures,
-                    now: self.clock.now()
-                )
-                try Task.checkCancellation()
-                guard token == self.serviceToken,
-                      self.store.snapshot?.revision == exposures.ledgerRevision else { return }
-                self.storedSnapshot = result.snapshot
-                self.storedBrief = result.brief
-                self.storedStatus = Self.availability(for: result.snapshot)
-                self.lastRefreshAt = result.state.updatedAt
-                self.lastErrorMessage = nil
-            } catch is CancellationError {
-                return
-            } catch HoldingsIntelligenceNarrativeError.notConfigured {
-                guard token == self.serviceToken else { return }
-                self.storedStatus = .aiUnavailable
-                self.lastErrorMessage = "尚未配置本地 Ollama；不会切换到云端模型。"
-            } catch {
-                guard token == self.serviceToken else { return }
-                self.storedStatus = .aiUnavailable
-                self.lastErrorMessage = "本地模型输出未通过安全校验，事实简报保持不变。"
-            }
-        }
-        activeOperationTask = task
-        await task.value
-        finishOperation(ifCurrent: operationID)
     }
 
     func startScheduling() {

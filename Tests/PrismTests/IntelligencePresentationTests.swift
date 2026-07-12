@@ -4,8 +4,8 @@ import Testing
 
 @Suite("Holdings intelligence presentation")
 struct IntelligencePresentationTests {
-    @Test("Facts, source opinions and local inferences stay semantically separate")
-    func separatesNarrativeSections() throws {
+    @Test("Legacy narratives are never projected into the current facts-only presentation")
+    func ignoresLegacyNarrative() throws {
         let fixture = try makeFixture(includeNarrative: true)
         let model = IntelligencePresentation.make(
             snapshot: fixture.snapshot,
@@ -15,11 +15,8 @@ struct IntelligencePresentationTests {
             errorMessage: nil
         )
 
-        #expect(model.briefSections.map(\.kind) == [
-            .sourceFacts, .sourceOpinions, .localInferences
-        ])
-        #expect(model.briefSections[2].accessibilityLabel.contains("本地模型推断"))
-        #expect(model.briefSections[2].items.first?.citations == [fixture.item.id])
+        #expect(model.briefSections.map(\.kind) == [.sourceFacts])
+        #expect(model.briefSections[0].items.map(\.text) == [fixture.item.title])
     }
 
     @Test("Partial availability names failed sources without hiding related events")
@@ -118,7 +115,7 @@ struct IntelligencePresentationTests {
                 advantages: [], risks: [], dataGaps: ["Single source"],
                 confidence: Decimal(string: "0.5")!,
                 maximumAllowedConfidence: Decimal(string: "0.6")!,
-                modelID: "qwen3:8b", providerID: "ollama.local",
+                modelID: "legacy-model", providerID: "legacy.provider",
                 promptVersion: 1, generatedAt: now,
                 allowedNewsItemIDs: [item.id],
                 allowedExposureIDs: ["category:cash"]
@@ -126,7 +123,7 @@ struct IntelligencePresentationTests {
         } else {
             narrative = nil
         }
-        let brief = try DailyBrief(
+        let factsOnlyBrief = try DailyBrief(
             date: FinancialDate(year: 2026, month: 7, day: 11),
             timeZoneID: "Asia/Shanghai", revision: includeNarrative ? 1 : 0,
             ledgerRevision: snapshot.ledgerRevision,
@@ -140,11 +137,27 @@ struct IntelligencePresentationTests {
                 failedSourceIDs: [OfficialNewsSources.ecbPress.sourceID],
                 dataGaps: ["部分来源本次刷新失败"]
             ),
-            narrative: narrative,
             generatedAt: now,
-            briefRuleVersion: 1,
-            aiPromptVersion: narrative?.promptVersion
+            briefRuleVersion: 1
         )
+        let brief: DailyBrief
+        if let narrative {
+            var object = try #require(
+                JSONSerialization.jsonObject(
+                    with: JSONEncoder().encode(factsOnlyBrief)
+                ) as? [String: Any]
+            )
+            object["narrative"] = try JSONSerialization.jsonObject(
+                with: JSONEncoder().encode(narrative)
+            )
+            object["aiPromptVersion"] = narrative.promptVersion
+            brief = try JSONDecoder().decode(
+                DailyBrief.self,
+                from: JSONSerialization.data(withJSONObject: object)
+            )
+        } else {
+            brief = factsOnlyBrief
+        }
         return PresentationFixture(now: now, item: item, snapshot: snapshot, brief: brief)
     }
 }

@@ -14,13 +14,13 @@ git diff --check
 
 ## 本地财务顾问契约门禁
 
-本批只完成安全输入、报告领域与隐私投影，不调用 Ollama 或任何其他模型，不把顾问报告归档到加密账本，也不暴露顾问 UI、自动生成或手动生成入口。现有日报 Ollama Provider 不等同于完整财务顾问 Provider。后续 Provider 必须只把这里生成的规范输入交给本机回环 Ollama；后续归档和 UI 必须继续消费验证后的报告，不能绕过本节边界。
+本批只完成安全输入、报告领域与隐私投影，不调用任何模型，不把顾问报告归档到加密账本，也不暴露顾问 UI、自动生成或手动生成入口。资讯日报仅保留确定性事实简报。后续云端 Provider 必须只接收这里生成的规范脱敏输入；后续归档和 UI 必须继续消费验证后的报告，不能绕过本节边界。
 
 | 类别 | 要求 |
 | --- | --- |
 | Privacy projection | `AdvisorInputBuilder` 只能投影稳定聚合事实。完整夹具的固定白名单为 66 个 metric ID，其中 25 个是 `stress.baseline`、`stress.stressed` 与 `stress.impact` 指标；缺失可选证据时保持缺失并记录 data gap，不伪造指标、提案或资讯引用 |
 | Forbidden fields | 规范 JSON 的负面测试必须排除资产、负债和目标名称，证券标识，估值来源/备注，汇率来源，资产/负债/目标/估值/配置策略/交易 UUID，交易原始金额及领域归一化后的金额，以及 `portfolioInput`、`canonicalInput`、`entityID`、`instrumentIdentifier`、`orderedTransactions`、`allocationPolicyID`、`snapshot`、`portfolioAnalysis` 等内部结构名 |
-| Trust boundary | 根 `AdvisorAnalysisInput` 只有受信 `AdvisorInputBuilder` 持有内部构造授权，类型仅 `Encodable` 且不实现 `Decodable`，外部 JSON 因而不能构造或恢复受信根。Provider JSON 只能先严格解码为 `AdvisorReportCandidate`；候选的结构有效性不授予引用权限。只有以创建候选时的精确受信输入建立证据目录，并校验 revision、formula、input digest、metric/news/proposal 引用、置信度和本机 Ollama audit 后，才能得到验证后的 `AdvisorReport`。从持久化解码时也必须重新对相同受信输入授权，候选或自洽伪造目录不能成为信任根 |
+| Trust boundary | 根 `AdvisorAnalysisInput` 只有受信 `AdvisorInputBuilder` 持有内部构造授权，类型仅 `Encodable` 且不实现 `Decodable`，外部 JSON 因而不能构造或恢复受信根。Provider JSON 只能先严格解码为 `AdvisorReportCandidate`；候选的结构有效性不授予引用权限。只有以创建候选时的精确受信输入建立证据目录，并校验 revision、formula、input digest、metric/news/proposal 引用、置信度和独立请求/响应模型审计后，才能得到验证后的 `AdvisorReport`。从持久化解码时也必须重新对相同受信输入授权，候选或自洽伪造目录不能成为信任根 |
 | Canonical integrity | Builder 输出、嵌套事实、集合和目录顺序均规范化；嵌套非规范字符串、重复、越界集合、候选未知字段与派生字段篡改 fail closed。当前独立 golden digest 固定为输入 `fe44d6cfcd93ca5e0d32e0eaeb7b009e4ff95e248b56498c286a39545c17c786`、证据目录 `56a6627ca2ca1ac74e923a182fee3172f69448426f8a0c10de34b6969788e6e4` |
 | Confidence | `maximumAllowedConfidence = min(completeness, freshness, consistency)`。完整/部分/降级完整性上限为 0.8/0.6/0.35；关键缺估值或汇率、过期估值、正常新鲜度上限为 0.35/0.5/0.8；无缺口、计算不可用或缺压力测试、其他缺口的一致性上限为 0.8/0.5/0.6。验证后的报告置信度不得超过该上限 |
 
@@ -131,10 +131,10 @@ swift test --filter 'CSVImportTests|ImportBatchTests|AssetImportStoreTests|Asset
 | 类别 | 要求 |
 | --- | --- |
 | Eligibility | 全新 revision 0 空账本显示引导；已有非空账本严格迁移完成状态且不被打断 |
-| Privacy ordering | 外部行情和资讯运行时只能在引导完成后准备；引导明确本地账本、有限网络与无云端 AI 回退 |
+| Privacy ordering | 外部行情和资讯运行时只能在引导完成后准备；引导明确本地账本与有限外部数据边界 |
 | Atomic ledger setup | 报告币种与五维风险画像在一个 CAS revision/save 中提交；保存失败不得标记引导完成 |
 | Risk identity | 承受能力、意愿、期限、流动性需求和最大回撤全部进入带问卷版本及生效时间的 `RiskProfileVersion` |
-| Local AI | 可跳过；启用时只接受 localhost/127.0.0.1/::1 的 HTTP Ollama 地址 |
+| Facts-only intelligence | 资讯刷新只保存与展示确定性事实；旧 narrative 字段仅为历史密文解码兼容，新编码必须省略 |
 
 专项命令：
 
@@ -276,7 +276,7 @@ swift test --filter IntelligenceSettingsTests
 swift test --filter HoldingsIntelligenceServiceTests.reconcilesCachedSourcesToConfiguredSources
 swift test --filter OfficialNewsSourcesTests
 swift test --filter RSSAtomNewsProviderTests.rejectsUnauthorizedSourcesBeforeNetworkAccess
-swift test --filter 'IntelligenceSettingsTests|OfficialNewsSourcesTests|RSSAtomNewsProviderTests|SecureFeedURLPolicyTests|EncryptedIntelligenceRepositoryTests|OllamaBriefProviderTests|DistributionArchitectureTests|HoldingsIntelligenceServiceTests'
+swift test --filter 'IntelligenceSettingsTests|OfficialNewsSourcesTests|RSSAtomNewsProviderTests|SecureFeedURLPolicyTests|EncryptedIntelligenceRepositoryTests|DistributionArchitectureTests|HoldingsIntelligenceServiceTests|IntelligencePresentationTests'
 ```
 
 2026-07-12 此前官方资讯边界当时树将设置、审核目录、RSS/Atom、SSRF/DNS、加密情报仓库、loopback-only Ollama、arm64 分发和刷新服务合并为一个专项命令执行；47 项测试、8 个套件、零失败。该专项数值保留为官方资讯边界历史证据，不代表当前顾问契约树的全量计数。覆盖了旧自定义来源删除、缓存来源对账、只启用审核通过且允许商业展示的官方来源、不可变描述精确比较，以及目录外/伪造/变更描述在 DNS 与 HTTP 前拒绝。

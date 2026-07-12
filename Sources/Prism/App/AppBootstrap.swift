@@ -77,22 +77,14 @@ enum AppBootstrap {
         func makeRefreshService(
             sources: [NewsSourceDescriptor],
             httpClient: any HTTPClient = URLSessionHTTPClient(),
-            ollamaConfiguration: OllamaConfiguration? = nil,
             retentionPolicy: IntelligenceRetentionPolicy = .standard
         ) -> HoldingsIntelligenceService {
-            let narrativeProvider = ollamaConfiguration.map {
-                OllamaBriefProvider(
-                    httpClient: httpClient,
-                    configuration: $0
-                ) as any BriefNarrativeProviding
-            }
             return HoldingsIntelligenceService(
                 repository: repository,
                 provider: RSSAtomNewsProvider(
                     httpClient: httpClient,
                     userAgent: AppBootstrap.intelligenceUserAgent
                 ),
-                narrativeProvider: narrativeProvider,
                 retentionPolicy: retentionPolicy,
                 configuredSources: sources
             )
@@ -838,7 +830,6 @@ final class SharedAppContext {
 
     func prepareIntelligence(
         sources: [NewsSourceDescriptor] = OfficialNewsSources.all,
-        ollamaConfiguration: OllamaConfiguration? = nil,
         retentionPolicy: IntelligenceRetentionPolicy = .standard,
         httpClient: any HTTPClient = URLSessionHTTPClient()
     ) async {
@@ -868,7 +859,6 @@ final class SharedAppContext {
                     runtime.makeRefreshService(
                         sources: configuredSources,
                         httpClient: httpClient,
-                        ollamaConfiguration: ollamaConfiguration,
                         retentionPolicy: retentionPolicy
                     )
             }

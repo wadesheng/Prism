@@ -112,7 +112,7 @@ xcrun notarytool log "$SUBMISSION_ID" --keychain-profile "Prism-Notary"
 1. 从真实发布地址下载最终 ZIP，不使用 AirDrop 或本地文件共享替代下载路径。
 2. 解压后检查 `xattr -l Prism.app`，确认下载隔离属性存在。
 3. 双击启动并确认 Gatekeeper 没有“开发者无法验证”或“应用已损坏”提示。
-4. 完成新建账本、退出后重开并读取账本、API Key 新建/读取/删除、CSV 选择、官方来源失败降级和 loopback Ollama 不可用状态 smoke test；任一 Keychain 操作出现 `errSecMissingEntitlement` 都必须停止发布。
+4. 完成新建账本、退出后重开并读取账本、API Key 新建/读取/删除、CSV 选择、官方来源失败降级和事实简报 smoke test；任一 Keychain 操作出现 `errSecMissingEntitlement` 都必须停止发布。
 5. 退出并重新打开，确认本地加密数据仍可读取。
 
 只有签名、公证、stapling、Gatekeeper 和上述 smoke test 均有当次发行证据时，才可勾选商业发布门禁。

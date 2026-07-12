@@ -2,23 +2,13 @@ import Foundation
 
 enum IntelligenceBriefSectionKind: String, Equatable, Sendable {
     case sourceFacts
-    case sourceOpinions
-    case localInferences
 
     var title: String {
-        switch self {
-        case .sourceFacts: "已核验事实"
-        case .sourceOpinions: "来源观点"
-        case .localInferences: "本地模型推断"
-        }
+        "已核验事实"
     }
 
     var systemImage: String {
-        switch self {
-        case .sourceFacts: "checkmark.seal"
-        case .sourceOpinions: "quote.bubble"
-        case .localInferences: "sparkles"
-        }
+        "checkmark.seal"
     }
 }
 
@@ -77,21 +67,12 @@ struct IntelligenceAvailabilityPresentation: Equatable, Sendable {
     let systemImage: String
 }
 
-struct IntelligenceNarrativeSummary: Equatable, Sendable {
-    let advantages: [String]
-    let risks: [String]
-    let dataGaps: [String]
-    let confidence: Decimal?
-    let modelID: String?
-}
-
 struct IntelligencePresentation: Equatable, Sendable {
     let availability: IntelligenceAvailabilityPresentation
     let metrics: IntelligenceSummaryMetrics
     let briefSections: [IntelligenceBriefSection]
     let eventCards: [IntelligenceEventCard]
     let failedSources: [IntelligenceFailedSource]
-    let narrativeSummary: IntelligenceNarrativeSummary
     let lastRefreshAt: Date?
     let errorMessage: String?
 
@@ -151,13 +132,6 @@ struct IntelligencePresentation: Equatable, Sendable {
             briefSections: sections(for: brief),
             eventCards: eventCards,
             failedSources: failed,
-            narrativeSummary: IntelligenceNarrativeSummary(
-                advantages: brief?.narrative?.advantages ?? [],
-                risks: brief?.narrative?.risks ?? [],
-                dataGaps: brief?.narrative?.dataGaps ?? brief?.sourceCoverage.dataGaps ?? [],
-                confidence: brief?.narrative?.confidence,
-                modelID: brief?.narrative?.modelID
-            ),
             lastRefreshAt: lastRefreshAt,
             errorMessage: errorMessage
         )
@@ -165,8 +139,7 @@ struct IntelligencePresentation: Equatable, Sendable {
 
     private static func sections(for brief: DailyBrief?) -> [IntelligenceBriefSection] {
         guard let brief else { return [] }
-        var sections: [IntelligenceBriefSection] = []
-        var facts = brief.facts.map {
+        let facts = brief.facts.map {
             IntelligenceBriefItem(
                 id: "fact:\($0.newsItemID)",
                 text: $0.title,
@@ -174,48 +147,12 @@ struct IntelligencePresentation: Equatable, Sendable {
                 citations: [$0.newsItemID]
             )
         }
-        facts.append(contentsOf: (brief.narrative?.sourceReportedFacts ?? []).enumerated().map {
-            IntelligenceBriefItem(
-                id: "reported:\($0.offset)", text: $0.element.text,
-                detail: nil, citations: $0.element.newsItemIDs
-            )
-        })
-        if !facts.isEmpty {
-            sections.append(IntelligenceBriefSection(
+        if facts.isEmpty { return [] }
+        return [IntelligenceBriefSection(
                 kind: .sourceFacts,
                 items: facts,
                 accessibilityLabel: "已核验事实，共 \(facts.count) 条"
-            ))
-        }
-        let opinions = (brief.narrative?.sourceOpinions ?? []).enumerated().map {
-            IntelligenceBriefItem(
-                id: "opinion:\($0.offset)", text: $0.element.text,
-                detail: nil, citations: $0.element.newsItemIDs
-            )
-        }
-        if !opinions.isEmpty {
-            sections.append(IntelligenceBriefSection(
-                kind: .sourceOpinions,
-                items: opinions,
-                accessibilityLabel: "来源观点，共 \(opinions.count) 条"
-            ))
-        }
-        let inferences = (brief.narrative?.inferences ?? []).enumerated().map {
-            IntelligenceBriefItem(
-                id: "inference:\($0.offset)", text: $0.element.text,
-                detail: $0.element.counterevidenceNewsItemIDs.isEmpty
-                    ? nil : "包含反证：\($0.element.counterevidenceNewsItemIDs.count) 条",
-                citations: $0.element.supportingNewsItemIDs
-            )
-        }
-        if !inferences.isEmpty {
-            sections.append(IntelligenceBriefSection(
-                kind: .localInferences,
-                items: inferences,
-                accessibilityLabel: "本地模型推断，共 \(inferences.count) 条"
-            ))
-        }
-        return sections
+            )]
     }
 
     private static func availability(
@@ -239,9 +176,6 @@ struct IntelligencePresentation: Equatable, Sendable {
         case .unlicensed:
             return .init(status: status, title: "没有可用的授权来源",
                          message: "商业许可不明确的来源保持关闭。", systemImage: "lock")
-        case .aiUnavailable:
-            return .init(status: status, title: "本地模型不可用",
-                         message: errorMessage ?? "事实简报仍可使用，并且不会切换到云端模型。", systemImage: "sparkles")
         }
     }
 

@@ -4,26 +4,15 @@ struct IntelligenceSettingsView: View {
     let context: SharedAppContext
     let preferences: IntelligencePreferences
 
-    @State private var ollamaEnabled: Bool
-    @State private var ollamaEndpoint: String
-    @State private var ollamaModel: String
     @State private var statusMessage: String?
     @State private var errorMessage: String?
     @State private var isWorking = false
     @State private var showClearConfirmation = false
 
-    init(context: SharedAppContext, preferences: IntelligencePreferences) {
-        self.context = context
-        self.preferences = preferences
-        _ollamaEnabled = State(initialValue: preferences.ollamaEnabled)
-        _ollamaEndpoint = State(initialValue: preferences.ollamaEndpoint)
-        _ollamaModel = State(initialValue: preferences.ollamaModel)
-    }
-
     var body: some View {
         Form {
             officialSources
-            ollama
+            applySettings
             retention
             cache
 
@@ -85,19 +74,12 @@ struct IntelligenceSettingsView: View {
         }
     }
 
-    private var ollama: some View {
-        Section("本地 Ollama") {
-            Toggle("启用本地模型解释", isOn: $ollamaEnabled)
-            TextField("端点", text: $ollamaEndpoint)
-                .disabled(!ollamaEnabled)
-            TextField("模型", text: $ollamaModel)
-                .disabled(!ollamaEnabled)
-            Text(preferences.noCloudFallbackCopy)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+    private var applySettings: some View {
+        Section {
             HStack {
-                Button("测试连接") { Task { await testOllama() } }
-                    .disabled(!ollamaEnabled)
+                Text("来源与保留期变更会在应用后重新加载资讯运行时。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Spacer()
                 Button("应用全部资讯设置") { Task { await apply() } }
                     .keyboardShortcut(.defaultAction)
@@ -143,24 +125,8 @@ struct IntelligenceSettingsView: View {
 
     private func apply() async {
         await perform {
-            try preferences.saveOllama(
-                enabled: ollamaEnabled,
-                endpoint: ollamaEndpoint,
-                model: ollamaModel
-            )
             await prepareRuntime()
             statusMessage = "资讯设置已应用。"
-        }
-    }
-
-    private func testOllama() async {
-        await perform {
-            let configuration = try OllamaConfiguration(
-                endpoint: URL(string: ollamaEndpoint) ?? URL(fileURLWithPath: "/"),
-                model: ollamaModel
-            )
-            try await OllamaConnectionTester().test(configuration)
-            statusMessage = "Ollama 已连接，模型列表可访问。"
         }
     }
 
@@ -181,7 +147,6 @@ struct IntelligenceSettingsView: View {
         )
         await context.prepareIntelligence(
             sources: preferences.configuredSources,
-            ollamaConfiguration: preferences.ollamaConfiguration,
             retentionPolicy: policy ?? .standard
         )
         context.intelligenceController?.startScheduling()
@@ -194,8 +159,6 @@ struct IntelligenceSettingsView: View {
         defer { isWorking = false }
         do {
             try await operation()
-        } catch OllamaConfigurationError.nonLoopbackEndpoint {
-            errorMessage = "Ollama 仅允许 localhost、127.0.0.1 或 ::1 的 HTTP 地址。"
         } catch {
             errorMessage = "操作失败；原设置和本地数据保持不变。"
         }
@@ -203,26 +166,3 @@ struct IntelligenceSettingsView: View {
 }
 
 private enum IntelligenceSettingsActionError: Error { case clearFailed }
-
-struct OllamaConnectionTester: Sendable {
-    private let httpClient: any HTTPClient
-
-    init(httpClient: any HTTPClient = URLSessionHTTPClient()) {
-        self.httpClient = httpClient
-    }
-
-    func test(_ configuration: OllamaConfiguration) async throws {
-        var request = URLRequest(url: configuration.endpoint.appendingPathComponent("api/tags"))
-        request.httpMethod = "GET"
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let response = try await httpClient.send(
-            request,
-            timeout: 5,
-            maximumResponseBytes: 256 * 1_024
-        )
-        guard response.statusCode == 200,
-              (try? JSONSerialization.jsonObject(with: response.body)) != nil else {
-            throw OllamaBriefProviderError.malformedResponse
-        }
-    }
-}

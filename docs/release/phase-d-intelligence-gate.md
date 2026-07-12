@@ -53,7 +53,7 @@
 
 本批只完成安全输入/报告领域/隐私投影，不调用模型、不归档顾问报告、不暴露顾问 UI。完整夹具固定为 66 个白名单指标（含 25 个压力测试指标），并通过负面测试排除账本实体名称、证券标识、估值/汇率来源、备注、UUID、交易原始及归一化金额和内部领域结构。根输入只允许 `AdvisorInputBuilder` 构造、仅可编码且不可从外部 JSON 解码。当前输入与证据目录的独立 golden digest 分别为 `fe44d6cfcd93ca5e0d32e0eaeb7b009e4ff95e248b56498c286a39545c17c786` 和 `56a6627ca2ca1ac74e923a182fee3172f69448426f8a0c10de34b6969788e6e4`。
 
-信任链固定为“不受信 `AdvisorReportCandidate` → 创建候选时的精确受信 `AdvisorAnalysisInput` 与证据目录 → 重新校验 revision、formula、digest、引用、置信度和本机 Ollama audit → 验证后的 `AdvisorReport`”。候选自身或自洽伪造目录不能成为授权根。置信度上限公式为 `min(completeness, freshness, consistency)`，具体分支与证据见 `docs/TESTING.md`。
+信任链固定为“不受信 `AdvisorReportCandidate` → 创建候选时的精确受信 `AdvisorAnalysisInput` 与证据目录 → 重新校验 revision、formula、digest、引用、置信度和请求/响应模型 audit → 验证后的 `AdvisorReport`”。候选自身或自洽伪造目录不能成为授权根。置信度上限公式为 `min(completeness, freshness, consistency)`，具体分支与证据见 `docs/TESTING.md`。
 
 - [x] 代码提交 `34a5512` 对应代码树的三组顾问契约专项分别通过 8、15、7 项测试，共 30 项、零失败；此后的纯文档提交不改变受测代码。此前 5 个根 decode 测试随根输入改为 Builder-only、不可 `Decodable` 而由安全 API 契约替代，不计入当前数量。
 - [x] 代码提交 `34a5512` 对应代码树的 Debug 全量测试：798 项测试、90 个套件、零失败；此后的纯文档提交不改变受测代码。
@@ -61,7 +61,7 @@
 - [x] 当前代码树重新运行 `./script/run_performance_gates.sh`；五个独立 Release 性能进程及上方当前指标全部通过。
 - [x] 当前顾问契约树重新运行 Address Sanitizer 与 Thread Sanitizer：两者均为 798 项测试、90 个套件、零失败，退出码 0 且无 sanitizer 报告。
 - [x] 当前顾问契约树重新打包并验证 `dist/release/Prism.app`：`file` 为 Mach-O arm64，`lipo -archs` 仅含 `arm64`，`codesign --verify --deep --strict` 退出 0。
-- [ ] 完整财务顾问 Provider 调用本机 Ollama 并通过端到端输出守卫。
+- [ ] 完整财务顾问 Provider 通过云端 API 调用与端到端输出守卫。
 - [ ] 验证后的顾问报告进入独立加密归档，并覆盖恢复与导出边界。
 - [ ] “分析”页顾问报告、手动生成和运行时每日生成入口完成 UI 与交互验收。
 
@@ -74,8 +74,8 @@
 - [x] RSS/Atom 具备 HTTPS、DNS/SSRF、同源重定向、2 MiB、XML 实体与复杂度边界。
 - [x] Beta 已移除任意用户 RSS/Atom 输入；升级时删除旧偏好，新刷新以审核目录重建来源集合，不再请求缓存中的旧来源。
 - [x] Provider 在网络之前比较完整不可变审核描述；目录外、同 ID 伪造、端点/许可变更或禁用的描述均返回 `licenseNotPermitted`，自动化证据确认 DNS resolver 与 HTTP client 调用数均为零。
-- [x] Ollama 只允许 HTTP loopback，不发现 LAN 服务，不存在 OpenAI 或其他云端回退。
-- [x] 本地模型输出经过 Schema、引用/指标和禁止具体证券建议三层守卫；失败输出不进入简报。
+- [x] 本地模型、loopback AI 与资讯 narrative 生产路径已移除。
+- [x] 资讯只保存与展示确定性事实；旧 narrative 仅保留解码兼容且新编码省略。
 - [x] 情报缓存使用独立 Keychain 密钥、ChaChaPoly、SHA-256 密文指纹、owner-only 权限与跨实例 CAS 锁；清除操作不影响账本和行情缓存。
 - [x] 双层本地诊断仅保存在当前 Mac：固定统一日志事件 + 独立加密 `diagnostics.enc`；最近 100 条、无复制/分享/导出，且备份和可读导出均排除诊断。
 - [ ] 发行当天重新复核所有启用来源条款、端点与 User-Agent 联系方式。
@@ -91,7 +91,7 @@
 - [x] 八个已实现工作区按侧栏顺序提供唯一且可发现的 `⌘1`…`⌘8` 菜单命令；类型安全的选择路由已有自动化覆盖。
 - VoiceOver：不适用（用户明确不要求该能力，不作为发布门禁）。
 - [x] 缓存损坏先显示错误，只有显式操作才允许重建；用户清除后仓库可继续保存。
-- [x] 离线、部分失败、过期关系、未授权来源与本地 AI 不可用均有显式降级状态。
+- [x] 离线、部分失败、过期关系与未授权来源均有显式降级状态。
 - [x] 独立代码审查无 Critical 或 Important 发现。
 - [x] 原创 App 图标、版本号、公开支持入口、隐私政策与 EULA 草案已纳入仓库。
 - [x] 当前顾问契约树的本地 arm64-only ad-hoc Release 包已通过包内校验、架构检查和严格深度签名验证。该模式隔离使用 `Prism Development` 数据目录与 owner-only 开发密钥文件，不作为正式 Developer ID、notarization 或干净 Mac 安全验收。
