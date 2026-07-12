@@ -136,10 +136,12 @@ enum PrismKeychainServices {
         KeychainMarketCacheKeyProvider.defaultService,
         KeychainIntelligenceCacheKeyProvider.defaultService,
         KeychainLocalDiagnosticsKeyManager.defaultService,
-        KeychainProviderAPIKeyStore.defaultService
+        KeychainProviderAPIKeyStore.defaultService,
+        KeychainAdvisorReportKeyProvider.defaultService
     ]
     static let always = [
-        KeychainOpenAIAdvisorCredentialStore.service
+        KeychainOpenAIAdvisorCredentialStore.service,
+        KeychainAdvisorReportEpochAnchor.service
     ]
     static let all = distributionOnly + always
 }
@@ -160,16 +162,22 @@ struct SecurityPrismKeychainDeletionClient: PrismKeychainDeleting {
 
 struct SecurityPrismKeychainPurger: LocalDataComponentDeleting {
     private let client: any PrismKeychainDeleting
+    private let services: [String]
 
-    init(client: any PrismKeychainDeleting = SecurityPrismKeychainDeletionClient()) {
+    init(
+        client: any PrismKeychainDeleting = SecurityPrismKeychainDeletionClient(),
+        services: [String] = Self.servicesForCurrentBuild
+    ) {
         self.client = client
+        self.services = services
     }
 
     func delete() async throws {
         let client = client
+        let services = services
         try await Task.detached(priority: .userInitiated) {
             var failures: [Int32] = []
-            for service in Self.servicesForCurrentBuild {
+            for service in services {
                 let status = client.delete(Self.deleteQuery(service: service))
                 if status != errSecSuccess && status != errSecItemNotFound {
                     failures.append(status)

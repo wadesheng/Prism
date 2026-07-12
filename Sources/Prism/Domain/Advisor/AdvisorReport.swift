@@ -94,6 +94,32 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
         return report
     }
 
+    static func validatePersistenceIntegrity(
+        from data: Data,
+        sourceLedgerRevision: Int,
+        formulaVersion: String,
+        generatedAt: Date,
+        inputDigest: String,
+        rendererVersion: Int,
+        audit: AdvisorAuditMetadata
+    ) throws {
+        let envelope = try JSONDecoder().decode(PersistedEnvelope.self, from: data)
+        _ = try envelope.makeCandidate()
+        guard envelope.schemaVersion == Self.currentSchemaVersion,
+              envelope.rendererVersion == rendererVersion,
+              envelope.sourceLedgerRevision == sourceLedgerRevision,
+              envelope.id == "advisor:\(inputDigest)",
+              envelope.catalog.sourceLedgerRevision == sourceLedgerRevision,
+              envelope.catalog.formulaVersion == formulaVersion,
+              envelope.catalog.inputDigest == inputDigest,
+              envelope.audit == audit,
+              audit.generatedAt == generatedAt,
+              audit.inputDigest == inputDigest,
+              envelope.allRendererVersionsMatch(rendererVersion) else {
+            throw AdvisorReportError.derivedFieldMismatch("persistedReport.integrity")
+        }
+    }
+
     private struct PersistedEnvelope: Decodable {
         let schemaVersion, rendererVersion, sourceLedgerRevision: Int
         let id: String; let catalog: AdvisorEvidenceCatalog; let conclusion: PersistedStatement
@@ -147,6 +173,18 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
         }
         private static func matches(_ stored: [PersistedPlan], _ rendered: [AdvisorPlanInterpretation]) -> Bool {
             stored.count == rendered.count && zip(stored, rendered).allSatisfy { $0.matches($1) }
+        }
+        func allRendererVersionsMatch(_ version: Int) -> Bool {
+            conclusion.rendererVersion == version
+                && support.allSatisfy { $0.rendererVersion == version }
+                && counterevidence.allSatisfy { $0.rendererVersion == version }
+                && advantages.allSatisfy { $0.rendererVersion == version }
+                && risks.allSatisfy { $0.rendererVersion == version }
+                && dataGaps.allSatisfy { $0.rendererVersion == version }
+                && scenarios.allSatisfy { $0.rendererVersion == version }
+                && plans.allSatisfy { $0.rendererVersion == version }
+                && triggers.allSatisfy { $0.rendererVersion == version }
+                && reviewConditions.allSatisfy { $0.rendererVersion == version }
         }
     }
 
