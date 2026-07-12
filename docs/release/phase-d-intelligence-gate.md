@@ -44,9 +44,9 @@
 - [x] 官方资讯边界 Task 4 在当时树运行 Debug 全量测试：734 项测试、83 个套件、零失败。
 - [x] 官方资讯边界 Task 4 在当时树运行 Release 全量测试：734 项测试、83 个套件、零失败。
 - [x] 官方资讯边界 Task 4 在当时树分别运行 Address Sanitizer 与 Thread Sanitizer：两者均为 734 项测试、83 个套件、零失败。
-- [x] Task 4 运行 `./script/run_performance_gates.sh`；五个独立 Release 性能门禁全部通过。
-- [x] Task 4 运行 `./script/package_release.sh --local`；Release 构建和包内校验通过，产物为 arm64-only Mach-O，严格深度签名校验退出 0。
-- [x] Task 4 完成最终 `git diff --check`。
+- [x] 官方资讯边界 Task 4 在当时树运行 `./script/run_performance_gates.sh`；五个独立 Release 性能门禁全部通过。
+- [x] 官方资讯边界 Task 4 在当时树运行 `./script/package_release.sh --local`；Release 构建和包内校验通过，产物为 arm64-only Mach-O，严格深度签名校验退出 0。
+- [x] 官方资讯边界 Task 4 在当时树完成最终 `git diff --check`。
 
 ### 完整财务顾问契约当前批次
 
@@ -58,6 +58,8 @@
 - [x] 当前树 Debug 全量测试：803 项测试、90 个套件、零失败。
 - [x] 当前树 Release 全量测试：803 项测试、90 个套件、零失败。
 - [x] 当前树运行 `./script/run_performance_gates.sh`；五个独立 Release 性能门禁全部通过，Phase D 指标已更新为本次实测。
+- [ ] 当前顾问契约树重新运行 Address Sanitizer 与 Thread Sanitizer；此前 734 项/83 套件结果只属于官方资讯边界当时树。
+- [ ] 当前顾问契约树重新打包并验证 arm64-only 本地 Release、Hardened Runtime 与严格签名；此前包与签名结果只属于官方资讯边界当时树。
 - [ ] 完整财务顾问 Provider 调用本机 Ollama 并通过端到端输出守卫。
 - [ ] 验证后的顾问报告进入独立加密归档，并覆盖恢复与导出边界。
 - [ ] “分析”页顾问报告、手动生成和运行时每日生成入口完成 UI 与交互验收。
@@ -91,8 +93,8 @@
 - [x] 离线、部分失败、过期关系、未授权来源与本地 AI 不可用均有显式降级状态。
 - [x] 独立代码审查无 Critical 或 Important 发现。
 - [x] 原创 App 图标、版本号、公开支持入口、隐私政策与 EULA 草案已纳入仓库。
-- [x] 本地 arm64-only ad-hoc Release 包已验证 Hardened Runtime、严格签名、空 entitlement、精确包内容和完整版本元数据；该模式隔离使用 `Prism Development` 数据目录与 owner-only 开发密钥文件，不作为正式安全验收。
-- [x] 2026-07-12 本地发行包真实进程保持运行并创建一个 AppKit 窗口；实时统一日志捕获到账本、行情和日报固定事件，未出现业务字段或崩溃。桌面控制桥读取窗口时关闭；用户同意当前个人 Beta 迭代先采用日志验收并在发现 UI 问题后反馈，因此截图项仍保持未勾选，也不据此放行商业发布。
+- [x] 此前官方资讯边界当时树的本地 arm64-only ad-hoc Release 包已验证 Hardened Runtime、严格签名、空 entitlement、精确包内容和完整版本元数据；该历史结果尚未归因到当前顾问契约树。该模式隔离使用 `Prism Development` 数据目录与 owner-only 开发密钥文件，不作为正式安全验收。
+- [x] 2026-07-12 此前官方资讯边界当时树的本地发行包真实进程保持运行并创建一个 AppKit 窗口；实时统一日志捕获到账本、行情和日报固定事件，未出现业务字段或崩溃。该历史结果尚未归因到当前顾问契约树。桌面控制桥读取窗口时关闭；用户同意当前个人 Beta 迭代先采用日志验收并在发现 UI 问题后反馈，因此截图项仍保持未勾选，也不据此放行商业发布。
 - [x] 正式代码路径的 Data Protection Keychain 查询禁止隐式交互并在后台执行；API Key 与账本/缓存密钥采用相同策略。
 - [ ] Developer ID profile 已嵌入且授权 application/team identifier，并在干净 Mac 完成 Data Protection Keychain 新建、重启读取与删除 smoke test。
 - [ ] 发行方已完成隐私政策、EULA、法律主体和公开 URL 的最终法律审阅。
@@ -100,4 +102,4 @@
 
 ## 当前结论
 
-**未达到商业发布放行状态。** 当前树的官方资讯专项、独立安全审查、Debug/Release 全量测试、ASan/TSan、五个独立 Release 性能门禁、Release 构建、本地 arm64 发行包与严格签名校验均已通过。完整视觉与键盘交互验收、发行日来源条款复核、法律审阅、Developer ID、notarization/stapling 与干净 Mac 验收仍未完成。所有未勾选项完成前不得描述为可商业发布。
+**未达到商业发布放行状态。** 当前顾问契约树已通过三组专项共 35 项测试、Debug/Release 全量 803 项测试/90 个套件，以及五个独立 Release 性能门禁。ASan/TSan 734 项测试/83 个套件、本地 arm64 Release 包、Hardened Runtime、严格签名和真实进程/日志验收均是此前官方资讯边界当时树的历史证据；当前顾问契约树尚未重新运行这些门禁，因此不得把历史结果归因到当前树。完整顾问 Provider、加密归档与 UI、视觉与键盘交互验收、发行日来源条款复核、法律审阅、Developer ID、notarization/stapling 与干净 Mac 验收仍未完成。所有未勾选项完成前不得描述为可商业发布。
