@@ -155,7 +155,8 @@ struct ContentView: View {
                             store: store,
                             snapshot: snapshot,
                             referenceDate: referenceDate,
-                            diagnostics: localDiagnosticsController
+                            diagnostics: localDiagnosticsController,
+                            query: query
                         )
                     case .intelligence:
                         HoldingsIntelligenceView(

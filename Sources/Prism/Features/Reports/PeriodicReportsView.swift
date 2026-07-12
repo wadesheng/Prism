@@ -1,10 +1,23 @@
 import SwiftUI
 
+enum PeriodicReportSearch {
+    static func fields(for report: PeriodicReport) -> [String] {
+        [
+            report.kind.title,
+            report.period.displayText,
+            report.status.title,
+            report.reportingCurrency.isoCode,
+            "修订 \(report.sourceLedgerRevision)"
+        ]
+    }
+}
+
 struct PeriodicReportsView: View {
     let store: AppStore
     let snapshot: LedgerSnapshot
     let referenceDate: Date
     let diagnostics: LocalDiagnosticsController?
+    let query: String
 
     @State private var selectedReportID: String?
     @State private var selectedKind: PeriodicReportKind = .monthly
@@ -14,8 +27,17 @@ struct PeriodicReportsView: View {
     @State private var exportDocument: PeriodicReportMarkdownDocument?
     @State private var showExporter = false
 
-    private var reports: [PeriodicReport] {
+    private var allReports: [PeriodicReport] {
         snapshot.reportHistory.reports.reversed()
+    }
+
+    private var reports: [PeriodicReport] {
+        allReports.filter {
+            WorkspaceSearch.matches(
+                query: query,
+                fields: PeriodicReportSearch.fields(for: $0)
+            )
+        }
     }
 
     private var selectedReport: PeriodicReport? {
@@ -27,7 +49,11 @@ struct PeriodicReportsView: View {
             reportToolbar
             Divider()
             if reports.isEmpty {
-                emptyState
+                if allReports.isEmpty {
+                    emptyState
+                } else {
+                    searchEmptyState
+                }
             } else {
                 HSplitView {
                     reportList
@@ -40,9 +66,10 @@ struct PeriodicReportsView: View {
             }
         }
         .navigationTitle("报告")
-        .onAppear { selectLatestIfNeeded() }
-        .onChange(of: snapshot.reportHistory.reports.last?.id) { _, _ in
-            selectedReportID = reports.first?.id
+        .onAppear { reconcileSelection() }
+        .onChange(of: query) { _, _ in reconcileSelection() }
+        .onChange(of: snapshot.reportHistory.reports.map(\.id)) { _, _ in
+            reconcileSelection()
         }
         .fileExporter(
             isPresented: $showExporter,
@@ -131,6 +158,15 @@ struct PeriodicReportsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var searchEmptyState: some View {
+        ContentUnavailableView(
+            "没有匹配的周期报告",
+            systemImage: "doc.text.magnifyingglass",
+            description: Text("尝试更短的报告类型、日期、状态、币种或修订号。")
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     private var reportList: some View {
         List(selection: $selectedReportID) {
             ForEach(reports) { report in
@@ -212,8 +248,11 @@ struct PeriodicReportsView: View {
         }
     }
 
-    private func selectLatestIfNeeded() {
-        if selectedReportID == nil { selectedReportID = reports.first?.id }
+    private func reconcileSelection() {
+        guard reports.contains(where: { $0.id == selectedReportID }) else {
+            selectedReportID = reports.first?.id
+            return
+        }
     }
 
     private func defaultFilename(_ report: PeriodicReport) -> String {
