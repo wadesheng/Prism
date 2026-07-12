@@ -201,6 +201,100 @@ struct PortfolioTests {
         }
     }
 
+    @Test("Valuation trims notes and treats blank notes as absent")
+    func valuationNormalizesNotes() throws {
+        let trimmed = try Valuation(
+            assetID: UUID(),
+            value: Money(1, currency: .cny),
+            asOf: Date(),
+            source: "Manual",
+            method: .manual,
+            note: " \n  Private context \t"
+        )
+        let blank = try Valuation(
+            assetID: UUID(),
+            value: Money(1, currency: .cny),
+            asOf: Date(),
+            source: "Manual",
+            method: .manual,
+            note: " \n\t "
+        )
+
+        #expect(trimmed.note == "Private context")
+        #expect(blank.note == nil)
+    }
+
+    @Test("Valuation accepts notes up to 4096 UTF-8 bytes")
+    func valuationAcceptsMaximumNoteLength() throws {
+        let note = String(repeating: "é", count: 2_048)
+
+        let valuation = try Valuation(
+            assetID: UUID(),
+            value: Money(1, currency: .cny),
+            asOf: Date(),
+            source: "Manual",
+            method: .manual,
+            note: note
+        )
+
+        #expect(valuation.note == note)
+        #expect(valuation.note?.utf8.count == 4_096)
+    }
+
+    @Test("Valuation rejects notes over 4096 UTF-8 bytes")
+    func valuationRejectsOversizedNotes() {
+        let note = String(repeating: "é", count: 2_048) + "a"
+
+        #expect(throws: ValuationError.invalidNote) {
+            try Valuation(
+                assetID: UUID(),
+                value: Money(1, currency: .cny),
+                asOf: Date(),
+                source: "Manual",
+                method: .manual,
+                note: note
+            )
+        }
+    }
+
+    @Test("Valuation note survives Codable round trip")
+    func valuationNoteCodableRoundTrip() throws {
+        let valuation = try Valuation(
+            assetID: UUID(),
+            value: Money(1, currency: .cny),
+            asOf: Date(timeIntervalSince1970: 1_700_000_000),
+            source: "Manual",
+            method: .manual,
+            note: "Private context"
+        )
+
+        let encoded = try JSONEncoder().encode(valuation)
+        let decoded = try JSONDecoder().decode(Valuation.self, from: encoded)
+
+        #expect(decoded == valuation)
+        #expect(decoded.note == "Private context")
+    }
+
+    @Test("Valuation decodes legacy JSON without a note")
+    func valuationDecodesLegacyJSONWithoutNote() throws {
+        let valuation = try Valuation(
+            assetID: UUID(),
+            value: Money(1, currency: .cny),
+            asOf: Date(timeIntervalSince1970: 1_700_000_000),
+            source: "Manual",
+            method: .manual,
+            note: "Remove before decoding"
+        )
+        let encoded = try JSONEncoder().encode(valuation)
+        var object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        object.removeValue(forKey: "note")
+        let legacyJSON = try JSONSerialization.data(withJSONObject: object)
+
+        let decoded = try JSONDecoder().decode(Valuation.self, from: legacyJSON)
+
+        #expect(decoded.note == nil)
+    }
+
     @Test("Portfolio rejects duplicate asset identifiers")
     func rejectsDuplicateAssetIdentifiers() throws {
         let id = UUID()

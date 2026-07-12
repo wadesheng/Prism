@@ -36,6 +36,28 @@ struct EncryptedSQLiteLedgerRepositoryTests {
         #expect(!bytes.contains(Data("Private Holding".utf8)))
     }
 
+    @Test("Valuation notes persist across encrypted reopen without plaintext leakage")
+    func valuationNotesPersistAcrossReopen() async throws {
+        let fixture = try Fixture()
+        let note = "Confidential valuation rationale"
+        let initial = try fixture.snapshot(revision: 0, name: "Private Holding", valuationNote: note)
+        var repository: EncryptedSQLiteLedgerRepository? = try await fixture.open(initialSnapshot: initial)
+        #expect(try await repository?.load().portfolio.valuations.first?.note == note)
+        repository = nil
+
+        let reopened = try await fixture.open(initialSnapshot: initial)
+
+        #expect(try await reopened.load().portfolio.valuations.first?.note == note)
+        for url in [
+            fixture.databaseURL,
+            URL(filePath: fixture.databaseURL.path + "-wal"),
+            URL(filePath: fixture.databaseURL.path + "-shm")
+        ] where FileManager.default.fileExists(atPath: url.path) {
+            let bytes = try Data(contentsOf: url)
+            #expect(!bytes.contains(Data(note.utf8)))
+        }
+    }
+
     @Test("Complete analysis inputs persist across encrypted reopen without plaintext leakage")
     func analysisInputsPersistAcrossReopen() async throws {
         let fixture = try Fixture()
@@ -549,7 +571,8 @@ private struct Fixture {
         revision: Int,
         name: String,
         updatedAt: Date? = nil,
-        analysisInputState: AnalysisInputState = .empty
+        analysisInputState: AnalysisInputState = .empty,
+        valuationNote: String? = nil
     ) throws -> LedgerSnapshot {
         let asset = try Asset(
             id: UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)),
@@ -559,8 +582,18 @@ private struct Fixture {
             currency: .cny,
             liquidity: .high
         )
+        let valuations = try valuationNote.map { note in
+            [try Valuation(
+                assetID: asset.id,
+                value: Money(1, currency: .cny),
+                asOf: Date(timeIntervalSince1970: 1_700_000_000),
+                source: "Manual",
+                method: .manual,
+                note: note
+            )]
+        } ?? []
         return try LedgerSnapshot(
-            portfolio: Portfolio(assets: [asset]),
+            portfolio: Portfolio(assets: [asset], valuations: valuations),
             exchangeRateBook: ExchangeRateBook(
                 rates: [],
                 snapshotDate: Date(timeIntervalSince1970: 1_700_000_000)
