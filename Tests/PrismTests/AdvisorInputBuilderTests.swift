@@ -20,6 +20,7 @@ private enum AdvisorFixtureSecrets {
     static let goalUUID = "71000000-0000-0000-0000-000000000004"
     static let transactionUUID = "71000000-0000-0000-0000-000000000009"
     static let transactionAmount = "4321.1234"
+    static let normalizedTransactionMoneyAmount = "4321.12"
     static let cashAssetUUID = "71000000-0000-0000-0000-000000000001"
     static let cashValuationUUID = "71000000-0000-0000-0000-000000000005"
     static let stockValuationUUID = "71000000-0000-0000-0000-000000000006"
@@ -30,6 +31,7 @@ private enum AdvisorFixtureSecrets {
         cashName, stockName, liabilityName, goalName, symbol, valuationSource,
         valuationNote, rateSource, assetUUID.lowercased(), liabilityUUID.lowercased(),
         goalUUID.lowercased(), transactionUUID.lowercased(), transactionAmount,
+        normalizedTransactionMoneyAmount,
         cashAssetUUID.lowercased(), cashValuationUUID.lowercased(),
         stockValuationUUID.lowercased(), allocationPolicyUUID.lowercased(),
         cashTransactionUUID.lowercased()
@@ -543,16 +545,37 @@ struct AdvisorInputBuilderTests {
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         encoder.dateEncodingStrategy = .millisecondsSince1970
         let json = try #require(String(data: encoder.encode(input), encoding: .utf8))
+        let canonicalJSON = json.lowercased()
 
         for secret in AdvisorFixtureSecrets.all {
-            #expect(!json.localizedCaseInsensitiveContains(secret))
+            #expect(!canonicalJSON.contains(secret.lowercased()))
         }
         for forbidden in [
             "portfolioInput", "canonicalInput", "entityID", "instrumentIdentifier",
             "orderedTransactions", "allocationPolicyID", "snapshot", "portfolioAnalysis"
         ] {
-            #expect(!json.contains(forbidden))
+            #expect(!canonicalJSON.contains(forbidden.lowercased()))
         }
+    }
+
+    @Test("Privacy seeds cover the domain-normalized transaction amount")
+    func normalizedTransactionSecretIsCovered() throws {
+        let money = try advisorMoney(
+            AdvisorFixtureSecrets.transactionAmount,
+            currency: .usd
+        )
+        var amount = money.amount
+        let canonicalAmount = NSDecimalString(
+            &amount,
+            Locale(identifier: "en_US_POSIX")
+        )
+        #expect(canonicalAmount == "4321.12")
+        #expect(AdvisorFixtureSecrets.all.contains(canonicalAmount))
+
+        let simulatedLeak = "{\"transactionAmount\":\"\(canonicalAmount)\"}".lowercased()
+        #expect(AdvisorFixtureSecrets.all.contains {
+            simulatedLeak.contains($0.lowercased())
+        })
     }
 
     @Test("Equivalent source ordering produces identical safe facts and digest")
