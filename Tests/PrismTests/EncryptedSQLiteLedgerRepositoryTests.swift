@@ -8,6 +8,17 @@ private let sqliteConstraintPrimaryKey: Int32 = SQLITE_CONSTRAINT | (6 << 8)
 
 @Suite("EncryptedSQLiteLedgerRepositoryTests", .serialized)
 struct EncryptedSQLiteLedgerRepositoryTests {
+    @Test("Fixture cleanup removes its temporary directory")
+    func fixtureCleanupRemovesTemporaryDirectory() throws {
+        let fixture = try Fixture()
+        try FileManager.default.createDirectory(at: fixture.directory, withIntermediateDirectories: true)
+        #expect(FileManager.default.fileExists(atPath: fixture.directory.path))
+
+        fixture.cleanup()
+
+        #expect(!FileManager.default.fileExists(atPath: fixture.directory.path))
+    }
+
     @Test("First open installs and loads the initial encrypted snapshot")
     func firstOpenInitializesState() async throws {
         let fixture = try Fixture()
@@ -39,15 +50,16 @@ struct EncryptedSQLiteLedgerRepositoryTests {
     @Test("Valuation notes persist across encrypted reopen without plaintext leakage")
     func valuationNotesPersistAcrossReopen() async throws {
         let fixture = try Fixture()
+        defer { fixture.cleanup() }
         let note = "Confidential valuation rationale"
         let initial = try fixture.snapshot(revision: 0, name: "Private Holding", valuationNote: note)
         var repository: EncryptedSQLiteLedgerRepository? = try await fixture.open(initialSnapshot: initial)
         #expect(try await repository?.load().portfolio.valuations.first?.note == note)
         repository = nil
 
-        let reopened = try await fixture.open(initialSnapshot: initial)
+        var reopened: EncryptedSQLiteLedgerRepository? = try await fixture.open(initialSnapshot: initial)
 
-        #expect(try await reopened.load().portfolio.valuations.first?.note == note)
+        #expect(try await reopened?.load().portfolio.valuations.first?.note == note)
         for url in [
             fixture.databaseURL,
             URL(filePath: fixture.databaseURL.path + "-wal"),
@@ -56,6 +68,7 @@ struct EncryptedSQLiteLedgerRepositoryTests {
             let bytes = try Data(contentsOf: url)
             #expect(!bytes.contains(Data(note.utf8)))
         }
+        reopened = nil
     }
 
     @Test("Complete analysis inputs persist across encrypted reopen without plaintext leakage")
@@ -565,6 +578,15 @@ private struct Fixture {
         directory = FileManager.default.temporaryDirectory
             .appending(path: "PrismEncryptedLedgerTests-\(UUID().uuidString)", directoryHint: .isDirectory)
         databaseURL = directory.appending(path: "ledger.sqlite3")
+    }
+
+    func cleanup() {
+        guard FileManager.default.fileExists(atPath: directory.path) else { return }
+        do {
+            try FileManager.default.removeItem(at: directory)
+        } catch {
+            Issue.record("Failed to clean up fixture directory: \(error)")
+        }
     }
 
     func snapshot(
