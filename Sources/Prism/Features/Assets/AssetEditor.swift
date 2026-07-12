@@ -5,6 +5,8 @@ public enum AssetEditorDraftError: Error, Equatable, Sendable {
     case invalidName, invalidCurrentValue, invalidCostBasis, invalidQuantity
     case invalidInstrument
     case invalidReminderDate
+    case invalidValuationSource
+    case invalidValuationNote
     case currencyChangeRequiresMigration
 }
 
@@ -45,9 +47,10 @@ public struct AssetEditorDraft: Identifiable, Sendable {
     public var maturityDate = Date()
     public var hasRenewalDate = false
     public var renewalDate = Date()
+    public var valuationMethod: ValuationMethod = .manual
+    public var valuationSource = "手动录入"
+    public var valuationNote = ""
     private var originalCurrency: Currency?
-    private var valuationSource = "手动录入"
-    private var valuationMethod: ValuationMethod = .manual
     public var isCurrencyLocked: Bool { originalCurrency != nil }
     public var supportsInstrumentMapping: Bool {
         category == .stock || category == .fund || category == .bond
@@ -78,6 +81,7 @@ public struct AssetEditorDraft: Identifiable, Sendable {
         valuationDate = valuation?.asOf ?? Date()
         valuationSource = valuation?.source ?? valuationSource
         valuationMethod = valuation?.method ?? valuationMethod
+        valuationNote = valuation?.note ?? ""
         tradingVenue = asset.instrumentIdentifier?.venue
         instrumentSymbol = asset.instrumentIdentifier?.symbol ?? ""
         if let date = asset.maturityDate,
@@ -106,6 +110,12 @@ public struct AssetEditorDraft: Identifiable, Sendable {
         if quantity.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parsedQuantity = nil }
         else if let value = decimal(quantity), value >= 0 { parsedQuantity = value }
         else { throw AssetEditorDraftError.invalidQuantity }
+        let normalizedValuationSource = valuationSource.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        )
+        guard !normalizedValuationSource.isEmpty else {
+            throw AssetEditorDraftError.invalidValuationSource
+        }
 
         let normalizedSymbol = instrumentSymbol.trimmingCharacters(
             in: .whitespacesAndNewlines
@@ -142,13 +152,19 @@ public struct AssetEditorDraft: Identifiable, Sendable {
             renewalDate: hasRenewalDate && supportsRenewalDate
                 ? try Self.financialDate(from: renewalDate) : nil
         )
-        let valuation = try Valuation(
-            assetID: id,
-            value: Money(value, currency: currency),
-            asOf: valuationDate,
-            source: valuationSource,
-            method: valuationMethod
-        )
+        let valuation: Valuation
+        do {
+            valuation = try Valuation(
+                assetID: id,
+                value: Money(value, currency: currency),
+                asOf: valuationDate,
+                source: normalizedValuationSource,
+                method: valuationMethod,
+                note: valuationNote
+            )
+        } catch ValuationError.invalidNote {
+            throw AssetEditorDraftError.invalidValuationNote
+        }
         return AssetEditorBuildResult(asset: asset, valuation: valuation)
     }
 
@@ -250,6 +266,19 @@ struct AssetEditor: View {
                 TextField("成本基础（可选）", text: $draft.costBasis)
                 TextField("数量（可选）", text: $draft.quantity)
                 DatePicker("估值日期", selection: $draft.valuationDate)
+                Section("估值证据") {
+                    Picker("方法", selection: $draft.valuationMethod) {
+                        ForEach(ValuationMethod.allCases, id: \.self) { method in
+                            Text(method.displayName).tag(method)
+                        }
+                    }
+                    TextField("来源", text: $draft.valuationSource)
+                    TextField("备注（可选）", text: $draft.valuationNote, axis: .vertical)
+                        .lineLimit(3...6)
+                    Text("备注最多 4,096 UTF-8 字节，仅保存在本地账本中。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 if let errorText { Text(errorText).foregroundStyle(.red).font(.callout) }
             }
             .formStyle(.grouped)
@@ -262,7 +291,7 @@ struct AssetEditor: View {
             }
             .padding()
         }
-        .frame(width: 540, height: 680)
+        .frame(width: 540, height: 760)
         .navigationTitle(title)
         .interactiveDismissDisabled(state.isSaving)
         .onChange(of: draft.tradingVenue) { _, _ in
@@ -296,6 +325,8 @@ struct AssetEditor: View {
             case .invalidQuantity: "数量必须是非负数字。"
             case .invalidInstrument: "请选择匹配市场和币种的交易场所，并输入有效证券代码。"
             case .invalidReminderDate: "到期日或续期日无效，请重新选择。"
+            case .invalidValuationSource: "请输入估值来源。"
+            case .invalidValuationNote: "估值备注不能超过 4,096 个 UTF-8 字节。"
             case .currencyChangeRequiresMigration: "已有估值的资产不能直接更改币种，请使用后续迁移流程。"
             }
         } catch { errorText = "输入无法创建有效资产。" }

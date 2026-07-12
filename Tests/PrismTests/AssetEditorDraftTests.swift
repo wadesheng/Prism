@@ -4,6 +4,15 @@ import Testing
 
 @Suite("AssetEditorDraftTests")
 struct AssetEditorDraftTests {
+    @Test("New drafts default to manual valuation evidence")
+    func newValuationEvidenceDefaults() {
+        let draft = AssetEditorDraft()
+
+        #expect(draft.valuationMethod == .manual)
+        #expect(draft.valuationSource == "手动录入")
+        #expect(draft.valuationNote.isEmpty)
+    }
+
     @Test("Draft builds a currency-consistent asset and valuation without Double")
     func builds() throws {
         var draft = AssetEditorDraft()
@@ -82,15 +91,60 @@ struct AssetEditorDraftTests {
             value: Money(2_000_000, currency: .cny),
             asOf: Date(timeIntervalSinceReferenceDate: 456),
             source: "独立评估报告",
-            method: .appraisal
+            method: .appraisal,
+            note: "由持证评估师出具"
         )
-        var draft = AssetEditorDraft(asset: asset, valuation: valuation)
+
+        let draft = AssetEditorDraft(asset: asset, valuation: valuation)
+
+        #expect(draft.valuationSource == valuation.source)
+        #expect(draft.valuationMethod == valuation.method)
+        #expect(draft.valuationNote == valuation.note)
+    }
+
+    @Test("Edited valuation evidence appears in the built valuation")
+    func editedValuationEvidenceBuilds() throws {
+        var draft = AssetEditorDraft()
+        draft.name = "自住房"
+        draft.category = .realEstate
+        draft.liquidity = .illiquid
         draft.currentValue = "2100000"
+        draft.valuationMethod = .appraisal
+        draft.valuationSource = "  年度评估报告  "
+        draft.valuationNote = "  已复核可比案例  "
 
-        let rebuilt = try draft.build().valuation
+        let valuation = try draft.build().valuation
 
-        #expect(rebuilt.source == valuation.source)
-        #expect(rebuilt.method == valuation.method)
+        #expect(valuation.method == .appraisal)
+        #expect(valuation.source == "年度评估报告")
+        #expect(valuation.note == "已复核可比案例")
+    }
+
+    @Test("Valuation source is trimmed and must not be blank")
+    func valuationSourceValidation() throws {
+        var draft = AssetEditorDraft()
+        draft.name = "现金"
+        draft.currentValue = "100"
+        draft.valuationSource = "  本地对账  "
+
+        #expect(try draft.build().valuation.source == "本地对账")
+
+        draft.valuationSource = " \n\t "
+        #expect(throws: AssetEditorDraftError.invalidValuationSource) {
+            try draft.build()
+        }
+    }
+
+    @Test("Valuation notes over 4096 UTF-8 bytes use a field-specific error")
+    func valuationNoteValidation() {
+        var draft = AssetEditorDraft()
+        draft.name = "现金"
+        draft.currentValue = "100"
+        draft.valuationNote = String(repeating: "a", count: 4_097)
+
+        #expect(throws: AssetEditorDraftError.invalidValuationNote) {
+            try draft.build()
+        }
     }
 
     @Test("Draft preserves maturity and renewal evidence for reminders")
