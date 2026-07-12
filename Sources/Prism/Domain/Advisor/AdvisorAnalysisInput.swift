@@ -234,7 +234,7 @@ public struct AdvisorGoalFact: Codable, Equatable, Sendable, Identifiable {
             id: rawID,
             kind: container.decode(GoalKind.self, forKey: .kind),
             priority: container.decode(GoalPriority.self, forKey: .priority),
-            targetDate: container.decode(FinancialDate.self, forKey: .targetDate),
+            targetDate: container.decode(AdvisorStrictFinancialDate.self, forKey: .targetDate).value,
             fundingGap: rawFundingGap,
             suggestedMonthlyContribution: rawSuggestedMonthlyContribution,
             planStatus: rawPlanStatus
@@ -867,5 +867,30 @@ private struct AdvisorDynamicCodingKey: CodingKey {
     init?(intValue: Int) {
         self.stringValue = String(intValue)
         self.intValue = intValue
+    }
+}
+
+private struct AdvisorStrictFinancialDate: Decodable {
+    let value: FinancialDate
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case year
+        case month
+        case day
+    }
+
+    init(from decoder: Decoder) throws {
+        try AdvisorInputValidation.requireKnownKeys(
+            decoder,
+            allowed: CodingKeys.allCases.map(\.rawValue),
+            requireAll: true,
+            field: "goal.targetDate"
+        )
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        value = try FinancialDate(
+            year: container.decode(Int.self, forKey: .year),
+            month: container.decode(Int.self, forKey: .month),
+            day: container.decode(Int.self, forKey: .day)
+        )
     }
 }

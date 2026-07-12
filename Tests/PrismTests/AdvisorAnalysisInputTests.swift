@@ -310,9 +310,10 @@ struct AdvisorAnalysisInputTests {
 
     @Test("decoding rejects unknown root and nested fields outside the audited schema")
     func unknownFieldsFailClosed() throws {
-        let input = try makeInput(metrics: [
-            try AdvisorMetric(id: "metric:a", value: "1", unit: .count)
-        ])
+        let input = try makeInput(
+            metrics: [try AdvisorMetric(id: "metric:a", value: "1", unit: .count)],
+            goals: [try goal("goal:a")]
+        )
         let pristine = try jsonObject(input)
 
         var rootUnknown = pristine
@@ -324,6 +325,14 @@ struct AdvisorAnalysisInputTests {
         metrics[0]["unknownSecret"] = "must-not-be-ignored"
         nestedUnknown["metrics"] = metrics
         #expect(throws: AdvisorInputError.self) { try decode(nestedUnknown) }
+
+        var dateUnknown = pristine
+        var goals = dateUnknown["goals"] as! [[String: Any]]
+        var targetDate = goals[0]["targetDate"] as! [String: Any]
+        targetDate["unknownSecret"] = "must-not-be-ignored"
+        goals[0]["targetDate"] = targetDate
+        dateUnknown["goals"] = goals
+        #expect(throws: AdvisorInputError.self) { try decode(dateUnknown) }
     }
 
     @Test("bounded decoding rejects limit plus one before touching later poison")
