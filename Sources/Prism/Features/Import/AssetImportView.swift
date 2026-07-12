@@ -8,6 +8,7 @@ struct AssetImportView: View {
     }
 
     let store: AppStore
+    let diagnostics: LocalDiagnosticsController?
     @Environment(\.dismiss) private var dismiss
     @State private var file: CSVImportFile?
     @State private var headers: [String] = []
@@ -319,7 +320,13 @@ struct AssetImportView: View {
                     existingActiveFileFingerprints: Set(activeBatches.map(\.fileFingerprint)),
                     createdAt: Date()
                 )
-                if await store.applyAssetImport(proposal) {
+                let saved = await store.applyAssetImport(proposal)
+                await diagnostics?.record(
+                    event: .assetImported,
+                    result: saved ? .succeeded : .failed,
+                    failure: saved ? nil : .validationFailed
+                )
+                if saved {
                     dismiss()
                 } else {
                     errorMessage = store.lastError?.userFacingDescription

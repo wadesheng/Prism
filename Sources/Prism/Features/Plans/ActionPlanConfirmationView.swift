@@ -4,6 +4,7 @@ struct ActionPlanConfirmationView: View {
     let store: AppStore
     let proposal: ActionPlanProposal
     let referenceDate: Date
+    let diagnostics: LocalDiagnosticsController?
     private let minimumDate: Date
 
     @Environment(\.dismiss) private var dismiss
@@ -13,10 +14,16 @@ struct ActionPlanConfirmationView: View {
     @State private var isSaving = false
     @State private var errorText: String?
 
-    init(store: AppStore, proposal: ActionPlanProposal, referenceDate: Date) {
+    init(
+        store: AppStore,
+        proposal: ActionPlanProposal,
+        referenceDate: Date,
+        diagnostics: LocalDiagnosticsController?
+    ) {
         self.store = store
         self.proposal = proposal
         self.referenceDate = referenceDate
+        self.diagnostics = diagnostics
         let calendar = Calendar.current
         minimumDate = calendar.startOfDay(for: referenceDate)
         _reviewDate = State(initialValue: calendar.date(
@@ -147,6 +154,11 @@ struct ActionPlanConfirmationView: View {
                 reviewDate: review,
                 at: confirmedAt,
                 timeZone: .current
+            )
+            await diagnostics?.record(
+                event: .actionPlanSaved,
+                result: saved ? .succeeded : .failed,
+                failure: saved ? nil : .validationFailed
             )
             isSaving = false
             if saved {

@@ -19,6 +19,7 @@ final class MarketDataController {
     @ObservationIgnored private var quoteAccess: MarketQuoteAccess
     @ObservationIgnored private let clock: any AppClock
     @ObservationIgnored private let refreshInterval: TimeInterval
+    @ObservationIgnored private let diagnosticsRecorder: LocalDiagnosticsRecordingHandler?
     @ObservationIgnored private var scheduleTask: Task<Void, Never>?
     @ObservationIgnored private var activeOperationTask: Task<Void, Never>?
     @ObservationIgnored private var activeOperationID: UUID?
@@ -30,6 +31,7 @@ final class MarketDataController {
         service: MarketRefreshService,
         quoteAccess: MarketQuoteAccess = .configured,
         clock: any AppClock = SystemAppClock(),
+        diagnosticsRecorder: LocalDiagnosticsRecordingHandler? = nil,
         refreshInterval: TimeInterval = TimeInterval(
             ProviderDescriptor.maximumTTLSeconds
         )
@@ -38,6 +40,7 @@ final class MarketDataController {
         self.service = service
         self.quoteAccess = quoteAccess
         self.clock = clock
+        self.diagnosticsRecorder = diagnosticsRecorder
         self.refreshInterval = max(1, refreshInterval)
     }
 
@@ -163,6 +166,11 @@ final class MarketDataController {
         guard case .loaded = store.loadState, store.snapshot != nil else {
             lastErrorMessage = store.lastError?.userFacingDescription
                 ?? "本地账本尚未载入。"
+            await diagnosticsRecorder?(
+                .marketDataRefreshed,
+                .failed,
+                .validationFailed
+            )
             return
         }
         await performRefresh(serviceToken: token)
@@ -174,6 +182,11 @@ final class MarketDataController {
               let snapshot = store.snapshot else {
             if token == serviceToken, store.snapshot == nil {
                 lastErrorMessage = "本地账本尚未载入。"
+                await diagnosticsRecorder?(
+                    .marketDataRefreshed,
+                    .failed,
+                    .validationFailed
+                )
             }
             return
         }
@@ -218,11 +231,21 @@ final class MarketDataController {
             proposal = refreshed
             lastRefreshAt = refreshed.generatedAt
             lastErrorMessage = nil
+            await diagnosticsRecorder?(
+                .marketDataRefreshed,
+                .succeeded,
+                nil
+            )
         } catch is CancellationError {
             return
         } catch {
             guard token == serviceToken else { return }
             lastErrorMessage = "行情刷新失败，现有账本数据未被更改。"
+            await diagnosticsRecorder?(
+                .marketDataRefreshed,
+                .failed,
+                .providerUnavailable
+            )
         }
     }
 

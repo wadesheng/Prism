@@ -9,6 +9,7 @@ struct PlansWorkspaceView: View {
     let store: AppStore
     let snapshot: LedgerSnapshot
     let referenceDate: Date
+    let diagnostics: LocalDiagnosticsController?
 
     @State private var mode: PlansWorkspaceMode = .goals
 
@@ -37,7 +38,8 @@ struct PlansWorkspaceView: View {
                 ActionPlansView(
                     store: store,
                     snapshot: snapshot,
-                    referenceDate: referenceDate
+                    referenceDate: referenceDate,
+                    diagnostics: diagnostics
                 )
             }
         }

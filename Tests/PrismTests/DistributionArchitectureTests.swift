@@ -60,4 +60,48 @@ struct DistributionArchitectureTests {
         #expect(testingGuide.contains("./script/run_performance_gates.sh"))
         #expect(phaseDPlan.contains("./script/run_performance_gates.sh"))
     }
+
+    @Test("Every high-value operation has an explicit fixed diagnostics event")
+    func diagnosticsOperationWiring() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let requirements: [(String, [String])] = [
+            ("Sources/Prism/App/AppBootstrap.swift", [
+                ".appLaunched", ".ledgerOpened", ".allLocalDataDeletion",
+            ]),
+            ("Sources/Prism/Features/Backup/BackupSettingsView.swift", [
+                ".backupCreated", ".backupRestored",
+            ]),
+            ("Sources/Prism/Features/Import/AssetImportView.swift", [
+                ".assetImported",
+            ]),
+            ("Sources/Prism/Features/Intelligence/MarketDataController.swift", [
+                ".marketDataRefreshed",
+            ]),
+            ("Sources/Prism/Features/Intelligence/HoldingsIntelligenceController.swift", [
+                ".intelligenceRefreshed", ".dailyBriefGenerated",
+            ]),
+            ("Sources/Prism/Features/Plans/ActionPlansView.swift", [
+                ".actionPlanSaved",
+            ]),
+            ("Sources/Prism/Features/Plans/ActionPlanConfirmationView.swift", [
+                ".actionPlanSaved",
+            ]),
+            ("Sources/Prism/Features/Reports/PeriodicReportsView.swift", [
+                ".periodicReportGenerated",
+            ]),
+        ]
+
+        for (path, tokens) in requirements {
+            let source = try String(
+                contentsOf: root.appending(path: path),
+                encoding: .utf8
+            )
+            for token in tokens {
+                #expect(source.contains(token), "Missing \(token) in \(path)")
+            }
+        }
+    }
 }

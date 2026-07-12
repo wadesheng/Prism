@@ -8,6 +8,7 @@ struct ContentView: View {
     let intelligenceController: HoldingsIntelligenceController?
     let intelligenceFailureMessage: String?
     let retryIntelligence: (() async -> Void)?
+    let localDiagnosticsController: LocalDiagnosticsController?
     let reminderPreferences: ReminderPreferences
     let reminderNotificationController: ReminderNotificationController
     @State private var selection = AppSection.initial
@@ -58,7 +59,10 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $showAssetImport) {
-            AssetImportView(store: store)
+            AssetImportView(
+                store: store,
+                diagnostics: localDiagnosticsController
+            )
         }
         .onAppear {
             let nextReference = max(Date(), store.snapshot?.updatedAt ?? Date())
@@ -131,13 +135,15 @@ struct ContentView: View {
                         AnalysisView(
                             store: store,
                             snapshot: snapshot,
-                            referenceDate: referenceDate
+                            referenceDate: referenceDate,
+                            diagnostics: localDiagnosticsController
                         )
                     case .plans:
                         PlansWorkspaceView(
                             store: store,
                             snapshot: snapshot,
-                            referenceDate: referenceDate
+                            referenceDate: referenceDate,
+                            diagnostics: localDiagnosticsController
                         )
                     case .reminders:
                         FinancialReminderCenterView(
@@ -148,7 +154,8 @@ struct ContentView: View {
                         PeriodicReportsView(
                             store: store,
                             snapshot: snapshot,
-                            referenceDate: referenceDate
+                            referenceDate: referenceDate,
+                            diagnostics: localDiagnosticsController
                         )
                     case .intelligence:
                         HoldingsIntelligenceView(

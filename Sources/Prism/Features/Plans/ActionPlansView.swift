@@ -4,6 +4,7 @@ struct ActionPlansView: View {
     let store: AppStore
     let snapshot: LedgerSnapshot
     let referenceDate: Date
+    let diagnostics: LocalDiagnosticsController?
 
     @State private var selection: UUID?
     @State private var isWorking = false
@@ -267,6 +268,7 @@ struct ActionPlansView: View {
                 status: status,
                 at: max(Date(), snapshot.updatedAt)
             )
+            await recordSave(saved)
             isWorking = false
             if !saved { localError = store.lastError?.userFacingDescription }
         }
@@ -281,6 +283,7 @@ struct ActionPlansView: View {
                 at: max(Date(), snapshot.updatedAt),
                 timeZone: .current
             )
+            await recordSave(saved)
             isWorking = false
             if !saved { localError = store.lastError?.userFacingDescription }
         }
@@ -295,9 +298,18 @@ struct ActionPlansView: View {
                 id: selection,
                 at: max(Date(), snapshot.updatedAt)
             )
+            await recordSave(saved)
             isWorking = false
             if !saved { localError = store.lastError?.userFacingDescription }
         }
+    }
+
+    private func recordSave(_ saved: Bool) async {
+        await diagnostics?.record(
+            event: .actionPlanSaved,
+            result: saved ? .succeeded : .failed,
+            failure: saved ? nil : .validationFailed
+        )
     }
 }
 

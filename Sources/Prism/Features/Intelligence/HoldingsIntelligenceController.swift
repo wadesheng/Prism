@@ -42,6 +42,7 @@ final class HoldingsIntelligenceController {
     @ObservationIgnored private let clock: any AppClock
     @ObservationIgnored private let timeZone: @Sendable () -> TimeZone
     @ObservationIgnored private let refreshInterval: TimeInterval
+    @ObservationIgnored private let diagnosticsRecorder: LocalDiagnosticsRecordingHandler?
     private var storedSnapshot: NewsSnapshot?
     private var storedBrief: DailyBrief?
     private var storedStatus: IntelligenceAvailability = .unavailable
@@ -58,6 +59,7 @@ final class HoldingsIntelligenceController {
             -> any HoldingsIntelligenceRefreshing,
         clock: any AppClock = SystemAppClock(),
         timeZone: @escaping @Sendable () -> TimeZone = { .current },
+        diagnosticsRecorder: LocalDiagnosticsRecordingHandler? = nil,
         refreshInterval: TimeInterval = 21_600
     ) {
         self.store = store
@@ -65,6 +67,7 @@ final class HoldingsIntelligenceController {
         self.serviceFactory = serviceFactory
         self.clock = clock
         self.timeZone = timeZone
+        self.diagnosticsRecorder = diagnosticsRecorder
         self.refreshInterval = max(60, refreshInterval)
     }
 
@@ -189,6 +192,13 @@ final class HoldingsIntelligenceController {
               !Task.isCancelled,
               let ledger = store.snapshot else {
             if store.snapshot == nil { lastErrorMessage = "本地账本尚未载入。" }
+            if token == serviceToken, store.snapshot == nil {
+                await diagnosticsRecorder?(
+                    .intelligenceRefreshed,
+                    .failed,
+                    .validationFailed
+                )
+            }
             return
         }
         do {
@@ -212,12 +222,22 @@ final class HoldingsIntelligenceController {
             storedStatus = Self.availability(for: result.snapshot)
             lastRefreshAt = result.state.updatedAt
             lastErrorMessage = nil
+            await diagnosticsRecorder?(
+                .dailyBriefGenerated,
+                .succeeded,
+                nil
+            )
         } catch is CancellationError {
             return
         } catch {
             guard token == serviceToken else { return }
             storedStatus = storedSnapshot == nil ? .unavailable : .partial
             lastErrorMessage = "资讯刷新失败；已保留上次成功的本地内容。"
+            await diagnosticsRecorder?(
+                .intelligenceRefreshed,
+                .failed,
+                .providerUnavailable
+            )
         }
     }
 

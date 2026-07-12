@@ -4,6 +4,7 @@ struct PeriodicReportsView: View {
     let store: AppStore
     let snapshot: LedgerSnapshot
     let referenceDate: Date
+    let diagnostics: LocalDiagnosticsController?
 
     @State private var selectedReportID: String?
     @State private var selectedKind: PeriodicReportKind = .monthly
@@ -169,11 +170,17 @@ struct PeriodicReportsView: View {
         let existingReportIDs = Set(snapshot.reportHistory.reports.map(\.id))
         Task { @MainActor in
             defer { isGenerating = false }
-            if await store.generatePeriodicReport(
+            let saved = await store.generatePeriodicReport(
                 kind: selectedKind,
                 at: generatedAt,
                 timeZone: .current
-            ) {
+            )
+            await diagnostics?.record(
+                event: .periodicReportGenerated,
+                result: saved ? .succeeded : .failed,
+                failure: saved ? nil : .validationFailed
+            )
+            if saved {
                 let matching = store.snapshot?.reportHistory.reports.reversed().first {
                     $0.kind == selectedKind
                         && $0.reportingCurrency == snapshot.reportingCurrency

@@ -5,6 +5,7 @@ struct AnalysisView: View {
     let store: AppStore
     let snapshot: LedgerSnapshot
     let referenceDate: Date
+    let diagnostics: LocalDiagnosticsController?
 
     @State private var evidence = AnalysisEvidenceInput.empty
     @State private var evidenceRevision = 0
@@ -58,7 +59,8 @@ struct AnalysisView: View {
                 ActionPlanConfirmationView(
                     store: store,
                     proposal: proposal,
-                    referenceDate: referenceDate
+                    referenceDate: referenceDate,
+                    diagnostics: diagnostics
                 )
             } else {
                 ContentUnavailableView(

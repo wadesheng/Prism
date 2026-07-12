@@ -1,6 +1,12 @@
 import Foundation
 import Observation
 
+typealias LocalDiagnosticsRecordingHandler = @MainActor @Sendable (
+    LocalDiagnosticEventCode,
+    LocalDiagnosticResult,
+    LocalDiagnosticFailure?
+) async -> Void
+
 enum LocalDiagnosticsAvailabilityFailure: String, Equatable, Sendable {
     case keychainLocked
     case unrecoverable

@@ -489,6 +489,7 @@ final class SharedAppContext {
         subsystem: Bundle.main.bundleIdentifier ?? "Prism",
         category: "Bootstrap"
     )
+    private static let diagnosticsLogger = UnifiedLocalDiagnosticsLogger()
 
     private(set) var store: AppStore?
     private(set) var marketDataController: MarketDataController?
@@ -515,6 +516,7 @@ final class SharedAppContext {
     @ObservationIgnored private var intelligenceRuntime: AppBootstrap.IntelligenceRuntime?
     @ObservationIgnored private var localDiagnosticsRuntime: AppBootstrap.LocalDiagnosticsRuntime?
     @ObservationIgnored private var intelligencePreparationGeneration: UInt64 = 0
+    @ObservationIgnored private var hasRecordedAppLaunch = false
 
     init(
         makeStore: @escaping @MainActor () async throws -> AppStore = {
@@ -563,9 +565,19 @@ final class SharedAppContext {
             }
             store = resolvedStore
             failure = nil
+            await recordDiagnostic(
+                event: .ledgerOpened,
+                result: .succeeded,
+                failure: nil
+            )
         } catch {
             store = nil
             failure = AppBootstrap.classify(error)
+            await recordDiagnostic(
+                event: .ledgerOpened,
+                result: .failed,
+                failure: Self.localDiagnosticFailure(for: self.failure)
+            )
             Self.logger.error("Bootstrap failed: \(self.failure?.rawValue ?? "unknown", privacy: .public)")
         }
     }
@@ -573,6 +585,11 @@ final class SharedAppContext {
     func deleteAllLocalData(using service: CompleteLocalDataDeletionService) async -> Bool {
         guard localDataDeletionState != .deleting else { return false }
         localDataDeletionState = .deleting
+        await Self.diagnosticsLogger.logLifecycle(
+            event: .allLocalDataDeletionStarted,
+            result: .succeeded,
+            failure: nil
+        )
         marketDataPreparationGeneration &+= 1
         intelligencePreparationGeneration &+= 1
         isPreparingMarketData = false
@@ -591,12 +608,27 @@ final class SharedAppContext {
         do {
             try await service.deleteAll()
             localDataDeletionState = .completed
+            await Self.diagnosticsLogger.logLifecycle(
+                event: .allLocalDataDeletionFinished,
+                result: .succeeded,
+                failure: nil
+            )
             return true
         } catch LocalDataDeletionError.incomplete(let components) {
             localDataDeletionState = .failed(components)
+            await Self.diagnosticsLogger.logLifecycle(
+                event: .allLocalDataDeletionFinished,
+                result: .failed,
+                failure: .storageUnavailable
+            )
             return false
         } catch {
             localDataDeletionState = .failed(Set(LocalDataDeletionComponent.allCases))
+            await Self.diagnosticsLogger.logLifecycle(
+                event: .allLocalDataDeletionFinished,
+                result: .failed,
+                failure: .unknown
+            )
             return false
         }
     }
@@ -604,6 +636,7 @@ final class SharedAppContext {
     func prepareLocalDiagnostics() async {
         guard localDiagnosticsController == nil else {
             await localDiagnosticsController?.load()
+            await recordAppLaunchIfNeeded()
             return
         }
         guard !isPreparingLocalDiagnostics else { return }
@@ -616,11 +649,67 @@ final class SharedAppContext {
             localDiagnosticsController = controller
             localDiagnosticsFailureMessage = nil
             await controller.load()
+            await recordAppLaunchIfNeeded()
         } catch {
             localDiagnosticsRuntime = nil
             localDiagnosticsController = nil
             localDiagnosticsFailureMessage =
                 "本地诊断初始化失败；财务账本仍可正常使用。"
+        }
+    }
+
+    func recordDiagnostic(
+        event: LocalDiagnosticEventCode,
+        result: LocalDiagnosticResult,
+        failure: LocalDiagnosticFailure?
+    ) async {
+        await localDiagnosticsController?.record(
+            event: event,
+            result: result,
+            failure: failure
+        )
+    }
+
+    func performAuditedOperation(
+        event: LocalDiagnosticEventCode,
+        failure: LocalDiagnosticFailure = .unknown,
+        operation: @MainActor () async -> Bool
+    ) async -> Bool {
+        if let localDiagnosticsController {
+            return await localDiagnosticsController.performAndRecord(
+                event,
+                failure: failure,
+                operation: operation
+            )
+        }
+        return await operation()
+    }
+
+    private func recordAppLaunchIfNeeded() async {
+        guard !hasRecordedAppLaunch,
+              localDiagnosticsController != nil else { return }
+        hasRecordedAppLaunch = true
+        await recordDiagnostic(
+            event: .appLaunched,
+            result: .succeeded,
+            failure: nil
+        )
+    }
+
+    private static func localDiagnosticFailure(
+        for failure: AppBootstrapFailure?
+    ) -> LocalDiagnosticFailure {
+        switch failure {
+        case .keychainLocked: .keychainLocked
+        case .accessDenied: .accessDenied
+        case .keyMissingOrMalformed: .keyMissingOrMalformed
+        case .databaseCorrupt, .decryptionFailed: .dataCorrupt
+        case .incompatibleSchema: .incompatibleFormat
+        case .storageFull: .storageFull
+        case .storageUnavailable: .storageUnavailable
+        case .dataTooLarge: .dataCorrupt
+        case .encryptionUnavailable: .diagnosticWriteFailed
+        case nil: .unknown
         }
     }
 
@@ -684,7 +773,8 @@ final class SharedAppContext {
                 marketDataController = MarketDataController(
                     store: store,
                     service: service,
-                    quoteAccess: quoteAccess
+                    quoteAccess: quoteAccess,
+                    diagnosticsRecorder: diagnosticsRecordingHandler
                 )
             }
             marketDataFailureMessage = nil
@@ -740,7 +830,8 @@ final class SharedAppContext {
             intelligenceController = HoldingsIntelligenceController(
                 store: store,
                 service: service,
-                serviceFactory: factory
+                serviceFactory: factory,
+                diagnosticsRecorder: diagnosticsRecordingHandler
             )
             intelligenceFailureMessage = nil
         } catch {
@@ -765,6 +856,17 @@ final class SharedAppContext {
         } catch {
             intelligenceFailureMessage = "无法清除资讯缓存；财务账本未受影响。"
             return false
+        }
+    }
+
+    private var diagnosticsRecordingHandler: LocalDiagnosticsRecordingHandler? {
+        guard let controller = localDiagnosticsController else { return nil }
+        return { [weak controller] event, result, failure in
+            await controller?.record(
+                event: event,
+                result: result,
+                failure: failure
+            )
         }
     }
 }

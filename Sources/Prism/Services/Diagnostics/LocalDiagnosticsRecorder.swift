@@ -10,7 +10,8 @@ enum LocalDiagnosticRecordingOutcome: Equatable, Sendable {
 enum LocalDiagnosticsLifecycleEvent: String, Sendable {
     case repositoryOpened = "repository_opened"
     case historyCleared = "history_cleared"
-    case allLocalDataDeletion = "all_local_data_deletion"
+    case allLocalDataDeletionStarted = "all_local_data_deletion_started"
+    case allLocalDataDeletionFinished = "all_local_data_deletion_finished"
 }
 
 enum LocalDiagnosticsClearComponent: String, Hashable, Sendable {

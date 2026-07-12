@@ -193,7 +193,22 @@ struct BackupSettingsView: View {
             switch result {
             case .success:
                 statusMessage = "加密账本备份已保存。"
+                Task {
+                    await context.recordDiagnostic(
+                        event: .backupCreated,
+                        result: .succeeded,
+                        failure: nil
+                    )
+                }
             case .failure(let error):
+                Task {
+                    await context.recordDiagnostic(
+                        event: .backupCreated,
+                        result: .failed,
+                        failure: Self.isUserCancellation(error)
+                            ? .operationCancelled : .storageUnavailable
+                    )
+                }
                 if !Self.isUserCancellation(error) {
                     errorMessage = error.localizedDescription
                 }
@@ -285,6 +300,11 @@ struct BackupSettingsView: View {
                 showExporter = true
             } catch {
                 errorMessage = BackupWorkflowCopy.message(for: error)
+                await context.recordDiagnostic(
+                    event: .backupCreated,
+                    result: .failed,
+                    failure: .validationFailed
+                )
             }
         }
     }
@@ -413,7 +433,13 @@ struct BackupSettingsView: View {
         errorMessage = nil
         Task { @MainActor in
             defer { isWorking = false }
-            if await store.restoreLedger(from: snapshot) {
+            let restored = await context.performAuditedOperation(
+                event: .backupRestored,
+                failure: .validationFailed
+            ) {
+                await store.restoreLedger(from: snapshot)
+            }
+            if restored {
                 let sourceRevision = pendingRestore.payload.snapshot.revision
                 self.pendingRestore = nil
                 showRestorePreview = false

@@ -90,6 +90,7 @@ private struct BootstrapView: View {
                         context.intelligenceController?.startScheduling()
                     }
                 },
+                localDiagnosticsController: context.localDiagnosticsController,
                 reminderPreferences: reminderPreferences,
                 reminderNotificationController: reminderNotificationController
             )
