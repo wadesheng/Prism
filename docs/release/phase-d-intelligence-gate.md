@@ -37,11 +37,13 @@
 
 ## 自动化发布检查
 
-- [x] Debug 与 Release 全量测试通过（730 tests / 83 suites）。
-- [x] `swift build -c release` 成功。
-- [x] `./script/build_and_run.sh --verify` 成功启动 `Prism.app` 前台进程。
-- [x] Phase D Release 最大负载基准通过；正式入口 `./script/run_performance_gates.sh` 固定启用阈值并使用独立过滤进程，避免全套并行测试污染进程生命周期 RSS。
-- [x] 最终 `git diff --check` 无输出。
+2026-07-11/12 的历史基线早于官方资讯边界 Tasks 1–3：当时 Debug、Release、ASan 和 TSan 均记录为 730 项测试、83 个套件、零失败，Release 构建、性能门禁与本地 arm64 发行包验证也已通过。该基线只说明当时树状态，不验证当前官方资讯边界。
+
+- [ ] Task 4 在当前树运行 Debug 全量测试并记录实际计数。
+- [ ] Task 4 在当前树运行 Release 全量测试并记录实际计数。
+- [ ] Task 4 在当前树分别重新运行 Address Sanitizer 与 Thread Sanitizer 全量测试。
+- [ ] Task 4 重新运行 `swift build -c release`、`./script/run_performance_gates.sh` 和 `./script/build_and_run.sh --verify`。
+- [ ] Task 4 完成最终 `git diff --check`。
 
 ## 安全、隐私与许可
 
@@ -67,7 +69,6 @@
 - [x] 缓存损坏先显示错误，只有显式操作才允许重建；用户清除后仓库可继续保存。
 - [x] 离线、部分失败、过期关系、未授权来源与本地 AI 不可用均有显式降级状态。
 - [x] 独立代码审查无 Critical 或 Important 发现。
-- [x] arm64 全量 730 项测试、83 个套件分别通过 Address Sanitizer 与 Thread Sanitizer，未报告内存错误或数据竞争；该证据不替代长期运行与人工 UI 验收。
 - [x] 原创 App 图标、版本号、公开支持入口、隐私政策与 EULA 草案已纳入仓库。
 - [x] 本地 arm64-only ad-hoc Release 包已验证 Hardened Runtime、严格签名、空 entitlement、精确包内容和完整版本元数据；该模式隔离使用 `Prism Development` 数据目录与 owner-only 开发密钥文件，不作为正式安全验收。
 - [x] 2026-07-12 本地发行包真实进程保持运行并创建一个 AppKit 窗口；实时统一日志捕获到账本、行情和日报固定事件，未出现业务字段或崩溃。桌面控制桥读取窗口时关闭；用户同意当前个人 Beta 迭代先采用日志验收并在发现 UI 问题后反馈，因此截图项仍保持未勾选，也不据此放行商业发布。
@@ -78,4 +79,4 @@
 
 ## 当前结论
 
-**未达到商业发布放行状态。** 自动化功能、安全基础、独立代码审查、Release 最大负载实测和本地发行包基线已具备，但完整视觉与键盘交互验收、独立安全审查、法律审阅、真实签名公证与干净 Mac 验收仍未完成。所有未勾选项完成前不得描述为可商业发布。
+**未达到商业发布放行状态。** 官方资讯边界的专项自动化证据已具备，但当前树的 Debug/Release 全量测试、ASan/TSan、性能门禁、Release 构建与发行包验证尚待 Task 4 重新执行。完整视觉与键盘交互验收、独立安全审查、法律审阅、真实签名公证与干净 Mac 验收也仍未完成。所有未勾选项完成前不得描述为可商业发布。
