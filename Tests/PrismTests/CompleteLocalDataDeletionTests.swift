@@ -81,7 +81,8 @@ struct CompleteLocalDataDeletionTests {
             KeychainMarketCacheKeyProvider.defaultService,
             KeychainIntelligenceCacheKeyProvider.defaultService,
             KeychainLocalDiagnosticsKeyManager.defaultService,
-            KeychainProviderAPIKeyStore.defaultService
+            KeychainProviderAPIKeyStore.defaultService,
+            KeychainOpenAIAdvisorCredentialStore.service
         ])
         for service in PrismKeychainServices.all {
             let query = SecurityPrismKeychainPurger.deleteQuery(service: service)
@@ -94,6 +95,21 @@ struct CompleteLocalDataDeletionTests {
             #expect(context?.interactionNotAllowed == true)
             #expect(query[kSecUseAuthenticationUI] == nil)
         }
+    }
+
+    @Test("Debug deletion always attempts the independent OpenAI credential service")
+    func openAICredentialDeletionIsNotDistributionGated() async {
+        let client = RecordingPrismKeychainDeletionClient(status: errSecAuthFailed)
+        let purger = SecurityPrismKeychainPurger(client: client)
+
+        await #expect(throws: PrismKeychainDeletionError.failed([errSecAuthFailed])) {
+            try await purger.delete()
+        }
+
+        #expect(client.services.contains(KeychainOpenAIAdvisorCredentialStore.service))
+#if !PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
+        #expect(client.services == [KeychainOpenAIAdvisorCredentialStore.service])
+#endif
     }
 
     @Test("Typed confirmation requires the exact irreversible phrase")
@@ -122,6 +138,24 @@ struct CompleteLocalDataDeletionTests {
         #expect(context.localDataDeletionState == .completed)
         await context.retry()
         #expect(context.store == nil)
+    }
+}
+
+private final class RecordingPrismKeychainDeletionClient: PrismKeychainDeleting, @unchecked Sendable {
+    private let lock = NSLock()
+    private let status: OSStatus
+    private var recordedServices: [String] = []
+
+    var services: [String] { lock.withLock { recordedServices } }
+
+    init(status: OSStatus) { self.status = status }
+
+    func delete(_ query: [CFString: Any]) -> OSStatus {
+        lock.withLock {
+            guard let service = query[kSecAttrService] as? String else { return status }
+            recordedServices.append(service)
+            return service == KeychainOpenAIAdvisorCredentialStore.service ? status : errSecSuccess
+        }
     }
 }
 

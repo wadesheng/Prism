@@ -8,6 +8,11 @@ public enum HTTPClientError: Error, Equatable, Sendable {
     case transportUnavailable
 }
 
+public enum HTTPRedirectPolicy: Sendable {
+    case sameOriginOnce
+    case rejectAll
+}
+
 public struct HTTPResponse: Sendable {
     public let statusCode: Int
     public let headers: [String: String]
@@ -41,9 +46,14 @@ public protocol HTTPClient: Sendable {
 
 public struct URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
     private let configuration: URLSessionConfiguration
+    private let redirectPolicy: HTTPRedirectPolicy
 
-    public init(configuration: URLSessionConfiguration = .ephemeral) {
+    public init(
+        configuration: URLSessionConfiguration = .ephemeral,
+        redirectPolicy: HTTPRedirectPolicy = .sameOriginOnce
+    ) {
         self.configuration = configuration.copy() as? URLSessionConfiguration ?? configuration
+        self.redirectPolicy = redirectPolicy
     }
 
     public func send(
@@ -56,7 +66,12 @@ public struct URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
         }
         var request = request
         request.timeoutInterval = timeout
-        let redirectDelegate = SameOriginRedirectDelegate(origin: request.url)
+        let redirectCompletionGate = HTTPRedirectCompletionGate()
+        let redirectDelegate = HTTPRedirectDelegate(
+            origin: request.url,
+            redirectPolicy: redirectPolicy,
+            completionGate: redirectCompletionGate
+        )
         let session = URLSession(
             configuration: configuration,
             delegate: redirectDelegate,
@@ -86,6 +101,7 @@ public struct URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
                 guard let key = entry.key as? String else { return }
                 result[key] = String(describing: entry.value)
             }
+            try redirectCompletionGate.validateSuccessfulCompletion()
             return HTTPResponse(
                 statusCode: response.statusCode,
                 headers: headers,
@@ -93,10 +109,10 @@ public struct URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
                 finalURL: response.url
             )
         } catch let error as HTTPClientError {
-            if redirectDelegate.blockedRedirect { throw HTTPClientError.invalidResponse }
+            if redirectCompletionGate.blockedRedirect { throw HTTPClientError.invalidResponse }
             throw error
         } catch let error as URLError {
-            if redirectDelegate.blockedRedirect { throw HTTPClientError.invalidResponse }
+            if redirectCompletionGate.blockedRedirect { throw HTTPClientError.invalidResponse }
             switch error.code {
             case .cancelled: throw HTTPClientError.cancelled
             case .timedOut: throw HTTPClientError.timeout
@@ -110,12 +126,27 @@ public struct URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
                 throw HTTPClientError.invalidResponse
             }
         } catch is CancellationError {
-            if redirectDelegate.blockedRedirect { throw HTTPClientError.invalidResponse }
+            if redirectCompletionGate.blockedRedirect { throw HTTPClientError.invalidResponse }
             throw HTTPClientError.cancelled
         } catch {
-            if redirectDelegate.blockedRedirect { throw HTTPClientError.invalidResponse }
+            if redirectCompletionGate.blockedRedirect { throw HTTPClientError.invalidResponse }
             throw HTTPClientError.invalidResponse
         }
+    }
+}
+
+final class HTTPRedirectCompletionGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var didBlockRedirect = false
+
+    var blockedRedirect: Bool { lock.withLock { didBlockRedirect } }
+
+    func recordBlockedRedirect() {
+        lock.withLock { didBlockRedirect = true }
+    }
+
+    func validateSuccessfulCompletion() throws {
+        guard !blockedRedirect else { throw HTTPClientError.invalidResponse }
     }
 }
 
@@ -150,15 +181,20 @@ struct SameOriginHTTPRedirectPolicy: Sendable {
     }
 }
 
-private final class SameOriginRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+private final class HTTPRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let lock = NSLock()
-    private var policy: SameOriginHTTPRedirectPolicy
-    private var didBlockRedirect = false
+    private let redirectPolicy: HTTPRedirectPolicy
+    private let completionGate: HTTPRedirectCompletionGate
+    private var sameOriginPolicy: SameOriginHTTPRedirectPolicy
 
-    var blockedRedirect: Bool { lock.withLock { didBlockRedirect } }
-
-    init(origin: URL?) {
-        policy = SameOriginHTTPRedirectPolicy(origin: origin)
+    init(
+        origin: URL?,
+        redirectPolicy: HTTPRedirectPolicy,
+        completionGate: HTTPRedirectCompletionGate
+    ) {
+        self.redirectPolicy = redirectPolicy
+        self.completionGate = completionGate
+        sameOriginPolicy = SameOriginHTTPRedirectPolicy(origin: origin)
     }
 
     func urlSession(
@@ -169,11 +205,16 @@ private final class SameOriginRedirectDelegate: NSObject, URLSessionTaskDelegate
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
         let shouldFollow = lock.withLock {
-            let allowed = policy.shouldFollow(request.url)
-            if !allowed { didBlockRedirect = true }
+            let allowed = switch redirectPolicy {
+            case .sameOriginOnce:
+                sameOriginPolicy.shouldFollow(request.url)
+            case .rejectAll:
+                false
+            }
             return allowed
         }
         guard shouldFollow else {
+            completionGate.recordBlockedRedirect()
             completionHandler(nil)
             task.cancel()
             return

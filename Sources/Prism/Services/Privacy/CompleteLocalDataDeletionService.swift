@@ -131,26 +131,46 @@ struct PrismStoragePurger: LocalDataComponentDeleting {
 }
 
 enum PrismKeychainServices {
-    static let all = [
+    static let distributionOnly = [
         KeychainLedgerKeyProvider.defaultService,
         KeychainMarketCacheKeyProvider.defaultService,
         KeychainIntelligenceCacheKeyProvider.defaultService,
         KeychainLocalDiagnosticsKeyManager.defaultService,
         KeychainProviderAPIKeyStore.defaultService
     ]
+    static let always = [
+        KeychainOpenAIAdvisorCredentialStore.service
+    ]
+    static let all = distributionOnly + always
 }
 
 enum PrismKeychainDeletionError: Error, Equatable, Sendable {
     case failed([Int32])
 }
 
+protocol PrismKeychainDeleting: Sendable {
+    func delete(_ query: [CFString: Any]) -> OSStatus
+}
+
+struct SecurityPrismKeychainDeletionClient: PrismKeychainDeleting {
+    func delete(_ query: [CFString: Any]) -> OSStatus {
+        SecItemDelete(query as CFDictionary)
+    }
+}
+
 struct SecurityPrismKeychainPurger: LocalDataComponentDeleting {
+    private let client: any PrismKeychainDeleting
+
+    init(client: any PrismKeychainDeleting = SecurityPrismKeychainDeletionClient()) {
+        self.client = client
+    }
+
     func delete() async throws {
-#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
+        let client = client
         try await Task.detached(priority: .userInitiated) {
             var failures: [Int32] = []
-            for service in PrismKeychainServices.all {
-                let status = SecItemDelete(Self.deleteQuery(service: service) as CFDictionary)
+            for service in Self.servicesForCurrentBuild {
+                let status = client.delete(Self.deleteQuery(service: service))
                 if status != errSecSuccess && status != errSecItemNotFound {
                     failures.append(status)
                 }
@@ -159,6 +179,13 @@ struct SecurityPrismKeychainPurger: LocalDataComponentDeleting {
                 throw PrismKeychainDeletionError.failed(failures)
             }
         }.value
+    }
+
+    private static var servicesForCurrentBuild: [String] {
+#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
+        PrismKeychainServices.all
+#else
+        PrismKeychainServices.always
 #endif
     }
 
