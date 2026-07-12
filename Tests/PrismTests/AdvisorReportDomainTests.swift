@@ -5,11 +5,10 @@ import Testing
 
 @Suite("Advisor report domain")
 struct AdvisorReportDomainTests {
-    private let metricA = "metric:a"
-    private let metricB = "metric:b"
+    private let metricA = "balance.netWorth"
+    private let metricB = "concentration.hhi"
     private let newsA = String(repeating: "a", count: 64)
     private let newsB = String(repeating: "b", count: 64)
-    private let fingerprint = String(repeating: "f", count: 64)
 
     @Test("complete validated report canonicalizes and round trips")
     func completeRoundTrip() throws {
@@ -20,9 +19,9 @@ struct AdvisorReportDomainTests {
         #expect(report.support.map(\.id) == ["support:a", "support:z"])
         #expect(report.conclusion.metricIDs == [metricA])
         #expect(report.conclusion.officialNewsItemIDs == [newsA])
-        #expect(report.catalog.allowedMetricIDs == [metricA, metricB])
+        #expect(report.catalog.allowedMetricIDs == input.metrics.map(\.id))
         #expect(report.catalog.officialNewsItemIDs == [newsA, newsB])
-        #expect(report.catalog.proposalTaskIDs == ["proposal:\(fingerprint):cash"])
+        #expect(report.catalog.proposalTaskIDs == input.proposal?.tasks.map(\.id))
         #expect(report.catalog.inputDigest == input.canonicalDigest)
         #expect(report.catalog.sourceLedgerRevision == input.sourceLedgerRevision)
         #expect(report.catalog.formulaVersion == input.formulaVersion)
@@ -121,14 +120,14 @@ struct AdvisorReportDomainTests {
 
     @Test("catalog rejects negative zero and has an independent golden digest")
     func catalogDigestAndNegativeZero() throws {
-        #expect(throws: AdvisorReportError.self) {
-            try AdvisorEvidenceCatalog(input: makeInput(maximumAllowedConfidence: -0.0))
+        #expect(throws: AdvisorInputError.invalidField("maximumAllowedConfidence")) {
+            try AdvisorMaximumConfidenceValidator.validate(-0.0)
         }
         let catalog = try AdvisorEvidenceCatalog(input: makeInput())
         let object = try catalogJSONObject(catalog)
         let independentDigest = try independentCatalogDigest(object)
         #expect(catalog.integrityDigest == independentDigest)
-        #expect(catalog.integrityDigest == "e1c85b669fb191a9bfd461f639135487c083ab13936e23875489306e64ae6d41")
+        #expect(catalog.integrityDigest == "56a6627ca2ca1ac74e923a182fee3172f69448426f8a0c10de34b6969788e6e4")
     }
 
     @Test("statements require known, unique, nonempty evidence")
@@ -163,10 +162,13 @@ struct AdvisorReportDomainTests {
     @Test("plans bind exactly one catalog proposal and disappear without proposals")
     func planEvidence() throws {
         let input = try makeInput()
+        let proposal = try #require(input.proposal)
         #expect(throws: AdvisorReportError.self) {
             try makeReport(
                 input: input,
-                plans: [try plan(proposalTaskID: "proposal:\(fingerprint):stock")]
+                plans: [try plan(
+                    proposalTaskID: "proposal:\(proposal.fingerprint):stock"
+                )]
             )
         }
         #expect(throws: AdvisorReportError.self) {
@@ -185,11 +187,11 @@ struct AdvisorReportDomainTests {
 
     @Test("confidence cannot exceed the evidence ceiling")
     func confidenceCeiling() throws {
-        let input = try makeInput(maximumAllowedConfidence: 0.4)
+        let input = try makeInput(includeProposal: false)
         #expect(throws: AdvisorReportError.self) {
-            try makeReport(input: input, confidence: 0.400_000_1)
+            try makeReport(input: input, confidence: 0.500_000_1)
         }
-        _ = try makeReport(input: input, confidence: 0.4)
+        _ = try makeReport(input: input, confidence: 0.5)
         #expect(throws: AdvisorReportError.self) {
             try makeReport(input: input, confidence: .nan)
         }
@@ -273,7 +275,7 @@ struct AdvisorReportDomainTests {
                     try plan(),
                     try AdvisorPlanInterpretation(
                         id: "plan:cash:second", text: "重复提案解释",
-                        proposalTaskID: "proposal:\(fingerprint):cash", metricIDs: []
+                        proposalTaskID: defaultProposalTaskID(), metricIDs: []
                     )
                 ]
             )
@@ -358,30 +360,12 @@ struct AdvisorReportDomainTests {
 
     private func makeInput(
         includeProposal: Bool = true,
-        maximumAllowedConfidence: Double = 0.8
+        degraded: Bool = false
     ) throws -> AdvisorAnalysisInput {
-        let proposal = includeProposal ? try AdvisorProposalReference(
-            fingerprint: fingerprint,
-            sourceLedgerRevision: 7,
-            formulaVersion: "analysis-v1",
-            tasks: [try AdvisorProposalTaskReference(
-                id: "proposal:\(fingerprint):cash",
-                category: .cash,
-                priority: .high
-            )]
-        ) : nil
-        return try AdvisorAnalysisInput(
-            sourceLedgerRevision: 7,
-            formulaVersion: "analysis-v1",
-            reportingCurrency: .cny,
-            generatedAt: Date(timeIntervalSince1970: 1_700_000_000.123),
-            metrics: [
-                try AdvisorMetric(id: metricB, value: "2", unit: .count),
-                try AdvisorMetric(id: metricA, value: "1", unit: .count)
-            ],
-            allocations: [], goals: [], dataGapIDs: [], proposal: proposal,
-            officialNewsItemIDs: [newsB, newsA],
-            maximumAllowedConfidence: maximumAllowedConfidence
+        try AdvisorTestSupport.input(
+            includeProposal: includeProposal,
+            degraded: degraded,
+            officialNewsItemIDs: [newsB, newsA]
         )
     }
 
@@ -406,9 +390,14 @@ struct AdvisorReportDomainTests {
         try AdvisorPlanInterpretation(
             id: "plan:cash",
             text: "复核现金类别提案",
-            proposalTaskID: proposalTaskID ?? "proposal:\(fingerprint):cash",
+            proposalTaskID: try proposalTaskID ?? defaultProposalTaskID(),
             metricIDs: metricIDs
         )
+    }
+
+    private func defaultProposalTaskID() throws -> String {
+        let input = try makeInput()
+        return try #require(input.proposal?.tasks.first { $0.category == .cash }?.id)
     }
 
     private func audit(
@@ -435,7 +424,7 @@ struct AdvisorReportDomainTests {
         advantages: [AdvisorCitedStatement]? = nil,
         risks: [AdvisorCitedStatement] = [],
         plans: [AdvisorPlanInterpretation]? = nil,
-        confidence: Double = 0.7
+        confidence: Double = 0.4
     ) throws -> AdvisorReport {
         let catalog = try AdvisorEvidenceCatalog(input: input)
         let conclusion = try conclusion ?? statement("conclusion", news: [newsA])
@@ -472,7 +461,7 @@ struct AdvisorReportDomainTests {
             id: "advisor:report:custom", against: input,
             conclusion: statement("conclusion:custom"), support: [], counterevidence: [],
             advantages: [], risks: [], dataGaps: [], scenarios: scenarios, plans: plans,
-            triggers: [], reviewConditions: [], confidence: 0.7,
+            triggers: [], reviewConditions: [], confidence: 0.4,
             audit: audit(digest: input.canonicalDigest)
         )
     }

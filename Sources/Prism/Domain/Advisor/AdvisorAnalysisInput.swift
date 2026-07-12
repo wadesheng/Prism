@@ -394,7 +394,7 @@ public struct AdvisorProposalReference: Codable, Equatable, Sendable {
     }
 }
 
-public struct AdvisorAnalysisInput: Codable, Equatable, Sendable {
+public struct AdvisorAnalysisInput: Encodable, Equatable, Sendable {
     public static let currentSchemaVersion = 1
     public static let versionOneSentFieldNames = [
         "allocations",
@@ -428,7 +428,8 @@ public struct AdvisorAnalysisInput: Codable, Equatable, Sendable {
     public let sentFieldNames: [String]
     public let canonicalDigest: String
 
-    public init(
+    init(
+        authorization: AdvisorInputBuildAuthorization,
         sourceLedgerRevision: Int,
         formulaVersion: String,
         reportingCurrency: Currency,
@@ -441,6 +442,7 @@ public struct AdvisorAnalysisInput: Codable, Equatable, Sendable {
         officialNewsItemIDs: [String],
         maximumAllowedConfidence: Double
     ) throws {
+        _ = authorization
         try self.init(
             schemaVersion: Self.currentSchemaVersion,
             sourceLedgerRevision: sourceLedgerRevision,
@@ -490,10 +492,7 @@ public struct AdvisorAnalysisInput: Codable, Equatable, Sendable {
         guard BusinessDateValidator.isSupportedUTCInstant(generatedAt) else {
             throw AdvisorInputError.invalidField("generatedAt")
         }
-        guard maximumAllowedConfidence.isFinite,
-              (0...0.8).contains(maximumAllowedConfidence) else {
-            throw AdvisorInputError.invalidField("maximumAllowedConfidence")
-        }
+        try AdvisorMaximumConfidenceValidator.validate(maximumAllowedConfidence)
         guard metrics.count <= 200 else {
             throw AdvisorInputError.invalidCollection("metrics")
         }
@@ -672,72 +671,6 @@ public struct AdvisorAnalysisInput: Codable, Equatable, Sendable {
         case canonicalDigest
     }
 
-    public init(from decoder: Decoder) throws {
-        try AdvisorInputValidation.requireKnownKeys(
-            decoder,
-            allowed: CodingKeys.allCases.map(\.rawValue),
-            requireAll: true,
-            field: "advisorInput"
-        )
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        guard container.contains(.proposal) else {
-            throw AdvisorInputError.invalidField("proposal")
-        }
-        let rawFormulaVersion = try container.decode(String.self, forKey: .formulaVersion)
-        try self.init(
-            schemaVersion: container.decode(Int.self, forKey: .schemaVersion),
-            sourceLedgerRevision: container.decode(Int.self, forKey: .sourceLedgerRevision),
-            formulaVersion: rawFormulaVersion,
-            reportingCurrency: container.decode(Currency.self, forKey: .reportingCurrency),
-            generatedAt: container.decode(Date.self, forKey: .generatedAt),
-            metrics: try AdvisorInputValidation.decodeBoundedArray(
-                from: container,
-                forKey: .metrics,
-                limit: 200,
-                field: "metrics"
-            ),
-            allocations: try AdvisorInputValidation.decodeBoundedArray(
-                from: container,
-                forKey: .allocations,
-                limit: AssetCategory.allCases.count,
-                field: "allocations"
-            ),
-            goals: try AdvisorInputValidation.decodeBoundedArray(
-                from: container,
-                forKey: .goals,
-                limit: 100,
-                field: "goals"
-            ),
-            dataGapIDs: try AdvisorInputValidation.decodeBoundedArray(
-                from: container,
-                forKey: .dataGapIDs,
-                limit: 100,
-                field: "dataGapIDs"
-            ),
-            proposal: container.decodeIfPresent(AdvisorProposalReference.self, forKey: .proposal),
-            officialNewsItemIDs: try AdvisorInputValidation.decodeBoundedArray(
-                from: container,
-                forKey: .officialNewsItemIDs,
-                limit: 20,
-                field: "officialNewsItemIDs"
-            ),
-            maximumAllowedConfidence: container.decode(Double.self, forKey: .maximumAllowedConfidence),
-            sentFieldNames: try AdvisorInputValidation.decodeBoundedArray(
-                from: container,
-                forKey: .sentFieldNames,
-                limit: Self.versionOneSentFieldNames.count,
-                field: "sentFieldNames"
-            ),
-            suppliedDigest: container.decode(String.self, forKey: .canonicalDigest),
-            requireCanonicalOrder: true
-        )
-        try AdvisorInputValidation.requireCanonical(
-            rawFormulaVersion,
-            equals: formulaVersion,
-            field: "formulaVersion"
-        )
-    }
-
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(schemaVersion, forKey: .schemaVersion)
@@ -754,6 +687,16 @@ public struct AdvisorAnalysisInput: Codable, Equatable, Sendable {
         try container.encode(maximumAllowedConfidence, forKey: .maximumAllowedConfidence)
         try container.encode(sentFieldNames, forKey: .sentFieldNames)
         try container.encode(canonicalDigest, forKey: .canonicalDigest)
+    }
+}
+
+enum AdvisorMaximumConfidenceValidator {
+    static func validate(_ value: Double) throws {
+        guard value.isFinite,
+              (0...0.8).contains(value),
+              !(value == 0 && value.sign == .minus) else {
+            throw AdvisorInputError.invalidField("maximumAllowedConfidence")
+        }
     }
 }
 

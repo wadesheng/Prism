@@ -7,6 +7,10 @@ public enum AdvisorInputBuilderError: Error, Equatable, Sendable {
     case unexpectedMetricSet(Set<String>)
 }
 
+struct AdvisorInputBuildAuthorization: Sendable {
+    fileprivate init() {}
+}
+
 enum AdvisorInputAllowlist {
     static let metricIDs: Set<String> = [
         "balance.totalAssets", "balance.totalLiabilities", "balance.netWorth",
@@ -78,6 +82,7 @@ public struct AdvisorInputBuilder: Sendable {
         }
 
         return try AdvisorAnalysisInput(
+            authorization: AdvisorInputBuildAuthorization(),
             sourceLedgerRevision: report.snapshot.ledgerRevision,
             formulaVersion: report.formulaVersion,
             reportingCurrency: report.snapshot.reportingCurrency,

@@ -1,64 +1,55 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import Prism
 
 @Suite("Advisor analysis input")
 struct AdvisorAnalysisInputTests {
-    @Test("valid input canonicalizes every collection and round trips")
-    func canonicalRoundTrip() throws {
-        let fingerprint = String(repeating: "f", count: 64)
-        let input = try makeInput(
-            metrics: [
-                try AdvisorMetric(id: "metric:z", value: " 42 ", unit: .count),
-                try AdvisorMetric(id: "metric:a", value: "1.25", unit: .ratio)
-            ],
-            allocations: [
-                try allocation(.stock),
-                try allocation(.cash)
-            ],
-            goals: [
-                try goal("goal:retirement:2", kind: .retirement),
-                try goal("goal:housing:1", kind: .housing)
-            ],
-            dataGapIDs: ["gap:z", "gap:a"],
-            proposal: try AdvisorProposalReference(
-                fingerprint: fingerprint,
-                sourceLedgerRevision: 7,
-                formulaVersion: "analysis-v1",
-                tasks: [
-                    try AdvisorProposalTaskReference(
-                        id: "proposal:\(fingerprint):cash",
-                        category: .cash,
-                        priority: .high
-                    )
-                ]
-            ),
-            officialNewsItemIDs: [String(repeating: "b", count: 64), String(repeating: "a", count: 64)]
-        )
+    @Test("Only the trusted builder constructs an encodable canonical root")
+    func builderOnlyRoot() throws {
+        #expect(!(AdvisorAnalysisInput.self is any Decodable.Type))
+        let input = try AdvisorTestSupport.input()
 
         #expect(input.schemaVersion == 1)
-        #expect(input.metrics.map(\.id) == ["metric:a", "metric:z"])
-        #expect(input.metrics.last?.value == "42")
-        #expect(input.allocations.map(\.category.rawValue) == ["cash", "stock"])
-        #expect(input.goals.map(\.id) == ["goal:housing:1", "goal:retirement:2"])
-        #expect(input.dataGapIDs == ["gap:a", "gap:z"])
-        #expect(input.officialNewsItemIDs == [String(repeating: "a", count: 64), String(repeating: "b", count: 64)])
+        #expect(input.sourceLedgerRevision == 7)
+        #expect(input.formulaVersion == DeterministicAnalysisReport.formulaVersion)
+        #expect(input.reportingCurrency == .cny)
+        #expect(input.metrics == input.metrics.sorted { $0.id < $1.id })
+        #expect(input.allocations == input.allocations.sorted {
+            $0.category.rawValue < $1.category.rawValue
+        })
+        #expect(input.dataGapIDs == input.dataGapIDs.sorted())
+        #expect(input.officialNewsItemIDs == [AdvisorTestSupport.newsA, AdvisorTestSupport.newsB])
         #expect(input.sentFieldNames == AdvisorAnalysisInput.versionOneSentFieldNames)
         #expect(Set(try jsonObject(input).keys) == Set(input.sentFieldNames))
         #expect(input.canonicalDigest.count == 64)
         #expect(input.canonicalDigest.allSatisfy { $0.isHexDigit && !$0.isUppercase })
-
-        let decoded = try JSONDecoder().decode(
-            AdvisorAnalysisInput.self,
-            from: JSONEncoder().encode(input)
-        )
-        #expect(decoded == input)
     }
 
-    @Test("stable IDs and bounded values enforce byte and character policy")
-    func boundedPrimitiveStrings() throws {
-        _ = try AdvisorMetric(id: String(repeating: "a", count: 128), value: String(repeating: "v", count: 128), unit: .text)
+    @Test("Maximum confidence rejects negative zero and every invalid boundary")
+    func confidenceValidation() throws {
+        for invalid in [-0.0, -0.01, 0.81, Double.nan, Double.infinity] {
+            #expect(throws: AdvisorInputError.invalidField("maximumAllowedConfidence")) {
+                try AdvisorMaximumConfidenceValidator.validate(invalid)
+            }
+        }
+        try AdvisorMaximumConfidenceValidator.validate(0.0)
+        try AdvisorMaximumConfidenceValidator.validate(0.8)
 
+        #expect(try AdvisorTestSupport.input().maximumAllowedConfidence == 0.5)
+        #expect(try AdvisorTestSupport.input(
+            includeProposal: false,
+            degraded: true
+        ).maximumAllowedConfidence == 0.35)
+    }
+
+    @Test("Stable IDs and bounded values enforce byte and character policy")
+    func boundedPrimitiveStrings() throws {
+        _ = try AdvisorMetric(
+            id: String(repeating: "a", count: 128),
+            value: String(repeating: "v", count: 128),
+            unit: .text
+        )
         for invalidID in ["", " has-space", "é", String(repeating: "a", count: 129)] {
             #expect(throws: AdvisorInputError.self) {
                 try AdvisorMetric(id: invalidID, value: "1", unit: .count)
@@ -67,6 +58,11 @@ struct AdvisorAnalysisInputTests {
         for invalidValue in ["", "   ", String(repeating: "界", count: 43)] {
             #expect(throws: AdvisorInputError.self) {
                 try AdvisorMetric(id: "metric:valid", value: invalidValue, unit: .text)
+            }
+        }
+        for unsafeValue in ["line\nbreak", "line\u{2028}break", "line\u{2029}break"] {
+            #expect(throws: AdvisorInputError.self) {
+                try AdvisorMetric(id: "metric:valid", value: unsafeValue, unit: .text)
             }
         }
         #expect(throws: AdvisorInputError.self) {
@@ -80,111 +76,65 @@ struct AdvisorAnalysisInputTests {
                 planStatus: "active"
             )
         }
-        for unsafeValue in ["line\nbreak", "line\u{2028}break", "line\u{2029}break"] {
+    }
+
+    @Test("Nested facts canonicalize constructor input and reject noncanonical wire strings")
+    func nestedCanonicalization() throws {
+        let metric = try AdvisorMetric(id: "metric:a", value: " 1.25 ", unit: .ratio)
+        #expect(metric.value == "1.25")
+        var metricObject = try jsonObject(metric)
+        metricObject["value"] = " 1.25 "
+        #expect(throws: AdvisorInputError.self) {
+            try decode(AdvisorMetric.self, object: metricObject)
+        }
+
+        let allocation = try allocation(.cash)
+        for key in [
+            "currentWeight", "minimumWeight", "targetWeight", "maximumWeight",
+            "status", "adjustmentToBoundary", "adjustmentToTarget"
+        ] {
+            var object = try jsonObject(allocation)
+            object[key] = " \(object[key] as! String) "
             #expect(throws: AdvisorInputError.self) {
-                try AdvisorMetric(id: "metric:valid", value: unsafeValue, unit: .text)
+                try decode(AdvisorAllocationFact.self, object: object)
+            }
+        }
+
+        let goal = try goal("goal:custom:1")
+        for key in ["fundingGap", "suggestedMonthlyContribution", "planStatus"] {
+            var object = try jsonObject(goal)
+            object[key] = " \(object[key] as! String) "
+            #expect(throws: AdvisorInputError.self) {
+                try decode(AdvisorGoalFact.self, object: object)
             }
         }
     }
 
-    @Test("formula version and generated instant are validated")
-    func formulaAndDateValidation() throws {
-        #expect(throws: AdvisorInputError.self) {
-            try makeInput(formulaVersion: "bad\nversion")
-        }
-        #expect(throws: AdvisorInputError.self) {
-            try makeInput(formulaVersion: String(repeating: "f", count: 129))
-        }
-        #expect(throws: AdvisorInputError.self) {
-            try makeInput(generatedAt: Date(timeIntervalSinceReferenceDate: .infinity))
-        }
-        #expect(throws: AdvisorInputError.self) {
-            try makeInput(generatedAt: Date(timeIntervalSince1970: -100_000_000_000))
-        }
-        #expect(throws: AdvisorInputError.invalidField("proposal.formulaVersion")) {
-            try AdvisorProposalReference(
-                fingerprint: String(repeating: "a", count: 64),
-                sourceLedgerRevision: 7,
-                formulaVersion: "bad\nversion",
-                tasks: []
-            )
-        }
-    }
-
-    @Test("collection limits and uniqueness are enforced")
-    func collectionLimits() throws {
-        let duplicateMetric = try AdvisorMetric(id: "metric:a", value: "1", unit: .count)
-        #expect(throws: AdvisorInputError.self) {
-            try makeInput(metrics: [duplicateMetric, duplicateMetric])
-        }
-        #expect(throws: AdvisorInputError.self) {
-            try makeInput(metrics: try (0...200).map {
-                try AdvisorMetric(id: "metric:\($0)", value: "1", unit: .count)
-            })
-        }
-        #expect(throws: AdvisorInputError.self) {
-            try makeInput(allocations: [try allocation(.cash), try allocation(.cash)])
-        }
-        #expect(throws: AdvisorInputError.self) {
-            try makeInput(goals: try (0...100).map { try goal("goal:\($0)") })
-        }
-        #expect(throws: AdvisorInputError.self) {
-            try makeInput(dataGapIDs: ["gap:a", "gap:a"])
-        }
-        #expect(throws: AdvisorInputError.self) {
-            try makeInput(officialNewsItemIDs: (0...20).map { String(format: "%064x", $0) })
-        }
-        #expect(throws: AdvisorInputError.self) {
-            try makeInput(dataGapIDs: (0...100).map { "gap:\($0)" })
-        }
-
-        _ = try makeInput(
-            metrics: try (0..<200).map {
-                try AdvisorMetric(id: "metric:\($0)", value: "1", unit: .count)
-            },
-            goals: try (0..<100).map { try goal("goal:\($0)") },
-            dataGapIDs: (0..<100).map { "gap:\($0)" },
-            officialNewsItemIDs: (0..<20).map { String(format: "%064x", $0) }
-        )
-    }
-
-    @Test("confidence, revision, news fingerprints, and versions reject invalid data")
-    func rootValidation() throws {
-        for confidence in [-0.01, 0.81, Double.nan, Double.infinity] {
-            #expect(throws: AdvisorInputError.self) {
-                try makeInput(maximumAllowedConfidence: confidence)
-            }
-        }
-        #expect(throws: AdvisorInputError.self) { try makeInput(sourceLedgerRevision: -1) }
-        #expect(throws: AdvisorInputError.self) { try makeInput(officialNewsItemIDs: [String(repeating: "A", count: 64)]) }
-        #expect(throws: AdvisorInputError.self) { try makeInput(officialNewsItemIDs: [String(repeating: "a", count: 63)]) }
-
-        var object = try jsonObject(makeInput())
-        object["schemaVersion"] = 2
-        #expect(throws: AdvisorInputError.self) { try decode(object) }
-    }
-
-    @Test("proposal binds fingerprint, revision, formula, task IDs, and categories")
+    @Test("Proposal references validate fingerprints bindings task IDs and canonical wire order")
     func proposalBinding() throws {
         let fingerprint = String(repeating: "a", count: 64)
-        let valid = try AdvisorProposalReference(
+        let cash = try AdvisorProposalTaskReference(
+            id: "proposal:\(fingerprint):cash",
+            category: .cash,
+            priority: .high
+        )
+        let stock = try AdvisorProposalTaskReference(
+            id: "proposal:\(fingerprint):stock",
+            category: .stock,
+            priority: .medium
+        )
+        let proposal = try AdvisorProposalReference(
             fingerprint: fingerprint,
             sourceLedgerRevision: 7,
             formulaVersion: "analysis-v1",
-            tasks: [
-                try AdvisorProposalTaskReference(
-                    id: "proposal:\(fingerprint):cash",
-                    category: .cash,
-                    priority: .high
-                )
-            ]
+            tasks: [stock, cash]
         )
-        _ = try makeInput(proposal: valid)
+        #expect(proposal.tasks.map(\.category) == [.cash, .stock])
 
-        for badFingerprint in [String(repeating: "A", count: 64), String(repeating: "a", count: 63)] {
+        for bad in [String(repeating: "A", count: 64), String(repeating: "a", count: 63)] {
             #expect(throws: AdvisorInputError.self) {
                 try AdvisorProposalReference(
-                    fingerprint: badFingerprint,
+                    fingerprint: bad,
                     sourceLedgerRevision: 7,
                     formulaVersion: "analysis-v1",
                     tasks: []
@@ -192,260 +142,61 @@ struct AdvisorAnalysisInputTests {
             }
         }
         #expect(throws: AdvisorInputError.self) {
-            try makeInput(proposal: AdvisorProposalReference(
-                fingerprint: fingerprint,
-                sourceLedgerRevision: 8,
-                formulaVersion: "analysis-v1",
-                tasks: []
-            ))
-        }
-        #expect(throws: AdvisorInputError.self) {
-            try makeInput(proposal: AdvisorProposalReference(
-                fingerprint: fingerprint,
-                sourceLedgerRevision: 7,
-                formulaVersion: "analysis-v2",
-                tasks: []
-            ))
+            try AdvisorProposalTaskReference(id: "wrong", category: .cash, priority: .high)
         }
         #expect(throws: AdvisorInputError.self) {
             try AdvisorProposalReference(
                 fingerprint: fingerprint,
                 sourceLedgerRevision: 7,
-                formulaVersion: "analysis-v1",
-                tasks: [
-                    try AdvisorProposalTaskReference(id: "wrong", category: .cash, priority: .high)
-                ]
+                formulaVersion: "bad\nversion",
+                tasks: []
             )
         }
+
+        var object = try jsonObject(proposal)
+        (object["tasks"] as? [Any]).map { object["tasks"] = Array($0.reversed()) }
         #expect(throws: AdvisorInputError.self) {
-            try AdvisorProposalReference(
-                fingerprint: fingerprint,
-                sourceLedgerRevision: 7,
-                formulaVersion: "analysis-v1",
-                tasks: (0...24).map { index in
-                    try AdvisorProposalTaskReference(
-                        id: "proposal:\(fingerprint):cash",
-                        category: .cash,
-                        priority: index == 0 ? .high : .low
-                    )
-                }
+            try decode(AdvisorProposalReference.self, object: object)
+        }
+    }
+
+    @Test("Builder enforces root news and generated-date bounds without a construction bypass")
+    func builderRootBounds() throws {
+        #expect(throws: AdvisorInputError.invalidCollection("officialNewsItemIDs")) {
+            try AdvisorTestSupport.input(
+                officialNewsItemIDs: (0...20).map { String(format: "%064x", $0) }
+            )
+        }
+        #expect(throws: AdvisorInputError.invalidField("officialNewsItemIDs")) {
+            try AdvisorTestSupport.input(
+                officialNewsItemIDs: [String(repeating: "A", count: 64)]
+            )
+        }
+        #expect(throws: AdvisorInputError.invalidField("generatedAt")) {
+            try AdvisorTestSupport.input(
+                generatedAt: Date(timeIntervalSinceReferenceDate: .infinity)
             )
         }
     }
 
-    @Test("decoding rejects reordered arrays, duplicates, and derived-field tampering")
-    func decodingRejectsTampering() throws {
-        let fingerprint = String(repeating: "f", count: 64)
-        let original = try makeInput(
-            metrics: [
-                try AdvisorMetric(id: "metric:b", value: "2", unit: .count),
-                try AdvisorMetric(id: "metric:a", value: "1", unit: .count)
-            ],
-            allocations: [try allocation(.stock), try allocation(.cash)],
-            goals: [try goal("goal:b"), try goal("goal:a")],
-            dataGapIDs: ["gap:b", "gap:a"],
-            proposal: try AdvisorProposalReference(
-                fingerprint: fingerprint,
-                sourceLedgerRevision: 7,
-                formulaVersion: "analysis-v1",
-                tasks: [
-                    try AdvisorProposalTaskReference(
-                        id: "proposal:\(fingerprint):stock",
-                        category: .stock,
-                        priority: .medium
-                    ),
-                    try AdvisorProposalTaskReference(
-                        id: "proposal:\(fingerprint):cash",
-                        category: .cash,
-                        priority: .high
-                    )
-                ]
-            ),
-            officialNewsItemIDs: [String(repeating: "b", count: 64), String(repeating: "a", count: 64)]
-        )
-        let pristine = try jsonObject(original)
-
-        for key in ["metrics", "allocations", "goals", "dataGapIDs", "officialNewsItemIDs"] {
-            var reordered = pristine
-            let array = try #require(pristine[key] as? [Any])
-            reordered[key] = Array(array.reversed())
-            #expect(throws: AdvisorInputError.self) { try decode(reordered) }
-        }
-
-        var reorderedProposal = pristine
-        var proposal = try #require(pristine["proposal"] as? [String: Any])
-        let tasks = try #require(proposal["tasks"] as? [Any])
-        proposal["tasks"] = Array(tasks.reversed())
-        reorderedProposal["proposal"] = proposal
-        #expect(throws: AdvisorInputError.self) { try decode(reorderedProposal) }
-
-        var duplicate = pristine
-        duplicate["dataGapIDs"] = ["gap:a", "gap:a"]
-        #expect(throws: AdvisorInputError.self) { try decode(duplicate) }
-
-        var duplicateNews = pristine
-        duplicateNews["officialNewsItemIDs"] = [String(repeating: "a", count: 64), String(repeating: "a", count: 64)]
-        #expect(throws: AdvisorInputError.self) { try decode(duplicateNews) }
-
-        var fields = pristine
-        fields["sentFieldNames"] = ["metrics"]
-        #expect(throws: AdvisorInputError.self) { try decode(fields) }
-
-        var digest = pristine
-        digest["canonicalDigest"] = String(repeating: "0", count: 64)
-        #expect(throws: AdvisorInputError.self) { try decode(digest) }
-    }
-
-    @Test("nil proposal remains an explicit audited wire field and missing keys fail closed")
+    @Test("Nil proposal remains an explicit audited wire field")
     func nilProposalWireContract() throws {
-        let input = try makeInput()
+        let input = try AdvisorTestSupport.input(includeProposal: false)
         let object = try jsonObject(input)
         #expect(Set(object.keys) == Set(AdvisorAnalysisInput.versionOneSentFieldNames))
         #expect(object["proposal"] is NSNull)
-
-        var missingProposal = object
-        missingProposal.removeValue(forKey: "proposal")
-        #expect(throws: AdvisorInputError.self) { try decode(missingProposal) }
     }
 
-    @Test("decoding rejects unknown root and nested fields outside the audited schema")
-    func unknownFieldsFailClosed() throws {
-        let input = try makeInput(
-            metrics: [try AdvisorMetric(id: "metric:a", value: "1", unit: .count)],
-            goals: [try goal("goal:a")]
-        )
-        let pristine = try jsonObject(input)
-
-        var rootUnknown = pristine
-        rootUnknown["unknownSecret"] = "must-not-be-ignored"
-        #expect(throws: AdvisorInputError.self) { try decode(rootUnknown) }
-
-        var nestedUnknown = pristine
-        var metrics = nestedUnknown["metrics"] as! [[String: Any]]
-        metrics[0]["unknownSecret"] = "must-not-be-ignored"
-        nestedUnknown["metrics"] = metrics
-        #expect(throws: AdvisorInputError.self) { try decode(nestedUnknown) }
-
-        var dateUnknown = pristine
-        var goals = dateUnknown["goals"] as! [[String: Any]]
-        var targetDate = goals[0]["targetDate"] as! [String: Any]
-        targetDate["unknownSecret"] = "must-not-be-ignored"
-        goals[0]["targetDate"] = targetDate
-        dateUnknown["goals"] = goals
-        #expect(throws: AdvisorInputError.self) { try decode(dateUnknown) }
-    }
-
-    @Test("bounded decoding rejects limit plus one before touching later poison")
-    func boundedDecodeStopsBeforePoison() throws {
-        let pristine = try jsonObject(makeInput())
-        var oversized = pristine
-        var metrics: [[String: Any]] = (0...200).map { index in
-            ["id": "metric:\(index)", "value": "1", "unit": "count"] as [String: Any]
-        }
-        metrics.append(["id": 42, "value": ["poison": true], "unit": "unknown"])
-        oversized["metrics"] = metrics
-
-        #expect(throws: AdvisorInputError.invalidCollection("metrics")) {
-            try decode(oversized)
-        }
-    }
-
-    @Test("decoding rejects every noncanonical normalized string")
-    func decodingRejectsNonCanonicalStrings() throws {
-        let fingerprint = String(repeating: "f", count: 64)
-        let input = try makeInput(
-            metrics: [try AdvisorMetric(id: "metric:a", value: "1.25", unit: .ratio)],
-            allocations: [try allocation(.cash)],
-            goals: [try goal("goal:a")],
-            proposal: try AdvisorProposalReference(
-                fingerprint: fingerprint,
-                sourceLedgerRevision: 7,
-                formulaVersion: "analysis-v1",
-                tasks: [
-                    try AdvisorProposalTaskReference(
-                        id: "proposal:\(fingerprint):cash",
-                        category: .cash,
-                        priority: .high
-                    )
-                ]
-            )
-        )
-        let pristine = try jsonObject(input)
-
-        try expectDecodeFailure(pristine) { object in
-            var metrics = object["metrics"] as! [[String: Any]]
-            metrics[0]["value"] = " 1.25 "
-            object["metrics"] = metrics
-        }
-
-        for key in [
-            "currentWeight", "minimumWeight", "targetWeight", "maximumWeight",
-            "status", "adjustmentToBoundary", "adjustmentToTarget"
-        ] {
-            try expectDecodeFailure(pristine) { object in
-                var allocations = object["allocations"] as! [[String: Any]]
-                allocations[0][key] = " \(allocations[0][key] as! String) "
-                object["allocations"] = allocations
-            }
-        }
-
-        for key in ["fundingGap", "suggestedMonthlyContribution", "planStatus"] {
-            try expectDecodeFailure(pristine) { object in
-                var goals = object["goals"] as! [[String: Any]]
-                goals[0][key] = " \(goals[0][key] as! String) "
-                object["goals"] = goals
-            }
-        }
-
-        try expectDecodeFailure(pristine) { object in
-            object["formulaVersion"] = " analysis-v1 "
-        }
-        try expectDecodeFailure(pristine) { object in
-            var proposal = object["proposal"] as! [String: Any]
-            proposal["formulaVersion"] = " analysis-v1 "
-            object["proposal"] = proposal
-        }
-    }
-
-    @Test("canonical digest matches the independent version-one golden vector")
-    func goldenDigest() throws {
-        let input = try makeInput()
-        #expect(input.canonicalDigest == "4a49619bee59baa2b7f0f941c1cc0321bc0b6a6d9cfa95ad315ec35197c9ca4b")
-    }
-
-    @Test("digest is deterministic and changes with canonical payload")
+    @Test("Builder digest is stable and changes with approved canonical evidence")
     func digestDeterminism() throws {
-        let first = try makeInput()
-        let second = try makeInput()
+        let first = try AdvisorTestSupport.input()
+        let second = try AdvisorTestSupport.input()
+        let withoutProposal = try AdvisorTestSupport.input(includeProposal: false)
+        #expect(first == second)
         #expect(first.canonicalDigest == second.canonicalDigest)
-        #expect(try makeInput(maximumAllowedConfidence: 0.7).canonicalDigest != first.canonicalDigest)
-    }
-
-    private func makeInput(
-        sourceLedgerRevision: Int = 7,
-        formulaVersion: String = "analysis-v1",
-        generatedAt: Date = Date(timeIntervalSince1970: 1_700_000_000.123),
-        metrics: [AdvisorMetric] = [],
-        allocations: [AdvisorAllocationFact] = [],
-        goals: [AdvisorGoalFact] = [],
-        dataGapIDs: [String] = [],
-        proposal: AdvisorProposalReference? = nil,
-        officialNewsItemIDs: [String] = [],
-        maximumAllowedConfidence: Double = 0.8
-    ) throws -> AdvisorAnalysisInput {
-        try AdvisorAnalysisInput(
-            sourceLedgerRevision: sourceLedgerRevision,
-            formulaVersion: formulaVersion,
-            reportingCurrency: .cny,
-            generatedAt: generatedAt,
-            metrics: metrics,
-            allocations: allocations,
-            goals: goals,
-            dataGapIDs: dataGapIDs,
-            proposal: proposal,
-            officialNewsItemIDs: officialNewsItemIDs,
-            maximumAllowedConfidence: maximumAllowedConfidence
-        )
+        #expect(first.canonicalDigest != withoutProposal.canonicalDigest)
+        #expect(try independentDigest(first) == first.canonicalDigest)
+        #expect(first.canonicalDigest == "fe44d6cfcd93ca5e0d32e0eaeb7b009e4ff95e248b56498c286a39545c17c786")
     }
 
     private func allocation(_ category: AssetCategory) throws -> AdvisorAllocationFact {
@@ -461,10 +212,10 @@ struct AdvisorAnalysisInputTests {
         )
     }
 
-    private func goal(_ id: String, kind: GoalKind = .custom) throws -> AdvisorGoalFact {
+    private func goal(_ id: String) throws -> AdvisorGoalFact {
         try AdvisorGoalFact(
             id: id,
-            kind: kind,
+            kind: .custom,
             priority: .high,
             targetDate: FinancialDate(year: 2030, month: 1, day: 1),
             fundingGap: "1000.00",
@@ -473,23 +224,58 @@ struct AdvisorAnalysisInputTests {
         )
     }
 
-    private func jsonObject(_ input: AdvisorAnalysisInput) throws -> [String: Any] {
-        try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(input)) as? [String: Any])
+    private func jsonObject<Value: Encodable>(_ value: Value) throws -> [String: Any] {
+        try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as? [String: Any]
+        )
     }
 
-    private func decode(_ object: [String: Any]) throws -> AdvisorAnalysisInput {
+    private func decode<Value: Decodable>(
+        _ type: Value.Type,
+        object: [String: Any]
+    ) throws -> Value {
         try JSONDecoder().decode(
-            AdvisorAnalysisInput.self,
+            type,
             from: JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
         )
     }
 
-    private func expectDecodeFailure(
-        _ pristine: [String: Any],
-        mutate: (inout [String: Any]) -> Void
-    ) throws {
-        var tampered = pristine
-        mutate(&tampered)
-        #expect(throws: AdvisorInputError.self) { try decode(tampered) }
+    private func independentDigest(_ input: AdvisorAnalysisInput) throws -> String {
+        struct Payload: Encodable {
+            let schemaVersion: Int
+            let sourceLedgerRevision: Int
+            let formulaVersion: String
+            let reportingCurrency: Currency
+            let generatedAt: Date
+            let metrics: [AdvisorMetric]
+            let allocations: [AdvisorAllocationFact]
+            let goals: [AdvisorGoalFact]
+            let dataGapIDs: [String]
+            let proposal: AdvisorProposalReference?
+            let officialNewsItemIDs: [String]
+            let maximumAllowedConfidence: Double
+            let sentFieldNames: [String]
+        }
+        let payload = Payload(
+            schemaVersion: input.schemaVersion,
+            sourceLedgerRevision: input.sourceLedgerRevision,
+            formulaVersion: input.formulaVersion,
+            reportingCurrency: input.reportingCurrency,
+            generatedAt: input.generatedAt,
+            metrics: input.metrics,
+            allocations: input.allocations,
+            goals: input.goals,
+            dataGapIDs: input.dataGapIDs,
+            proposal: input.proposal,
+            officialNewsItemIDs: input.officialNewsItemIDs,
+            maximumAllowedConfidence: input.maximumAllowedConfidence,
+            sentFieldNames: input.sentFieldNames
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        return SHA256.hash(data: try encoder.encode(payload))
+            .map { String(format: "%02x", $0) }
+            .joined()
     }
 }
