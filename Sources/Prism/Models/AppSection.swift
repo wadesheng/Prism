@@ -26,7 +26,10 @@ enum AppSection: String, CaseIterable, Hashable, Identifiable {
     var id: String { rawValue }
 
     var supportsSearch: Bool {
-        self == .assets || self == .intelligence
+        switch self {
+        case .assets, .intelligence, .plans, .reports: true
+        default: false
+        }
     }
 
     var showsGlobalRefresh: Bool {

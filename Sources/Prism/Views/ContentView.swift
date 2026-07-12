@@ -246,12 +246,19 @@ private struct SectionSearchModifier: ViewModifier {
             content.searchable(
                 text: $query,
                 placement: .toolbar,
-                prompt: section == .intelligence
-                    ? "搜索事件、来源或关联原因"
-                    : "搜索名称或类别"
+                prompt: prompt
             )
         } else {
             content
+        }
+    }
+
+    private var prompt: String {
+        switch section {
+        case .intelligence: "搜索事件、来源或关联原因"
+        case .reports: "搜索报告类型、期间或状态"
+        case .plans: "搜索目标、计划、状态或类别"
+        default: "搜索名称或类别"
         }
     }
 }
