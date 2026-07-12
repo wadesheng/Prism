@@ -67,6 +67,13 @@ struct AssetValuationHistoryPresentationTests {
         #expect(row.method == .appraisal)
     }
 
+    @Test("Valuation methods have localized labels")
+    func methodLabels() {
+        #expect(ValuationMethod.marketPrice.displayName == "市场价格")
+        #expect(ValuationMethod.manual.displayName == "手工录入")
+        #expect(ValuationMethod.appraisal.displayName == "评估值")
+    }
+
     private func valuation(
         id: UUID,
         assetID: UUID,

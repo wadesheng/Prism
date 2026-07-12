@@ -12,6 +12,7 @@ struct AssetsView: View {
     @State private var liabilityEditorDraft: LiabilityEditorDraft?
     @State private var archiveAsset: Asset?
     @State private var archiveLiability: Liability?
+    @State private var historyAsset: Asset?
     @State private var showImportHistory = false
     private let formatter = MoneyFormatter()
 
@@ -93,6 +94,12 @@ struct AssetsView: View {
                 return store.lastError?.userFacingDescription
             }
         }
+        .sheet(item: $historyAsset) { asset in
+            AssetValuationHistoryView(
+                asset: asset,
+                valuations: snapshot?.portfolio.valuations ?? []
+            )
+        }
         .sheet(isPresented: $showImportHistory) {
             ImportHistoryView(store: store)
         }
@@ -169,6 +176,16 @@ struct AssetsView: View {
                     LabeledContent("估值", value: formatter.string(from: valuation.value))
                     LabeledContent("估值日期", value: valuation.asOf.formatted(date: .abbreviated, time: .omitted))
                 }
+                let historyCount = valuationCount(for: asset)
+                Button {
+                    historyAsset = asset
+                } label: {
+                    Label(
+                        "查看估值历史（\(historyCount)）",
+                        systemImage: "clock.arrow.circlepath"
+                    )
+                }
+                .disabled(historyCount == 0)
                 HStack {
                     Button("编辑") { edit(asset) }.keyboardShortcut(.return, modifiers: [.command])
                     Button("归档", role: .destructive) { archiveAsset = asset }
@@ -182,6 +199,10 @@ struct AssetsView: View {
 
     private func edit(_ asset: Asset) {
         editorDraft = AssetEditorDraft(asset: asset, valuation: snapshot?.portfolio.latestValuation(for: asset.id))
+    }
+
+    private func valuationCount(for asset: Asset) -> Int {
+        snapshot?.portfolio.valuations.count { $0.assetID == asset.id } ?? 0
     }
 
     private func edit(_ liability: Liability) {

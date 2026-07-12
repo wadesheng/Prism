@@ -1,5 +1,15 @@
 import Foundation
 
+extension ValuationMethod {
+    var displayName: String {
+        switch self {
+        case .marketPrice: "市场价格"
+        case .manual: "手工录入"
+        case .appraisal: "评估值"
+        }
+    }
+}
+
 struct AssetValuationHistoryRow: Identifiable, Equatable, Sendable {
     let id: UUID
     let value: Money
