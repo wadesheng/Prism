@@ -4,6 +4,47 @@ public enum AdvisorInputBuilderError: Error, Equatable, Sendable {
     case proposalRevisionMismatch(expected: Int, actual: Int)
     case proposalFormulaVersionMismatch(expected: String, actual: String)
     case proposalCurrencyMismatch(expected: Currency, actual: Currency)
+    case unexpectedMetricSet(Set<String>)
+}
+
+enum AdvisorInputAllowlist {
+    static let metricIDs: Set<String> = [
+        "balance.totalAssets", "balance.totalLiabilities", "balance.netWorth",
+        "cashFlow.stableMonthlyIncome", "cashFlow.variableMonthlyIncome",
+        "cashFlow.totalIncome", "cashFlow.necessaryExpenses",
+        "cashFlow.discretionaryExpenses", "cashFlow.monthlyDebtPayments",
+        "cashFlow.totalExpenses", "cashFlow.netCashFlow",
+        "health.emergencyFundMonths", "health.debtRatio",
+        "health.debtServicePressure", "health.savingsRate",
+        "return.timeWeighted", "return.moneyWeighted",
+        "risk.volatility.annualized", "risk.volatility.sampleCount",
+        "risk.volatility.frequency", "risk.volatility.scope",
+        "risk.volatility.windowStart", "risk.volatility.windowEnd",
+        "risk.drawdown.maximum", "risk.drawdown.observationCount",
+        "risk.drawdown.scope", "risk.drawdown.windowStart", "risk.drawdown.windowEnd",
+        "risk.contribution.portfolioVolatility", "risk.contribution.sampleCount",
+        "concentration.largestShare", "concentration.hhi",
+        "concentration.positiveExposureCount",
+        "stress.baseline.totalAssets", "stress.baseline.totalLiabilities",
+        "stress.baseline.netWorth", "stress.baseline.liquidAssets",
+        "stress.baseline.monthlyIncome", "stress.baseline.necessaryExpenses",
+        "stress.baseline.lifestyleExpenses", "stress.baseline.monthlyDebtPayments",
+        "stress.baseline.debtServicePressure",
+        "stress.stressed.totalAssets", "stress.stressed.totalLiabilities",
+        "stress.stressed.netWorth", "stress.stressed.liquidAssets",
+        "stress.stressed.monthlyIncome", "stress.stressed.necessaryExpenses",
+        "stress.stressed.lifestyleExpenses", "stress.stressed.monthlyDebtPayments",
+        "stress.stressed.debtServicePressure",
+        "stress.impact.netWorthChange", "stress.impact.liquidityChange",
+        "stress.impact.immediateLiquidityShortfall", "stress.impact.nominalGoalGap",
+        "stress.impact.maximumSustainableDuration", "stress.impact.lifestyleRunway",
+        "stress.impact.survivesScenarioDuration",
+        "quality.severity.info.count", "quality.severity.warning.count",
+        "quality.severity.critical.count",
+        "quality.kind.missingCost.count", "quality.kind.missingValuation.count",
+        "quality.kind.staleValuation.count", "quality.kind.missingExchangeRate.count",
+        "quality.kind.orphanValuation.count"
+    ]
 }
 
 public struct AdvisorInputBuilder: Sendable {
@@ -29,6 +70,12 @@ public struct AdvisorInputBuilder: Sendable {
         try appendConcentrationMetrics(from: report, to: &metrics)
         try appendStressMetrics(from: report, to: &metrics)
         try appendQualityMetrics(from: report, to: &metrics)
+        let unexpectedMetricIDs = Set(metrics.map(\.id)).subtracting(
+            AdvisorInputAllowlist.metricIDs
+        )
+        guard unexpectedMetricIDs.isEmpty else {
+            throw AdvisorInputBuilderError.unexpectedMetricSet(unexpectedMetricIDs)
+        }
 
         return try AdvisorAnalysisInput(
             sourceLedgerRevision: report.snapshot.ledgerRevision,
@@ -72,8 +119,9 @@ public struct AdvisorInputBuilder: Sendable {
             sourceLedgerRevision: proposal.sourceLedgerRevision,
             formulaVersion: proposal.formulaVersion,
             tasks: proposal.tasks.map {
-                try AdvisorProposalTaskReference(
-                    id: "proposal:\(proposal.fingerprint):\($0.categorySnapshot.category.rawValue)",
+                Self.requireApproved($0.priority)
+                return try AdvisorProposalTaskReference(
+                    id: "proposal:\(proposal.fingerprint):\(Self.assetCategoryID($0.categorySnapshot.category))",
                     category: $0.categorySnapshot.category,
                     priority: $0.priority
                 )
@@ -159,7 +207,7 @@ public struct AdvisorInputBuilder: Sendable {
             guard case let .available(value) = result.value else { continue }
             let unit: AdvisorMetricUnit = result.unit == .months ? .months : .ratio
             try metrics.append(AdvisorMetric(
-                id: "health.\(result.id.rawValue)",
+                id: Self.healthMetricID(result.id),
                 value: Self.decimal(value),
                 unit: unit
             ))
@@ -191,8 +239,12 @@ public struct AdvisorInputBuilder: Sendable {
                 try metrics.append(Self.ratioMetric("risk.volatility.annualized", value))
             }
             try metrics.append(Self.countMetric("risk.volatility.sampleCount", result.sampleCount))
-            try metrics.append(Self.textMetric("risk.volatility.frequency", result.frequency.rawValue))
-            try metrics.append(Self.textMetric("risk.volatility.scope", result.scope.rawValue))
+            try metrics.append(Self.textMetric(
+                "risk.volatility.frequency", Self.riskFrequencyID(result.frequency)
+            ))
+            try metrics.append(Self.textMetric(
+                "risk.volatility.scope", Self.riskScopeID(result.scope)
+            ))
             if let window = result.observationWindow {
                 try metrics.append(Self.textMetric(
                     "risk.volatility.windowStart", Self.date(window.start)
@@ -209,7 +261,9 @@ public struct AdvisorInputBuilder: Sendable {
             try metrics.append(Self.countMetric(
                 "risk.drawdown.observationCount", result.observationCount
             ))
-            try metrics.append(Self.textMetric("risk.drawdown.scope", result.scope.rawValue))
+            try metrics.append(Self.textMetric(
+                "risk.drawdown.scope", Self.riskScopeID(result.scope)
+            ))
             if let window = result.observationWindow {
                 try metrics.append(Self.textMetric(
                     "risk.drawdown.windowStart", Self.date(window.start)
@@ -327,17 +381,37 @@ public struct AdvisorInputBuilder: Sendable {
         from report: DeterministicAnalysisReport,
         to metrics: inout [AdvisorMetric]
     ) throws {
-        for severity in DataQualitySeverity.allCases {
-            try metrics.append(Self.countMetric(
-                "quality.severity.\(severity.rawValue).count",
-                report.snapshot.qualityIssues.count { $0.severity == severity }
-            ))
+        for issue in report.snapshot.qualityIssues {
+            Self.requireApproved(issue.severity)
+            Self.requireApproved(issue.kind)
         }
-        for kind in DataQualityIssueKind.allCases {
-            try metrics.append(Self.countMetric(
-                "quality.kind.\(kind.rawValue).count",
-                report.snapshot.qualityIssues.count { $0.kind == kind }
-            ))
+        for (id, count) in [
+            ("quality.severity.info.count", report.snapshot.qualityIssues.count {
+                $0.severity == .info
+            }),
+            ("quality.severity.warning.count", report.snapshot.qualityIssues.count {
+                $0.severity == .warning
+            }),
+            ("quality.severity.critical.count", report.snapshot.qualityIssues.count {
+                $0.severity == .critical
+            }),
+            ("quality.kind.missingCost.count", report.snapshot.qualityIssues.count {
+                $0.kind == .missingCost
+            }),
+            ("quality.kind.missingValuation.count", report.snapshot.qualityIssues.count {
+                $0.kind == .missingValuation
+            }),
+            ("quality.kind.staleValuation.count", report.snapshot.qualityIssues.count {
+                $0.kind == .staleValuation
+            }),
+            ("quality.kind.missingExchangeRate.count", report.snapshot.qualityIssues.count {
+                $0.kind == .missingExchangeRate
+            }),
+            ("quality.kind.orphanValuation.count", report.snapshot.qualityIssues.count {
+                $0.kind == .orphanValuation
+            })
+        ] {
+            try metrics.append(Self.countMetric(id, count))
         }
     }
 
@@ -347,13 +421,14 @@ public struct AdvisorInputBuilder: Sendable {
         guard case let .available(result) = report.portfolioAnalysis.rebalancing,
               case let .available(values) = result.outcome else { return [] }
         return try values.categories.map { metric in
-            try AdvisorAllocationFact(
+            Self.requireApproved(metric.category)
+            return try AdvisorAllocationFact(
                 category: metric.category,
                 currentWeight: Self.decimal(metric.currentWeight),
                 minimumWeight: Self.decimal(metric.minimumWeight),
                 targetWeight: Self.decimal(metric.targetWeight),
                 maximumWeight: Self.decimal(metric.maximumWeight),
-                status: metric.status.rawValue,
+                status: Self.allocationStatusID(metric.status),
                 adjustmentToBoundary: Self.decimal(metric.adjustmentToNearestBoundary.amount),
                 adjustmentToTarget: Self.decimal(metric.adjustmentToTarget.amount)
             )
@@ -368,6 +443,8 @@ public struct AdvisorInputBuilder: Sendable {
         var ordinalByKind: [GoalKind: Int] = [:]
         return try ordered.map { result in
             let goal = result.input.goal
+            let kindID = Self.goalKindID(goal.kind)
+            Self.requireApproved(goal.priority)
             let ordinal = (ordinalByKind[goal.kind] ?? 0) + 1
             ordinalByKind[goal.kind] = ordinal
             let values: (String?, String?, String)
@@ -389,15 +466,15 @@ public struct AdvisorInputBuilder: Sendable {
                 }
                 let planStatus: String
                 switch projection.currentPlan {
-                case let .available(plan): planStatus = plan.status.rawValue
-                case let .unavailable(reason): planStatus = reason.rawValue
+                case let .available(plan): planStatus = Self.goalStatusID(plan.status)
+                case let .unavailable(reason): planStatus = Self.goalPlanGapID(reason)
                 }
                 values = (fundingGap, contribution, planStatus)
             case .unavailable:
                 values = (nil, nil, "projectionUnavailable")
             }
             return try AdvisorGoalFact(
-                id: "goal:\(goal.kind.rawValue):\(ordinal)",
+                id: "goal:\(kindID):\(ordinal)",
                 kind: goal.kind,
                 priority: goal.priority,
                 targetDate: goal.targetDate,
@@ -414,11 +491,15 @@ public struct AdvisorInputBuilder: Sendable {
     ) -> Bool {
         let left = lhs.input.goal
         let right = rhs.input.goal
-        if left.kind.rawValue != right.kind.rawValue {
-            return left.kind.rawValue < right.kind.rawValue
+        let leftKind = goalKindID(left.kind)
+        let rightKind = goalKindID(right.kind)
+        if leftKind != rightKind {
+            return leftKind < rightKind
         }
-        if left.priority.rawValue != right.priority.rawValue {
-            return left.priority.rawValue < right.priority.rawValue
+        let leftPriority = goalPriorityRank(left.priority)
+        let rightPriority = goalPriorityRank(right.priority)
+        if leftPriority != rightPriority {
+            return leftPriority < rightPriority
         }
         if left.targetDate != right.targetDate {
             return (left.targetDate.year, left.targetDate.month, left.targetDate.day)
@@ -469,7 +550,142 @@ public struct AdvisorInputBuilder: Sendable {
     }
 
     private static func dataGapID(_ gap: AnalysisReportDataGap) -> String {
-        "report.\(gap.section.rawValue).\(gap.reason.rawValue)"
+        "report.\(reportSectionID(gap.section)).\(reportGapReasonID(gap.reason))"
+    }
+
+    private static func healthMetricID(_ id: FinancialHealthMetricID) -> String {
+        switch id {
+        case .emergencyFundMonths: "health.emergencyFundMonths"
+        case .debtRatio: "health.debtRatio"
+        case .debtServicePressure: "health.debtServicePressure"
+        case .savingsRate: "health.savingsRate"
+        }
+    }
+
+    private static func requireApproved(_ severity: DataQualitySeverity) {
+        switch severity {
+        case .info, .warning, .critical: ()
+        }
+    }
+
+    private static func requireApproved(_ kind: DataQualityIssueKind) {
+        switch kind {
+        case .missingCost, .missingValuation, .staleValuation,
+             .missingExchangeRate, .orphanValuation: ()
+        }
+    }
+
+    private static func assetCategoryID(_ category: AssetCategory) -> String {
+        switch category {
+        case .cash: "cash"
+        case .deposit: "deposit"
+        case .stock: "stock"
+        case .fund: "fund"
+        case .wealthManagement: "wealthManagement"
+        case .bond: "bond"
+        case .realEstate: "realEstate"
+        case .insuranceCashValue: "insuranceCashValue"
+        case .pension: "pension"
+        case .other: "other"
+        }
+    }
+
+    private static func requireApproved(_ category: AssetCategory) {
+        _ = assetCategoryID(category)
+    }
+
+    private static func requireApproved(_ priority: ActionPlanPriority) {
+        switch priority {
+        case .low, .medium, .high, .critical: ()
+        }
+    }
+
+    private static func riskFrequencyID(_ frequency: RiskSamplingFrequency) -> String {
+        switch frequency {
+        case .tradingDaily: "tradingDaily"
+        case .weekly: "weekly"
+        case .monthly: "monthly"
+        }
+    }
+
+    private static func riskScopeID(_ scope: RiskSeriesScope) -> String {
+        switch scope {
+        case .marketPricedAssets: "marketPricedAssets"
+        case .wholePortfolioSynchronizedValuations: "wholePortfolioSynchronizedValuations"
+        }
+    }
+
+    private static func allocationStatusID(_ status: AllocationRangeStatus) -> String {
+        switch status {
+        case .belowMinimum: "belowMinimum"
+        case .withinRange: "withinRange"
+        case .aboveMaximum: "aboveMaximum"
+        }
+    }
+
+    private static func goalKindID(_ kind: GoalKind) -> String {
+        switch kind {
+        case .emergencyFund: "emergencyFund"
+        case .housing: "housing"
+        case .education: "education"
+        case .retirement: "retirement"
+        case .majorPurchase: "majorPurchase"
+        case .custom: "custom"
+        }
+    }
+
+    private static func requireApproved(_ priority: GoalPriority) {
+        _ = goalPriorityRank(priority)
+    }
+
+    private static func goalPriorityRank(_ priority: GoalPriority) -> Int {
+        switch priority {
+        case .low: 0
+        case .medium: 1
+        case .high: 2
+        case .critical: 3
+        }
+    }
+
+    private static func goalStatusID(_ status: GoalAttainmentStatus) -> String {
+        switch status {
+        case .alreadyFunded: "alreadyFunded"
+        case .onTrack: "onTrack"
+        case .withinAcceptableDelay: "withinAcceptableDelay"
+        case .offTrack: "offTrack"
+        case .stalled: "stalled"
+        case .overdue: "overdue"
+        }
+    }
+
+    private static func goalPlanGapID(_ reason: GoalPlanUnavailableReason) -> String {
+        switch reason {
+        case .missingFundingPlan: "missingFundingPlan"
+        }
+    }
+
+    private static func reportSectionID(_ section: AnalysisReportSectionID) -> String {
+        switch section {
+        case .financialHealth: "financialHealth"
+        case .profitLoss: "profitLoss"
+        case .concentration: "concentration"
+        case .goals: "goals"
+        case .rebalancing: "rebalancing"
+        case .timeWeightedReturn: "timeWeightedReturn"
+        case .moneyWeightedReturn: "moneyWeightedReturn"
+        case .volatility: "volatility"
+        case .drawdown: "drawdown"
+        case .riskContribution: "riskContribution"
+        case .stressTest: "stressTest"
+        }
+    }
+
+    private static func reportGapReasonID(_ reason: AnalysisReportDataGapReason) -> String {
+        switch reason {
+        case .notProvided: "notProvided"
+        case .calculationUnavailable: "calculationUnavailable"
+        case .containsDataGaps: "containsDataGaps"
+        }
     }
 
     private static func moneyMetric(_ id: String, _ money: Money) throws -> AdvisorMetric {

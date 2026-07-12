@@ -20,11 +20,19 @@ private enum AdvisorFixtureSecrets {
     static let goalUUID = "71000000-0000-0000-0000-000000000004"
     static let transactionUUID = "71000000-0000-0000-0000-000000000009"
     static let transactionAmount = "4321.1234"
+    static let cashAssetUUID = "71000000-0000-0000-0000-000000000001"
+    static let cashValuationUUID = "71000000-0000-0000-0000-000000000005"
+    static let stockValuationUUID = "71000000-0000-0000-0000-000000000006"
+    static let allocationPolicyUUID = "71000000-0000-0000-0000-000000000007"
+    static let cashTransactionUUID = "71000000-0000-0000-0000-000000000008"
 
     static let all = [
         cashName, stockName, liabilityName, goalName, symbol, valuationSource,
         valuationNote, rateSource, assetUUID.lowercased(), liabilityUUID.lowercased(),
-        goalUUID.lowercased(), transactionUUID.lowercased(), transactionAmount
+        goalUUID.lowercased(), transactionUUID.lowercased(), transactionAmount,
+        cashAssetUUID.lowercased(), cashValuationUUID.lowercased(),
+        stockValuationUUID.lowercased(), allocationPolicyUUID.lowercased(),
+        cashTransactionUUID.lowercased()
     ]
 }
 
@@ -383,8 +391,24 @@ private func advisorMetricMap(_ input: AdvisorAnalysisInput) -> [String: Advisor
     Dictionary(uniqueKeysWithValues: input.metrics.map { ($0.id, $0) })
 }
 
-private let advisorCompleteMetricIDs: Set<String> = {
-    var ids: Set<String> = [
+private let advisorStressMetricIDs: Set<String> = [
+    "stress.baseline.totalAssets", "stress.baseline.totalLiabilities",
+    "stress.baseline.netWorth", "stress.baseline.liquidAssets",
+    "stress.baseline.monthlyIncome", "stress.baseline.necessaryExpenses",
+    "stress.baseline.lifestyleExpenses", "stress.baseline.monthlyDebtPayments",
+    "stress.baseline.debtServicePressure",
+    "stress.stressed.totalAssets", "stress.stressed.totalLiabilities",
+    "stress.stressed.netWorth", "stress.stressed.liquidAssets",
+    "stress.stressed.monthlyIncome", "stress.stressed.necessaryExpenses",
+    "stress.stressed.lifestyleExpenses", "stress.stressed.monthlyDebtPayments",
+    "stress.stressed.debtServicePressure",
+    "stress.impact.netWorthChange", "stress.impact.liquidityChange",
+    "stress.impact.immediateLiquidityShortfall", "stress.impact.nominalGoalGap",
+    "stress.impact.maximumSustainableDuration", "stress.impact.lifestyleRunway",
+    "stress.impact.survivesScenarioDuration"
+]
+
+private let advisorCompleteMetricIDs: Set<String> = [
         "balance.totalAssets", "balance.totalLiabilities", "balance.netWorth",
         "cashFlow.stableMonthlyIncome", "cashFlow.variableMonthlyIncome",
         "cashFlow.totalIncome", "cashFlow.necessaryExpenses",
@@ -401,28 +425,26 @@ private let advisorCompleteMetricIDs: Set<String> = {
         "risk.contribution.portfolioVolatility", "risk.contribution.sampleCount",
         "concentration.largestShare", "concentration.hhi",
         "concentration.positiveExposureCount",
+        "stress.baseline.totalAssets", "stress.baseline.totalLiabilities",
+        "stress.baseline.netWorth", "stress.baseline.liquidAssets",
+        "stress.baseline.monthlyIncome", "stress.baseline.necessaryExpenses",
+        "stress.baseline.lifestyleExpenses", "stress.baseline.monthlyDebtPayments",
+        "stress.baseline.debtServicePressure",
+        "stress.stressed.totalAssets", "stress.stressed.totalLiabilities",
+        "stress.stressed.netWorth", "stress.stressed.liquidAssets",
+        "stress.stressed.monthlyIncome", "stress.stressed.necessaryExpenses",
+        "stress.stressed.lifestyleExpenses", "stress.stressed.monthlyDebtPayments",
+        "stress.stressed.debtServicePressure",
         "stress.impact.netWorthChange", "stress.impact.liquidityChange",
         "stress.impact.immediateLiquidityShortfall", "stress.impact.nominalGoalGap",
         "stress.impact.maximumSustainableDuration", "stress.impact.lifestyleRunway",
-        "stress.impact.survivesScenarioDuration"
-    ]
-    for prefix in ["stress.baseline", "stress.stressed"] {
-        for field in [
-            "totalAssets", "totalLiabilities", "netWorth", "liquidAssets",
-            "monthlyIncome", "necessaryExpenses", "lifestyleExpenses",
-            "monthlyDebtPayments", "debtServicePressure"
-        ] {
-            ids.insert("\(prefix).\(field)")
-        }
-    }
-    for severity in DataQualitySeverity.allCases {
-        ids.insert("quality.severity.\(severity.rawValue).count")
-    }
-    for kind in DataQualityIssueKind.allCases {
-        ids.insert("quality.kind.\(kind.rawValue).count")
-    }
-    return ids
-}()
+        "stress.impact.survivesScenarioDuration",
+        "quality.severity.info.count", "quality.severity.warning.count",
+        "quality.severity.critical.count",
+        "quality.kind.missingCost.count", "quality.kind.missingValuation.count",
+        "quality.kind.staleValuation.count", "quality.kind.missingExchangeRate.count",
+        "quality.kind.orphanValuation.count"
+]
 
 @Suite("Privacy-safe advisor input builder")
 struct AdvisorInputBuilderTests {
@@ -441,9 +463,12 @@ struct AdvisorInputBuilderTests {
         #expect(input.formulaVersion == DeterministicAnalysisReport.formulaVersion)
         #expect(input.reportingCurrency == .cny)
         #expect(input.maximumAllowedConfidence == 0.8)
-        #expect(input.metrics.count < 200)
-        #expect(input.metrics.count <= 70)
+        #expect(advisorCompleteMetricIDs.count == 66)
+        #expect(advisorStressMetricIDs.count == 25)
+        #expect(input.metrics.count == 66)
         #expect(Set(input.metrics.map(\.id)) == advisorCompleteMetricIDs)
+        #expect(AdvisorInputAllowlist.metricIDs == advisorCompleteMetricIDs)
+        #expect(Set(input.metrics.map(\.id).filter { $0.hasPrefix("stress.") }) == advisorStressMetricIDs)
         #expect(input.dataGapIDs.isEmpty)
         #expect(input.officialNewsItemIDs == [
             String(repeating: "a", count: 64), String(repeating: "b", count: 64)
@@ -477,8 +502,10 @@ struct AdvisorInputBuilderTests {
         #expect(metrics["quality.severity.critical.count"]?.value == "0")
         #expect(metrics["quality.kind.staleValuation.count"]?.value == "0")
 
-        #expect(input.allocations.count == AssetCategory.allCases.count)
-        #expect(input.allocations.first?.category.rawValue == input.allocations.map(\.category.rawValue).sorted().first)
+        #expect(input.allocations.map(\.category) == [
+            .bond, .cash, .deposit, .fund, .insuranceCashValue, .other,
+            .pension, .realEstate, .stock, .wealthManagement
+        ])
         let cash = try #require(input.allocations.first { $0.category == .cash })
         #expect(cash.status == AllocationRangeStatus.aboveMaximum.rawValue)
         #expect(cash.adjustmentToBoundary != nil)
