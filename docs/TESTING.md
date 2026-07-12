@@ -195,6 +195,8 @@ swift test --filter 'IntelligenceSettingsTests|OfficialNewsSourcesTests|RSSAtomN
 
 2026-07-12 当前树将设置、审核目录、RSS/Atom、SSRF/DNS、加密情报仓库、loopback-only Ollama、arm64 分发和刷新服务合并为一个专项命令执行；47 项测试、8 个套件、零失败。覆盖了旧自定义来源删除、缓存来源对账、只启用审核通过且允许商业展示的官方来源、不可变描述精确比较，以及目录外/伪造/变更描述在 DNS 与 HTTP 前拒绝。
 
+2026-07-12 独立安全审查覆盖提交范围 `ecb0031^..f567794`，复核官方来源目录与许可边界、网络前授权、SSRF/DNS/重定向防护、情报密文与密钥隔离、本地 Ollama 边界及云端回退风险；结果为无 Critical、Important 或 Minor 发现。该结论关闭官方来源边界的独立安全审查项，但不替代发行当天来源条款复核、Developer ID/notarization、法律、视觉/键盘或干净 Mac 验收。
+
 ## 本地提醒与系统投递门禁
 
 | 类别 | 要求 |
