@@ -342,7 +342,19 @@ struct AppStoreTests {
     @MainActor
     func archiveAssetPreservesFields() async throws {
         let cost = try Money(25, currency: .usd)
-        let asset = try Asset(name: "Brokerage", category: .stock, market: .unitedStates, currency: .usd, liquidity: .medium, quantity: 3, costBasis: cost)
+        let maturityDate = try FinancialDate(year: 2027, month: 3, day: 15)
+        let renewalDate = try FinancialDate(year: 2026, month: 11, day: 30)
+        let asset = try Asset(
+            name: "Brokerage",
+            category: .stock,
+            market: .unitedStates,
+            currency: .usd,
+            liquidity: .medium,
+            quantity: 3,
+            costBasis: cost,
+            maturityDate: maturityDate,
+            renewalDate: renewalDate
+        )
         let original = try makeSnapshot(assets: [asset])
         let repository = ControllableRepository(loadBehavior: .succeed(original))
         let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
@@ -359,6 +371,8 @@ struct AppStoreTests {
         #expect(archived.liquidity == asset.liquidity)
         #expect(archived.quantity == asset.quantity)
         #expect(archived.costBasis == asset.costBasis)
+        #expect(archived.maturityDate == asset.maturityDate)
+        #expect(archived.renewalDate == asset.renewalDate)
         #expect(archived.isArchived)
     }
 

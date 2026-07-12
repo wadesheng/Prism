@@ -502,6 +502,8 @@ public final class AppStore {
                 instrumentIdentifier: asset.instrumentIdentifier,
                 quantity: asset.quantity,
                 costBasis: asset.costBasis,
+                maturityDate: asset.maturityDate,
+                renewalDate: asset.renewalDate,
                 isArchived: true
             )
             return try self.replacingPortfolio(in: current, assets: assets)
