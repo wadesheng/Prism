@@ -33,11 +33,15 @@ public struct AdvisorMetric: Codable, Equatable, Sendable, Identifiable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawID = try container.decode(String.self, forKey: .id)
+        let rawValue = try container.decode(String.self, forKey: .value)
         try self.init(
-            id: container.decode(String.self, forKey: .id),
-            value: container.decode(String.self, forKey: .value),
+            id: rawID,
+            value: rawValue,
             unit: container.decode(AdvisorMetricUnit.self, forKey: .unit)
         )
+        try AdvisorInputValidation.requireCanonical(rawID, equals: id, field: "metric.id")
+        try AdvisorInputValidation.requireCanonical(rawValue, equals: value, field: "metric.value")
     }
 }
 
@@ -102,15 +106,56 @@ public struct AdvisorAllocationFact: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawCurrentWeight = try container.decode(String.self, forKey: .currentWeight)
+        let rawMinimumWeight = try container.decodeIfPresent(String.self, forKey: .minimumWeight)
+        let rawTargetWeight = try container.decodeIfPresent(String.self, forKey: .targetWeight)
+        let rawMaximumWeight = try container.decodeIfPresent(String.self, forKey: .maximumWeight)
+        let rawStatus = try container.decode(String.self, forKey: .status)
+        let rawAdjustmentToBoundary = try container.decodeIfPresent(
+            String.self,
+            forKey: .adjustmentToBoundary
+        )
+        let rawAdjustmentToTarget = try container.decodeIfPresent(String.self, forKey: .adjustmentToTarget)
         try self.init(
             category: container.decode(AssetCategory.self, forKey: .category),
-            currentWeight: container.decode(String.self, forKey: .currentWeight),
-            minimumWeight: container.decodeIfPresent(String.self, forKey: .minimumWeight),
-            targetWeight: container.decodeIfPresent(String.self, forKey: .targetWeight),
-            maximumWeight: container.decodeIfPresent(String.self, forKey: .maximumWeight),
-            status: container.decode(String.self, forKey: .status),
-            adjustmentToBoundary: container.decodeIfPresent(String.self, forKey: .adjustmentToBoundary),
-            adjustmentToTarget: container.decodeIfPresent(String.self, forKey: .adjustmentToTarget)
+            currentWeight: rawCurrentWeight,
+            minimumWeight: rawMinimumWeight,
+            targetWeight: rawTargetWeight,
+            maximumWeight: rawMaximumWeight,
+            status: rawStatus,
+            adjustmentToBoundary: rawAdjustmentToBoundary,
+            adjustmentToTarget: rawAdjustmentToTarget
+        )
+        try AdvisorInputValidation.requireCanonical(
+            rawCurrentWeight,
+            equals: currentWeight,
+            field: "allocation.currentWeight"
+        )
+        try AdvisorInputValidation.requireCanonical(
+            rawMinimumWeight,
+            equals: minimumWeight,
+            field: "allocation.minimumWeight"
+        )
+        try AdvisorInputValidation.requireCanonical(
+            rawTargetWeight,
+            equals: targetWeight,
+            field: "allocation.targetWeight"
+        )
+        try AdvisorInputValidation.requireCanonical(
+            rawMaximumWeight,
+            equals: maximumWeight,
+            field: "allocation.maximumWeight"
+        )
+        try AdvisorInputValidation.requireCanonical(rawStatus, equals: status, field: "allocation.status")
+        try AdvisorInputValidation.requireCanonical(
+            rawAdjustmentToBoundary,
+            equals: adjustmentToBoundary,
+            field: "allocation.adjustmentToBoundary"
+        )
+        try AdvisorInputValidation.requireCanonical(
+            rawAdjustmentToTarget,
+            equals: adjustmentToTarget,
+            field: "allocation.adjustmentToTarget"
         )
     }
 }
@@ -160,18 +205,34 @@ public struct AdvisorGoalFact: Codable, Equatable, Sendable, Identifiable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawID = try container.decode(String.self, forKey: .id)
+        let rawFundingGap = try container.decodeIfPresent(String.self, forKey: .fundingGap)
+        let rawSuggestedMonthlyContribution = try container.decodeIfPresent(
+            String.self,
+            forKey: .suggestedMonthlyContribution
+        )
+        let rawPlanStatus = try container.decode(String.self, forKey: .planStatus)
         try self.init(
-            id: container.decode(String.self, forKey: .id),
+            id: rawID,
             kind: container.decode(GoalKind.self, forKey: .kind),
             priority: container.decode(GoalPriority.self, forKey: .priority),
             targetDate: container.decode(FinancialDate.self, forKey: .targetDate),
-            fundingGap: container.decodeIfPresent(String.self, forKey: .fundingGap),
-            suggestedMonthlyContribution: container.decodeIfPresent(
-                String.self,
-                forKey: .suggestedMonthlyContribution
-            ),
-            planStatus: container.decode(String.self, forKey: .planStatus)
+            fundingGap: rawFundingGap,
+            suggestedMonthlyContribution: rawSuggestedMonthlyContribution,
+            planStatus: rawPlanStatus
         )
+        try AdvisorInputValidation.requireCanonical(rawID, equals: id, field: "goal.id")
+        try AdvisorInputValidation.requireCanonical(
+            rawFundingGap,
+            equals: fundingGap,
+            field: "goal.fundingGap"
+        )
+        try AdvisorInputValidation.requireCanonical(
+            rawSuggestedMonthlyContribution,
+            equals: suggestedMonthlyContribution,
+            field: "goal.suggestedMonthlyContribution"
+        )
+        try AdvisorInputValidation.requireCanonical(rawPlanStatus, equals: planStatus, field: "goal.planStatus")
     }
 }
 
@@ -198,11 +259,13 @@ public struct AdvisorProposalTaskReference: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawID = try container.decode(String.self, forKey: .id)
         try self.init(
-            id: container.decode(String.self, forKey: .id),
+            id: rawID,
             category: container.decode(AssetCategory.self, forKey: .category),
             priority: container.decode(ActionPlanPriority.self, forKey: .priority)
         )
+        try AdvisorInputValidation.requireCanonical(rawID, equals: id, field: "proposal.task.id")
     }
 }
 
@@ -271,12 +334,24 @@ public struct AdvisorProposalReference: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawFingerprint = try container.decode(String.self, forKey: .fingerprint)
+        let rawFormulaVersion = try container.decode(String.self, forKey: .formulaVersion)
         try self.init(
-            fingerprint: container.decode(String.self, forKey: .fingerprint),
+            fingerprint: rawFingerprint,
             sourceLedgerRevision: container.decode(Int.self, forKey: .sourceLedgerRevision),
-            formulaVersion: container.decode(String.self, forKey: .formulaVersion),
+            formulaVersion: rawFormulaVersion,
             tasks: container.decode([AdvisorProposalTaskReference].self, forKey: .tasks),
             requireCanonicalOrder: true
+        )
+        try AdvisorInputValidation.requireCanonical(
+            rawFingerprint,
+            equals: fingerprint,
+            field: "proposal.fingerprint"
+        )
+        try AdvisorInputValidation.requireCanonical(
+            rawFormulaVersion,
+            equals: formulaVersion,
+            field: "proposal.formulaVersion"
         )
     }
 }
@@ -386,6 +461,9 @@ public struct AdvisorAnalysisInput: Codable, Equatable, Sendable {
         }
         guard goals.count <= 100 else {
             throw AdvisorInputError.invalidCollection("goals")
+        }
+        guard dataGapIDs.count <= 100 else {
+            throw AdvisorInputError.invalidCollection("dataGapIDs")
         }
         guard officialNewsItemIDs.count <= 20 else {
             throw AdvisorInputError.invalidCollection("officialNewsItemIDs")
@@ -522,10 +600,11 @@ public struct AdvisorAnalysisInput: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawFormulaVersion = try container.decode(String.self, forKey: .formulaVersion)
         try self.init(
             schemaVersion: container.decode(Int.self, forKey: .schemaVersion),
             sourceLedgerRevision: container.decode(Int.self, forKey: .sourceLedgerRevision),
-            formulaVersion: container.decode(String.self, forKey: .formulaVersion),
+            formulaVersion: rawFormulaVersion,
             reportingCurrency: container.decode(Currency.self, forKey: .reportingCurrency),
             generatedAt: container.decode(Date.self, forKey: .generatedAt),
             metrics: container.decode([AdvisorMetric].self, forKey: .metrics),
@@ -539,10 +618,27 @@ public struct AdvisorAnalysisInput: Codable, Equatable, Sendable {
             suppliedDigest: container.decode(String.self, forKey: .canonicalDigest),
             requireCanonicalOrder: true
         )
+        try AdvisorInputValidation.requireCanonical(
+            rawFormulaVersion,
+            equals: formulaVersion,
+            field: "formulaVersion"
+        )
     }
 }
 
 private enum AdvisorInputValidation {
+    static func requireCanonical(_ raw: String, equals normalized: String, field: String) throws {
+        guard raw == normalized else {
+            throw AdvisorInputError.invalidField(field)
+        }
+    }
+
+    static func requireCanonical(_ raw: String?, equals normalized: String?, field: String) throws {
+        guard raw == normalized else {
+            throw AdvisorInputError.invalidField(field)
+        }
+    }
+
     static func stableID(_ value: String, field: String) throws -> String {
         guard isStableID(value) else {
             throw AdvisorInputError.invalidField(field)

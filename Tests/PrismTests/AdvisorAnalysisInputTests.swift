@@ -6,6 +6,7 @@ import Testing
 struct AdvisorAnalysisInputTests {
     @Test("valid input canonicalizes every collection and round trips")
     func canonicalRoundTrip() throws {
+        let fingerprint = String(repeating: "f", count: 64)
         let input = try makeInput(
             metrics: [
                 try AdvisorMetric(id: "metric:z", value: " 42 ", unit: .count),
@@ -20,6 +21,18 @@ struct AdvisorAnalysisInputTests {
                 try goal("goal:housing:1", kind: .housing)
             ],
             dataGapIDs: ["gap:z", "gap:a"],
+            proposal: try AdvisorProposalReference(
+                fingerprint: fingerprint,
+                sourceLedgerRevision: 7,
+                formulaVersion: "analysis-v1",
+                tasks: [
+                    try AdvisorProposalTaskReference(
+                        id: "proposal:\(fingerprint):cash",
+                        category: .cash,
+                        priority: .high
+                    )
+                ]
+            ),
             officialNewsItemIDs: [String(repeating: "b", count: 64), String(repeating: "a", count: 64)]
         )
 
@@ -31,7 +44,7 @@ struct AdvisorAnalysisInputTests {
         #expect(input.dataGapIDs == ["gap:a", "gap:z"])
         #expect(input.officialNewsItemIDs == [String(repeating: "a", count: 64), String(repeating: "b", count: 64)])
         #expect(input.sentFieldNames == AdvisorAnalysisInput.versionOneSentFieldNames)
-        #expect(Set(try jsonObject(input).keys).isSubset(of: Set(input.sentFieldNames)))
+        #expect(Set(try jsonObject(input).keys) == Set(input.sentFieldNames))
         #expect(input.canonicalDigest.count == 64)
         #expect(input.canonicalDigest.allSatisfy { $0.isHexDigit && !$0.isUppercase })
 
@@ -108,12 +121,16 @@ struct AdvisorAnalysisInputTests {
         #expect(throws: AdvisorInputError.self) {
             try makeInput(officialNewsItemIDs: (0...20).map { String(format: "%064x", $0) })
         }
+        #expect(throws: AdvisorInputError.self) {
+            try makeInput(dataGapIDs: (0...100).map { "gap:\($0)" })
+        }
 
         _ = try makeInput(
             metrics: try (0..<200).map {
                 try AdvisorMetric(id: "metric:\($0)", value: "1", unit: .count)
             },
             goals: try (0..<100).map { try goal("goal:\($0)") },
+            dataGapIDs: (0..<100).map { "gap:\($0)" },
             officialNewsItemIDs: (0..<20).map { String(format: "%064x", $0) }
         )
     }
@@ -266,6 +283,69 @@ struct AdvisorAnalysisInputTests {
         #expect(throws: AdvisorInputError.self) { try decode(digest) }
     }
 
+    @Test("decoding rejects every noncanonical normalized string")
+    func decodingRejectsNonCanonicalStrings() throws {
+        let fingerprint = String(repeating: "f", count: 64)
+        let input = try makeInput(
+            metrics: [try AdvisorMetric(id: "metric:a", value: "1.25", unit: .ratio)],
+            allocations: [try allocation(.cash)],
+            goals: [try goal("goal:a")],
+            proposal: try AdvisorProposalReference(
+                fingerprint: fingerprint,
+                sourceLedgerRevision: 7,
+                formulaVersion: "analysis-v1",
+                tasks: [
+                    try AdvisorProposalTaskReference(
+                        id: "proposal:\(fingerprint):cash",
+                        category: .cash,
+                        priority: .high
+                    )
+                ]
+            )
+        )
+        let pristine = try jsonObject(input)
+
+        try expectDecodeFailure(pristine) { object in
+            var metrics = object["metrics"] as! [[String: Any]]
+            metrics[0]["value"] = " 1.25 "
+            object["metrics"] = metrics
+        }
+
+        for key in [
+            "currentWeight", "minimumWeight", "targetWeight", "maximumWeight",
+            "status", "adjustmentToBoundary", "adjustmentToTarget"
+        ] {
+            try expectDecodeFailure(pristine) { object in
+                var allocations = object["allocations"] as! [[String: Any]]
+                allocations[0][key] = " \(allocations[0][key] as! String) "
+                object["allocations"] = allocations
+            }
+        }
+
+        for key in ["fundingGap", "suggestedMonthlyContribution", "planStatus"] {
+            try expectDecodeFailure(pristine) { object in
+                var goals = object["goals"] as! [[String: Any]]
+                goals[0][key] = " \(goals[0][key] as! String) "
+                object["goals"] = goals
+            }
+        }
+
+        try expectDecodeFailure(pristine) { object in
+            object["formulaVersion"] = " analysis-v1 "
+        }
+        try expectDecodeFailure(pristine) { object in
+            var proposal = object["proposal"] as! [String: Any]
+            proposal["formulaVersion"] = " analysis-v1 "
+            object["proposal"] = proposal
+        }
+    }
+
+    @Test("canonical digest matches the independent version-one golden vector")
+    func goldenDigest() throws {
+        let input = try makeInput()
+        #expect(input.canonicalDigest == "4383671137386142f98f38a7f4768a086d108c3829a324a2e6dcd62ad2699a67")
+    }
+
     @Test("digest is deterministic and changes with canonical payload")
     func digestDeterminism() throws {
         let first = try makeInput()
@@ -335,5 +415,14 @@ struct AdvisorAnalysisInputTests {
             AdvisorAnalysisInput.self,
             from: JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
         )
+    }
+
+    private func expectDecodeFailure(
+        _ pristine: [String: Any],
+        mutate: (inout [String: Any]) -> Void
+    ) throws {
+        var tampered = pristine
+        mutate(&tampered)
+        #expect(throws: AdvisorInputError.self) { try decode(tampered) }
     }
 }
