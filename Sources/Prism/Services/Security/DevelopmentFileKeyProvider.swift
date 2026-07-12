@@ -2,6 +2,12 @@ import Darwin
 import Foundation
 import Security
 
+@_silgen_name("flock")
+private func prismDevelopmentKeyFileLock(
+    _ descriptor: Int32,
+    _ operation: Int32
+) -> Int32
+
 enum DevelopmentFileKeyProviderError: Error, Equatable, Sendable {
     case missing
     case malformed
@@ -50,12 +56,24 @@ struct DevelopmentFileKeyProvider:
         }
         try ensureSecureDirectory(storageRoot)
         try ensureSecureDirectory(fileURL.deletingLastPathComponent())
-        let generated = try validated(randomBytes(32))
-        do {
-            try createKeyExclusively(generated)
-            return generated
-        } catch DevelopmentFileKeyProviderError.storage(let code) where code == EEXIST {
-            return try readKey()
+        let lock = try DevelopmentKeyCreationLock(
+            path: storageRoot.appendingPathComponent(
+                ".development-keys.lock"
+            ).path
+        )
+        return try withExtendedLifetime(lock) {
+            do {
+                return try readKey()
+            } catch DevelopmentFileKeyProviderError.missing {
+                let generated = try validated(randomBytes(32))
+                do {
+                    try createKeyExclusively(generated)
+                    return generated
+                } catch DevelopmentFileKeyProviderError.storage(let code)
+                    where code == EEXIST {
+                    return try readKey()
+                }
+            }
         }
     }
 
@@ -173,5 +191,36 @@ struct DevelopmentFileKeyProvider:
             throw DevelopmentFileKeyProviderError.randomGenerationFailed(status)
         }
         return data
+    }
+}
+
+private final class DevelopmentKeyCreationLock {
+    private let descriptor: Int32
+
+    init(path: String) throws {
+        let opened = Darwin.open(
+            path,
+            O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC,
+            S_IRUSR | S_IWUSR
+        )
+        guard opened >= 0 else {
+            throw DevelopmentFileKeyProviderError.storage(errno)
+        }
+        guard Darwin.fchmod(opened, S_IRUSR | S_IWUSR) == 0 else {
+            let code = errno
+            Darwin.close(opened)
+            throw DevelopmentFileKeyProviderError.storage(code)
+        }
+        guard prismDevelopmentKeyFileLock(opened, LOCK_EX) == 0 else {
+            let code = errno
+            Darwin.close(opened)
+            throw DevelopmentFileKeyProviderError.storage(code)
+        }
+        descriptor = opened
+    }
+
+    deinit {
+        _ = prismDevelopmentKeyFileLock(descriptor, LOCK_UN)
+        Darwin.close(descriptor)
     }
 }
