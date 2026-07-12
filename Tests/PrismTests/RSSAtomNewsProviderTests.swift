@@ -33,9 +33,9 @@ struct RSSAtomNewsProviderTests {
         #expect(sent.value(forHTTPHeaderField: "User-Agent") == "Prism/1.0 support@example.com")
     }
 
-    @Test("A user-supplied personal feed is allowed only through the validated local-use path")
-    func userSuppliedPersonalFeed() async throws {
-        let source = try NewsSourceDescriptor(
+    @Test("Rejects unreviewed or altered sources before DNS and HTTP")
+    func rejectsUnauthorizedSourcesBeforeNetworkAccess() async throws {
+        let userSource = try NewsSourceDescriptor(
             sourceID: "user.rss.fixture", displayName: "User Feed",
             feedURL: URL(string: "https://example.gov/feed.xml")!,
             homepageURL: URL(string: "https://example.gov")!,
@@ -46,19 +46,36 @@ struct RSSAtomNewsProviderTests {
             attributionText: "User supplied", minimumRefreshSeconds: 3_600,
             maximumEntriesPerResponse: 100, isEnabled: true
         )
-        let client = StubNewsHTTPClient(response: HTTPResponse(
-            statusCode: 200,
-            headers: ["Content-Type": "application/rss+xml"],
-            body: validRSS
-        ))
-        let provider = makeProvider(client: client)
-        let response = try await provider.fetch(NewsProviderRequest(
-            source: source, conditionalState: nil,
-            cutoff: now.addingTimeInterval(-86_400), maximumEntries: 100,
-            requestedAt: now
-        ))
-        #expect(response.entries.count == 1)
-        #expect(await client.requestCount == 1)
+        let reviewed = OfficialNewsSources.secPress
+        let rejectedSources = [
+            userSource,
+            try copy(reviewed, feedURL: URL(string: "https://example.gov/rebound.xml")!),
+            try copy(reviewed, licenseID: "CHANGED-LICENSE"),
+            try copy(reviewed, permittedUse: .personalOnly),
+            try copy(reviewed, sourceKind: .licensedProvider),
+            try copy(reviewed, attributionText: "Changed attribution"),
+            try copy(reviewed, isEnabled: false)
+        ]
+
+        for source in rejectedSources {
+            let client = StubNewsHTTPClient(response: HTTPResponse(
+                statusCode: 200,
+                headers: ["Content-Type": "application/rss+xml"],
+                body: validRSS
+            ))
+            let resolver = CountingFeedHostResolver()
+            let provider = RSSAtomNewsProvider(
+                httpClient: client,
+                hostResolver: resolver,
+                userAgent: "Prism/1.0 support@example.com"
+            )
+
+            await #expect(throws: NewsProviderError.licenseNotPermitted) {
+                _ = try await provider.fetch(try request(source: source))
+            }
+            #expect(await resolver.callCount == 0)
+            #expect(await client.requestCount == 0)
+        }
     }
 
     @Test("Maps 304 to a successful not-modified response")
@@ -180,22 +197,39 @@ struct RSSAtomNewsProviderTests {
     }
 
     private func request(
+        source: NewsSourceDescriptor = OfficialNewsSources.secPress,
         conditionalState: NewsConditionalState? = nil
     ) throws -> NewsProviderRequest {
-        let source = try NewsSourceDescriptor(
-            sourceID: "official.example", displayName: "Official Example",
-            feedURL: URL(string: "https://example.gov/feed.xml")!,
-            homepageURL: URL(string: "https://example.gov")!,
-            termsURL: URL(string: "https://example.gov/terms")!,
-            sourceKind: .officialBuiltIn, languages: ["en-US"],
-            licenseID: "official-public", permittedUse: .commercialDisplay,
-            attributionText: "Official Example", minimumRefreshSeconds: 3_600,
-            maximumEntriesPerResponse: 100, isEnabled: true
-        )
         return try NewsProviderRequest(
             source: source, conditionalState: conditionalState,
             cutoff: now.addingTimeInterval(-86_400), maximumEntries: 100,
             requestedAt: now
+        )
+    }
+
+    private func copy(
+        _ source: NewsSourceDescriptor,
+        feedURL: URL? = nil,
+        sourceKind: NewsSourceKind? = nil,
+        licenseID: String? = nil,
+        permittedUse: ExternalDataUse? = nil,
+        attributionText: String? = nil,
+        isEnabled: Bool? = nil
+    ) throws -> NewsSourceDescriptor {
+        try NewsSourceDescriptor(
+            sourceID: source.sourceID,
+            displayName: source.displayName,
+            feedURL: feedURL ?? source.feedURL,
+            homepageURL: source.homepageURL,
+            termsURL: source.termsURL,
+            sourceKind: sourceKind ?? source.sourceKind,
+            languages: source.languages,
+            licenseID: licenseID ?? source.licenseID,
+            permittedUse: permittedUse ?? source.permittedUse,
+            attributionText: attributionText ?? source.attributionText,
+            minimumRefreshSeconds: source.minimumRefreshSeconds,
+            maximumEntriesPerResponse: source.maximumEntriesPerResponse,
+            isEnabled: isEnabled ?? source.isEnabled
         )
     }
 
@@ -243,4 +277,13 @@ struct ProviderStatusFixture: Sendable, CustomTestStringConvertible {
 private struct StubFeedHostResolver: FeedHostResolving {
     let addresses: [String]
     func resolve(host: String) async throws -> [String] { addresses }
+}
+
+private actor CountingFeedHostResolver: FeedHostResolving {
+    private(set) var callCount = 0
+
+    func resolve(host: String) async throws -> [String] {
+        callCount += 1
+        return ["93.184.216.34"]
+    }
 }

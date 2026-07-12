@@ -66,11 +66,9 @@ public struct RSSAtomNewsProvider: NewsProvider {
     }
 
     public func fetch(_ request: NewsProviderRequest) async throws -> NewsProviderResponse {
-        guard request.source.isEnabled else { throw NewsProviderError.serviceUnavailable }
-        let isPermitted = request.source.permittedUse == .commercialDisplay
-            || (request.source.sourceKind == .userSupplied
-                && request.source.permittedUse == .personalOnly)
-        guard isPermitted else {
+        guard request.source.isEnabled,
+              request.source.permittedUse == .commercialDisplay,
+              OfficialNewsSources.isExactReviewedSource(request.source) else {
             throw NewsProviderError.licenseNotPermitted
         }
         let url: URL

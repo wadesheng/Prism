@@ -52,4 +52,63 @@ struct OfficialNewsSourcesTests {
         #expect(endpoints["official.ecb.press"] == "https://www.ecb.europa.eu/rss/press.html")
         #expect(endpoints["official.hkma.press-releases"] == "https://www.hkma.gov.hk/eng/other-information/rss/rss_press-release.xml")
     }
+
+    @Test("Only exact immutable reviewed descriptors are recognized")
+    func exactReviewedDescriptor() throws {
+        let reviewed = OfficialNewsSources.secPress
+        #expect(OfficialNewsSources.isExactReviewedSource(reviewed))
+        #expect(OfficialNewsSources.isExactReviewedSource(try copy(reviewed, isEnabled: false)))
+
+        let mutations = [
+            try copy(reviewed, sourceID: "official.sec.changed"),
+            try copy(reviewed, displayName: "Changed SEC"),
+            try copy(reviewed, feedURL: URL(string: "https://example.com/rebound.xml")!),
+            try copy(reviewed, homepageURL: URL(string: "https://example.com")!),
+            try copy(reviewed, termsURL: URL(string: "https://example.com/terms")!),
+            try copy(reviewed, sourceKind: .licensedProvider),
+            try copy(reviewed, languages: ["en-GB"]),
+            try copy(reviewed, licenseID: "CHANGED-LICENSE"),
+            try copy(reviewed, permittedUse: .personalOnly),
+            try copy(reviewed, attributionText: "Changed attribution"),
+            try copy(reviewed, minimumRefreshSeconds: reviewed.minimumRefreshSeconds + 1),
+            try copy(reviewed, maximumEntriesPerResponse: reviewed.maximumEntriesPerResponse - 1)
+        ]
+
+        for mutation in mutations {
+            #expect(!OfficialNewsSources.isExactReviewedSource(mutation))
+        }
+    }
+
+    private func copy(
+        _ source: NewsSourceDescriptor,
+        sourceID: String? = nil,
+        displayName: String? = nil,
+        feedURL: URL? = nil,
+        homepageURL: URL? = nil,
+        termsURL: URL? = nil,
+        sourceKind: NewsSourceKind? = nil,
+        languages: [String]? = nil,
+        licenseID: String? = nil,
+        permittedUse: ExternalDataUse? = nil,
+        attributionText: String? = nil,
+        minimumRefreshSeconds: Int? = nil,
+        maximumEntriesPerResponse: Int? = nil,
+        isEnabled: Bool? = nil
+    ) throws -> NewsSourceDescriptor {
+        try NewsSourceDescriptor(
+            sourceID: sourceID ?? source.sourceID,
+            displayName: displayName ?? source.displayName,
+            feedURL: feedURL ?? source.feedURL,
+            homepageURL: homepageURL ?? source.homepageURL,
+            termsURL: termsURL ?? source.termsURL,
+            sourceKind: sourceKind ?? source.sourceKind,
+            languages: languages ?? source.languages,
+            licenseID: licenseID ?? source.licenseID,
+            permittedUse: permittedUse ?? source.permittedUse,
+            attributionText: attributionText ?? source.attributionText,
+            minimumRefreshSeconds: minimumRefreshSeconds ?? source.minimumRefreshSeconds,
+            maximumEntriesPerResponse: maximumEntriesPerResponse ?? source.maximumEntriesPerResponse,
+            isEnabled: isEnabled ?? source.isEnabled
+        )
+    }
 }
