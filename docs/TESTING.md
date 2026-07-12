@@ -174,6 +174,25 @@ swift test --filter EncryptedSQLiteLedgerRepositoryTests
 ./script/run_performance_gates.sh
 ```
 
+## Beta 官方资讯来源门禁
+
+| 类别 | 要求 |
+| --- | --- |
+| Legacy preference removal | 启动初始化无条件删除旧 `intelligence.customSources` 偏好，不解码、不迁移、不进入 `configuredSources` |
+| Cached-source reconciliation | 新刷新以当前审核目录配置替换缓存中的来源集合，保留官方开关状态，不再请求旧域名 |
+| Immutable catalog comparison | 只有当前启用的 `commercialDisplay` 描述与 `OfficialNewsSources.all` 的审核字段精确一致时才获得网络授权 |
+| Pre-network rejection | 目录外、同 ID 伪造、端点/许可变更及禁用描述在 DNS 与 HTTP 前失败；测试必须断言 resolver 和 client 的调用数均为零 |
+
+专项命令：
+
+```bash
+swift test --filter IntelligenceSettingsTests
+swift test --filter HoldingsIntelligenceServiceTests.reconcilesCachedSourcesToConfiguredSources
+swift test --filter OfficialNewsSourcesTests
+swift test --filter RSSAtomNewsProviderTests.rejectsUnauthorizedSourcesBeforeNetworkAccess
+swift test --filter 'IntelligenceSettingsTests|HoldingsIntelligenceServiceTests|OfficialNewsSourcesTests|RSSAtomNewsProviderTests|DistributionArchitectureTests'
+```
+
 ## 本地提醒与系统投递门禁
 
 | 类别 | 要求 |

@@ -129,4 +129,31 @@ struct DistributionArchitectureTests {
         #expect(!settingsSource.contains("自定义 RSS / Atom"))
         #expect(!settingsSource.contains("测试并添加"))
     }
+
+    @Test("Legal and compliance documents describe the official-news-only Beta boundary")
+    func officialNewsOnlyDocumentation() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let privacy = try String(
+            contentsOf: root.appending(path: "docs/legal/PRIVACY.md"),
+            encoding: .utf8
+        )
+        let eula = try String(
+            contentsOf: root.appending(path: "docs/legal/EULA.md"),
+            encoding: .utf8
+        )
+        let compliance = try String(
+            contentsOf: root.appending(path: "docs/compliance/intelligence-sources.md"),
+            encoding: .utf8
+        )
+
+        for legalDocument in [privacy, eula] {
+            #expect(!legalDocument.contains("用户自定义"))
+            #expect(!legalDocument.contains("自定义来源"))
+        }
+        #expect(privacy.contains("仅连接审核目录中的官方资讯来源"))
+        #expect(compliance.contains("任意自定义 RSS/Atom 已从 Beta 移除"))
+    }
 }

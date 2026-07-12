@@ -48,6 +48,8 @@
 - [x] SEC、Federal Reserve、ECB 与 HKMA 官方条款已记录在 `docs/compliance/intelligence-sources.md`；HKMA 商业展示保持禁用。
 - [x] 内置来源只保存标题、有限纯文本摘要、日期、署名与原始链接，不抓取网页正文、图片、附件或付费墙内容。
 - [x] RSS/Atom 具备 HTTPS、DNS/SSRF、同源重定向、2 MiB、XML 实体与复杂度边界。
+- [x] Beta 已移除任意用户 RSS/Atom 输入；升级时删除旧偏好，新刷新以审核目录重建来源集合，不再请求缓存中的旧来源。
+- [x] Provider 在网络之前比较完整不可变审核描述；目录外、同 ID 伪造、端点/许可变更或禁用的描述均返回 `licenseNotPermitted`，自动化证据确认 DNS resolver 与 HTTP client 调用数均为零。
 - [x] Ollama 只允许 HTTP loopback，不发现 LAN 服务，不存在 OpenAI 或其他云端回退。
 - [x] 本地模型输出经过 Schema、引用/指标和禁止具体证券建议三层守卫；失败输出不进入简报。
 - [x] 情报缓存使用独立 Keychain 密钥、ChaChaPoly、SHA-256 密文指纹、owner-only 权限与跨实例 CAS 锁；清除操作不影响账本和行情缓存。

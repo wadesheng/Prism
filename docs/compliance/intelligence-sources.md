@@ -54,11 +54,11 @@
 - 当前状态：`personalOnly`、`isEnabled = false`、`HKMA-WEBSITE-CONSENT-REQUIRED`。
 - 启用条件：取得 HKMA 对 Prism RSS 标题/有限摘要商业展示的书面同意，或改用明确覆盖该用途的官方 API，并在独立变更中更新证据和测试。
 
-## 用户自定义订阅
+## Beta 官方目录边界
 
-- 标记为 `userSupplied`，仅在本机使用。
-- UI 固定提示“由用户添加；请确认使用权限”。
-- Prism 不将用户订阅加入内置目录，不声明拥有再分发权。
+- 任意自定义 RSS/Atom 已从 Beta 移除。这项变更源于 DNS rebinding / SSRF TOCTOU 复核；Prism 不再接受用户可控域名作为资讯入口。
+- 只有当前启用、许可用途为 `commercialDisplay`，且所有审核字段与 `OfficialNewsSources.all` 中某一项精确相等的描述才获得请求授权。伪造相同 Source ID、更换端点或许可字段的描述会在 DNS 解析和 HTTP 调用之前被拒绝。
+- 已授权的精确目录端点仍须经过 HTTPS 语法、解析后公共地址、同源重定向、2 MiB 响应和 XML 安全检查。移除可控域名不表示 DNS、TLS 或上游官方服务没有剩余风险；发行日仍必须复核端点和条款。
 
 ## 发行复核清单
 
@@ -66,5 +66,6 @@
 - [ ] Federal Reserve Feed 可解析，条目没有新增第三方版权限制。
 - [ ] ECB Feed 可解析，收费产品告知和署名在事件详情中可见。
 - [ ] HKMA 仍保持禁用，除非书面商业许可已归档。
+- [ ] 所有启用描述与当日审核目录精确一致，且目录外描述仍在 DNS/HTTP 前被拒绝。
 - [ ] 所有启用来源通过 HTTPS、DNS/SSRF、2 MiB、重定向和 XML 安全契约测试。
 - [ ] 解锁主窗口完成来源署名、原始链接和条款链接视觉验收。
