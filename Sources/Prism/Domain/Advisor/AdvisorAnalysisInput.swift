@@ -1,0 +1,595 @@
+import CryptoKit
+import Foundation
+
+public enum AdvisorInputError: Error, Equatable, Sendable {
+    case invalidField(String)
+    case invalidCollection(String)
+    case unsupportedSchemaVersion(Int)
+    case nonCanonicalCollection(String)
+    case derivedFieldMismatch(String)
+}
+
+public enum AdvisorMetricUnit: String, Codable, Sendable {
+    case money
+    case ratio
+    case months
+    case count
+    case days
+    case text
+}
+
+public struct AdvisorMetric: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let value: String
+    public let unit: AdvisorMetricUnit
+
+    public init(id: String, value: String, unit: AdvisorMetricUnit) throws {
+        self.id = try AdvisorInputValidation.stableID(id, field: "metric.id")
+        self.value = try AdvisorInputValidation.boundedValue(value, field: "metric.value")
+        self.unit = unit
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, value, unit }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            id: container.decode(String.self, forKey: .id),
+            value: container.decode(String.self, forKey: .value),
+            unit: container.decode(AdvisorMetricUnit.self, forKey: .unit)
+        )
+    }
+}
+
+public struct AdvisorAllocationFact: Codable, Equatable, Sendable {
+    public let category: AssetCategory
+    public let currentWeight: String
+    public let minimumWeight: String?
+    public let targetWeight: String?
+    public let maximumWeight: String?
+    public let status: String
+    public let adjustmentToBoundary: String?
+    public let adjustmentToTarget: String?
+
+    public init(
+        category: AssetCategory,
+        currentWeight: String,
+        minimumWeight: String?,
+        targetWeight: String?,
+        maximumWeight: String?,
+        status: String,
+        adjustmentToBoundary: String?,
+        adjustmentToTarget: String?
+    ) throws {
+        self.category = category
+        self.currentWeight = try AdvisorInputValidation.boundedValue(
+            currentWeight,
+            field: "allocation.currentWeight"
+        )
+        self.minimumWeight = try AdvisorInputValidation.optionalBoundedValue(
+            minimumWeight,
+            field: "allocation.minimumWeight"
+        )
+        self.targetWeight = try AdvisorInputValidation.optionalBoundedValue(
+            targetWeight,
+            field: "allocation.targetWeight"
+        )
+        self.maximumWeight = try AdvisorInputValidation.optionalBoundedValue(
+            maximumWeight,
+            field: "allocation.maximumWeight"
+        )
+        self.status = try AdvisorInputValidation.boundedValue(status, field: "allocation.status")
+        self.adjustmentToBoundary = try AdvisorInputValidation.optionalBoundedValue(
+            adjustmentToBoundary,
+            field: "allocation.adjustmentToBoundary"
+        )
+        self.adjustmentToTarget = try AdvisorInputValidation.optionalBoundedValue(
+            adjustmentToTarget,
+            field: "allocation.adjustmentToTarget"
+        )
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case category
+        case currentWeight
+        case minimumWeight
+        case targetWeight
+        case maximumWeight
+        case status
+        case adjustmentToBoundary
+        case adjustmentToTarget
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            category: container.decode(AssetCategory.self, forKey: .category),
+            currentWeight: container.decode(String.self, forKey: .currentWeight),
+            minimumWeight: container.decodeIfPresent(String.self, forKey: .minimumWeight),
+            targetWeight: container.decodeIfPresent(String.self, forKey: .targetWeight),
+            maximumWeight: container.decodeIfPresent(String.self, forKey: .maximumWeight),
+            status: container.decode(String.self, forKey: .status),
+            adjustmentToBoundary: container.decodeIfPresent(String.self, forKey: .adjustmentToBoundary),
+            adjustmentToTarget: container.decodeIfPresent(String.self, forKey: .adjustmentToTarget)
+        )
+    }
+}
+
+public struct AdvisorGoalFact: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let kind: GoalKind
+    public let priority: GoalPriority
+    public let targetDate: FinancialDate
+    public let fundingGap: String?
+    public let suggestedMonthlyContribution: String?
+    public let planStatus: String
+
+    public init(
+        id: String,
+        kind: GoalKind,
+        priority: GoalPriority,
+        targetDate: FinancialDate,
+        fundingGap: String?,
+        suggestedMonthlyContribution: String?,
+        planStatus: String
+    ) throws {
+        self.id = try AdvisorInputValidation.stableID(id, field: "goal.id")
+        self.kind = kind
+        self.priority = priority
+        self.targetDate = targetDate
+        self.fundingGap = try AdvisorInputValidation.optionalBoundedValue(
+            fundingGap,
+            field: "goal.fundingGap"
+        )
+        self.suggestedMonthlyContribution = try AdvisorInputValidation.optionalBoundedValue(
+            suggestedMonthlyContribution,
+            field: "goal.suggestedMonthlyContribution"
+        )
+        self.planStatus = try AdvisorInputValidation.boundedValue(planStatus, field: "goal.planStatus")
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case kind
+        case priority
+        case targetDate
+        case fundingGap
+        case suggestedMonthlyContribution
+        case planStatus
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            id: container.decode(String.self, forKey: .id),
+            kind: container.decode(GoalKind.self, forKey: .kind),
+            priority: container.decode(GoalPriority.self, forKey: .priority),
+            targetDate: container.decode(FinancialDate.self, forKey: .targetDate),
+            fundingGap: container.decodeIfPresent(String.self, forKey: .fundingGap),
+            suggestedMonthlyContribution: container.decodeIfPresent(
+                String.self,
+                forKey: .suggestedMonthlyContribution
+            ),
+            planStatus: container.decode(String.self, forKey: .planStatus)
+        )
+    }
+}
+
+public struct AdvisorProposalTaskReference: Codable, Equatable, Sendable {
+    public let id: String
+    public let category: AssetCategory
+    public let priority: ActionPlanPriority
+
+    public init(id: String, category: AssetCategory, priority: ActionPlanPriority) throws {
+        let validatedID = try AdvisorInputValidation.stableID(id, field: "proposal.task.id")
+        let components = validatedID.split(separator: ":", omittingEmptySubsequences: false)
+        guard components.count == 3,
+              components[0] == "proposal",
+              AdvisorInputValidation.isSHA256(String(components[1])),
+              components[2] == category.rawValue else {
+            throw AdvisorInputError.invalidField("proposal.task.id")
+        }
+        self.id = validatedID
+        self.category = category
+        self.priority = priority
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, category, priority }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            id: container.decode(String.self, forKey: .id),
+            category: container.decode(AssetCategory.self, forKey: .category),
+            priority: container.decode(ActionPlanPriority.self, forKey: .priority)
+        )
+    }
+}
+
+public struct AdvisorProposalReference: Codable, Equatable, Sendable {
+    public let fingerprint: String
+    public let sourceLedgerRevision: Int
+    public let formulaVersion: String
+    public let tasks: [AdvisorProposalTaskReference]
+
+    public init(
+        fingerprint: String,
+        sourceLedgerRevision: Int,
+        formulaVersion: String,
+        tasks: [AdvisorProposalTaskReference]
+    ) throws {
+        try self.init(
+            fingerprint: fingerprint,
+            sourceLedgerRevision: sourceLedgerRevision,
+            formulaVersion: formulaVersion,
+            tasks: tasks,
+            requireCanonicalOrder: false
+        )
+    }
+
+    private init(
+        fingerprint: String,
+        sourceLedgerRevision: Int,
+        formulaVersion: String,
+        tasks: [AdvisorProposalTaskReference],
+        requireCanonicalOrder: Bool
+    ) throws {
+        guard AdvisorInputValidation.isSHA256(fingerprint) else {
+            throw AdvisorInputError.invalidField("proposal.fingerprint")
+        }
+        guard sourceLedgerRevision >= 0 else {
+            throw AdvisorInputError.invalidField("proposal.sourceLedgerRevision")
+        }
+        let validFormulaVersion = try AdvisorInputValidation.formulaVersion(formulaVersion)
+        guard tasks.count <= 24 else {
+            throw AdvisorInputError.invalidCollection("proposal.tasks")
+        }
+        let canonicalTasks = tasks.sorted { $0.id < $1.id }
+        guard Set(tasks.map(\.id)).count == tasks.count,
+              Set(tasks.map(\.category)).count == tasks.count else {
+            throw AdvisorInputError.invalidCollection("proposal.tasks")
+        }
+        guard tasks.allSatisfy({ $0.id == "proposal:\(fingerprint):\($0.category.rawValue)" }) else {
+            throw AdvisorInputError.invalidField("proposal.tasks.id")
+        }
+        if requireCanonicalOrder, tasks != canonicalTasks {
+            throw AdvisorInputError.nonCanonicalCollection("proposal.tasks")
+        }
+
+        self.fingerprint = fingerprint
+        self.sourceLedgerRevision = sourceLedgerRevision
+        self.formulaVersion = validFormulaVersion
+        self.tasks = canonicalTasks
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case fingerprint
+        case sourceLedgerRevision
+        case formulaVersion
+        case tasks
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            fingerprint: container.decode(String.self, forKey: .fingerprint),
+            sourceLedgerRevision: container.decode(Int.self, forKey: .sourceLedgerRevision),
+            formulaVersion: container.decode(String.self, forKey: .formulaVersion),
+            tasks: container.decode([AdvisorProposalTaskReference].self, forKey: .tasks),
+            requireCanonicalOrder: true
+        )
+    }
+}
+
+public struct AdvisorAnalysisInput: Codable, Equatable, Sendable {
+    public static let currentSchemaVersion = 1
+    public static let versionOneSentFieldNames = [
+        "allocations",
+        "canonicalDigest",
+        "dataGapIDs",
+        "formulaVersion",
+        "generatedAt",
+        "goals",
+        "maximumAllowedConfidence",
+        "metrics",
+        "officialNewsItemIDs",
+        "proposal",
+        "reportingCurrency",
+        "schemaVersion",
+        "sentFieldNames",
+        "sourceLedgerRevision"
+    ]
+
+    public let schemaVersion: Int
+    public let sourceLedgerRevision: Int
+    public let formulaVersion: String
+    public let reportingCurrency: Currency
+    public let generatedAt: Date
+    public let metrics: [AdvisorMetric]
+    public let allocations: [AdvisorAllocationFact]
+    public let goals: [AdvisorGoalFact]
+    public let dataGapIDs: [String]
+    public let proposal: AdvisorProposalReference?
+    public let officialNewsItemIDs: [String]
+    public let maximumAllowedConfidence: Double
+    public let sentFieldNames: [String]
+    public let canonicalDigest: String
+
+    public init(
+        sourceLedgerRevision: Int,
+        formulaVersion: String,
+        reportingCurrency: Currency,
+        generatedAt: Date,
+        metrics: [AdvisorMetric],
+        allocations: [AdvisorAllocationFact],
+        goals: [AdvisorGoalFact],
+        dataGapIDs: [String],
+        proposal: AdvisorProposalReference?,
+        officialNewsItemIDs: [String],
+        maximumAllowedConfidence: Double
+    ) throws {
+        try self.init(
+            schemaVersion: Self.currentSchemaVersion,
+            sourceLedgerRevision: sourceLedgerRevision,
+            formulaVersion: formulaVersion,
+            reportingCurrency: reportingCurrency,
+            generatedAt: generatedAt,
+            metrics: metrics,
+            allocations: allocations,
+            goals: goals,
+            dataGapIDs: dataGapIDs,
+            proposal: proposal,
+            officialNewsItemIDs: officialNewsItemIDs,
+            maximumAllowedConfidence: maximumAllowedConfidence,
+            sentFieldNames: Self.versionOneSentFieldNames,
+            suppliedDigest: nil,
+            requireCanonicalOrder: false
+        )
+    }
+
+    private init(
+        schemaVersion: Int,
+        sourceLedgerRevision: Int,
+        formulaVersion: String,
+        reportingCurrency: Currency,
+        generatedAt: Date,
+        metrics: [AdvisorMetric],
+        allocations: [AdvisorAllocationFact],
+        goals: [AdvisorGoalFact],
+        dataGapIDs: [String],
+        proposal: AdvisorProposalReference?,
+        officialNewsItemIDs: [String],
+        maximumAllowedConfidence: Double,
+        sentFieldNames: [String],
+        suppliedDigest: String?,
+        requireCanonicalOrder: Bool
+    ) throws {
+        guard schemaVersion == Self.currentSchemaVersion else {
+            throw AdvisorInputError.unsupportedSchemaVersion(schemaVersion)
+        }
+        guard sourceLedgerRevision >= 0 else {
+            throw AdvisorInputError.invalidField("sourceLedgerRevision")
+        }
+        let validFormulaVersion = try AdvisorInputValidation.formulaVersion(formulaVersion)
+        guard BusinessDateValidator.isSupportedUTCInstant(generatedAt) else {
+            throw AdvisorInputError.invalidField("generatedAt")
+        }
+        guard maximumAllowedConfidence.isFinite,
+              (0...0.8).contains(maximumAllowedConfidence) else {
+            throw AdvisorInputError.invalidField("maximumAllowedConfidence")
+        }
+        guard metrics.count <= 200 else {
+            throw AdvisorInputError.invalidCollection("metrics")
+        }
+        guard allocations.count <= AssetCategory.allCases.count else {
+            throw AdvisorInputError.invalidCollection("allocations")
+        }
+        guard goals.count <= 100 else {
+            throw AdvisorInputError.invalidCollection("goals")
+        }
+        guard officialNewsItemIDs.count <= 20 else {
+            throw AdvisorInputError.invalidCollection("officialNewsItemIDs")
+        }
+        guard dataGapIDs.allSatisfy({ AdvisorInputValidation.isStableID($0) }) else {
+            throw AdvisorInputError.invalidField("dataGapIDs")
+        }
+        guard officialNewsItemIDs.allSatisfy(AdvisorInputValidation.isSHA256) else {
+            throw AdvisorInputError.invalidField("officialNewsItemIDs")
+        }
+        if let proposal {
+            guard proposal.sourceLedgerRevision == sourceLedgerRevision else {
+                throw AdvisorInputError.invalidField("proposal.sourceLedgerRevision")
+            }
+            guard proposal.formulaVersion == validFormulaVersion else {
+                throw AdvisorInputError.invalidField("proposal.formulaVersion")
+            }
+        }
+        guard sentFieldNames == Self.versionOneSentFieldNames else {
+            throw AdvisorInputError.derivedFieldMismatch("sentFieldNames")
+        }
+
+        let canonicalMetrics = metrics.sorted { $0.id < $1.id }
+        let canonicalAllocations = allocations.sorted { $0.category.rawValue < $1.category.rawValue }
+        let canonicalGoals = goals.sorted { $0.id < $1.id }
+        let canonicalDataGapIDs = dataGapIDs.sorted()
+        let canonicalOfficialNewsItemIDs = officialNewsItemIDs.sorted()
+        guard Set(metrics.map(\.id)).count == metrics.count else {
+            throw AdvisorInputError.invalidCollection("metrics")
+        }
+        guard Set(allocations.map(\.category)).count == allocations.count else {
+            throw AdvisorInputError.invalidCollection("allocations")
+        }
+        guard Set(goals.map(\.id)).count == goals.count else {
+            throw AdvisorInputError.invalidCollection("goals")
+        }
+        guard Set(dataGapIDs).count == dataGapIDs.count else {
+            throw AdvisorInputError.invalidCollection("dataGapIDs")
+        }
+        guard Set(officialNewsItemIDs).count == officialNewsItemIDs.count else {
+            throw AdvisorInputError.invalidCollection("officialNewsItemIDs")
+        }
+        if requireCanonicalOrder {
+            guard metrics == canonicalMetrics else {
+                throw AdvisorInputError.nonCanonicalCollection("metrics")
+            }
+            guard allocations == canonicalAllocations else {
+                throw AdvisorInputError.nonCanonicalCollection("allocations")
+            }
+            guard goals == canonicalGoals else {
+                throw AdvisorInputError.nonCanonicalCollection("goals")
+            }
+            guard dataGapIDs == canonicalDataGapIDs else {
+                throw AdvisorInputError.nonCanonicalCollection("dataGapIDs")
+            }
+            guard officialNewsItemIDs == canonicalOfficialNewsItemIDs else {
+                throw AdvisorInputError.nonCanonicalCollection("officialNewsItemIDs")
+            }
+        }
+
+        self.schemaVersion = schemaVersion
+        self.sourceLedgerRevision = sourceLedgerRevision
+        self.formulaVersion = validFormulaVersion
+        self.reportingCurrency = reportingCurrency
+        self.generatedAt = generatedAt
+        self.metrics = canonicalMetrics
+        self.allocations = canonicalAllocations
+        self.goals = canonicalGoals
+        self.dataGapIDs = canonicalDataGapIDs
+        self.proposal = proposal
+        self.officialNewsItemIDs = canonicalOfficialNewsItemIDs
+        self.maximumAllowedConfidence = maximumAllowedConfidence
+        self.sentFieldNames = Self.versionOneSentFieldNames
+        self.canonicalDigest = try Self.digest(CanonicalPayload(
+            schemaVersion: schemaVersion,
+            sourceLedgerRevision: sourceLedgerRevision,
+            formulaVersion: validFormulaVersion,
+            reportingCurrency: reportingCurrency,
+            generatedAt: generatedAt,
+            metrics: canonicalMetrics,
+            allocations: canonicalAllocations,
+            goals: canonicalGoals,
+            dataGapIDs: canonicalDataGapIDs,
+            proposal: proposal,
+            officialNewsItemIDs: canonicalOfficialNewsItemIDs,
+            maximumAllowedConfidence: maximumAllowedConfidence,
+            sentFieldNames: Self.versionOneSentFieldNames
+        ))
+        if let suppliedDigest, suppliedDigest != canonicalDigest {
+            throw AdvisorInputError.derivedFieldMismatch("canonicalDigest")
+        }
+    }
+
+    private struct CanonicalPayload: Codable {
+        let schemaVersion: Int
+        let sourceLedgerRevision: Int
+        let formulaVersion: String
+        let reportingCurrency: Currency
+        let generatedAt: Date
+        let metrics: [AdvisorMetric]
+        let allocations: [AdvisorAllocationFact]
+        let goals: [AdvisorGoalFact]
+        let dataGapIDs: [String]
+        let proposal: AdvisorProposalReference?
+        let officialNewsItemIDs: [String]
+        let maximumAllowedConfidence: Double
+        let sentFieldNames: [String]
+    }
+
+    private static func digest(_ payload: CanonicalPayload) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        let data = try encoder.encode(payload)
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion
+        case sourceLedgerRevision
+        case formulaVersion
+        case reportingCurrency
+        case generatedAt
+        case metrics
+        case allocations
+        case goals
+        case dataGapIDs
+        case proposal
+        case officialNewsItemIDs
+        case maximumAllowedConfidence
+        case sentFieldNames
+        case canonicalDigest
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            schemaVersion: container.decode(Int.self, forKey: .schemaVersion),
+            sourceLedgerRevision: container.decode(Int.self, forKey: .sourceLedgerRevision),
+            formulaVersion: container.decode(String.self, forKey: .formulaVersion),
+            reportingCurrency: container.decode(Currency.self, forKey: .reportingCurrency),
+            generatedAt: container.decode(Date.self, forKey: .generatedAt),
+            metrics: container.decode([AdvisorMetric].self, forKey: .metrics),
+            allocations: container.decode([AdvisorAllocationFact].self, forKey: .allocations),
+            goals: container.decode([AdvisorGoalFact].self, forKey: .goals),
+            dataGapIDs: container.decode([String].self, forKey: .dataGapIDs),
+            proposal: container.decodeIfPresent(AdvisorProposalReference.self, forKey: .proposal),
+            officialNewsItemIDs: container.decode([String].self, forKey: .officialNewsItemIDs),
+            maximumAllowedConfidence: container.decode(Double.self, forKey: .maximumAllowedConfidence),
+            sentFieldNames: container.decode([String].self, forKey: .sentFieldNames),
+            suppliedDigest: container.decode(String.self, forKey: .canonicalDigest),
+            requireCanonicalOrder: true
+        )
+    }
+}
+
+private enum AdvisorInputValidation {
+    static func stableID(_ value: String, field: String) throws -> String {
+        guard isStableID(value) else {
+            throw AdvisorInputError.invalidField(field)
+        }
+        return value
+    }
+
+    static func isStableID(_ value: String) -> Bool {
+        let bytes = Array(value.utf8)
+        guard (1...128).contains(bytes.count) else { return false }
+        return bytes.allSatisfy { byte in
+            (65...90).contains(byte)
+                || (97...122).contains(byte)
+                || (48...57).contains(byte)
+                || byte == 46
+                || byte == 95
+                || byte == 58
+                || byte == 45
+        }
+    }
+
+    static func boundedValue(_ value: String, field: String) throws -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...128).contains(trimmed.utf8.count),
+              trimmed.rangeOfCharacter(from: .controlCharacters) == nil else {
+            throw AdvisorInputError.invalidField(field)
+        }
+        return trimmed
+    }
+
+    static func optionalBoundedValue(_ value: String?, field: String) throws -> String? {
+        guard let value else { return nil }
+        return try boundedValue(value, field: field)
+    }
+
+    static func formulaVersion(_ value: String) throws -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...128).contains(trimmed.utf8.count),
+              trimmed.rangeOfCharacter(from: .controlCharacters) == nil else {
+            throw AdvisorInputError.invalidField("formulaVersion")
+        }
+        return trimmed
+    }
+
+    static func isSHA256(_ value: String) -> Bool {
+        value.utf8.count == 64 && value.utf8.allSatisfy {
+            (48...57).contains($0) || (97...102).contains($0)
+        }
+    }
+}
