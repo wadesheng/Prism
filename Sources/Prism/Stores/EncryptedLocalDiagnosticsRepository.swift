@@ -115,7 +115,7 @@ struct SystemLocalDiagnosticsAtomicWriter: LocalDiagnosticsAtomicWriting {
     }
 }
 
-actor EncryptedLocalDiagnosticsRepository: LocalDiagnosticsRepository {
+actor EncryptedLocalDiagnosticsRepository: LocalDiagnosticsKeyRotatingRepository {
     static let defaultMaximumCiphertextBytes = 256 * 1_024
     private static let schemaVersion = 1
     private static let magic = Data("PrismDiagnostics".utf8)
@@ -124,6 +124,7 @@ actor EncryptedLocalDiagnosticsRepository: LocalDiagnosticsRepository {
     private let encryptionKey: SymmetricKey
     private let maximumCiphertextBytes: Int
     private let writer: any LocalDiagnosticsAtomicWriting
+    private var storageGeneration: Data
     private var cacheInitialized = false
     private var cachedHistory: LocalDiagnosticsHistory?
     private var cachedCiphertextDigest: Data?
@@ -131,11 +132,13 @@ actor EncryptedLocalDiagnosticsRepository: LocalDiagnosticsRepository {
     private init(
         fileURL: URL,
         key: Data,
+        storageGeneration: Data,
         maximumCiphertextBytes: Int,
         writer: any LocalDiagnosticsAtomicWriting
     ) {
         self.fileURL = fileURL
         encryptionKey = SymmetricKey(data: key)
+        self.storageGeneration = storageGeneration
         self.maximumCiphertextBytes = maximumCiphertextBytes
         self.writer = writer
     }
@@ -167,6 +170,25 @@ actor EncryptedLocalDiagnosticsRepository: LocalDiagnosticsRepository {
         )
     }
 
+    static func discardUnrecoverableStorage(
+        fileURL: URL,
+        deleteKey: @Sendable () throws -> Void
+    ) async throws {
+        try secureStorageLocation(fileURL: fileURL)
+        let lock = try LocalDiagnosticsAdvisoryFileLock(path: fileURL.path + ".lock")
+        if FileManager.default.fileExists(atPath: fileURL.path) {
+            try FileManager.default.removeItem(at: fileURL)
+        }
+        do {
+            try deleteKey()
+            _ = try lock.rotateGeneration()
+        } catch {
+            _ = try? lock.rotateGeneration()
+            throw error
+        }
+        withExtendedLifetime(lock) {}
+    }
+
     private static func make(
         fileURL: URL,
         keyManager: any LocalDiagnosticsKeyManaging,
@@ -178,17 +200,24 @@ actor EncryptedLocalDiagnosticsRepository: LocalDiagnosticsRepository {
                 maximumBytes: maximumCiphertextBytes
             )
         }
+        try secureStorageLocation(fileURL: fileURL)
+        let lock = try LocalDiagnosticsAdvisoryFileLock(
+            path: fileURL.path + ".lock"
+        )
         let key = try keyManager.key()
         guard key.count == 32 else {
             throw LocalDiagnosticsKeyProviderError.malformed
         }
-        try secureStorageLocation(fileURL: fileURL)
-        return EncryptedLocalDiagnosticsRepository(
+        let generation = try lock.generation()
+        let repository = EncryptedLocalDiagnosticsRepository(
             fileURL: fileURL,
             key: key,
+            storageGeneration: generation,
             maximumCiphertextBytes: maximumCiphertextBytes,
             writer: writer
         )
+        withExtendedLifetime(lock) {}
+        return repository
     }
 
     private static func secureStorageLocation(fileURL: URL) throws {
@@ -208,6 +237,18 @@ actor EncryptedLocalDiagnosticsRepository: LocalDiagnosticsRepository {
                 operation: "secure diagnostics directory",
                 code: errno
             )
+        }
+        var directoryStatus = stat()
+        guard lstat(directory.path, &directoryStatus) == 0 else {
+            throw EncryptedLocalDiagnosticsRepositoryError.storage(
+                operation: "inspect diagnostics directory",
+                code: errno
+            )
+        }
+        guard directoryStatus.st_mode & S_IFMT == S_IFDIR,
+              directoryStatus.st_uid == getuid(),
+              directoryStatus.st_mode & 0o777 == 0o700 else {
+            throw EncryptedLocalDiagnosticsRepositoryError.unsafeStorage
         }
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
         var status = stat()
@@ -243,28 +284,50 @@ actor EncryptedLocalDiagnosticsRepository: LocalDiagnosticsRepository {
         expectedRevision: Int?
     ) async throws {
         let lock = try LocalDiagnosticsAdvisoryFileLock(path: fileURL.path + ".lock")
-        try withExtendedLifetime(lock) {
-            try saveWhileLocked(history, expectedRevision: expectedRevision)
+        guard try lock.generation() == storageGeneration else {
+            throw LocalDiagnosticsRepositoryError.staleGeneration
         }
+        try saveWhileLocked(history, expectedRevision: expectedRevision)
+        withExtendedLifetime(lock) {}
     }
 
     func clear() async throws {
         let lock = try LocalDiagnosticsAdvisoryFileLock(path: fileURL.path + ".lock")
-        try withExtendedLifetime(lock) {
-            do {
-                if FileManager.default.fileExists(atPath: fileURL.path) {
-                    try FileManager.default.removeItem(at: fileURL)
-                }
-                cacheInitialized = true
-                cachedHistory = nil
-                cachedCiphertextDigest = nil
-            } catch {
-                throw EncryptedLocalDiagnosticsRepositoryError.storage(
-                    operation: "clear diagnostics",
-                    code: errno
-                )
+        do {
+            if FileManager.default.fileExists(atPath: fileURL.path) {
+                try FileManager.default.removeItem(at: fileURL)
             }
+            cacheInitialized = true
+            cachedHistory = nil
+            cachedCiphertextDigest = nil
+            storageGeneration = try lock.rotateGeneration()
+        } catch {
+            throw EncryptedLocalDiagnosticsRepositoryError.storage(
+                operation: "clear diagnostics",
+                code: errno
+            )
         }
+        withExtendedLifetime(lock) {}
+    }
+
+    func clearAndDeleteKey(
+        _ deleteKey: @Sendable () throws -> Void
+    ) async throws {
+        let lock = try LocalDiagnosticsAdvisoryFileLock(path: fileURL.path + ".lock")
+        do {
+            if FileManager.default.fileExists(atPath: fileURL.path) {
+                try FileManager.default.removeItem(at: fileURL)
+            }
+            try deleteKey()
+            storageGeneration = try lock.rotateGeneration()
+            cacheInitialized = true
+            cachedHistory = nil
+            cachedCiphertextDigest = nil
+        } catch {
+            _ = try? lock.rotateGeneration()
+            throw error
+        }
+        withExtendedLifetime(lock) {}
     }
 
     private func saveWhileLocked(
@@ -451,7 +514,7 @@ private final class LocalDiagnosticsAdvisoryFileLock {
         let opened = path.withCString {
             Darwin.open(
                 $0,
-                O_CREAT | O_RDWR | O_CLOEXEC,
+                O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC,
                 S_IRUSR | S_IWUSR
             )
         }
@@ -460,6 +523,19 @@ private final class LocalDiagnosticsAdvisoryFileLock {
                 operation: "open diagnostics lock",
                 code: errno
             )
+        }
+        var status = stat()
+        guard Darwin.fstat(opened, &status) == 0,
+              status.st_mode & S_IFMT == S_IFREG,
+              status.st_uid == getuid() else {
+            let code = errno
+            Darwin.close(opened)
+            throw code == 0
+                ? EncryptedLocalDiagnosticsRepositoryError.unsafeStorage
+                : EncryptedLocalDiagnosticsRepositoryError.storage(
+                    operation: "inspect diagnostics lock",
+                    code: code
+                )
         }
         guard Darwin.fchmod(opened, S_IRUSR | S_IWUSR) == 0 else {
             let code = errno
@@ -478,6 +554,47 @@ private final class LocalDiagnosticsAdvisoryFileLock {
             )
         }
         descriptor = opened
+    }
+
+    func generation() throws -> Data {
+        var bytes = [UInt8](repeating: 0, count: 37)
+        let count = Darwin.pread(descriptor, &bytes, bytes.count, 0)
+        guard count >= 0 else {
+            throw EncryptedLocalDiagnosticsRepositoryError.storage(
+                operation: "read diagnostics generation",
+                code: errno
+            )
+        }
+        if count == 0 { return try rotateGeneration() }
+        guard count == 36 else {
+            throw EncryptedLocalDiagnosticsRepositoryError.unsafeStorage
+        }
+        let data = Data(bytes.prefix(36))
+        guard let text = String(data: data, encoding: .utf8), UUID(uuidString: text) != nil else {
+            throw EncryptedLocalDiagnosticsRepositoryError.unsafeStorage
+        }
+        return data
+    }
+
+    @discardableResult
+    func rotateGeneration() throws -> Data {
+        let data = Data(UUID().uuidString.utf8)
+        guard Darwin.ftruncate(descriptor, 0) == 0 else {
+            throw EncryptedLocalDiagnosticsRepositoryError.storage(
+                operation: "truncate diagnostics generation",
+                code: errno
+            )
+        }
+        let written = data.withUnsafeBytes { bytes in
+            Darwin.pwrite(descriptor, bytes.baseAddress, bytes.count, 0)
+        }
+        guard written == data.count, Darwin.fsync(descriptor) == 0 else {
+            throw EncryptedLocalDiagnosticsRepositoryError.storage(
+                operation: "write diagnostics generation",
+                code: errno == 0 ? EIO : errno
+            )
+        }
+        return data
     }
 
     deinit {

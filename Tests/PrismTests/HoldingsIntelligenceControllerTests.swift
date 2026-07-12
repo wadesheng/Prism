@@ -78,6 +78,40 @@ struct HoldingsIntelligenceControllerTests {
         #expect(!controller.isRefreshing)
     }
 
+    @Test("Successful and failed brief refreshes use the same final diagnostic event")
+    func consistentFinalDiagnosticEvent() async throws {
+        let fixture = try await makeFixture()
+        var events: [(LocalDiagnosticEventCode, LocalDiagnosticResult)] = []
+        let successService = ControllableIntelligenceService()
+        let success = HoldingsIntelligenceController(
+            store: fixture.store,
+            service: successService,
+            serviceFactory: { _ in successService },
+            timeZone: { .gmt },
+            diagnosticsRecorder: { event, result, _ in events.append((event, result)) }
+        )
+        async let successfulRefresh: Void = success.refresh()
+        await successService.waitForRequestCount(1)
+        await successService.resume(with: .success(fixture.result))
+        await successfulRefresh
+
+        let failureService = ControllableIntelligenceService()
+        let failed = HoldingsIntelligenceController(
+            store: fixture.store,
+            service: failureService,
+            serviceFactory: { _ in failureService },
+            timeZone: { .gmt },
+            diagnosticsRecorder: { event, result, _ in events.append((event, result)) }
+        )
+        async let failedRefresh: Void = failed.refresh()
+        await failureService.waitForRequestCount(1)
+        await failureService.resume(with: .failure(ControllerIntelligenceFailure.expected))
+        await failedRefresh
+
+        #expect(events.map(\.0) == [.dailyBriefGenerated, .dailyBriefGenerated])
+        #expect(events.map(\.1) == [.succeeded, .failed])
+    }
+
     private func makeFixture() async throws -> ControllerFixture {
         let now = Date(timeIntervalSince1970: 1_783_741_200)
         let ledger = try LedgerSnapshot(
@@ -130,6 +164,8 @@ private struct ControllerFixture {
     let store: AppStore
     let result: HoldingsIntelligenceRefreshResult
 }
+
+private enum ControllerIntelligenceFailure: Error { case expected }
 
 private actor ControllerLedgerRepository: LedgerRepository {
     private var snapshot: LedgerSnapshot

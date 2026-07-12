@@ -194,7 +194,7 @@ final class HoldingsIntelligenceController {
             if store.snapshot == nil { lastErrorMessage = "本地账本尚未载入。" }
             if token == serviceToken, store.snapshot == nil {
                 await diagnosticsRecorder?(
-                    .intelligenceRefreshed,
+                    .dailyBriefGenerated,
                     .failed,
                     .validationFailed
                 )
@@ -234,7 +234,7 @@ final class HoldingsIntelligenceController {
             storedStatus = storedSnapshot == nil ? .unavailable : .partial
             lastErrorMessage = "资讯刷新失败；已保留上次成功的本地内容。"
             await diagnosticsRecorder?(
-                .intelligenceRefreshed,
+                .dailyBriefGenerated,
                 .failed,
                 .providerUnavailable
             )

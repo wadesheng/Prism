@@ -184,9 +184,17 @@ actor LocalDiagnosticsRecorder: LocalDiagnosticsManaging {
     }
 
     func clear() async throws {
+        var keyWasDeleted = false
         if let repository {
             do {
-                try await repository.clear()
+                if let rotating = repository as? any LocalDiagnosticsKeyRotatingRepository {
+                    try await rotating.clearAndDeleteKey { [keyManager] in
+                        try keyManager.deleteKey()
+                    }
+                    keyWasDeleted = true
+                } else {
+                    try await repository.clear()
+                }
                 self.repository = nil
             } catch {
                 await logger.logLifecycle(
@@ -198,15 +206,17 @@ actor LocalDiagnosticsRecorder: LocalDiagnosticsManaging {
             }
         }
 
-        do {
-            try keyManager.deleteKey()
-        } catch {
-            await logger.logLifecycle(
-                event: .historyCleared,
-                result: .failed,
-                failure: Self.classify(error)
-            )
-            throw LocalDiagnosticsClearError.incomplete([.key])
+        if !keyWasDeleted {
+            do {
+                try keyManager.deleteKey()
+            } catch {
+                await logger.logLifecycle(
+                    event: .historyCleared,
+                    result: .failed,
+                    failure: Self.classify(error)
+                )
+                throw LocalDiagnosticsClearError.incomplete([.key])
+            }
         }
 
         do {

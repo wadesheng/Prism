@@ -81,7 +81,7 @@ struct DistributionArchitectureTests {
                 ".marketDataRefreshed",
             ]),
             ("Sources/Prism/Features/Intelligence/HoldingsIntelligenceController.swift", [
-                ".intelligenceRefreshed", ".dailyBriefGenerated",
+                ".dailyBriefGenerated",
             ]),
             ("Sources/Prism/Features/Plans/ActionPlansView.swift", [
                 ".actionPlanSaved",

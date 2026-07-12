@@ -32,6 +32,34 @@ struct MarketDataControllerTests {
         #expect(controller.lastErrorMessage == nil)
     }
 
+    @Test("A fetched quote that cannot be persisted records one failed final event")
+    @MainActor
+    func persistenceFailureIsDiagnosed() async throws {
+        let asset = try makeAsset()
+        let snapshot = try makeSnapshot(asset: asset, revision: 2)
+        let store = AppStore(
+            repository: FailingMarketSaveRepository(snapshot: snapshot),
+            clock: ControllerClock(now)
+        )
+        await store.load()
+        let quote = try makeQuote(instrument: asset.instrumentIdentifier!)
+        var events: [(LocalDiagnosticEventCode, LocalDiagnosticResult)] = []
+        let controller = MarketDataController(
+            store: store,
+            service: MarketRefreshService(
+                quoteProvider: try ControllerQuoteProvider(quote: quote)
+            ),
+            clock: ControllerClock(now),
+            diagnosticsRecorder: { event, result, _ in events.append((event, result)) }
+        )
+
+        await controller.refresh()
+
+        #expect(events.map(\.0) == [.marketDataRefreshed])
+        #expect(events.map(\.1) == [.failed])
+        #expect(controller.lastErrorMessage != nil)
+    }
+
     @Test("Missing commercial quote entitlement is explicit without mutating the ledger")
     @MainActor
     func unlicensedQuoteProvider() async throws {
@@ -488,6 +516,17 @@ private actor CountingLedgerRepository: LedgerRepository {
 
     func save(_ snapshot: LedgerSnapshot, expectedRevision: Int) async throws {}
 }
+
+private actor FailingMarketSaveRepository: LedgerRepository {
+    private let snapshot: LedgerSnapshot
+    init(snapshot: LedgerSnapshot) { self.snapshot = snapshot }
+    func load() async throws -> LedgerSnapshot { snapshot }
+    func save(_ snapshot: LedgerSnapshot, expectedRevision: Int) async throws {
+        throw FailingMarketSaveError.expected
+    }
+}
+
+private enum FailingMarketSaveError: Error { case expected }
 
 private actor CallCounter {
     private(set) var value = 0

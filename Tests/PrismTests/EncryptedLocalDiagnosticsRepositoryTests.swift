@@ -219,6 +219,96 @@ struct EncryptedLocalDiagnosticsRepositoryTests {
         #expect(try Data(contentsOf: location.file) == original)
     }
 
+    @Test("Storage directory symlinks are rejected before any diagnostic write")
+    func symlinkDirectoryRejected() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("prism-diagnostics-link-\(UUID().uuidString)")
+        let target = root.appendingPathComponent("target", isDirectory: true)
+        let linked = root.appendingPathComponent("linked", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: target,
+            withIntermediateDirectories: true
+        )
+        try FileManager.default.createSymbolicLink(at: linked, withDestinationURL: target)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        await #expect(throws: EncryptedLocalDiagnosticsRepositoryError.unsafeStorage) {
+            _ = try await EncryptedLocalDiagnosticsRepository.open(
+                fileURL: linked.appendingPathComponent("diagnostics.enc"),
+                keyManager: FixedLocalDiagnosticsKeyManager(key: key)
+            )
+        }
+        #expect(!FileManager.default.fileExists(
+            atPath: target.appendingPathComponent("diagnostics.enc").path
+        ))
+    }
+
+    @Test("Key rotation invalidates repositories that cached the previous key")
+    func rotationInvalidatesOldInstances() async throws {
+        let location = temporaryLocation()
+        defer { try? FileManager.default.removeItem(at: location.directory) }
+        let keys = RotatingDiagnosticsKeyManager(initial: key)
+        let clearing = try await EncryptedLocalDiagnosticsRepository.open(
+            fileURL: location.file,
+            keyManager: keys
+        )
+        let stale = try await EncryptedLocalDiagnosticsRepository.open(
+            fileURL: location.file,
+            keyManager: keys
+        )
+        try await clearing.save(makeHistory(revision: 0), expectedRevision: nil)
+
+        try await clearing.clearAndDeleteKey { try keys.deleteKey() }
+        _ = try keys.key()
+
+        await #expect(throws: LocalDiagnosticsRepositoryError.staleGeneration) {
+            try await stale.save(try makeHistory(revision: 0), expectedRevision: nil)
+        }
+        let replacement = try await EncryptedLocalDiagnosticsRepository.open(
+            fileURL: location.file,
+            keyManager: keys
+        )
+        try await replacement.save(makeHistory(revision: 0), expectedRevision: nil)
+        #expect(try await replacement.load()?.revision == 0)
+    }
+
+    @Test("Opening cannot pair an old key with the generation created by rotation")
+    func openingAndRotationShareOneCriticalSection() async throws {
+        let location = temporaryLocation()
+        defer { try? FileManager.default.removeItem(at: location.directory) }
+        let keys = SignallingRotatingDiagnosticsKeyManager(initial: key)
+        let clearing = try await EncryptedLocalDiagnosticsRepository.open(
+            fileURL: location.file,
+            keyManager: keys
+        )
+        try await clearing.save(makeHistory(revision: 0), expectedRevision: nil)
+        let gate = GatedDiagnosticsKeyManager(base: keys)
+
+        let opening = Task.detached {
+            try await EncryptedLocalDiagnosticsRepository.open(
+                fileURL: location.file,
+                keyManager: gate
+            )
+        }
+        await gate.waitUntilKeyWasRead()
+        let rotation = Task {
+            try await clearing.clearAndDeleteKey { try keys.deleteKey() }
+        }
+
+        let deletedBeforeRelease = await keys.waitForDeletion(timeout: 0.1)
+        #expect(!deletedBeforeRelease)
+        gate.releaseKeyRead()
+        let repositoryOpenedDuringRotation = try await opening.value
+        try await rotation.value
+
+        await #expect(throws: LocalDiagnosticsRepositoryError.staleGeneration) {
+            try await repositoryOpenedDuringRotation.save(
+                try makeHistory(revision: 0),
+                expectedRevision: nil
+            )
+        }
+    }
+
     private func makeHistory(
         revision: Int,
         event: LocalDiagnosticEventCode = .backupCreated
@@ -271,6 +361,81 @@ private enum DiagnosticsSaveOutcome: Equatable {
 private struct MissingDiagnosticsKeyManager: LocalDiagnosticsKeyManaging {
     func key() throws -> Data { throw LocalDiagnosticsKeyProviderError.missing }
     func deleteKey() throws {}
+}
+
+private final class RotatingDiagnosticsKeyManager: LocalDiagnosticsKeyManaging, @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Data?
+
+    init(initial: Data) { stored = initial }
+
+    func key() throws -> Data {
+        lock.withLock {
+            if let stored { return stored }
+            let replacement = Data(repeating: 0x7e, count: 32)
+            stored = replacement
+            return replacement
+        }
+    }
+
+    func deleteKey() throws { lock.withLock { stored = nil } }
+}
+
+private final class SignallingRotatingDiagnosticsKeyManager:
+    LocalDiagnosticsKeyManaging, @unchecked Sendable
+{
+    private let lock = NSLock()
+    private var stored: Data?
+    private var deleted = false
+
+    init(initial: Data) { stored = initial }
+
+    func key() throws -> Data {
+        lock.withLock {
+            if let stored { return stored }
+            let replacement = Data(repeating: 0x5c, count: 32)
+            stored = replacement
+            return replacement
+        }
+    }
+
+    func deleteKey() throws {
+        lock.withLock { stored = nil }
+        lock.withLock { deleted = true }
+    }
+
+    func waitForDeletion(timeout: TimeInterval) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(timeout)
+        while ContinuousClock.now < deadline {
+            if lock.withLock({ deleted }) { return true }
+            await Task.yield()
+        }
+        return lock.withLock { deleted }
+    }
+}
+
+private final class GatedDiagnosticsKeyManager: LocalDiagnosticsKeyManaging, @unchecked Sendable {
+    private let base: SignallingRotatingDiagnosticsKeyManager
+    private let lock = NSLock()
+    private var didRead = false
+    private let mayReturn = DispatchSemaphore(value: 0)
+
+    init(base: SignallingRotatingDiagnosticsKeyManager) { self.base = base }
+
+    func key() throws -> Data {
+        let key = try base.key()
+        lock.withLock { didRead = true }
+        mayReturn.wait()
+        return key
+    }
+
+    func deleteKey() throws { try base.deleteKey() }
+
+    func waitUntilKeyWasRead() async {
+        while !lock.withLock({ didRead }) { await Task.yield() }
+    }
+
+    func releaseKeyRead() { mayReturn.signal() }
 }
 
 private struct FailingDiagnosticsWriter: LocalDiagnosticsAtomicWriting {

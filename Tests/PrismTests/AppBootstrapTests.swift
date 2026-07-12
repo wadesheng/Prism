@@ -3,6 +3,18 @@ import SQLite3
 import Testing
 @testable import Prism
 
+private actor BootstrapDiagnosticsManager: LocalDiagnosticsManaging {
+    func load() async throws -> LocalDiagnosticsHistory? { nil }
+    func record(
+        event: LocalDiagnosticEventCode,
+        result: LocalDiagnosticResult,
+        failure: LocalDiagnosticFailure?
+    ) async -> LocalDiagnosticRecordingOutcome {
+        .failed(.diagnosticWriteFailed)
+    }
+    func clear() async throws {}
+}
+
 private let sqliteIOErrorShortRead: Int32 = SQLITE_IOERR | (2 << 8)
 private let sqliteIOErrorWrite: Int32 = SQLITE_IOERR | (3 << 8)
 private let sqliteIOErrorData: Int32 = SQLITE_IOERR | (32 << 8)
@@ -265,6 +277,29 @@ struct AppBootstrapTests {
         #expect(context.store === expectedStore)
         #expect(context.localDiagnosticsController == nil)
         #expect(context.localDiagnosticsFailureMessage?.contains("账本仍可正常使用") == true)
+    }
+
+    @Test("Unrecoverable diagnostics can be discarded without deleting the ledger")
+    @MainActor
+    func diagnosticsRecoveryEntryPoint() async throws {
+        let expectedStore = try makeStore()
+        let replacement = BootstrapDiagnosticsManager()
+        let context = SharedAppContext(
+            makeStore: { expectedStore },
+            makeLocalDiagnosticsRuntime: { throw Failure.expected },
+            recoverLocalDiagnosticsRuntime: {
+                AppBootstrap.LocalDiagnosticsRuntime(manager: replacement)
+            }
+        )
+
+        await context.retry()
+        #expect(context.store === expectedStore)
+        #expect(context.localDiagnosticsController == nil)
+
+        #expect(await context.discardUnavailableLocalDiagnostics())
+        #expect(context.store === expectedStore)
+        #expect(context.localDiagnosticsController != nil)
+        #expect(context.localDiagnosticsFailureMessage == nil)
     }
 
     @Test("Intelligence bootstrap failure leaves the ledger usable")

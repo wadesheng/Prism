@@ -223,6 +223,11 @@ final class MarketDataController {
                     guard token == serviceToken else { return }
                     lastErrorMessage = store.lastError?.userFacingDescription
                         ?? "行情已获取，但未能安全写入本地账本。"
+                    await diagnosticsRecorder?(
+                        .marketDataRefreshed,
+                        .failed,
+                        .storageUnavailable
+                    )
                     return
                 }
             }

@@ -30,6 +30,7 @@ final class LocalDiagnosticsController {
     private(set) var isClearing = false
     private(set) var clearFailure: LocalDiagnosticsAvailabilityFailure?
     @ObservationIgnored private let manager: any LocalDiagnosticsManaging
+    @ObservationIgnored private var pendingRecording: Task<Void, Never>?
 
     init(manager: any LocalDiagnosticsManaging) {
         self.manager = manager
@@ -65,13 +66,25 @@ final class LocalDiagnosticsController {
         }
     }
 
+    func enqueueRecord(
+        event: LocalDiagnosticEventCode,
+        result: LocalDiagnosticResult,
+        failure: LocalDiagnosticFailure?
+    ) {
+        let predecessor = pendingRecording
+        pendingRecording = Task { [weak self] in
+            await predecessor?.value
+            await self?.record(event: event, result: result, failure: failure)
+        }
+    }
+
     func performAndRecord(
         _ event: LocalDiagnosticEventCode,
         failure: LocalDiagnosticFailure = .unknown,
         operation: @MainActor () async -> Bool
     ) async -> Bool {
         let outcome = await operation()
-        await record(
+        enqueueRecord(
             event: event,
             result: outcome ? .succeeded : .failed,
             failure: outcome ? nil : failure
@@ -85,6 +98,8 @@ final class LocalDiagnosticsController {
         isClearing = true
         clearFailure = nil
         defer { isClearing = false }
+        await pendingRecording?.value
+        pendingRecording = nil
         do {
             try await manager.clear()
             state = .empty

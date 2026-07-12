@@ -155,7 +155,7 @@ struct ActionPlanConfirmationView: View {
                 at: confirmedAt,
                 timeZone: .current
             )
-            await diagnostics?.record(
+            diagnostics?.enqueueRecord(
                 event: .actionPlanSaved,
                 result: saved ? .succeeded : .failed,
                 failure: saved ? nil : .validationFailed

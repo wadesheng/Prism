@@ -305,7 +305,7 @@ struct ActionPlansView: View {
     }
 
     private func recordSave(_ saved: Bool) async {
-        await diagnostics?.record(
+        diagnostics?.enqueueRecord(
             event: .actionPlanSaved,
             result: saved ? .succeeded : .failed,
             failure: saved ? nil : .validationFailed

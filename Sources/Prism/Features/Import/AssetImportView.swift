@@ -321,7 +321,7 @@ struct AssetImportView: View {
                     createdAt: Date()
                 )
                 let saved = await store.applyAssetImport(proposal)
-                await diagnostics?.record(
+                diagnostics?.enqueueRecord(
                     event: .assetImported,
                     result: saved ? .succeeded : .failed,
                     failure: saved ? nil : .validationFailed
@@ -334,10 +334,25 @@ struct AssetImportView: View {
                 }
             } catch AssetImportProposalError.duplicateActiveFileFingerprint {
                 errorMessage = "这份文件已经导入且仍然生效。"
+                diagnostics?.enqueueRecord(
+                    event: .assetImported,
+                    result: .failed,
+                    failure: .validationFailed
+                )
             } catch let AssetImportProposalError.tooManyAcceptedRows(maximum, actual) {
                 errorMessage = "当前选择 \(actual.formatted()) 项，单批最多导入 \(maximum.formatted()) 项。"
+                diagnostics?.enqueueRecord(
+                    event: .assetImported,
+                    result: .failed,
+                    failure: .validationFailed
+                )
             } catch {
                 errorMessage = "无法建立安全导入批次，请返回检查映射和重复项。"
+                diagnostics?.enqueueRecord(
+                    event: .assetImported,
+                    result: .failed,
+                    failure: .validationFailed
+                )
             }
             isWorking = false
         }

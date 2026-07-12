@@ -60,9 +60,27 @@ struct LocalDiagnosticsControllerTests {
 
         #expect(result)
         #expect(financialCalls == 1)
+        await manager.waitForRecordCall()
         #expect(controller.isHistoryIncomplete)
         #expect(await manager.recordCalls == 1)
         #expect(await manager.lastResult == .succeeded)
+    }
+
+    @Test("Enqueuing diagnostics returns before persistent recording finishes")
+    @MainActor
+    func enqueueIsNonBlocking() async {
+        let manager = BlockingDiagnosticsManager()
+        let controller = LocalDiagnosticsController(manager: manager)
+
+        controller.enqueueRecord(
+            event: .assetImported,
+            result: .succeeded,
+            failure: nil
+        )
+        await manager.waitUntilStarted()
+        #expect(await manager.isBlocked)
+        await manager.release()
+        await Task.yield()
     }
 
     @Test("Recorder retries one diagnostic CAS conflict and retains only newest one hundred")
@@ -162,6 +180,7 @@ private actor StubDiagnosticsManager: LocalDiagnosticsManaging {
     private let recordResult: LocalDiagnosticRecordingOutcome
     private(set) var recordCalls = 0
     private(set) var lastResult: LocalDiagnosticResult?
+    private var recordWaiters: [CheckedContinuation<Void, Never>] = []
 
     init(
         load: Result<LocalDiagnosticsHistory?, Error>,
@@ -180,10 +199,47 @@ private actor StubDiagnosticsManager: LocalDiagnosticsManaging {
     ) async -> LocalDiagnosticRecordingOutcome {
         recordCalls += 1
         lastResult = result
+        recordWaiters.forEach { $0.resume() }
+        recordWaiters.removeAll()
         return recordResult
     }
 
+    func waitForRecordCall() async {
+        if recordCalls > 0 { return }
+        await withCheckedContinuation { recordWaiters.append($0) }
+    }
+
     func clear() async throws {}
+}
+
+private actor BlockingDiagnosticsManager: LocalDiagnosticsManaging {
+    private(set) var isBlocked = false
+    private var released = false
+    private var startWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func load() async throws -> LocalDiagnosticsHistory? { nil }
+
+    func record(
+        event: LocalDiagnosticEventCode,
+        result: LocalDiagnosticResult,
+        failure: LocalDiagnosticFailure?
+    ) async -> LocalDiagnosticRecordingOutcome {
+        isBlocked = true
+        startWaiters.forEach { $0.resume() }
+        startWaiters.removeAll()
+        while !released { await Task.yield() }
+        isBlocked = false
+        return .failed(.diagnosticWriteFailed)
+    }
+
+    func clear() async throws {}
+
+    func waitUntilStarted() async {
+        if isBlocked { return }
+        await withCheckedContinuation { startWaiters.append($0) }
+    }
+
+    func release() { released = true }
 }
 
 private actor CASConflictDiagnosticsRepository: LocalDiagnosticsRepository {

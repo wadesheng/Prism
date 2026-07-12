@@ -18,6 +18,7 @@ struct LocalDiagnosticsSettingsView: View {
     let controller: LocalDiagnosticsController?
     let initializationFailureMessage: String?
     let retryInitialization: () async -> Void
+    let discardUnavailableHistory: () async -> Bool
 
     @State private var showsClearConfirmation = false
     @State private var feedback: String?
@@ -42,10 +43,13 @@ struct LocalDiagnosticsSettingsView: View {
 
             Section("管理") {
                 HStack {
-                    Button("清除诊断历史", role: .destructive) {
+                    Button(
+                        controller == nil ? "清除并重新开始" : "清除诊断历史",
+                        role: .destructive
+                    ) {
                         showsClearConfirmation = true
                     }
-                    .disabled(controller == nil || controller?.isClearing == true)
+                    .disabled(controller?.isClearing == true)
                     Spacer()
                     if controller?.isClearing == true {
                         ProgressView()
@@ -205,9 +209,14 @@ struct LocalDiagnosticsSettingsView: View {
     }
 
     private func clearHistory() async {
-        guard let controller else { return }
         feedback = nil
-        if await controller.clear() {
+        let succeeded: Bool
+        if let controller {
+            succeeded = await controller.clear()
+        } else {
+            succeeded = await discardUnavailableHistory()
+        }
+        if succeeded {
             feedback = "已清除诊断历史并轮换独立密钥。"
         } else {
             feedback = "清除未完成，请解锁 Mac、检查本地存储后重试。"

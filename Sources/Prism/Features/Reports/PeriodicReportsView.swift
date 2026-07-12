@@ -175,7 +175,7 @@ struct PeriodicReportsView: View {
                 at: generatedAt,
                 timeZone: .current
             )
-            await diagnostics?.record(
+            diagnostics?.enqueueRecord(
                 event: .periodicReportGenerated,
                 result: saved ? .succeeded : .failed,
                 failure: saved ? nil : .validationFailed

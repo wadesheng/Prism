@@ -24,7 +24,10 @@ struct SettingsView: View {
             LocalDiagnosticsSettingsView(
                 controller: context.localDiagnosticsController,
                 initializationFailureMessage: context.localDiagnosticsFailureMessage,
-                retryInitialization: { await context.prepareLocalDiagnostics() }
+                retryInitialization: { await context.prepareLocalDiagnostics() },
+                discardUnavailableHistory: {
+                    await context.discardUnavailableLocalDiagnostics()
+                }
             )
             .tabItem { Label("诊断", systemImage: "stethoscope") }
 

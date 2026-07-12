@@ -19,6 +19,7 @@ struct LocalDiagnosticsIntegrationTests {
         )
 
         await context.retry()
+        await manager.waitForEventCount(2)
 
         #expect(context.store === store)
         #expect(await manager.events == [
@@ -43,6 +44,7 @@ struct LocalDiagnosticsIntegrationTests {
         )
 
         await context.retry()
+        await manager.waitForEventCount(2)
 
         #expect(storeCalls == 1)
         #expect(context.failure == .storageUnavailable)
@@ -73,6 +75,10 @@ struct LocalDiagnosticsIntegrationTests {
         ) {
             operationCalls += 1
             return true
+        }
+        await manager.waitForEventCount(3)
+        while context.localDiagnosticsController?.isHistoryIncomplete != true {
+            await Task.yield()
         }
 
         #expect(succeeded)
@@ -168,6 +174,7 @@ private actor IntegrationDiagnosticsManager: LocalDiagnosticsManaging {
     private let failsRecording: Bool
     private var history: LocalDiagnosticsHistory?
     private(set) var events: [IntegrationDiagnosticEvent] = []
+    private var waiters: [(Int, CheckedContinuation<Void, Never>)] = []
 
     init(failsRecording: Bool = false) {
         self.failsRecording = failsRecording
@@ -181,6 +188,9 @@ private actor IntegrationDiagnosticsManager: LocalDiagnosticsManaging {
         failure: LocalDiagnosticFailure?
     ) async -> LocalDiagnosticRecordingOutcome {
         events.append(IntegrationDiagnosticEvent(event, result, failure))
+        let ready = waiters.filter { events.count >= $0.0 }
+        waiters.removeAll { events.count >= $0.0 }
+        ready.forEach { $0.1.resume() }
         if failsRecording { return .failed(.diagnosticWriteFailed) }
         do {
             let revision = (history?.revision ?? -1) + 1
@@ -203,4 +213,9 @@ private actor IntegrationDiagnosticsManager: LocalDiagnosticsManaging {
     }
 
     func clear() async throws { history = nil }
+
+    func waitForEventCount(_ count: Int) async {
+        if events.count >= count { return }
+        await withCheckedContinuation { waiters.append((count, $0)) }
+    }
 }

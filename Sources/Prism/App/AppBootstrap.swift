@@ -264,6 +264,29 @@ enum AppBootstrap {
         )
     }
 
+    static func recoverLocalDiagnosticsRuntime(
+        fileManager: FileManager = .default
+    ) async throws -> LocalDiagnosticsRuntime {
+        guard let applicationSupportURL = fileManager.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let diagnosticsURL = localDiagnosticsURL(applicationSupportURL: applicationSupportURL)
+        let manager = defaultLocalDiagnosticsKeyManager(
+            applicationSupportURL: applicationSupportURL,
+            createIfMissing: false
+        )
+        try await EncryptedLocalDiagnosticsRepository.discardUnrecoverableStorage(
+            fileURL: diagnosticsURL,
+            deleteKey: { try manager.deleteKey() }
+        )
+        return try await makeLocalDiagnosticsRuntime(
+            applicationSupportURL: applicationSupportURL
+        )
+    }
+
     static func makeLocalDiagnosticsRuntime(
         applicationSupportURL: URL,
         keyManager: (any LocalDiagnosticsKeyManaging)? = nil,
@@ -511,6 +534,8 @@ final class SharedAppContext {
         -> AppBootstrap.IntelligenceRuntime
     @ObservationIgnored private let makeLocalDiagnosticsRuntime: @Sendable () async throws
         -> AppBootstrap.LocalDiagnosticsRuntime
+    @ObservationIgnored private let recoverLocalDiagnosticsRuntime: @Sendable () async throws
+        -> AppBootstrap.LocalDiagnosticsRuntime
     @ObservationIgnored private var marketDataRuntime: AppBootstrap.MarketDataRuntime?
     @ObservationIgnored private var marketDataPreparationGeneration: UInt64 = 0
     @ObservationIgnored private var intelligenceRuntime: AppBootstrap.IntelligenceRuntime?
@@ -533,12 +558,17 @@ final class SharedAppContext {
         makeLocalDiagnosticsRuntime: @escaping @Sendable () async throws
             -> AppBootstrap.LocalDiagnosticsRuntime = {
                 try await AppBootstrap.makeLocalDiagnosticsRuntime()
+        },
+        recoverLocalDiagnosticsRuntime: @escaping @Sendable () async throws
+            -> AppBootstrap.LocalDiagnosticsRuntime = {
+                try await AppBootstrap.recoverLocalDiagnosticsRuntime()
         }
     ) {
         self.makeStore = makeStore
         self.makeMarketDataRuntime = makeMarketDataRuntime
         self.makeIntelligenceRuntime = makeIntelligenceRuntime
         self.makeLocalDiagnosticsRuntime = makeLocalDiagnosticsRuntime
+        self.recoverLocalDiagnosticsRuntime = recoverLocalDiagnosticsRuntime
     }
 
     func retry() async {
@@ -658,12 +688,33 @@ final class SharedAppContext {
         }
     }
 
+    func discardUnavailableLocalDiagnostics() async -> Bool {
+        guard localDiagnosticsController == nil,
+              !isPreparingLocalDiagnostics else { return false }
+        isPreparingLocalDiagnostics = true
+        defer { isPreparingLocalDiagnostics = false }
+        do {
+            let runtime = try await recoverLocalDiagnosticsRuntime()
+            let controller = LocalDiagnosticsController(manager: runtime.manager)
+            localDiagnosticsRuntime = runtime
+            localDiagnosticsController = controller
+            localDiagnosticsFailureMessage = nil
+            await controller.load()
+            await recordAppLaunchIfNeeded()
+            return true
+        } catch {
+            localDiagnosticsFailureMessage =
+                "无法清除并重建本地诊断；财务账本仍可正常使用。"
+            return false
+        }
+    }
+
     func recordDiagnostic(
         event: LocalDiagnosticEventCode,
         result: LocalDiagnosticResult,
         failure: LocalDiagnosticFailure?
     ) async {
-        await localDiagnosticsController?.record(
+        localDiagnosticsController?.enqueueRecord(
             event: event,
             result: result,
             failure: failure
@@ -862,7 +913,7 @@ final class SharedAppContext {
     private var diagnosticsRecordingHandler: LocalDiagnosticsRecordingHandler? {
         guard let controller = localDiagnosticsController else { return nil }
         return { [weak controller] event, result, failure in
-            await controller?.record(
+            controller?.enqueueRecord(
                 event: event,
                 result: result,
                 failure: failure
