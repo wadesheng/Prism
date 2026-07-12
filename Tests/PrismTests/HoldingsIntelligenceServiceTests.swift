@@ -67,6 +67,66 @@ struct HoldingsIntelligenceServiceTests {
         #expect(await provider.requestedSourceIDs == ["official.sec.press-releases"])
     }
 
+    @Test("Configured sources replace cached legacy sources and preserve disabled toggles")
+    func reconcilesCachedSourcesToConfiguredSources() async throws {
+        let now = Date(timeIntervalSince1970: 1_783_741_200)
+        let legacySource = try NewsSourceDescriptor(
+            sourceID: "user.rss.legacy",
+            displayName: "Legacy custom feed",
+            feedURL: #require(URL(string: "https://example.com/legacy.xml")),
+            homepageURL: #require(URL(string: "https://example.com")),
+            termsURL: #require(URL(string: "https://example.com/terms")),
+            sourceKind: .userSupplied,
+            languages: ["en"],
+            licenseID: "LEGACY",
+            permittedUse: .personalOnly,
+            attributionText: "Legacy",
+            minimumRefreshSeconds: 21_600,
+            maximumEntriesPerResponse: 50,
+            isEnabled: true
+        )
+        let disabledSEC = try source(OfficialNewsSources.secPress, enabled: false)
+        let cachedState = try IntelligenceState(
+            revision: 0,
+            updatedAt: now.addingTimeInterval(-60),
+            sources: [legacySource, OfficialNewsSources.secPress],
+            snapshot: nil,
+            briefs: [],
+            conditionalStates: [:]
+        )
+        let repository = IntelligenceRepositoryStub(state: cachedState)
+        let provider = SequencedNewsProvider(results: [
+            legacySource.sourceID: [
+                .success(response(sourceItemID: "legacy-1", title: "Legacy", now: now))
+            ],
+            OfficialNewsSources.secPress.sourceID: [
+                .success(response(sourceItemID: "sec-1", title: "SEC", now: now))
+            ],
+            OfficialNewsSources.ecbPress.sourceID: [
+                .success(response(sourceItemID: "ecb-1", title: "ECB", now: now))
+            ]
+        ])
+        let configuredSources = [disabledSEC, OfficialNewsSources.ecbPress]
+        let service = HoldingsIntelligenceService(
+            repository: repository,
+            provider: provider,
+            configuredSources: configuredSources
+        )
+
+        let result = try await service.refresh(
+            exposures: emptyExposureIndex(now: now),
+            timeZone: .gmt,
+            now: now,
+            force: true
+        )
+
+        #expect(await provider.requestedSourceIDs == [OfficialNewsSources.ecbPress.sourceID])
+        #expect(result.state.sources == configuredSources.sorted { $0.sourceID < $1.sourceID })
+        #expect(result.snapshot.sourceResults.first {
+            $0.sourceID == OfficialNewsSources.secPress.sourceID
+        }?.status == .disabled)
+    }
+
     @Test("Validated local narrative is appended as an atomic auditable revision")
     func persistsValidatedNarrativeRevision() async throws {
         let now = Date(timeIntervalSince1970: 1_783_741_200)
@@ -139,11 +199,36 @@ struct HoldingsIntelligenceServiceTests {
             enabledMacroTopics: Set(MacroTopic.allCases)
         )
     }
+
+    private func source(
+        _ source: NewsSourceDescriptor,
+        enabled: Bool
+    ) throws -> NewsSourceDescriptor {
+        try NewsSourceDescriptor(
+            sourceID: source.sourceID,
+            displayName: source.displayName,
+            feedURL: source.feedURL,
+            homepageURL: source.homepageURL,
+            termsURL: source.termsURL,
+            sourceKind: source.sourceKind,
+            languages: source.languages,
+            licenseID: source.licenseID,
+            permittedUse: source.permittedUse,
+            attributionText: source.attributionText,
+            minimumRefreshSeconds: source.minimumRefreshSeconds,
+            maximumEntriesPerResponse: source.maximumEntriesPerResponse,
+            isEnabled: enabled
+        )
+    }
 }
 
 private actor IntelligenceRepositoryStub: IntelligenceRepository {
     private(set) var state: IntelligenceState?
     private(set) var saveCount = 0
+
+    init(state: IntelligenceState? = nil) {
+        self.state = state
+    }
 
     func load() async throws -> IntelligenceState? { state }
 

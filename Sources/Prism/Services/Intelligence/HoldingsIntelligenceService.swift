@@ -125,7 +125,8 @@ public struct HoldingsIntelligenceService: HoldingsIntelligenceRefreshing {
         guard current.map({ now >= $0.updatedAt }) ?? true else {
             throw NewsProviderError.malformedResponse
         }
-        let sources = current?.sources ?? configuredSources
+        let sources = configuredSources
+        let sourceIDs = Set(sources.map(\.sourceID))
         let retainedBriefs = (current?.briefs ?? []).filter {
             $0.generatedAt >= now.addingTimeInterval(
                 -TimeInterval(retentionPolicy.briefRetentionDays) * 86_400
@@ -171,7 +172,9 @@ public struct HoldingsIntelligenceService: HoldingsIntelligenceRefreshing {
         try Task.checkCancellation()
 
         var rawItems = previousRawItems
-        var conditionalStates = current?.conditionalStates ?? [:]
+        var conditionalStates = (current?.conditionalStates ?? [:]).filter {
+            sourceIDs.contains($0.key)
+        }
         for outcome in outcomes {
             if outcome.replacesPriorItems {
                 rawItems.removeAll { $0.sourceID == outcome.sourceID }
@@ -529,8 +532,7 @@ public struct HoldingsIntelligenceService: HoldingsIntelligenceRefreshing {
     }
 
     private func isSourcePermitted(_ source: NewsSourceDescriptor) -> Bool {
-        source.permittedUse == .commercialDisplay
-            || (source.sourceKind == .userSupplied && source.permittedUse == .personalOnly)
+        source.sourceKind == .officialBuiltIn && source.permittedUse == .commercialDisplay
     }
 
     private func rawItems(from snapshot: NewsSnapshot?) -> [NewsItem] {
