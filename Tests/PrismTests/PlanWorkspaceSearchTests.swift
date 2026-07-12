@@ -7,7 +7,7 @@ struct PlanWorkspaceSearchTests {
     @Test("Goal fields expose the title, localized kind, status, and explanation")
     func goalFields() throws {
         let goal = try FinancialGoal(
-            name: "孩子大学教育金",
+            name: "大学储备",
             kind: .education,
             targetAmount: Money(500_000, currency: .cny),
             preparedAmount: Money(80_000, currency: .cny),
@@ -27,8 +27,13 @@ struct PlanWorkspaceSearchTests {
         )
 
         let fields = GoalWorkspaceSearch.fields(item: item, source: goal)
+        let kindLabel = GoalWorkspaceSearch.kindLabel(for: goal)
 
-        #expect(fields == ["孩子大学教育金", "教育", "计划不足", "按当前投入速度无法按期完成。"])
+        #expect(kindLabel == GoalKind.education.displayName)
+        #expect(
+            fields == ["大学储备", kindLabel, "计划不足", "按当前投入速度无法按期完成。"]
+        )
+        #expect(!WorkspaceSearch.matches(query: "教育", fields: [item.name]))
         #expect(WorkspaceSearch.matches(query: "教育", fields: fields))
         #expect(WorkspaceSearch.matches(query: "无法按期", fields: fields))
     }

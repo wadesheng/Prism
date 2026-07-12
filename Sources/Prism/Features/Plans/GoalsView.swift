@@ -129,6 +129,14 @@ struct FinancialGoalsView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.name)
                         .font(.title3.weight(.semibold))
+                    if let source {
+                        Label(
+                            GoalWorkspaceSearch.kindLabel(for: source),
+                            systemImage: "tag"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
                     Text("目标日期 \(item.targetDate.displayText)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -180,13 +188,17 @@ struct FinancialGoalsView: View {
 }
 
 enum GoalWorkspaceSearch {
+    static func kindLabel(for goal: FinancialGoal) -> String {
+        goal.kind.displayName
+    }
+
     static func fields(
         item: GoalAnalysisPresentation,
         source: FinancialGoal?
     ) -> [String] {
         [
             item.name,
-            source?.kind.displayName,
+            source.map(kindLabel),
             item.statusTitle,
             item.explanation,
         ].compactMap { $0 }

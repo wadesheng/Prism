@@ -44,16 +44,18 @@ struct PeriodicReportSearchTests {
         )
 
         let fields = PeriodicReportSearch.fields(for: report)
+        let currencyLabel = PeriodicReportSearch.currencyLabel(for: report)
 
         #expect(fields.contains("季报"))
         #expect(fields.contains("2026-07-01 – 2026-07-11"))
         #expect(fields.contains("部分可用"))
-        #expect(fields.contains("USD"))
+        #expect(currencyLabel == "报告币种 USD")
+        #expect(fields.contains(currencyLabel))
         #expect(fields.contains("修订 17"))
         #expect(WorkspaceSearch.matches(query: "季报", fields: fields))
         #expect(WorkspaceSearch.matches(query: "07-11", fields: fields))
         #expect(WorkspaceSearch.matches(query: "部分可", fields: fields))
-        #expect(WorkspaceSearch.matches(query: "usd", fields: fields))
+        #expect(WorkspaceSearch.matches(query: "报告币种 usd", fields: fields))
         #expect(WorkspaceSearch.matches(query: "修订 17", fields: fields))
     }
 }

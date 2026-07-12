@@ -1,12 +1,16 @@
 import SwiftUI
 
 enum PeriodicReportSearch {
+    static func currencyLabel(for report: PeriodicReport) -> String {
+        "报告币种 \(report.reportingCurrency.isoCode)"
+    }
+
     static func fields(for report: PeriodicReport) -> [String] {
         [
             report.kind.title,
             report.period.displayText,
             report.status.title,
-            report.reportingCurrency.isoCode,
+            currencyLabel(for: report),
             "修订 \(report.sourceLedgerRevision)"
         ]
     }
@@ -180,6 +184,7 @@ struct PeriodicReportsView: View {
     private var reportList: some View {
         List(selection: $selectedReportID) {
             ForEach(reports) { report in
+                let currencyLabel = PeriodicReportSearch.currencyLabel(for: report)
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Label(report.kind.title, systemImage: report.kind.systemImage)
@@ -195,7 +200,13 @@ struct PeriodicReportsView: View {
                     Text(report.status.title)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(report.status.tint)
-                    Text("修订 \(report.sourceLedgerRevision) · \(report.generatedAt.formatted(date: .abbreviated, time: .shortened))")
+                    Text(
+                        "\(currencyLabel) · 修订 \(report.sourceLedgerRevision) · "
+                            + report.generatedAt.formatted(
+                                date: .abbreviated,
+                                time: .shortened
+                            )
+                    )
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
