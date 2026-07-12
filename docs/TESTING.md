@@ -14,16 +14,36 @@ git diff --check
 
 ## 崩溃面与并发安全门禁
 
-2026-07-11 在 M4 / 48 GB、arm64 macOS 上以独立构建目录完成两次全量动态检查：
+2026-07-12 在 M4 / 48 GB、arm64 macOS 上以独立构建目录完成两次全量动态检查：
 
 ```bash
 swift test --scratch-path .build-asan --sanitize address
 swift test --scratch-path .build-tsan --sanitize thread
 ```
 
-Address Sanitizer 与 Thread Sanitizer 均为 689 项测试、76 个套件、零失败；运行期间没有报告越界访问、释放后使用、堆栈/堆内存错误或数据竞争。覆盖范围包含加密 SQLite、跨实例 CAS、市场/情报控制器调度、加密缓存、提醒、备份恢复、周期报告和行动计划。
+Address Sanitizer 与 Thread Sanitizer 均为 730 项测试、83 个套件、零失败；运行期间没有报告越界访问、释放后使用、堆栈/堆内存错误或数据竞争。覆盖范围包含加密 SQLite、跨实例 CAS、开发密钥创建锁、诊断密钥轮换与初始化交错、市场/情报控制器调度、四类独立加密存储、提醒、备份恢复、周期报告、行动计划和本地诊断。
 
 Sanitizer 结果只证明测试已执行路径没有触发其可检测的问题，不代表不存在逻辑错误，也不能替代长时间运行、低磁盘空间、系统休眠唤醒、真实 Keychain、UI 或签名包验收。新增并发、C API/unsafe 内存或持久化边界后必须重新运行对应 sanitizer。
+
+## 双层本地诊断门禁
+
+| 类别 | 要求 |
+| --- | --- |
+| Current Mac only | `diagnostics.enc` 位于构建隔离的 Application Support 根目录；独立密钥为 `WhenUnlockedThisDeviceOnly` 且不可同步 |
+| Data minimization | 只接受固定事件、结果、失败分类、时间和版本；不接受金额、持仓、标的、账户、路径、自由文本或原始错误 |
+| Confidentiality/integrity | ChaChaPoly、认证版本头、256 KiB 上限、owner-only 权限、跨实例 CAS 与原子替换；错误密钥、篡改和截断 fail closed |
+| Retention/UI | 最近 100 条；设置页只读，无复制、分享或导出；清除后删除文件并轮换独立密钥 |
+| Non-authoritative | 诊断失败不得回滚、重试或改变财务操作；界面明确显示记录不完整 |
+| Isolation | `.prismbackup`、完整 JSON/CSV 和单份报告 Markdown 不含诊断；完整删除覆盖诊断文件与第五个精确 Keychain 服务 |
+
+2026-07-12 当次证据：Debug、Release、ASan 与 TSan 均为 730 项测试、83 个套件、零失败；官方五进程性能门禁通过。arm64-only 本地 Release 包通过严格 ad-hoc Hardened Runtime 签名校验并保持进程运行。实时统一日志捕获到 `app_launched`、`ledger_opened`、`market_data_refreshed` 和 `daily_brief_generated`，每条只包含固定事件码、结果与 `failure=none`。桌面控制桥读取 Prism 窗口时关闭，未形成可复核的 Settings 截图和交互证据，因此视觉门禁仍未完成。
+
+专项命令：
+
+```bash
+swift test --filter 'LocalDiagnosticRecordTests|LocalDiagnosticsKeyProviderTests|EncryptedLocalDiagnosticsRepositoryTests'
+swift test --filter 'LocalDiagnosticsControllerTests|LocalDiagnosticsPresentationTests|LocalDiagnosticsIntegrationTests'
+```
 
 ## CSV 资产快照导入门禁
 
@@ -181,7 +201,7 @@ swift test --filter 'FinancialReminderEngineTests|ReminderNotificationTests|Laun
 | Codable | 输入和派生结果往返编码不变；任何公式版本或派生字段篡改必须失败 |
 | Migration | schema 2 且无分析输入的旧密文延迟迁移；更旧、未知或损坏 schema 失败关闭 |
 | Privacy | 数据文件 owner-only，无明文 sidecar，Keychain 密钥为 when-unlocked device-only |
-| Complete deletion | 输入精确短语后停止调度并释放存储；只删除构建隔离的 Application Support 目录、Prism 偏好域、四个精确 Keychain 服务及 Prism 通知/登录项；外部导出不受影响；部分失败必须可见且可重试 |
+| Complete deletion | 输入精确短语后停止调度并释放存储；只删除构建隔离的 Application Support 目录、Prism 偏好域、五个精确 Keychain 服务及 Prism 通知/登录项；外部导出不受影响；部分失败必须可见且可重试 |
 | Product scope | 不得生成银行/券商直连、自动交易、具体证券推荐、税务申报或家庭多成员能力 |
 
 ## 性能基准

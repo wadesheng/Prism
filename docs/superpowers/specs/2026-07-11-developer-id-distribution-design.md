@@ -34,7 +34,7 @@ Prism 首发采用 Developer ID Application 签名、公证和 stapling，通过
 
 Developer ID 发行包只签入 `com.apple.application-identifier` 与 `com.apple.developer.team-identifier`。二者从调用方提供且通过校验的 Developer ID provisioning profile 生成，profile 嵌入 app；仓库不硬编码 Team ID。macOS Data Protection Keychain 使用签名身份形成默认私有访问组，因此发行包没有 profile 或这两个 entitlement 时必须 fail closed。发行包不启用 App Sandbox，也不授予 JIT、禁用库验证、调试附加、摄像头、麦克风、位置、Apple Events、Keychain 共享组或其他能力。
 
-所有正式发行 Keychain 操作明确使用 Data Protection Keychain、禁止 iCloud 同步并在后台执行；读取禁止隐式认证界面，不能访问时返回类型化错误。ad-hoc 签名无法获得 profile 授权的 Data Protection Keychain 访问组，因此只有真实签名模式显式定义 `PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN`。普通 Debug、测试和 `--local` 把账本与缓存隔离在 `Application Support/Prism Development`，并为三类存储分别使用 owner-only 开发密钥文件；目录必须为 `0700`、密钥文件必须为 `0600`，拒绝符号链接、错误属主、宽松权限和异常长度。开发模式不把 Provider API Key 写入文件，仍通过 Data Protection Keychain 快速失败。该模式仅供开发与本机启动验证，绝不能作为发行产物或正式安全验收替代品。
+所有正式发行 Keychain 操作明确使用 Data Protection Keychain、禁止 iCloud 同步并在后台执行；读取禁止隐式认证界面，不能访问时返回类型化错误。ad-hoc 签名无法获得 profile 授权的 Data Protection Keychain 访问组，因此只有真实签名模式显式定义 `PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN`。普通 Debug、测试和 `--local` 把账本与缓存隔离在 `Application Support/Prism Development`，并为账本、行情缓存、资讯缓存和本地诊断四类存储分别使用 owner-only 开发密钥文件；目录必须为 `0700`、密钥文件必须为 `0600`，拒绝符号链接、错误属主、宽松权限和异常长度。开发模式不把 Provider API Key 写入文件，仍通过 Data Protection Keychain 快速失败。该模式仅供开发与本机启动验证，绝不能作为发行产物或正式安全验收替代品。
 
 本地模式用空 entitlement 的 ad-hoc 签名配合 Hardened Runtime；发行模式必须由调用方提供 `Developer ID Application` identity 和匹配 `com.wadesheng.Prism` 的 Developer ID provisioning profile，并要求安全时间戳。脚本解码 profile，验证有效期、macOS Platform、`ProvisionsAllDevices`、标识匹配以及实际签名 leaf certificate 位于 `DeveloperCertificates` 后生成临时 entitlement，退出即删除。脚本不得把证书名称、Apple ID、Team ID、profile 内容、app-specific password 或 API key 写入仓库。
 

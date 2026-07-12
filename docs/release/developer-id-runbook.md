@@ -12,7 +12,7 @@
 
 所有产物位于 `dist/release/`，主二进制仅包含 Apple Silicon `arm64`，不支持 Intel Mac。脚本不会读取或保存 Apple ID、密码、私钥或 API key。
 
-当前 `0.1.0` 是首个商业发行格式。`--local` 与普通开发构建使用隔离的 `Application Support/Prism Development` 数据目录，以及三个权限严格的本地开发密钥文件；Provider API Key 仍不允许落入文件。Developer ID 发行包使用 `Application Support/Prism` 与 Apple 推荐的 Data Protection Keychain，要求签名中的 application/team identifier 由嵌入的 Developer ID provisioning profile 授权。两类数据不会自动互相读取或迁移。早期开发包曾使用传统本机 Keychain；若需要保留其数据，应先使用创建该数据的旧开发包完成受控导出。不得通过清空目录伪造迁移成功。
+当前 `0.1.0` 是首个商业发行格式。`--local` 与普通开发构建使用隔离的 `Application Support/Prism Development` 数据目录，以及账本、行情缓存、资讯缓存和本地诊断四个权限严格的开发密钥文件；Provider API Key 仍不允许落入文件。Developer ID 发行包使用 `Application Support/Prism` 与 Apple 推荐的 Data Protection Keychain，要求签名中的 application/team identifier 由嵌入的 Developer ID provisioning profile 授权。两类数据不会自动互相读取或迁移。早期开发包曾使用传统本机 Keychain；若需要保留其数据，应先使用创建该数据的旧开发包完成受控导出。不得通过清空目录伪造迁移成功。
 
 ## 2. 准备签名 identity
 

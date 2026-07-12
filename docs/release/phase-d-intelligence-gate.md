@@ -51,6 +51,7 @@
 - [x] Ollama 只允许 HTTP loopback，不发现 LAN 服务，不存在 OpenAI 或其他云端回退。
 - [x] 本地模型输出经过 Schema、引用/指标和禁止具体证券建议三层守卫；失败输出不进入简报。
 - [x] 情报缓存使用独立 Keychain 密钥、ChaChaPoly、SHA-256 密文指纹、owner-only 权限与跨实例 CAS 锁；清除操作不影响账本和行情缓存。
+- [x] 双层本地诊断仅保存在当前 Mac：固定统一日志事件 + 独立加密 `diagnostics.enc`；最近 100 条、无复制/分享/导出，且备份和可读导出均排除诊断。
 - [ ] 发行当天重新复核所有启用来源条款、端点与 User-Agent 联系方式。
 - [ ] 独立安全审查确认没有硬编码密钥、隐蔽抓取、明文情报或云端回退。
 
@@ -64,9 +65,10 @@
 - [x] 缓存损坏先显示错误，只有显式操作才允许重建；用户清除后仓库可继续保存。
 - [x] 离线、部分失败、过期关系、未授权来源与本地 AI 不可用均有显式降级状态。
 - [x] 独立代码审查无 Critical 或 Important 发现。
-- [x] arm64 全量 689 项测试分别通过 Address Sanitizer 与 Thread Sanitizer，未报告内存错误或数据竞争；该证据不替代长期运行与人工 UI 验收。
+- [x] arm64 全量 730 项测试、83 个套件分别通过 Address Sanitizer 与 Thread Sanitizer，未报告内存错误或数据竞争；该证据不替代长期运行与人工 UI 验收。
 - [x] 原创 App 图标、版本号、公开支持入口、隐私政策与 EULA 草案已纳入仓库。
 - [x] 本地 arm64-only ad-hoc Release 包已验证 Hardened Runtime、严格签名、空 entitlement、精确包内容和完整版本元数据；该模式隔离使用 `Prism Development` 数据目录与 owner-only 开发密钥文件，不作为正式安全验收。
+- [x] 2026-07-12 本地发行包真实进程保持运行；实时统一日志捕获到启动、账本、行情和日报固定事件，未出现业务字段。桌面控制桥读取窗口时关闭，因此 Settings 视觉/交互项仍未勾选。
 - [x] 正式代码路径的 Data Protection Keychain 查询禁止隐式交互并在后台执行；API Key 与账本/缓存密钥采用相同策略。
 - [ ] Developer ID profile 已嵌入且授权 application/team identifier，并在干净 Mac 完成 Data Protection Keychain 新建、重启读取与删除 smoke test。
 - [ ] 发行方已完成隐私政策、EULA、法律主体和公开 URL 的最终法律审阅。
