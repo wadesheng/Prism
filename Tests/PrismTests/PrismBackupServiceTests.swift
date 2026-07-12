@@ -7,7 +7,8 @@ struct PrismBackupServiceTests {
     private let passphrase = "correct horse battery staple"
 
     @Test("Round-trips a complete validated ledger snapshot")
-    func roundTrip() throws {
+    @MainActor
+    func roundTrip() async throws {
         let snapshot = try makeSnapshot()
         let exportedAt = Date(timeIntervalSince1970: 1_800_000_000)
         let service = PrismBackupService(iterations: 100_000)
@@ -22,6 +23,20 @@ struct PrismBackupServiceTests {
         #expect(payload.version == 1)
         #expect(payload.exportedAt == exportedAt)
         #expect(payload.snapshot == snapshot)
+        let openedValuation = try #require(payload.snapshot.portfolio.valuations.first)
+        #expect(openedValuation.method == .appraisal)
+        #expect(openedValuation.source == "独立评估机构")
+        #expect(openedValuation.note == "现场复核：保守采用快速变现口径")
+
+        let repository = InMemoryLedgerRepository(snapshot: try emptySnapshot())
+        let store = AppStore(repository: repository)
+        await store.load()
+        #expect(await store.restoreLedger(from: payload.snapshot))
+        let restoredValuation = try #require(store.snapshot?.portfolio.valuations.first)
+        #expect(restoredValuation.method == .appraisal)
+        #expect(restoredValuation.source == "独立评估机构")
+        #expect(restoredValuation.note == "现场复核：保守采用快速变现口径")
+        #expect(!data.contains(Data("现场复核：保守采用快速变现口径".utf8)))
         #expect(!data.contains(Data("应急储备".utf8)))
         #expect(!data.contains(Data("房屋贷款".utf8)))
         #expect(!data.contains(Data("应急金目标".utf8)))
@@ -207,8 +222,9 @@ struct PrismBackupServiceTests {
             assetID: assetID,
             value: Money(20_500, currency: .cny),
             asOf: Date(timeIntervalSince1970: 1_700_000_000),
-            source: "手动录入",
-            method: .manual
+            source: "独立评估机构",
+            method: .appraisal,
+            note: "现场复核：保守采用快速变现口径"
         )
         let liability = try Liability(
             id: UUID(uuidString: "20000000-0000-0000-0000-000000000002")!,
@@ -254,6 +270,19 @@ struct PrismBackupServiceTests {
             analysisInputState: analysisInputState,
             revision: 7,
             updatedAt: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+    }
+
+    private func emptySnapshot() throws -> LedgerSnapshot {
+        try LedgerSnapshot(
+            portfolio: Portfolio(),
+            exchangeRateBook: ExchangeRateBook(
+                rates: [],
+                snapshotDate: Date(timeIntervalSince1970: 1_600_000_000)
+            ),
+            reportingCurrency: .cny,
+            revision: 0,
+            updatedAt: Date(timeIntervalSince1970: 1_600_000_000)
         )
     }
 }

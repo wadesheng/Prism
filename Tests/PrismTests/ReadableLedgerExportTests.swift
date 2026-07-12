@@ -19,9 +19,14 @@ struct ReadableLedgerExportTests {
         #expect(envelope.formatVersion == 1)
         #expect(envelope.exportedAt == exportedAt)
         #expect(envelope.snapshot == snapshot)
+        let exportedValuation = try #require(envelope.snapshot.portfolio.valuations.first)
+        #expect(exportedValuation.method == .appraisal)
+        #expect(exportedValuation.source == "独立评估机构")
+        #expect(exportedValuation.note == "估值备注：折价情景已复核")
         let text = try #require(String(data: first, encoding: .utf8))
         #expect(text.contains("\"format\" : \"Prism Readable Ledger Export\""))
         #expect(text.contains("资产, \\\"安全\\\""))
+        #expect(text.contains("估值备注：折价情景已复核"))
         #expect(!text.localizedCaseInsensitiveContains("apiKey"))
         #expect(!text.contains("/Users/"))
     }
@@ -42,7 +47,13 @@ struct ReadableLedgerExportTests {
         #expect(records[3].fields[7] == "125.50")
         #expect(records[4].fields[3] == "信用卡")
         let details = Data(records[5].fields[18].utf8)
-        #expect(try ReadableLedgerExportService().decodeSnapshotJSON(details) == snapshot)
+        let decodedSnapshot = try ReadableLedgerExportService().decodeSnapshotJSON(details)
+        #expect(decodedSnapshot == snapshot)
+        let exportedValuation = try #require(decodedSnapshot.portfolio.valuations.first)
+        #expect(exportedValuation.method == .appraisal)
+        #expect(exportedValuation.source == "独立评估机构")
+        #expect(exportedValuation.note == "估值备注：折价情景已复核")
+        #expect(text.contains("估值备注：折价情景已复核"))
         #expect(text.contains("\r\n"))
     }
 
@@ -116,8 +127,9 @@ struct ReadableLedgerExportTests {
                 assetID: asset.id,
                 value: Money(100, currency: .cny),
                 asOf: Date(timeIntervalSince1970: 1_700_000_000.123),
-                source: "手动",
-                method: .manual
+                source: "独立评估机构",
+                method: .appraisal,
+                note: "估值备注：折价情景已复核"
             ),
             try Valuation(
                 id: UUID(uuidString: "91000000-0000-0000-0000-000000000003")!,

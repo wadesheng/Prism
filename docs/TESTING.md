@@ -126,6 +126,7 @@ swift test --filter 'SettingsTests|AppStoreTests.onboardingConfigurationIsAtomic
 | Import boundary | 只接受普通非符号链接文件，读取上限 64 MiB；解密后先展示摘要，显式确认前不可得到可恢复 snapshot |
 | Atomic restore | 导入 revision/timestamp 不成为本地 CAS 身份；恢复只生成 `current + 1`，保存失败、并发和溢出保持当前账本不变 |
 | Scope | 包含账本、汇率、分析输入、导入审计、周期报告历史和行动计划历史；不包含缓存、Provider API Key、资讯或应用偏好 |
+| Valuation evidence | appraisal 方式、来源和备注必须经 seal/open/restore 精确保留；加密备份本体不得出现备注明文 |
 
 专项命令：
 
@@ -142,6 +143,7 @@ swift test --filter 'AppStoreTests.restore|AppStoreTests.concurrentRestore'
 | --- | --- |
 | Complete JSON | 版本化 envelope、排序键、毫秒级 ISO 8601 时间；解码后必须与完整 `LedgerSnapshot` 相等 |
 | Complete CSV | 资产、全部估值和负债为表格行；`completeSnapshot.detailsJSON` 必须精确还原完整账本 |
+| Valuation evidence | JSON 解码及 CSV `completeSnapshot.detailsJSON` 解码后，估值方式、来源和备注必须精确保留 |
 | Spreadsheet safety | RFC 4180、UTF-8、CRLF；`= + - @` 及前导空白变体不得成为电子表格公式 |
 | Privacy | 只接受 `LedgerSnapshot` 输入；不得包含缓存、API Key、偏好或完整本地路径 |
 | Product truth | 明确标示 JSON/CSV 为未加密明文，且不可替代 `.prismbackup` 恢复文件 |
@@ -151,6 +153,26 @@ swift test --filter 'AppStoreTests.restore|AppStoreTests.concurrentRestore'
 ```bash
 swift test --filter ReadableLedgerExportTests
 ```
+
+## 估值证据专项门禁
+
+| 类别 | 要求 |
+| --- | --- |
+| Editable evidence | 资产编辑器允许选择估值方式、填写非空来源及最多 4,096 UTF-8 字节的可选备注 |
+| Read-only history | 资产估值历史按既有稳定顺序展示方式、来源和备注，不提供历史修改入口 |
+| Persistence | 加密账本重开、`.prismbackup` seal/open/restore、完整 JSON 和 CSV `completeSnapshot.detailsJSON` 均精确保留方式、来源和备注 |
+| Confidentiality truth | 加密账本与 `.prismbackup` 不得出现备注明文；普通 JSON/CSV 按产品定义是未加密明文，不适用该断言 |
+| Visual gate | 本轮截图验收暂缓；未完成视觉验收不得据此放行商业发布 |
+
+专项命令：
+
+```bash
+swift test --filter 'PortfolioTests|EncryptedSQLiteLedgerRepositoryTests'
+swift test --filter 'AssetEditorDraftTests|AssetValuationHistoryPresentationTests'
+swift test --filter 'PrismBackupServiceTests|ReadableLedgerExportTests'
+```
+
+2026-07-12 当前树证据：备份与可读导出联合专项为 10 项测试、2 个套件、零失败；全量 `swift test` 为 762 项测试、87 个套件、零失败。截图验收仍暂缓，因此本证据不声称视觉验收完成，也不据此放行商业发布。
 
 ## 周期报告中心门禁
 
