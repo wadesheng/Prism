@@ -12,9 +12,19 @@ git diff --check
 
 `swift test` 覆盖金额与汇率、加密 SQLite 账本、CAS 并发写入、旧账本迁移、PBKDF2 + ChaChaPoly 加密备份/恢复、财务健康、持仓盈亏、收益率、风险、目标投影、再平衡、压力测试、版本化报告、行动计划/复盘和展示模型。
 
-## GitHub Actions 远端验收（开放）
+## GitHub Actions 远端验收（已验证）
 
-当前未执行远端验证；没有可引用的 Actions run、URL 或远端证据，本节保持开放。实际运行后应记录提交 SHA、工作流链接、job 结果和失败日志摘要，不得以本地结果冒充远端通过。
+2026-07-13 已完成从 PR 合入、`master` 全量 CI、内部 Release 到重复版本 fail-closed 的真实远端验收。以下链接和标识均来自 GitHub 远端状态，不以本地结果替代 Actions 证据。
+
+### 治理与主分支 CI
+
+| 变更 | Pull Request | 合入后的 `master` CI | 结果 |
+| --- | --- | --- | --- |
+| 仓库治理、CI 与内部 Release 基线 | [#1](https://github.com/wadesheng/Prism/pull/1) | [29233865508](https://github.com/wadesheng/Prism/actions/runs/29233865508) | 成功 |
+| 私有仓库 tag/Release 检查改为认证 API | [#2](https://github.com/wadesheng/Prism/pull/2) | [29237013970](https://github.com/wadesheng/Prism/actions/runs/29237013970) | 成功 |
+| 方案 A：精确提交 CI 门禁与 Release 专项测试 | [#3](https://github.com/wadesheng/Prism/pull/3) | [29244635549](https://github.com/wadesheng/Prism/actions/runs/29244635549) | 成功 |
+
+最终 `master` 提交为 `256eb687a778b5cb3b9bb431c43bd6c172cf2f3d`。run 29244635549 的 `arm64-release` 与 `master-pr-association` 两个 job 均成功；其中全量 Release 测试为 **967 项测试、108 个套件、零失败**，arm64 构建检查通过。
 
 CI 在以 `master` 为目标的 Pull Request、`master` push 和手工触发时运行。稳定 job 名及预期如下：
 
@@ -32,13 +42,31 @@ gh run list --workflow ci.yml --branch master
 
 如果当前分支已经关联目标 Pull Request，也可以省略 `<PR-number-or-URL>`，直接运行 `gh pr checks --watch --fail-fast`。
 
-内部 Release 只能对 `master` 手工运行。工作流输入为 `version`、`release_notes` 和 `prerelease`。触发前先通过 PR 更新并合入 `Distribution/Info.plist`，确认输入 `version` 与 `CFBundleShortVersionString` 一致且不带 `v`。以下只是一条 `prerelease` 示例，不是已执行证据：
+内部 Release 只能对 `master` 手工运行。工作流输入为 `version`、`release_notes` 和 `prerelease`。触发前先通过 PR 更新并合入 `Distribution/Info.plist`，确认输入 `version` 与 `CFBundleShortVersionString` 一致且不带 `v`。标准 `prerelease` 命令如下：
 
 ```bash
 gh workflow run release.yml --ref master -f version=0.1.0 -f prerelease=true
 ```
 
-示例刻意省略可选 `release_notes`。如需填写，先在本地审阅内容，只提交非敏感的内部说明；不要包含密钥、凭据、真实财务数据或未经信任的 shell 展开文本。
+`v0.1.0` 现已存在，原样重跑此示例会按设计失败；新版本必须先经 PR 更新版本文件，再替换命令中的 `version`。示例刻意省略可选 `release_notes`。如需填写，先在本地审阅内容，只提交非敏感的内部说明；不要包含密钥、凭据、真实财务数据或未经信任的 shell 展开文本。
+
+### 历史失败与方案 A 收口
+
+| Release run | 结果 | 远端副作用 |
+| --- | --- | --- |
+| [29234271942](https://github.com/wadesheng/Prism/actions/runs/29234271942) | metadata 阶段访问私有仓库 tag 时认证失败 | 未创建 tag 或 Release |
+| [29237059893](https://github.com/wadesheng/Prism/actions/runs/29237059893)，attempt 1/2 | 两次均在全量测试的 `EncryptedSQLiteLedgerRepositoryTests` 并发 first-open 场景触发 `corruptState`；966/967 通过 | 两次均未创建 tag 或 Release |
+
+方案 A 不把失败的 Release 全量测试误当成通过：Release 必须先找到与待发布 `master` **精确 SHA** 对应的成功 `push` CI，再运行发布契约和分发专项测试。最终 [Release run 29245292726](https://github.com/wadesheng/Prism/actions/runs/29245292726) 成功；精确 SHA 门禁唯一接受并记录了 run 29244635549。`GitHubAutomationArchitectureTests` 6 项、`DistributionArchitectureTests` 9 项均通过，metadata、CI 门禁、专项测试、打包、解压验证、Actions artifact 上传和 GitHub Release 发布步骤全部成功。
+
+### `v0.1.0` 产物证据
+
+- Release：[Prism v0.1.0](https://github.com/wadesheng/Prism/releases/tag/v0.1.0)，release ID `353105059`，prerelease 为 `true`、draft 为 `false`；tag `v0.1.0` 精确指向 `256eb687a778b5cb3b9bb431c43bd6c172cf2f3d`。
+- GitHub Release asset：ID `475404227`，`Prism-0.1.0-1.zip`，`7,105,557` bytes，SHA-256 `cb9256a7cdfcc1a7515a7bb100abc66bfb264d50a0681350ed9d8f94894f67bc`。
+- GitHub Actions artifact：`Prism-0.1.0-1-arm64-internal`，ID `8277332018`，`7,061,608` bytes，digest `sha256:0cf6be8c93165d71de10d8074aad6c803c9eebdaa63130dc878a398733a7c4a2`。Actions artifact 是保留 30 天的工作流产物，与上面的长期 Release asset 是两个独立对象，大小与摘要不应混用。
+- 对 Release asset 的独立下载验证使用标准 `unzip` 成功；归档中只有一个 `Prism.app`，没有路径穿越、AppleDouble 或符号链接条目。`verify_release_bundle.sh --local`、严格 codesign 检查均通过，Mach-O 架构精确为 `arm64`；签名是 ad-hoc 且启用 Hardened Runtime。
+
+[重复版本 run 29246032779](https://github.com/wadesheng/Prism/actions/runs/29246032779) 在 metadata 阶段因 tag 已存在而失败，CI 门禁及后续测试、打包、上传、发布步骤全部跳过。复核后原 tag、Release、draft/prerelease 状态、asset ID、大小和 SHA-256 均未变化，证明重复 version fail-closed，没有覆盖既有产物。
 
 Release 的 metadata 阶段先检查版本、tag 与既有 Release。重复 version 必须 fail-closed，不得覆盖既有 tag、Release 或附件。成功路径生成 `v<version>` tag 和 arm64 ad-hoc 内部 ZIP；它是非 Developer ID、未 notarized 的内部测试产物，不是商业发行证据。若工作流报告可能部分失败，必须人工核对远端 tag、Release 的 draft/prerelease 状态及附件；调查完成前不得移动 tag，也不要假设自动清理已经发生。
 
