@@ -1,0 +1,257 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version from Distribution/Info.plist
+        required: true
+        type: string
+      release_notes:
+        description: Optional internal release notes
+        required: false
+        type: string
+      prerelease:
+        description: Publish as a prerelease
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  internal-release:
+    name: internal-release
+    runs-on: macos-15
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - name: Check out master
+        # v7.0.0
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - name: Select Swift 6.2+ toolchain
+        run: |
+          set -euo pipefail
+
+          version_is_greater() {
+            local candidate="$1"
+            local current="$2"
+            local IFS=.
+            local -a candidate_parts current_parts
+            local count index candidate_part current_part
+            read -ra candidate_parts <<< "$candidate"
+            read -ra current_parts <<< "$current"
+            if (( ${#candidate_parts[@]} > ${#current_parts[@]} )); then
+              count=${#candidate_parts[@]}
+            else
+              count=${#current_parts[@]}
+            fi
+            for (( index = 0; index < count; index++ )); do
+              candidate_part="${candidate_parts[index]:-0}"
+              current_part="${current_parts[index]:-0}"
+              if (( 10#$candidate_part > 10#$current_part )); then
+                return 0
+              fi
+              if (( 10#$candidate_part < 10#$current_part )); then
+                return 1
+              fi
+            done
+            return 1
+          }
+
+          shopt -s nullglob
+          XCODE_CANDIDATES=(/Applications/Xcode_26*.app)
+          if (( ${#XCODE_CANDIDATES[@]} == 0 )); then
+            echo "::error::No Xcode 26 installation is available"
+            exit 1
+          fi
+
+          SELECTED_XCODE=""
+          SELECTED_VERSION=""
+          for candidate in "${XCODE_CANDIDATES[@]}"; do
+            version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$candidate/Contents/Info.plist")"
+            if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+              echo "Ignoring Xcode with non-numeric version: $candidate ($version)"
+              continue
+            fi
+            if [[ -z "$SELECTED_VERSION" ]] || version_is_greater "$version" "$SELECTED_VERSION"; then
+              SELECTED_XCODE="$candidate"
+              SELECTED_VERSION="$version"
+            fi
+          done
+          if [[ -z "$SELECTED_XCODE" ]]; then
+            echo "::error::No compatible Xcode 26 installation was found"
+            exit 1
+          fi
+
+          sudo xcode-select -s "$SELECTED_XCODE/Contents/Developer"
+          SWIFT_OUTPUT="$(swift --version)"
+          echo "$SWIFT_OUTPUT"
+          SWIFT_VERSION="$(sed -nE 's/.*Swift version ([0-9]+)\.([0-9]+).*/\1 \2/p' <<< "$SWIFT_OUTPUT")"
+          if [[ -z "$SWIFT_VERSION" ]]; then
+            echo "::error::Unable to determine the selected Swift version"
+            exit 1
+          fi
+          read -r SWIFT_MAJOR SWIFT_MINOR <<< "$SWIFT_VERSION"
+          if (( SWIFT_MAJOR < 6 || (SWIFT_MAJOR == 6 && SWIFT_MINOR < 2) )); then
+            echo "::error::Swift 6.2 or newer is required; selected $SWIFT_OUTPUT"
+            exit 1
+          fi
+          xcodebuild -version
+
+      - name: Validate release metadata and availability
+        id: metadata
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          VERSION="$INPUT_VERSION"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]; then
+            echo "::error::version must be a SemVer value without a v prefix or whitespace"
+            exit 1
+          fi
+
+          PLIST_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Distribution/Info.plist)"
+          BUILD_NUMBER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Distribution/Info.plist)"
+          if [[ "$PLIST_VERSION" != "$VERSION" ]]; then
+            echo "::error::version does not match CFBundleShortVersionString ($PLIST_VERSION)"
+            exit 1
+          fi
+          if [[ ! "$BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::CFBundleVersion must be a positive integer"
+            exit 1
+          fi
+
+          TAG="v$VERSION"
+          set +e
+          git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1
+          TAG_STATUS=$?
+          set -e
+          case "$TAG_STATUS" in
+            0)
+              echo "::error::tag refs/tags/$TAG already exists"
+              exit 1
+              ;;
+            2)
+              ;;
+            *)
+              echo "::error::unable to verify whether refs/tags/$TAG exists"
+              exit 1
+              ;;
+          esac
+
+          RELEASE_RESPONSE="$(mktemp "$RUNNER_TEMP/prism-release-api.XXXXXX")"
+          set +e
+          gh api --include "/repos/$GITHUB_REPOSITORY/releases/tags/$TAG" >"$RELEASE_RESPONSE" 2>&1
+          RELEASE_STATUS=$?
+          set -e
+          if (( RELEASE_STATUS == 0 )); then
+            echo "::error::release $TAG already exists"
+            exit 1
+          fi
+          if ! grep -Eq '^HTTP/[0-9.]+ 404 ' "$RELEASE_RESPONSE"; then
+            cat "$RELEASE_RESPONSE" >&2
+            echo "::error::release availability check failed; only HTTP 404 means absent"
+            exit 1
+          fi
+
+          MASTER_SHA="$(git rev-parse HEAD)"
+          if [[ ! "$MASTER_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::unable to resolve the checked-out master SHA"
+            exit 1
+          fi
+          ARCHIVE="dist/release/Prism-$VERSION-$BUILD_NUMBER.zip"
+          {
+            printf 'version=%s\n' "$VERSION"
+            printf 'build=%s\n' "$BUILD_NUMBER"
+            printf 'tag=%s\n' "$TAG"
+            printf 'master_sha=%s\n' "$MASTER_SHA"
+            printf 'archive=%s\n' "$ARCHIVE"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Run Release tests
+        run: |
+          set -euo pipefail
+          swift test -c release
+
+      - name: Package ad-hoc arm64 release
+        run: |
+          set -euo pipefail
+          ./script/package_release.sh --local
+
+      - name: Extract and verify archive
+        env:
+          ARCHIVE: ${{ steps.metadata.outputs.archive }}
+        run: |
+          set -euo pipefail
+          test -s "$ARCHIVE"
+          EXTRACT_DIR="$(mktemp -d "$RUNNER_TEMP/prism-release.XXXXXX")"
+          unzip -q "$ARCHIVE" -d "$EXTRACT_DIR"
+          APP="$EXTRACT_DIR/Prism.app"
+          ./script/verify_release_bundle.sh --local "$APP"
+          ARCHITECTURES="$(lipo -archs "$APP/Contents/MacOS/Prism")"
+          test "$ARCHITECTURES" = "arm64"
+
+      - name: Upload internal archive
+        # v7.0.1
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Prism-${{ steps.metadata.outputs.version }}-${{ steps.metadata.outputs.build }}-arm64-internal
+          path: ${{ steps.metadata.outputs.archive }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Create and verify GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          ARCHIVE: ${{ steps.metadata.outputs.archive }}
+          TAG: ${{ steps.metadata.outputs.tag }}
+          MASTER_SHA: ${{ steps.metadata.outputs.master_sha }}
+        run: |
+          set -euo pipefail
+
+          WARNING='⚠️ 未经过 Developer ID 签名和 Apple notarization'
+          RELEASE_ARGS=(
+            gh release create "$TAG" "$ARCHIVE"
+            --repo "$GITHUB_REPOSITORY"
+            --target "$MASTER_SHA"
+            --title "Prism $TAG"
+          )
+          if [[ -n "$RELEASE_NOTES" ]]; then
+            NOTES_FILE="$(mktemp "$RUNNER_TEMP/prism-release-notes.XXXXXX")"
+            printf '%s\n\n%s\n' "$WARNING" "$RELEASE_NOTES" > "$NOTES_FILE"
+            RELEASE_ARGS+=(--notes-file "$NOTES_FILE")
+          else
+            RELEASE_ARGS+=(--generate-notes --notes "$WARNING")
+          fi
+          if [[ "$PRERELEASE" == "true" ]]; then
+            RELEASE_ARGS+=(--prerelease)
+          fi
+          "${RELEASE_ARGS[@]}"
+
+          ASSET_NAME="$(basename "$ARCHIVE")"
+          RELEASE_JSON="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,targetCommitish,assets,body)"
+          jq -e \
+            --arg tag "$TAG" \
+            --arg target "$MASTER_SHA" \
+            --arg asset "$ASSET_NAME" \
+            --arg warning "$WARNING" \
+            '.tagName == $tag and .targetCommitish == $target and any(.assets[]; .name == $asset) and (.body | contains($warning))' \
+            <<< "$RELEASE_JSON" >/dev/null
+
+          REMOTE_TAG_SHA="$(git ls-remote --exit-code origin "refs/tags/$TAG" | awk 'NR == 1 { print $1 }')"
+          test "$REMOTE_TAG_SHA" = "$MASTER_SHA"
