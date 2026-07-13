@@ -182,14 +182,43 @@ struct GitHubAutomationArchitectureTests {
             "Toolchain selection after tests must be rejected"
         )
 
-        let swiftBeforeSelection = workflow.replacingOccurrences(
-            of: "sudo xcode-select -s \"$SELECTED_XCODE/Contents/Developer\"",
-            with: "swift package describe\n          sudo xcode-select -s \"$SELECTED_XCODE/Contents/Developer\""
-        )
-        #expect(
-            !releaseWorkflowViolations(in: swiftBeforeSelection).isEmpty,
-            "Any active Swift command before xcode-select must be rejected"
-        )
+        let earlySwiftCommands = [
+            "swift package describe",
+            "/usr/bin/swift package describe",
+            "./toolchain/swift package describe",
+            "command swift --version",
+            "xcrun swift --version",
+            "env FOO=bar swift test",
+            "WRAPPED=\"$(/usr/bin/swift --version)\"",
+        ]
+        for command in earlySwiftCommands {
+            let swiftBeforeSelection = workflow.replacingOccurrences(
+                of: "sudo xcode-select -s \"$SELECTED_XCODE/Contents/Developer\"",
+                with: "\(command)\n          sudo xcode-select -s \"$SELECTED_XCODE/Contents/Developer\""
+            )
+            #expect(
+                !releaseWorkflowViolations(in: swiftBeforeSelection).isEmpty,
+                "Active Swift command before xcode-select must be rejected: \(command)"
+            )
+        }
+        let nonSwiftShellData = [
+            "# swift package describe",
+            "echo 'swift package describe'",
+            "echo \"/usr/bin/swift package describe\"",
+            "SWIFT_VERSION=6.2",
+            "swiftc --version",
+            "test -f ./swift",
+        ]
+        for command in nonSwiftShellData {
+            let harmlessBeforeSelection = workflow.replacingOccurrences(
+                of: "sudo xcode-select -s \"$SELECTED_XCODE/Contents/Developer\"",
+                with: "\(command)\n          sudo xcode-select -s \"$SELECTED_XCODE/Contents/Developer\""
+            )
+            #expect(
+                releaseWorkflowViolations(in: harmlessBeforeSelection).isEmpty,
+                "Non-Swift shell data must not be treated as a Swift command: \(command)"
+            )
+        }
 
         let wrongMissingTagStatus = workflow.replacingOccurrences(
             of: "            2)",
@@ -532,21 +561,148 @@ struct GitHubAutomationArchitectureTests {
     }
 
     private func containsActiveSwiftCommand(_ line: String) -> Bool {
-        if line.range(
-            of: #"^(?:command[[:space:]]+)?swift[[:space:]]+"#,
-            options: .regularExpression
-        ) != nil {
-            return true
+        activeShellCommandSegments(in: line).contains { segment in
+            shellWordsExecuteSwift(shellWords(in: segment))
         }
+    }
 
-        let pattern = #"\$\([[:space:]]*swift[[:space:]]+"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return false }
-        let fullRange = NSRange(line.startIndex..<line.endIndex, in: line)
-        return regex.matches(in: line, range: fullRange).contains { match in
-            guard let matchRange = Range(match.range, in: line) else { return false }
-            let prefix = line[..<matchRange.lowerBound]
-            return prefix.filter { $0 == "'" }.count.isMultiple(of: 2)
+    private func activeShellCommandSegments(in line: String) -> [String] {
+        let characters = Array(line)
+        var segments = [line]
+        var quote: Character?
+        var escaped = false
+        for index in characters.indices {
+            let character = characters[index]
+            if escaped {
+                escaped = false
+                continue
+            }
+            if character == "\\", quote != "'" {
+                escaped = true
+                continue
+            }
+            if character == "'" || character == "\"" {
+                if quote == character {
+                    quote = nil
+                } else if quote == nil {
+                    quote = character
+                }
+                continue
+            }
+            let next = index + 1 < characters.count ? characters[index + 1] : nil
+            if character == "$", next == "(", quote != "'" {
+                segments.append(String(characters.dropFirst(index + 2)))
+            } else if quote == nil, ";|&(".contains(character) {
+                segments.append(String(characters.dropFirst(index + 1)))
+            }
         }
+        return segments
+    }
+
+    private func shellWords(in segment: String) -> [String] {
+        var words: [String] = []
+        var word = ""
+        var quote: Character?
+        var escaped = false
+        let flush = {
+            if !word.isEmpty {
+                words.append(word)
+                word = ""
+            }
+        }
+        for character in segment {
+            if escaped {
+                word.append(character)
+                escaped = false
+                continue
+            }
+            if character == "\\", quote != "'" {
+                escaped = true
+                continue
+            }
+            if character == "'" || character == "\"" {
+                if quote == character {
+                    quote = nil
+                } else if quote == nil {
+                    quote = character
+                } else {
+                    word.append(character)
+                }
+                continue
+            }
+            if quote == nil, character.isWhitespace {
+                flush()
+            } else if quote == nil, ";|&()".contains(character) {
+                break
+            } else if quote == nil, character == "#", word.isEmpty {
+                break
+            } else {
+                word.append(character)
+            }
+        }
+        flush()
+        return words
+    }
+
+    private func shellWordsExecuteSwift(_ words: [String]) -> Bool {
+        var index = 0
+        while index < words.count, ["!", "if", "then", "do"].contains(words[index]) {
+            index += 1
+        }
+        while index < words.count, isShellAssignment(words[index]) {
+            index += 1
+        }
+        guard index < words.count else { return false }
+        if hasSwiftExecutableBasename(words[index]) { return true }
+
+        switch words[index] {
+        case "command":
+            index += 1
+            while index < words.count, words[index] == "-p" || words[index] == "--" {
+                index += 1
+            }
+            guard index < words.count, words[index] != "-v", words[index] != "-V" else {
+                return false
+            }
+        case "xcrun":
+            index += 1
+            while index < words.count, words[index].hasPrefix("-") {
+                if ["--find", "-f"].contains(words[index]) { return false }
+                let consumesValue = ["--sdk", "--toolchain"].contains(words[index])
+                    && !words[index].contains("=")
+                index += consumesValue ? 2 : 1
+            }
+        case "env":
+            index += 1
+            while index < words.count {
+                if isShellAssignment(words[index]) {
+                    index += 1
+                } else if words[index] == "--" {
+                    index += 1
+                    break
+                } else if words[index].hasPrefix("-") {
+                    let consumesValue = ["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]
+                        .contains(words[index]) && !words[index].contains("=")
+                    index += consumesValue ? 2 : 1
+                } else {
+                    break
+                }
+            }
+        default:
+            return false
+        }
+        return index < words.count && hasSwiftExecutableBasename(words[index])
+    }
+
+    private func hasSwiftExecutableBasename(_ word: String) -> Bool {
+        word.split(separator: "/", omittingEmptySubsequences: false).last == "swift"
+    }
+
+    private func isShellAssignment(_ word: String) -> Bool {
+        word.range(
+            of: #"^[A-Za-z_][A-Za-z0-9_]*=.*$"#,
+            options: .regularExpression
+        ) != nil
     }
 
     private func destructiveReleaseHistoryReasons(in block: String) -> [String] {
