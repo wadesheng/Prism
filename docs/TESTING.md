@@ -12,6 +12,36 @@ git diff --check
 
 `swift test` 覆盖金额与汇率、加密 SQLite 账本、CAS 并发写入、旧账本迁移、PBKDF2 + ChaChaPoly 加密备份/恢复、财务健康、持仓盈亏、收益率、风险、目标投影、再平衡、压力测试、版本化报告、行动计划/复盘和展示模型。
 
+## GitHub Actions 远端验收（开放）
+
+当前未执行远端验证；没有可引用的 Actions run、URL 或远端证据，本节保持开放。实际运行后应记录提交 SHA、工作流链接、job 结果和失败日志摘要，不得以本地结果冒充远端通过。
+
+CI 在以 `master` 为目标的 Pull Request、`master` push 和手工触发时运行。稳定 job 名及预期如下：
+
+- `arm64-release`：在 macOS runner 上执行 `swift test -c release`，构建并确认可执行文件只有 arm64 架构；
+- `master-pr-association`：仅在 `master` push 后检查该提交是否关联已合并 PR。
+
+Private + GitHub Free 不支持为私有仓库启用 protected branches 或 rulesets，因而无法在服务端阻止有写权限者直接 push `master`。`master-pr-association` 是提交落到 `master` 后的事后失败告警，不撤销提交，也不等同于分支保护。远端 CI 使用 GitHub Actions macOS 分钟；手工重跑与内部 Release 都会继续消耗额度。
+
+PR 与主分支 CI 的可复现检查命令：
+
+```bash
+gh pr checks <PR-number-or-URL> --watch --fail-fast
+gh run list --workflow ci.yml --branch master
+```
+
+如果当前分支已经关联目标 Pull Request，也可以省略 `<PR-number-or-URL>`，直接运行 `gh pr checks --watch --fail-fast`。
+
+内部 Release 只能对 `master` 手工运行。工作流输入为 `version`、`release_notes` 和 `prerelease`。触发前先通过 PR 更新并合入 `Distribution/Info.plist`，确认输入 `version` 与 `CFBundleShortVersionString` 一致且不带 `v`。以下只是一条 `prerelease` 示例，不是已执行证据：
+
+```bash
+gh workflow run release.yml --ref master -f version=0.1.0 -f prerelease=true
+```
+
+示例刻意省略可选 `release_notes`。如需填写，先在本地审阅内容，只提交非敏感的内部说明；不要包含密钥、凭据、真实财务数据或未经信任的 shell 展开文本。
+
+Release 的 metadata 阶段先检查版本、tag 与既有 Release。重复 version 必须 fail-closed，不得覆盖既有 tag、Release 或附件。成功路径生成 `v<version>` tag 和 arm64 ad-hoc 内部 ZIP；它是非 Developer ID、未 notarized 的内部测试产物，不是商业发行证据。若工作流报告可能部分失败，必须人工核对远端 tag、Release 的 draft/prerelease 状态及附件；调查完成前不得移动 tag，也不要假设自动清理已经发生。
+
 ## OpenAI BYOK 云端顾问 MVP 门禁
 
 当前 Beta 已实现 OpenAI Responses API-only 的手动财务顾问：独立 Keychain API Key、固定 `gpt-5.6-terra`、严格 Structured Outputs Candidate、本地确定性模板渲染、容量 1 的当前 Mac 加密报告、基础错误状态、设置页与分析页。没有 Ollama、本地模型、每日自动顾问生成或资讯联合分析。

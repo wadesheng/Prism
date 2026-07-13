@@ -20,8 +20,14 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 INFO_PLIST="$APP_PATH/Contents/Info.plist"
 CANONICAL_INFO_PLIST="$ROOT_DIR/Distribution/Info.plist"
 [[ -f "$INFO_PLIST" ]] || fail "missing Info.plist"
+[[ -f "$CANONICAL_INFO_PLIST" ]] || fail "missing canonical Info.plist"
 cmp -s "$INFO_PLIST" "$CANONICAL_INFO_PLIST" \
   || fail "Info.plist must match the reviewed canonical metadata"
+
+canonical_plist_value() {
+  /usr/libexec/PlistBuddy -c "Print :$1" "$CANONICAL_INFO_PLIST" 2>/dev/null \
+    || fail "canonical Info.plist is missing $1"
+}
 
 plist_value() {
   /usr/libexec/PlistBuddy -c "Print :$1" "$INFO_PLIST" 2>/dev/null \
@@ -37,9 +43,16 @@ assert_plist() {
     || fail "$key must be '$expected', found '$actual'"
 }
 
+EXPECTED_SHORT_VERSION="$(canonical_plist_value CFBundleShortVersionString)"
+EXPECTED_BUILD_VERSION="$(canonical_plist_value CFBundleVersion)"
+[[ "$EXPECTED_SHORT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] \
+  || fail "canonical CFBundleShortVersionString is malformed: $EXPECTED_SHORT_VERSION"
+[[ "$EXPECTED_BUILD_VERSION" =~ ^[1-9][0-9]*$ ]] \
+  || fail "canonical CFBundleVersion must be a positive integer: $EXPECTED_BUILD_VERSION"
+
 assert_plist CFBundleIdentifier com.wadesheng.Prism
-assert_plist CFBundleShortVersionString 0.1.0
-assert_plist CFBundleVersion 1
+assert_plist CFBundleShortVersionString "$EXPECTED_SHORT_VERSION"
+assert_plist CFBundleVersion "$EXPECTED_BUILD_VERSION"
 assert_plist LSMinimumSystemVersion 15.0
 assert_plist LSApplicationCategoryType public.app-category.finance
 assert_plist CFBundlePackageType APPL

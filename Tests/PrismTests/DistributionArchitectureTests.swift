@@ -3,6 +3,101 @@ import Testing
 
 @Suite("Apple Silicon release architecture")
 struct DistributionArchitectureTests {
+    @Test("Release archive command excludes AppleDouble metadata")
+    func releaseArchiveExcludesAppleDoubleMetadata() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let package = try String(
+            contentsOf: root.appending(path: "script/package_release.sh"),
+            encoding: .utf8
+        )
+        let archiveStart = try #require(package.range(of: "archive_app() {"))
+        let archiveTail = package[archiveStart.lowerBound...]
+        let archiveEnd = try #require(archiveTail.range(of: "\n}"))
+        let archiveFunction = archiveTail[..<archiveEnd.upperBound]
+        let dittoCommands = archiveFunction.split(separator: "\n").filter {
+            $0.contains("/usr/bin/ditto")
+        }
+        let archiveCommand = try #require(dittoCommands.first)
+
+        #expect(dittoCommands.count == 1)
+        let archiveTokens = Set(archiveCommand.split(whereSeparator: { $0.isWhitespace }))
+        for flag in ["--norsrc", "--noextattr", "--noqtn", "--noacl"] {
+            #expect(archiveTokens.contains(Substring(flag)), "Missing \(flag) from archive ditto command")
+        }
+        #expect(archiveTokens.contains("--keepParent"))
+        #expect(archiveCommand.contains("\"$APP_BUNDLE\" \"$ARCHIVE\""))
+    }
+
+    @Test("Metadata-free ditto archive extracts only fixture files")
+    func metadataFreeDittoArchiveContents() throws {
+        let fileManager = FileManager.default
+        let temporaryRoot = fileManager.temporaryDirectory
+            .appending(path: "prism-release-archive-\(UUID().uuidString)")
+        defer { try? fileManager.removeItem(at: temporaryRoot) }
+
+        let app = temporaryRoot.appending(path: "Fixture.app")
+        let contents = app.appending(path: "Contents")
+        let fixtureFile = contents.appending(path: "file")
+        let archive = temporaryRoot.appending(path: "Fixture.zip")
+        let extraction = temporaryRoot.appending(path: "extracted")
+        try fileManager.createDirectory(at: contents, withIntermediateDirectories: true)
+        try Data("fixture".utf8).write(to: fixtureFile)
+
+        let xattr = try runProcess(
+            "/usr/bin/xattr",
+            ["-w", "com.wadesheng.prism.test", "value", fixtureFile.path]
+        )
+        try #require(
+            xattr.status == 0,
+            "Fixture filesystem must support extended attributes: \(xattr.output)"
+        )
+
+        let ditto = try runProcess(
+            "/usr/bin/ditto",
+            [
+                "-c", "-k", "--norsrc", "--noextattr", "--noqtn", "--noacl",
+                "--keepParent", app.path, archive.path,
+            ]
+        )
+        try #require(ditto.status == 0, "ditto failed: \(ditto.output)")
+
+        let zipInfo = try runProcess("/usr/bin/unzip", ["-Z1", archive.path])
+        try #require(zipInfo.status == 0, "zip listing failed: \(zipInfo.output)")
+        let entries = zipInfo.output.split(separator: "\n").map(String.init)
+        #expect(!entries.contains { entry in
+            entry.split(separator: "/").contains { $0.hasPrefix("._") }
+        })
+        #expect(!entries.contains { entry in
+            entry.split(separator: "/").contains(".__CodeSignature")
+        })
+
+        try fileManager.createDirectory(at: extraction, withIntermediateDirectories: true)
+        let unzip = try runProcess(
+            "/usr/bin/unzip",
+            ["-q", archive.path, "-d", extraction.path]
+        )
+        try #require(unzip.status == 0, "unzip failed: \(unzip.output)")
+        let extractedURLs = try #require(
+            fileManager.enumerator(
+                at: extraction,
+                includingPropertiesForKeys: nil
+            )?.allObjects as? [URL]
+        )
+        let resolvedExtraction = extraction.resolvingSymlinksInPath()
+        let extractedPaths = Set(extractedURLs.map {
+            let resolvedURL = $0.resolvingSymlinksInPath()
+            return String(resolvedURL.path.dropFirst(resolvedExtraction.path.count + 1))
+        })
+        #expect(extractedPaths == [
+            "Fixture.app",
+            "Fixture.app/Contents",
+            "Fixture.app/Contents/file",
+        ])
+    }
+
     @Test("Packaging and verification require arm64 only")
     func arm64Only() throws {
         let root = URL(fileURLWithPath: #filePath)
@@ -20,8 +115,96 @@ struct DistributionArchitectureTests {
 
         #expect(package.contains("SWIFT_BUILD_ARGUMENTS=(-c release --arch arm64)"))
         #expect(!package.contains("--arch x86_64"))
+        #expect(package.contains("CFBundleShortVersionString"))
+        #expect(package.contains("CFBundleVersion"))
+        #expect(package.contains("Prism-$SHORT_VERSION-$BUILD_VERSION.zip"))
+        #expect(package.contains(
+            "fi\narchive_app\n\nif [[ \"$MODE\" == \"--notarize\" ]]"
+        ))
+        #expect(package.contains("Release archive: $ARCHIVE"))
+        #expect(!package.contains("Prism-0.1.0-1.zip"))
         #expect(verify.contains("ARCHITECTURES\" == \"arm64"))
         #expect(!verify.contains("required_architecture in arm64 x86_64"))
+        #expect(!verify.contains("assert_plist CFBundleShortVersionString 0.1.0"))
+        #expect(!verify.contains("assert_plist CFBundleVersion 1"))
+        #expect(verify.contains("canonical_plist_value CFBundleShortVersionString"))
+        #expect(verify.contains("canonical_plist_value CFBundleVersion"))
+        #expect(verify.contains("assert_plist CFBundleShortVersionString \"$EXPECTED_SHORT_VERSION\""))
+        #expect(verify.contains("assert_plist CFBundleVersion \"$EXPECTED_BUILD_VERSION\""))
+    }
+
+    @Test("Release verification accepts validated versions from canonical metadata")
+    func canonicalReleaseVersions() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let temporaryRoot = FileManager.default.temporaryDirectory
+            .appending(path: "prism-release-version-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: temporaryRoot) }
+
+        let scriptDirectory = temporaryRoot.appending(path: "script")
+        let distributionDirectory = temporaryRoot.appending(path: "Distribution")
+        let appContents = temporaryRoot.appending(path: "Fixture.app/Contents")
+        try FileManager.default.createDirectory(
+            at: scriptDirectory,
+            withIntermediateDirectories: true
+        )
+        try FileManager.default.createDirectory(
+            at: distributionDirectory,
+            withIntermediateDirectories: true
+        )
+        try FileManager.default.createDirectory(
+            at: appContents,
+            withIntermediateDirectories: true
+        )
+        let script = scriptDirectory.appending(path: "verify_release_bundle.sh")
+        try FileManager.default.copyItem(
+            at: root.appending(path: "script/verify_release_bundle.sh"),
+            to: script
+        )
+        let canonicalInfo = distributionDirectory.appending(path: "Info.plist")
+        let fixtureInfo = appContents.appending(path: "Info.plist")
+        let plist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+            <key>CFBundleExecutable</key><string>Prism</string>
+            <key>CFBundleIdentifier</key><string>com.wadesheng.Prism</string>
+            <key>CFBundleShortVersionString</key><string>2.4.6-beta.2</string>
+            <key>CFBundleVersion</key><string>42</string>
+            <key>LSMinimumSystemVersion</key><string>15.0</string>
+            <key>LSApplicationCategoryType</key><string>public.app-category.finance</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleIconFile</key><string>Prism.icns</string>
+        </dict>
+        </plist>
+        """
+        try plist.write(to: canonicalInfo, atomically: true, encoding: .utf8)
+        try FileManager.default.copyItem(at: canonicalInfo, to: fixtureInfo)
+
+        let process = Process()
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = [
+            script.path,
+            "--local",
+            temporaryRoot.appending(path: "Fixture.app").path,
+        ]
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        process.waitUntilExit()
+        let message = String(
+            data: output.fileHandleForReading.readDataToEndOfFile(),
+            encoding: .utf8
+        ) ?? ""
+
+        #expect(process.terminationStatus != 0)
+        #expect(message.contains("missing executable"))
+        #expect(!message.contains("CFBundleShortVersionString must be '0.1.0'"))
+        #expect(!message.contains("CFBundleVersion must be '1'"))
     }
 
     @Test("Official performance entry point enables every isolated Release gate")
@@ -206,4 +389,23 @@ struct DistributionArchitectureTests {
             #expect(!combined.contains(banned), "Unexpected local-model entry point: \(banned)")
         }
     }
+}
+
+private func runProcess(
+    _ executable: String,
+    _ arguments: [String]
+) throws -> (status: Int32, output: String) {
+    let process = Process()
+    let output = Pipe()
+    process.executableURL = URL(fileURLWithPath: executable)
+    process.arguments = arguments
+    process.standardOutput = output
+    process.standardError = output
+    try process.run()
+    process.waitUntilExit()
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+    return (
+        process.terminationStatus,
+        String(data: data, encoding: .utf8) ?? ""
+    )
 }

@@ -1,0 +1,138 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  arm64-release:
+    name: arm64-release
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        # v7.0.0
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+
+      - name: Select Swift 6.2+ toolchain
+        run: |
+          set -euo pipefail
+
+          version_is_greater() {
+            local candidate="$1"
+            local current="$2"
+            local IFS=.
+            local -a candidate_parts current_parts
+            local count index candidate_part current_part
+            read -ra candidate_parts <<< "$candidate"
+            read -ra current_parts <<< "$current"
+            if (( ${#candidate_parts[@]} > ${#current_parts[@]} )); then
+              count=${#candidate_parts[@]}
+            else
+              count=${#current_parts[@]}
+            fi
+            for (( index = 0; index < count; index++ )); do
+              candidate_part="${candidate_parts[index]:-0}"
+              current_part="${current_parts[index]:-0}"
+              if (( 10#$candidate_part > 10#$current_part )); then
+                return 0
+              fi
+              if (( 10#$candidate_part < 10#$current_part )); then
+                return 1
+              fi
+            done
+            return 1
+          }
+
+          shopt -s nullglob
+          XCODE_CANDIDATES=(/Applications/Xcode_26*.app)
+          if (( ${#XCODE_CANDIDATES[@]} == 0 )); then
+            echo "::error::No Xcode 26 installation is available"
+            exit 1
+          fi
+
+          SELECTED_XCODE=""
+          SELECTED_VERSION=""
+          for candidate in "${XCODE_CANDIDATES[@]}"; do
+            version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$candidate/Contents/Info.plist")"
+            if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+              echo "Ignoring Xcode with non-numeric version: $candidate ($version)"
+              continue
+            fi
+            if [[ -z "$SELECTED_VERSION" ]] || version_is_greater "$version" "$SELECTED_VERSION"; then
+              SELECTED_XCODE="$candidate"
+              SELECTED_VERSION="$version"
+            fi
+          done
+          if [[ -z "$SELECTED_XCODE" ]]; then
+            echo "::error::No compatible Xcode 26 installation was found"
+            exit 1
+          fi
+
+          sudo xcode-select -s "$SELECTED_XCODE/Contents/Developer"
+          SWIFT_OUTPUT="$(swift --version)"
+          echo "$SWIFT_OUTPUT"
+          SWIFT_VERSION="$(sed -nE 's/.*Swift version ([0-9]+)\.([0-9]+).*/\1 \2/p' <<< "$SWIFT_OUTPUT")"
+          if [[ -z "$SWIFT_VERSION" ]]; then
+            echo "::error::Unable to determine the selected Swift version"
+            exit 1
+          fi
+          read -r SWIFT_MAJOR SWIFT_MINOR <<< "$SWIFT_VERSION"
+          if (( SWIFT_MAJOR < 6 || (SWIFT_MAJOR == 6 && SWIFT_MINOR < 2) )); then
+            echo "::error::Swift 6.2 or newer is required; selected $SWIFT_OUTPUT"
+            exit 1
+          fi
+          xcodebuild -version
+
+      - name: Record toolchain and runner
+        run: |
+          set -euo pipefail
+          swift --version
+          sw_vers
+          uname -m
+
+      - name: Run Release tests
+        run: |
+          set -euo pipefail
+          swift test -c release --no-parallel
+
+      - name: Build and verify arm64 Release executable
+        run: |
+          set -euo pipefail
+          swift build -c release --arch arm64
+          BIN_PATH="$(swift build -c release --arch arm64 --show-bin-path)"
+          EXECUTABLE="$BIN_PATH/Prism"
+          test -x "$EXECUTABLE"
+          file "$EXECUTABLE"
+          ARCHITECTURES="$(lipo -archs "$EXECUTABLE")"
+          test "$ARCHITECTURES" = "arm64"
+
+  master-pr-association:
+    name: master-pr-association
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Require an associated merged pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          PR_COUNT="$(gh api "/repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '[.[] | select(.base.ref == "master" and .merged_at != null)] | length')"
+          if (( PR_COUNT < 1 )); then
+            echo "::error::No merged pull request is associated with this master update. Private GitHub Free cannot enforce PR-only updates, so this post-push audit fails instead."
+            exit 1
+          fi
