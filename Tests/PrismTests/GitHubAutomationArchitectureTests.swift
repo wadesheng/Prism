@@ -633,6 +633,73 @@ struct GitHubAutomationArchitectureTests {
         return violations
     }
 
+    @Test("Governance documentation describes the active GitHub policy")
+    func governanceDocumentation() throws {
+        let root = repositoryRoot()
+        let contributing = try String(
+            contentsOf: root.appending(path: "CONTRIBUTING.md"),
+            encoding: .utf8
+        )
+        let pullRequestTemplate = try String(
+            contentsOf: root.appending(path: ".github/pull_request_template.md"),
+            encoding: .utf8
+        )
+        let readme = try String(
+            contentsOf: root.appending(path: "README.md"),
+            encoding: .utf8
+        )
+        let testing = try String(
+            contentsOf: root.appending(path: "docs/TESTING.md"),
+            encoding: .utf8
+        )
+
+        let contracts: [(document: String, source: String, requirements: [String])] = [
+            ("CONTRIBUTING.md", contributing, [
+                "master",
+                "Pull Request",
+                "Private + GitHub Free",
+                "无法在服务端阻止有写权限者直接 push",
+                "feature/*",
+                "bugfix/*",
+                "可直接 push",
+                "squash",
+            ]),
+            ("pull_request_template.md", pullRequestTemplate, [
+                "验证证据",
+                "隐私与数据边界",
+                "arm64",
+                "迁移",
+            ]),
+            ("README.md", readme, [
+                "arm64 内部测试包",
+                "workflow_dispatch",
+                "v<version>",
+                "ad-hoc",
+                "非 Developer ID",
+            ]),
+            ("docs/TESTING.md", testing, [
+                "arm64-release",
+                "master-pr-association",
+                "Private + GitHub Free",
+                "重复 version",
+                "fail-closed",
+                "ad-hoc",
+                "gh pr checks --watch --fail-fast",
+                "gh run list --workflow ci.yml --branch master",
+                "gh workflow run release.yml --ref master -f version=0.1.0 -f prerelease=true",
+                "未执行远端验证",
+            ]),
+        ]
+        for contract in contracts {
+            for requirement in contract.requirements {
+                #expect(
+                    contract.source.contains(requirement),
+                    "Missing \(requirement) from \(contract.document)"
+                )
+            }
+        }
+    }
+
     private func repositoryRoot(filePath: String = #filePath) -> URL {
         URL(fileURLWithPath: filePath)
             .deletingLastPathComponent()

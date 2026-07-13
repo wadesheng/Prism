@@ -25,6 +25,12 @@ Prism 是一款面向 macOS 的本地优先个人财务分析、持仓情报与�
 
 Prism 永远不提供银行或券商直连、自动交易、具体证券推荐、税务申报或家庭多成员协作。
 
+## GitHub CI 与内部 Release
+
+以 `master` 为目标的 Pull Request 和 `master` push 会运行 CI。稳定 job 名是 `arm64-release`（Release 测试与 arm64 构建检查）和仅在主分支 push 后审计 PR 关联的 `master-pr-association`。Private + GitHub Free 下，PR-only 只是团队约定，无法作为服务器端强制保护；具体贡献流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+内部 Release 只从 GitHub Actions 对 `master` 手工触发 `workflow_dispatch`。输入的版本必须与 `Distribution/Info.plist` 一致且不带 `v`；工作流会创建 `v<version>` tag，并生成 arm64 内部测试包 ZIP。该 ZIP 使用 ad-hoc 签名，是非 Developer ID、未公证的内部验证产物，不代表商业发行。可复现的远端验收命令与当前开放状态见 [测试与发布门禁](docs/TESTING.md)。
+
 ## 云端财务顾问状态
 
 当前 Beta 已实现 OpenAI Responses API-only 的手动财务顾问：在“设置 → 云分析”保存用户自己的 OpenAI API Key、测试连接；在“分析”页手动生成并查看报告。固定 Provider 为 `openai.responses`，固定模型为 `gpt-5.6-terra`。API 用量和费用计入用户自己的 OpenAI 账户；API Key 使用独立 Data Protection Keychain 项目，仅留在当前 Mac 且不通过 iCloud 同步。
