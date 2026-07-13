@@ -219,13 +219,26 @@ struct GitHubAutomationArchitectureTests {
             "env FOO=bar swift test",
             "nice swift --version",
             "/usr/bin/env FOO=bar swift test",
-            "env FOO=bar \\\n+            swift test",
+            "env FOO=bar \\\n          swift test",
             "WRAPPED=\"$(/usr/bin/swift --version)\"",
         ]
         for command in earlySwiftCommands {
             let swiftBeforeSelection = workflow.replacingOccurrences(
                 of: "sudo xcode-select -s \"$SELECTED_XCODE/Contents/Developer\"",
                 with: "\(command)\n          sudo xcode-select -s \"$SELECTED_XCODE/Contents/Developer\""
+            )
+            #expect(
+                literalRunBlocks(in: swiftBeforeSelection).count == literalRunBlocks(in: workflow).count,
+                "Early Swift mutation must not truncate a YAML run block: \(command)"
+            )
+            #expect(
+                stepRunBlock(named: "Select Swift 6.2+ toolchain", in: swiftBeforeSelection)?
+                    .contains("sudo xcode-select -s") == true,
+                "Early Swift mutation must keep xcode-select in the same YAML run block: \(command)"
+            )
+            #expect(
+                bashSyntaxFailures(in: swiftBeforeSelection).isEmpty,
+                "Early Swift mutation must remain valid Bash: \(command)"
             )
             #expect(
                 !releaseWorkflowViolations(in: swiftBeforeSelection).isEmpty,
