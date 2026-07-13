@@ -696,6 +696,59 @@ struct GitHubAutomationArchitectureTests {
             "Reversing the branch policy must violate the documentation contract"
         )
 
+        let contradictionMutations = [
+            (document: "README.md", sentence: "远端默认主分支是 `main`。"),
+            (document: "CONTRIBUTING.md", sentence: "允许直接 push `master`。"),
+            (document: "docs/TESTING.md", sentence: "仓库已经启用强制分支保护。"),
+            (document: "README.md", sentence: "仓库采用 `merge commit`。"),
+            (document: "CONTRIBUTING.md", sentence: "仓库采用 `rebase merge`。"),
+            (document: "docs/TESTING.md", sentence: "远端默认分支是 `main`。"),
+        ]
+        for mutation in contradictionMutations {
+            var mutatedContributing = contributing
+            var mutatedReadme = readme
+            var mutatedTesting = testing
+            switch mutation.document {
+            case "CONTRIBUTING.md":
+                mutatedContributing += "\n\(mutation.sentence)\n"
+            case "README.md":
+                mutatedReadme += "\n\(mutation.sentence)\n"
+            case "docs/TESTING.md":
+                mutatedTesting += "\n\(mutation.sentence)\n"
+            default:
+                Issue.record("Unexpected mutation document: \(mutation.document)")
+            }
+            let contradictionViolations = governanceDocumentationViolations(
+                contributing: mutatedContributing,
+                pullRequestTemplate: pullRequestTemplate,
+                readme: mutatedReadme,
+                testing: mutatedTesting,
+                ciWorkflow: ciWorkflow,
+                releaseWorkflow: releaseWorkflow
+            )
+            #expect(
+                contradictionViolations.contains(where: {
+                    $0.hasPrefix("Contradictory governance policy")
+                }),
+                "Natural Markdown contradiction was not rejected in \(mutation.document): \(mutation.sentence)"
+            )
+        }
+        let closedMergeReadme = readme + "\n仓库关闭 `merge commit`。\n"
+        let closedMergeViolations = governanceDocumentationViolations(
+            contributing: contributing,
+            pullRequestTemplate: pullRequestTemplate,
+            readme: closedMergeReadme,
+            testing: testing,
+            ciWorkflow: ciWorkflow,
+            releaseWorkflow: releaseWorkflow
+        )
+        #expect(
+            !closedMergeViolations.contains(where: {
+                $0.hasPrefix("Contradictory governance policy")
+            }),
+            "Disabling merge commits must not be treated as adopting merge commits"
+        )
+
         let missingJobReference = contributing.replacingOccurrences(
             of: "`arm64-release`",
             with: "arm64 release"
@@ -845,22 +898,23 @@ struct GitHubAutomationArchitectureTests {
             }
         }
 
-        let governanceSource = [
-            normalizedContributing,
-            normalizedReadme,
-            normalizedTesting,
-        ].joined(separator: " ")
+        let normalizedGovernanceSource = [
+            contributing,
+            readme,
+            testing,
+        ].map(normalizedGovernancePolicy).joined(separator: " ")
         let bannedContradictions = [
-            "默认分支是 main。",
-            "允许直接 push 到 master。",
-            "允许直接 push master。",
-            "已经启用强制分支保护。",
-            "本仓库采用 merge commit。",
-            "本仓库采用 rebase merge。",
+            "默认主分支是 main",
+            "默认分支是 main",
+            "允许直接 push master",
+            "允许直接 push 到 master",
+            "已经启用强制分支保护",
+            "采用 merge commit",
+            "采用 rebase merge",
         ]
         for contradiction in bannedContradictions {
             require(
-                !governanceSource.contains(contradiction),
+                !normalizedGovernanceSource.contains(contradiction),
                 "Contradictory governance policy is active: \(contradiction)"
             )
         }
@@ -869,6 +923,12 @@ struct GitHubAutomationArchitectureTests {
 
     private func normalizedDocumentation(_ source: String) -> String {
         source.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    }
+
+    private func normalizedGovernancePolicy(_ source: String) -> String {
+        normalizedDocumentation(
+            source.replacingOccurrences(of: "`", with: "")
+        ).lowercased()
     }
 
     private func repositoryRoot(filePath: String = #filePath) -> URL {
