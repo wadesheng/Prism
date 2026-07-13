@@ -31,7 +31,6 @@ struct GitHubAutomationArchitectureTests {
                 "arm64-release:",
                 "name: arm64-release",
                 "runs-on: macos-15",
-                "timeout-minutes: 30",
                 "# v7.0.0",
                 "Select Swift 6.2+ toolchain",
                 "/Applications/Xcode_26",
@@ -127,6 +126,21 @@ struct GitHubAutomationArchitectureTests {
         #expect(!workflow.contains("pull_request_target"))
         #expect(!workflow.contains("contents: write"))
         #expect(!workflow.contains("needs:"))
+    }
+
+    @Test("CI allows one hour for Release tests and arm64 verification")
+    func ciTimeoutBudget() throws {
+        let workflow = try String(
+            contentsOf: repositoryRoot().appending(path: ".github/workflows/ci.yml"),
+            encoding: .utf8
+        )
+        let activeLines = activeYAMLLines(in: workflow)
+
+        #expect(
+            directMapping(at: ["jobs", "arm64-release"], in: activeLines)?["timeout-minutes"]
+                == "60",
+            "arm64-release needs 60 minutes for the Release suite and arm64 build"
+        )
     }
 
     @Test("Release validates versions and publishes an arm64 internal archive")
