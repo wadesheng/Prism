@@ -34,6 +34,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     permissions:
+      actions: read
       contents: write
     steps:
       - name: Check out master
@@ -201,6 +202,56 @@ jobs:
             printf 'master_sha=%s\n' "$MASTER_SHA"
             printf 'archive=%s\n' "$ARCHIVE"
           } >> "$GITHUB_OUTPUT"
+
+      - name: Require successful master CI
+        id: ci-gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MASTER_SHA: ${{ steps.metadata.outputs.master_sha }}
+        run: |
+          set -euo pipefail
+
+          CI_RESPONSE="$(mktemp "$RUNNER_TEMP/prism-master-ci.XXXXXX")"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=master&event=push&status=success&head_sha=$MASTER_SHA&per_page=100" >"$CI_RESPONSE"
+          CI_FILTER_ERRORS="$(mktemp "$RUNNER_TEMP/prism-master-ci-filter.XXXXXX")"
+          set +e
+          CI_RUN="$(jq -er \
+            --arg sha "$MASTER_SHA" \
+            --arg repo "$GITHUB_REPOSITORY" \
+            -f script/select_successful_master_ci.jq \
+            "$CI_RESPONSE" 2>"$CI_FILTER_ERRORS")"
+          CI_FILTER_STATUS=$?
+          set -e
+          if (( CI_FILTER_STATUS != 0 )) || [[ -z "$CI_RUN" ]]; then
+            echo "::error::No valid successful master CI run found for exact SHA $MASTER_SHA"
+            exit 1
+          fi
+
+          CI_RUN_ID="$(jq -er '.id' <<< "$CI_RUN")"
+          CI_HEAD_SHA="$(jq -er '.head_sha' <<< "$CI_RUN")"
+          CI_RUN_URL="$(jq -er '.html_url' <<< "$CI_RUN")"
+          EXPECTED_CI_RUN_URL="https://github.com/$GITHUB_REPOSITORY/actions/runs/$CI_RUN_ID"
+          if [[ ! "$CI_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::Successful master CI returned an invalid run ID"
+            exit 1
+          fi
+          if [[ "$CI_HEAD_SHA" != "$MASTER_SHA" ]]; then
+            echo "::error::Successful master CI does not match exact SHA $MASTER_SHA"
+            exit 1
+          fi
+          if [[ "$CI_RUN_URL" != "$EXPECTED_CI_RUN_URL" ]]; then
+            echo "::error::Successful master CI returned an invalid GitHub URL"
+            exit 1
+          fi
+          {
+            printf 'ci_run_id=%s\n' "$CI_RUN_ID"
+            printf 'ci_run_url=%s\n' "$CI_RUN_URL"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "## Required master CI"
+            printf -- '- run ID: %s\n' "$CI_RUN_ID"
+            printf -- '- run URL: %s\n' "$CI_RUN_URL"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run Release tests
         run: |

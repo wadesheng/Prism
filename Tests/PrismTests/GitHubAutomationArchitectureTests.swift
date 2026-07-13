@@ -238,6 +238,7 @@ struct GitHubAutomationArchitectureTests {
         #expect(releaseWorkflowViolations(in: workflow).isEmpty)
         #expect(bashSyntaxFailures(in: workflow).isEmpty)
         #expect(supportedSemverFixtureFailures(in: workflow).isEmpty)
+        #expect(successfulMasterCISelectorFixtureFailures().isEmpty)
 
         let shellMutation = workflow.replacingOccurrences(
             of: "shell: bash",
@@ -283,6 +284,15 @@ struct GitHubAutomationArchitectureTests {
         #expect(
             !releaseWorkflowViolations(in: excessivePermission).isEmpty,
             "Additional write permission must be rejected"
+        )
+        let missingActionsPermission = workflow.replacingOccurrences(
+            of: "      actions: read\n      contents: write\n",
+            with: "      contents: write\n"
+        )
+        #expect(missingActionsPermission != workflow, "Actions permission removal fixture must apply")
+        #expect(
+            !releaseWorkflowViolations(in: missingActionsPermission).isEmpty,
+            "The release job must retain actions: read"
         )
 
         let thirdPartyAction = workflow.replacingOccurrences(
@@ -398,6 +408,120 @@ struct GitHubAutomationArchitectureTests {
         #expect(
             !releaseWorkflowViolations(in: metadataWithWrongToken).isEmpty,
             "Metadata must use github.token rather than a separate secret"
+        )
+
+        let gateEnvBlock = "          GH_TOKEN: ${{ github.token }}\n          MASTER_SHA: ${{ steps.metadata.outputs.master_sha }}"
+        let gateWithoutToken = workflow.replacingOccurrences(
+            of: gateEnvBlock,
+            with: "          MASTER_SHA: ${{ steps.metadata.outputs.master_sha }}"
+        )
+        #expect(gateWithoutToken != workflow, "CI gate token removal fixture must apply")
+        #expect(
+            !releaseWorkflowViolations(in: gateWithoutToken).isEmpty,
+            "The CI gate must receive the job token directly"
+        )
+        let gateWithWrongToken = workflow.replacingOccurrences(
+            of: gateEnvBlock,
+            with: gateEnvBlock.replacingOccurrences(
+                of: "GH_TOKEN: ${{ github.token }}",
+                with: "GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}"
+            )
+        )
+        #expect(gateWithWrongToken != workflow, "CI gate token mismatch fixture must apply")
+        #expect(
+            !releaseWorkflowViolations(in: gateWithWrongToken).isEmpty,
+            "The CI gate must use github.token rather than a separate secret"
+        )
+        let gateWithWrongSHA = workflow.replacingOccurrences(
+            of: gateEnvBlock,
+            with: gateEnvBlock.replacingOccurrences(
+                of: "MASTER_SHA: ${{ steps.metadata.outputs.master_sha }}",
+                with: "MASTER_SHA: ${{ github.sha }}"
+            )
+        )
+        #expect(gateWithWrongSHA != workflow, "CI gate SHA mismatch fixture must apply")
+        #expect(
+            !releaseWorkflowViolations(in: gateWithWrongSHA).isEmpty,
+            "The CI gate must check the metadata step's exact master SHA"
+        )
+
+        let wrongSelector = workflow.replacingOccurrences(
+            of: "-f script/select_successful_master_ci.jq",
+            with: "-f script/accept_any_ci.jq"
+        )
+        #expect(wrongSelector != workflow, "CI selector replacement fixture must apply")
+        #expect(
+            !releaseWorkflowViolations(in: wrongSelector).isEmpty,
+            "The CI gate must call the reviewed selector"
+        )
+        let selectorWithoutRepo = workflow.replacingOccurrences(
+            of: "--arg repo \"$GITHUB_REPOSITORY\"",
+            with: "--arg repo \"untrusted/other\""
+        )
+        #expect(selectorWithoutRepo != workflow, "CI selector repository fixture must apply")
+        #expect(
+            !releaseWorkflowViolations(in: selectorWithoutRepo).isEmpty,
+            "The CI gate must bind run URLs to the active repository"
+        )
+        let selectorWithoutErrorCapture = workflow.replacingOccurrences(
+            of: "\"$CI_RESPONSE\" 2>\"$CI_FILTER_ERRORS\"",
+            with: "\"$CI_RESPONSE\""
+        )
+        #expect(selectorWithoutErrorCapture != workflow, "CI selector stderr fixture must apply")
+        #expect(
+            !releaseWorkflowViolations(in: selectorWithoutErrorCapture).isEmpty,
+            "The CI gate must capture selector diagnostics without emitting untrusted data"
+        )
+        let wrongCIURLKey = workflow.replacingOccurrences(
+            of: "printf 'ci_run_url=%s\\n' \"$CI_RUN_URL\"",
+            with: "printf 'url=%s\\n' \"$CI_RUN_URL\""
+        )
+        #expect(wrongCIURLKey != workflow, "CI run URL output fixture must apply")
+        #expect(
+            !releaseWorkflowViolations(in: wrongCIURLKey).isEmpty,
+            "The CI gate must expose the ci_run_url output"
+        )
+        let ciSummaryBlock = """
+                  {
+                    echo "## Required master CI"
+                    printf -- '- run ID: %s\\n' "$CI_RUN_ID"
+                    printf -- '- run URL: %s\\n' "$CI_RUN_URL"
+                  } >> "$GITHUB_STEP_SUMMARY"
+        """
+        let missingCISummary = workflow.replacingOccurrences(
+            of: ciSummaryBlock,
+            with: "          echo \"CI summary removed\""
+        )
+        #expect(missingCISummary != workflow, "CI summary removal fixture must apply")
+        #expect(
+            !releaseWorkflowViolations(in: missingCISummary).isEmpty,
+            "The CI gate must record the selected run in the step summary"
+        )
+
+        let gateHeader = "      - name: Require successful master CI\n"
+        let testsHeader = "      - name: Run Release tests\n"
+        let extractHeader = "      - name: Extract and verify archive\n"
+        let gateStart = try #require(workflow.range(of: gateHeader))
+        let testsStart = try #require(
+            workflow.range(
+                of: testsHeader,
+                range: gateStart.upperBound..<workflow.endIndex
+            )
+        )
+        let gateBlock = String(workflow[gateStart.lowerBound..<testsStart.lowerBound])
+        let withoutGate = workflow.replacingCharacters(
+            in: gateStart.lowerBound..<testsStart.lowerBound,
+            with: ""
+        )
+        let extractStart = try #require(withoutGate.range(of: extractHeader))
+        let gateAfterPackage = withoutGate.replacingCharacters(
+            in: extractStart.lowerBound..<extractStart.lowerBound,
+            with: gateBlock
+        )
+        #expect(gateAfterPackage != workflow, "CI gate order fixture must apply")
+        #expect(
+            !releaseWorkflowViolations(in: gateAfterPackage).isEmpty,
+            "The CI gate must run before packaging"
         )
 
         let publishEnvBlock = "          GH_TOKEN: ${{ github.token }}\n          RELEASE_NOTES: ${{ inputs.release_notes }}"
@@ -585,14 +709,15 @@ struct GitHubAutomationArchitectureTests {
         require(directMapping(at: ["permissions"], in: lines) == ["contents": "read"], "root permissions")
         require(
             directMapping(at: ["jobs", "internal-release", "permissions"], in: lines)
-                == ["contents": "write"],
+                == ["actions": "read", "contents": "write"],
             "release permissions"
         )
         let permissionMappings = lines.indices.compactMap { index in
             lines[index].text == "permissions:" ? directMapping(below: index, in: lines) : nil
         }
         require(
-            permissionMappings.filter { $0.values.contains("write") } == [["contents": "write"]],
+            permissionMappings.filter { $0.values.contains("write") }
+                == [["actions": "read", "contents": "write"]],
             "write scope"
         )
         require(directHeaders(below: ["jobs"], in: lines) == ["internal-release"], "single job")
@@ -660,6 +785,86 @@ struct GitHubAutomationArchitectureTests {
         require(source.contains("gh release view \"$TAG\""), "release verification")
 
         let releaseStepsPath = ["jobs", "internal-release", "steps"]
+        let ciGateSteps = stepRunCommands(
+            named: "Require successful master CI",
+            below: releaseStepsPath,
+            in: lines
+        )
+        require(ciGateSteps.count == 1, "jobs.internal-release.steps exact CI gate")
+        require(
+            stepDirectMapping(
+                named: "Require successful master CI",
+                below: releaseStepsPath,
+                header: "env",
+                in: lines
+            ) == [
+                "GH_TOKEN": "${{ github.token }}",
+                "MASTER_SHA": "${{ steps.metadata.outputs.master_sha }}",
+            ],
+            "CI gate direct environment"
+        )
+        if let ciGateCommands = ciGateSteps.first {
+            let ciGate = ciGateCommands.joined(separator: "\n")
+            let workflowRunsEndpoint = "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=master&event=push&status=success&head_sha=$MASTER_SHA&per_page=100"
+            require(
+                ciGate.contains("CI_RESPONSE=\"$(mktemp \"$RUNNER_TEMP/prism-master-ci.XXXXXX\")\"")
+                    && ciGate.contains("gh api \"\(workflowRunsEndpoint)\" >\"$CI_RESPONSE\""),
+                "exact successful master CI API query"
+            )
+            require(
+                ciGate.contains("CI_FILTER_ERRORS=\"$(mktemp \"$RUNNER_TEMP/prism-master-ci-filter.XXXXXX\")\"")
+                    && ciGate.contains("CI_RUN=\"$(jq -er")
+                    && ciGate.contains("--arg sha \"$MASTER_SHA\"")
+                    && ciGate.contains("--arg repo \"$GITHUB_REPOSITORY\"")
+                    && ciGate.contains("-f script/select_successful_master_ci.jq")
+                    && ciGate.contains("\"$CI_RESPONSE\" 2>\"$CI_FILTER_ERRORS\"")
+                    && ciGate.contains("CI_FILTER_STATUS=$?"),
+                "reviewed exact-SHA CI selector invocation"
+            )
+            let invalidRun = shellIfBranches(
+                condition: "if (( CI_FILTER_STATUS != 0 )) || [[ -z \"$CI_RUN\" ]]; then",
+                in: ciGate
+            )
+            require(
+                ciGate.contains("set +e\nCI_RUN=\"$(jq -er")
+                    && ciGate.contains("CI_FILTER_STATUS=$?\nset -e")
+                    && invalidRun?.thenLines.contains(where: { $0.contains("::error::") }) == true
+                    && invalidRun?.thenLines.contains("exit 1") == true
+                    && invalidRun?.elseLines.isEmpty == true,
+                "invalid or missing successful CI run must fail closed"
+            )
+            require(
+                ciGate.contains("CI_RUN_ID=\"$(jq -er '.id' <<< \"$CI_RUN\")\"")
+                    && ciGate.contains("CI_HEAD_SHA=\"$(jq -er '.head_sha' <<< \"$CI_RUN\")\"")
+                    && ciGate.contains("CI_RUN_URL=\"$(jq -er '.html_url' <<< \"$CI_RUN\")\"")
+                    && ciGate.contains("EXPECTED_CI_RUN_URL=\"https://github.com/$GITHUB_REPOSITORY/actions/runs/$CI_RUN_ID\""),
+                "CI run identity parsing"
+            )
+            for (condition, contract) in [
+                ("if [[ ! \"$CI_RUN_ID\" =~ ^[1-9][0-9]*$ ]]; then", "CI run ID must be a positive integer"),
+                ("if [[ \"$CI_HEAD_SHA\" != \"$MASTER_SHA\" ]]; then", "CI run SHA must match master"),
+                ("if [[ \"$CI_RUN_URL\" != \"$EXPECTED_CI_RUN_URL\" ]]; then", "CI run URL must match its repository and ID"),
+            ] {
+                let branches = shellIfBranches(condition: condition, in: ciGate)
+                require(
+                    branches?.thenLines.contains(where: { $0.contains("::error::") }) == true
+                        && branches?.thenLines.contains("exit 1") == true
+                        && branches?.elseLines.isEmpty == true,
+                    contract
+                )
+            }
+            require(
+                ciGate.contains("printf 'ci_run_id=%s\\n' \"$CI_RUN_ID\"")
+                    && ciGate.contains("printf 'ci_run_url=%s\\n' \"$CI_RUN_URL\"")
+                    && !ciGate.contains("printf 'url=%s\\n'")
+                    && ciGate.contains(">> \"$GITHUB_OUTPUT\"")
+                    && ciGate.contains("## Required master CI")
+                    && ciGate.contains("- run ID: %s")
+                    && ciGate.contains("- run URL: %s")
+                    && ciGate.contains(">> \"$GITHUB_STEP_SUMMARY\""),
+                "CI gate outputs and visible summary"
+            )
+        }
         require(
             stepDirectMapping(
                 named: "Validate release metadata and availability",
@@ -834,6 +1039,8 @@ struct GitHubAutomationArchitectureTests {
         }
 
         let orderedMarkers = [
+            "- name: Validate release metadata and availability",
+            "- name: Require successful master CI",
             "swift test -c release",
             "./script/package_release.sh --local",
             "./script/verify_release_bundle.sh --local",
@@ -1504,7 +1711,11 @@ struct GitHubAutomationArchitectureTests {
         guard let mappingHeader = lines[(start + 1)..<end].firstIndex(where: {
             $0.indent == stepIndent + 2 && $0.text == "\(header):"
         }) else { return nil }
-        return directMapping(below: mappingHeader, before: end, in: lines)
+        let mappingIndent = lines[mappingHeader].indent
+        let mappingEnd = lines[(mappingHeader + 1)..<end].firstIndex(where: {
+            $0.indent <= mappingIndent
+        }) ?? end
+        return directMapping(below: mappingHeader, before: mappingEnd, in: lines)
     }
 
     private func stepDirectMapping(
@@ -1526,6 +1737,160 @@ struct GitHubAutomationArchitectureTests {
             return nil
         }
         return directMapping(below: mappingHeader, in: lines)
+    }
+
+    private struct JQSelectorResult {
+        let status: Int32
+        let standardOutput: String
+        let standardError: String
+    }
+
+    private func successfulMasterCISelectorFixtureFailures() -> [String] {
+        let repository = "wadesheng/Prism"
+        let masterSHA = String(repeating: "a", count: 40)
+        let otherSHA = String(repeating: "b", count: 40)
+        let selector = repositoryRoot().appending(path: "script/select_successful_master_ci.jq")
+
+        func run(
+            id: Int,
+            sha: String? = nil,
+            createdAt: String
+        ) -> [String: Any] {
+            [
+                "id": id,
+                "head_sha": sha ?? masterSHA,
+                "head_branch": "master",
+                "event": "push",
+                "status": "completed",
+                "conclusion": "success",
+                "html_url": "https://github.com/\(repository)/actions/runs/\(id)",
+                "created_at": createdAt,
+            ]
+        }
+
+        let firstRun = run(id: 101, createdAt: "2026-07-13T01:00:00Z")
+        let latestRun = run(id: 102, createdAt: "2026-07-13T02:00:00Z")
+        let unrelatedRun = run(id: 103, sha: otherSHA, createdAt: "2026-07-13T03:00:00Z")
+
+        var stringID = firstRun
+        stringID["id"] = "101"
+        var nullField = firstRun
+        nullField["conclusion"] = NSNull()
+        var otherRepositoryURL = firstRun
+        otherRepositoryURL["html_url"] = "https://github.com/other/Prism/actions/runs/101"
+        var newlineURL = firstRun
+        newlineURL["html_url"] = "https://github.com/\(repository)/actions/runs/101\nci_run_id=999"
+        var pullRequestRun = firstRun
+        pullRequestRun["event"] = "pull_request"
+        var inProgressRun = firstRun
+        inProgressRun["status"] = "in_progress"
+        var failedRun = firstRun
+        failedRun["conclusion"] = "failure"
+        var invalidSHA = firstRun
+        invalidSHA["head_sha"] = "abc123"
+        var newlineCreatedAt = firstRun
+        newlineCreatedAt["created_at"] = "2026-07-13T01:00:00Z\nci_run_id=999"
+        var nonPositiveID = firstRun
+        nonPositiveID["id"] = 0
+        nonPositiveID["html_url"] = "https://github.com/\(repository)/actions/runs/0"
+
+        let fixtures: [(name: String, payload: Any, expectedID: Int?)] = [
+            ("valid single", ["workflow_runs": [firstRun]], 101),
+            ("valid multiple selects latest exact run", ["workflow_runs": [latestRun, unrelatedRun, firstRun]], 102),
+            ("root array", [["workflow_runs": [firstRun]]], nil),
+            ("workflow_runs object", ["workflow_runs": firstRun], nil),
+            ("run is not object", ["workflow_runs": ["invalid"]], nil),
+            ("id string", ["workflow_runs": [stringID]], nil),
+            ("non-positive id", ["workflow_runs": [nonPositiveID]], nil),
+            ("null field", ["workflow_runs": [nullField]], nil),
+            ("valid run mixed with null field", ["workflow_runs": [firstRun, nullField]], nil),
+            ("invalid SHA", ["workflow_runs": [invalidSHA]], nil),
+            ("valid run mixed with invalid SHA", ["workflow_runs": [firstRun, invalidSHA]], nil),
+            ("other repository URL", ["workflow_runs": [otherRepositoryURL]], nil),
+            ("escaped newline URL", ["workflow_runs": [newlineURL]], nil),
+            ("escaped newline created_at", ["workflow_runs": [newlineCreatedAt]], nil),
+            ("pull-request run", ["workflow_runs": [pullRequestRun]], nil),
+            ("in-progress run", ["workflow_runs": [inProgressRun]], nil),
+            ("failed run", ["workflow_runs": [failedRun]], nil),
+            ("no exact SHA match", ["workflow_runs": [unrelatedRun]], nil),
+        ]
+
+        var failures: [String] = []
+        for fixture in fixtures {
+            do {
+                let payload = try JSONSerialization.data(
+                    withJSONObject: fixture.payload,
+                    options: [.sortedKeys]
+                )
+                let result = try runJQSelector(
+                    selector: selector,
+                    payload: payload,
+                    sha: masterSHA,
+                    repository: repository
+                )
+                let output = result.standardOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let expectedID = fixture.expectedID {
+                    guard result.status == 0, !output.isEmpty else {
+                        failures.append(
+                            "\(fixture.name): expected success, status=\(result.status), stderr=\(result.standardError)"
+                        )
+                        continue
+                    }
+                    guard let data = output.data(using: .utf8),
+                          let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          (object["id"] as? NSNumber)?.intValue == expectedID else {
+                        failures.append("\(fixture.name): expected selected run ID \(expectedID)")
+                        continue
+                    }
+                } else if result.status == 0 || !result.standardOutput.isEmpty {
+                    failures.append(
+                        "\(fixture.name): malformed/non-matching input must fail without output; status=\(result.status), output=\(output)"
+                    )
+                }
+            } catch {
+                failures.append("\(fixture.name): \(error)")
+            }
+        }
+        return failures
+    }
+
+    private func runJQSelector(
+        selector: URL,
+        payload: Data,
+        sha: String,
+        repository: String
+    ) throws -> JQSelectorResult {
+        let input = FileManager.default.temporaryDirectory
+            .appending(path: "prism-master-ci-selector-\(UUID().uuidString).json")
+        try payload.write(to: input, options: .atomic)
+        defer { try? FileManager.default.removeItem(at: input) }
+
+        let process = Process()
+        let standardOutput = Pipe()
+        let standardError = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/jq")
+        process.arguments = [
+            "-er",
+            "--arg", "sha", sha,
+            "--arg", "repo", repository,
+            "-f", selector.path,
+            input.path,
+        ]
+        process.standardOutput = standardOutput
+        process.standardError = standardError
+        try process.run()
+        process.waitUntilExit()
+        return JQSelectorResult(
+            status: process.terminationStatus,
+            standardOutput: String(
+                decoding: standardOutput.fileHandleForReading.readDataToEndOfFile(),
+                as: UTF8.self
+            ),
+            standardError: String(
+                decoding: standardError.fileHandleForReading.readDataToEndOfFile(),
+                as: UTF8.self
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+        )
     }
 
     private func bashSyntaxFailures(in workflow: String) -> [String] {
