@@ -180,6 +180,54 @@ struct GitHubAutomationArchitectureTests {
         )
     }
 
+    @Test("Release serializes tests before publishing")
+    func releaseTestCommand() throws {
+        let root = repositoryRoot()
+        let workflow = try String(
+            contentsOf: root.appending(path: ".github/workflows/release.yml"),
+            encoding: .utf8
+        )
+        let commands = stepRunCommands(
+            named: "Run Release tests",
+            below: ["jobs", "internal-release", "steps"],
+            in: activeYAMLLines(in: workflow)
+        )
+
+        #expect(
+            commands == [[
+                "set -euo pipefail",
+                "swift test -c release --no-parallel",
+            ]],
+            "internal-release must run one serialized Release test command"
+        )
+
+        let renamedStep = workflow.replacingOccurrences(
+            of: "      - name: Run Release tests\n",
+            with: "      - name: Unrelated Release tests\n"
+        )
+        #expect(
+            stepRunCommands(
+                named: "Run Release tests",
+                below: ["jobs", "internal-release", "steps"],
+                in: activeYAMLLines(in: renamedStep)
+            ).isEmpty,
+            "The same command in another step must not satisfy the Release contract"
+        )
+
+        let ciWorkflow = try String(
+            contentsOf: root.appending(path: ".github/workflows/ci.yml"),
+            encoding: .utf8
+        )
+        #expect(
+            stepRunCommands(
+                named: "Run Release tests",
+                below: ["jobs", "internal-release", "steps"],
+                in: activeYAMLLines(in: ciWorkflow)
+            ).isEmpty,
+            "The CI workflow must not satisfy the internal-release contract"
+        )
+    }
+
     @Test("Release validates versions and publishes an arm64 internal archive")
     func releaseWorkflow() throws {
         let workflow = try String(

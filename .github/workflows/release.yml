@@ -207,7 +207,7 @@ jobs:
       - name: Run Release tests
         run: |
           set -euo pipefail
-          swift test -c release
+          swift test -c release --no-parallel
 
       - name: Package ad-hoc arm64 release
         run: |
