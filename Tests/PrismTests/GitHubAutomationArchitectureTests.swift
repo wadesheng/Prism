@@ -182,6 +182,15 @@ struct GitHubAutomationArchitectureTests {
             "Toolchain selection after tests must be rejected"
         )
 
+        let swiftBeforeSelection = workflow.replacingOccurrences(
+            of: "sudo xcode-select -s \"$SELECTED_XCODE/Contents/Developer\"",
+            with: "swift package describe\n          sudo xcode-select -s \"$SELECTED_XCODE/Contents/Developer\""
+        )
+        #expect(
+            !releaseWorkflowViolations(in: swiftBeforeSelection).isEmpty,
+            "Any active Swift command before xcode-select must be rejected"
+        )
+
         let wrongMissingTagStatus = workflow.replacingOccurrences(
             of: "            2)",
             with: "            7)"
@@ -227,6 +236,28 @@ struct GitHubAutomationArchitectureTests {
             !releaseWorkflowViolations(in: publishAfterReview).isEmpty,
             "Release creation must precede read-only release verification"
         )
+
+        let destructiveCommands = [
+            "gh release delete \"$TAG\" --yes",
+            "gh release edit \"$TAG\" --title overwritten",
+            "gh release upload \"$TAG\" \"$ARCHIVE\" --clobber",
+            "git tag -f \"$TAG\" \"$MASTER_SHA\"",
+            "git tag --force \"$TAG\" \"$MASTER_SHA\"",
+            "git update-ref \"refs/tags/$TAG\" \"$MASTER_SHA\"",
+            "git push origin \"refs/tags/$TAG\"",
+            "gh api --method DELETE \"/repos/$GITHUB_REPOSITORY/releases/123\"",
+            "gh api -X PATCH \"/repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG\"",
+        ]
+        for command in destructiveCommands {
+            let destructiveHistory = workflow.replacingOccurrences(
+                of: "          \"${RELEASE_ARGS[@]}\"",
+                with: "          \(command)\n          \"${RELEASE_ARGS[@]}\""
+            )
+            #expect(
+                !releaseWorkflowViolations(in: destructiveHistory).isEmpty,
+                "Destructive release history command must be rejected: \(command)"
+            )
+        }
     }
 
     private func releaseWorkflowViolations(in workflow: String) -> [String] {
@@ -258,6 +289,12 @@ struct GitHubAutomationArchitectureTests {
                 !(hasBashCommand && carriesUserInput),
                 "run block \(index) unsafe bash-c input"
             )
+        }
+        let shellCommands = runBlocks.flatMap { activeShellLines(in: $0) }
+        for block in runBlocks {
+            for reason in destructiveReleaseHistoryReasons(in: block) {
+                violations.append("immutable release history: \(reason)")
+            }
         }
 
         require(directScalar(named: "name", atIndent: 0, in: lines) == "Release", "name")
@@ -300,24 +337,25 @@ struct GitHubAutomationArchitectureTests {
         require(source.contains("fetch-depth: 0"), "checkout history")
         require(!source.contains("pull_request_target"), "unsafe trigger")
 
-        let swiftCommands = ["swift test -c release", "./script/package_release.sh --local"]
-        let guards = [
-            "sudo xcode-select -s",
-            "SWIFT_VERSION=\"$(sed",
-            "if (( SWIFT_MAJOR < 6 || (SWIFT_MAJOR == 6 && SWIFT_MINOR < 2) ))",
-        ]
-        for guardText in guards {
-            guard let guardRange = source.range(of: guardText) else {
-                violations.append("missing toolchain guard: \(guardText)")
-                continue
-            }
-            for command in swiftCommands {
-                guard let commandRange = source.range(of: command) else {
-                    violations.append("missing build command: \(command)")
-                    continue
-                }
-                require(guardRange.lowerBound < commandRange.lowerBound, "toolchain order")
-            }
+        let swiftCommandIndices = shellCommands.indices.filter {
+            containsActiveSwiftCommand(shellCommands[$0])
+        }
+        let expectedFirstSwift = "SWIFT_OUTPUT=\"$(swift --version)\""
+        let xcodeSelection = "sudo xcode-select -s \"$SELECTED_XCODE/Contents/Developer\""
+        let swiftVersionParsePrefix = "SWIFT_VERSION=\"$(sed"
+        let minimumVersionGuard = "if (( SWIFT_MAJOR < 6 || (SWIFT_MAJOR == 6 && SWIFT_MINOR < 2) )); then"
+        guard let firstSwift = swiftCommandIndices.first,
+              let selectionIndex = shellCommands.firstIndex(of: xcodeSelection),
+              let parseIndex = shellCommands.firstIndex(where: { $0.hasPrefix(swiftVersionParsePrefix) }),
+              let guardIndex = shellCommands.firstIndex(of: minimumVersionGuard) else {
+            violations.append("complete Swift toolchain activation sequence")
+            return violations
+        }
+        require(shellCommands[firstSwift] == expectedFirstSwift, "first active Swift command")
+        require(selectionIndex < firstSwift, "xcode-select before first Swift command")
+        require(firstSwift < parseIndex && parseIndex < guardIndex, "Swift version parse and guard order")
+        for laterSwift in swiftCommandIndices.dropFirst() {
+            require(guardIndex < laterSwift, "minimum Swift version guard before later Swift command")
         }
 
         let requiredSource = [
@@ -491,6 +529,71 @@ struct GitHubAutomationArchitectureTests {
 
     private func containsEvalCommand(_ line: String) -> Bool {
         line.range(of: #"\beval\b"#, options: .regularExpression) != nil
+    }
+
+    private func containsActiveSwiftCommand(_ line: String) -> Bool {
+        if line.range(
+            of: #"^(?:command[[:space:]]+)?swift[[:space:]]+"#,
+            options: .regularExpression
+        ) != nil {
+            return true
+        }
+
+        let pattern = #"\$\([[:space:]]*swift[[:space:]]+"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return false }
+        let fullRange = NSRange(line.startIndex..<line.endIndex, in: line)
+        return regex.matches(in: line, range: fullRange).contains { match in
+            guard let matchRange = Range(match.range, in: line) else { return false }
+            let prefix = line[..<matchRange.lowerBound]
+            return prefix.filter { $0 == "'" }.count.isMultiple(of: 2)
+        }
+    }
+
+    private func destructiveReleaseHistoryReasons(in block: String) -> [String] {
+        let active = activeShellLines(in: block).joined(separator: "\n")
+        let lowercased = active.lowercased()
+        var reasons: [String] = []
+        func matches(_ pattern: String, in source: String = "") -> Bool {
+            let candidate = source.isEmpty ? lowercased : source
+            return candidate.range(of: pattern, options: .regularExpression) != nil
+        }
+
+        if matches(#"\bgh[[:space:]]+release[[:space:]]+delete\b"#) {
+            reasons.append("gh release delete is forbidden")
+        }
+        if matches(#"\bgh[[:space:]]+release[[:space:]]+edit\b"#) {
+            reasons.append("gh release edit is forbidden")
+        }
+        if matches(#"\bgh[[:space:]]+release[[:space:]]+upload\b[\s\S]*--clobber\b"#) {
+            reasons.append("gh release upload --clobber is forbidden")
+        }
+        if matches(#"\bgit[[:space:]]+tag\b[^;\n]*(?:[[:space:]]-f\b|[[:space:]]--force\b)"#) {
+            reasons.append("forced git tags are forbidden")
+        }
+        if matches(#"\bgit[[:space:]]+push\b"#) {
+            reasons.append("git push is forbidden")
+        }
+
+        for command in lowercased.components(separatedBy: ";") {
+            if matches(#"\bgit[[:space:]]+update-ref\b"#, in: command)
+                && matches(#"(?:refs/tags|\$tag\b)"#, in: command) {
+                reasons.append("git update-ref may not rewrite tags")
+            }
+            let mutatingAPI = matches(
+                #"(?:-x[[:space:]]*|--method(?:=|[[:space:]]+))(?:delete|patch)\b"#,
+                in: command
+            )
+            let tagOrReleaseEndpoint = matches(
+                #"(?:/releases(?:/|\b)|git/refs/tags|refs/tags)"#,
+                in: command
+            )
+            if matches(#"\bgh[[:space:]]+api\b"#, in: command)
+                && mutatingAPI
+                && tagOrReleaseEndpoint {
+                reasons.append("DELETE/PATCH against tag or release APIs is forbidden")
+            }
+        }
+        return reasons
     }
 
     private func stepRunBlock(named name: String, in source: String) -> String? {
