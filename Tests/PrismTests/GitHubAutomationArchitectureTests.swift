@@ -67,9 +67,12 @@ struct GitHubAutomationArchitectureTests {
         }
 
         let actionReferences = workflow.split(separator: "\n").compactMap { line -> String? in
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard trimmed.hasPrefix("uses:") else { return nil }
-            return String(trimmed.dropFirst("uses:".count))
+            var normalized = line.trimmingCharacters(in: .whitespaces)
+            if normalized.hasPrefix("- ") {
+                normalized.removeFirst(2)
+            }
+            guard normalized.hasPrefix("uses:") else { return nil }
+            return String(normalized.dropFirst("uses:".count))
                 .trimmingCharacters(in: .whitespaces)
         }
         #expect(actionReferences == [checkoutAction])
