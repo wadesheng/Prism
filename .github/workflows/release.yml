@@ -158,22 +158,20 @@ jobs:
           fi
 
           TAG="v$VERSION"
+          TAG_RESPONSE="$(mktemp "$RUNNER_TEMP/prism-tag-api.XXXXXX")"
           set +e
-          git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1
+          gh api --include "/repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >"$TAG_RESPONSE" 2>&1
           TAG_STATUS=$?
           set -e
-          case "$TAG_STATUS" in
-            0)
-              echo "::error::tag refs/tags/$TAG already exists"
-              exit 1
-              ;;
-            2)
-              ;;
-            *)
-              echo "::error::unable to verify whether refs/tags/$TAG exists"
-              exit 1
-              ;;
-          esac
+          if (( TAG_STATUS == 0 )); then
+            echo "::error::tag refs/tags/$TAG already exists"
+            exit 1
+          fi
+          if ! grep -Eq '^HTTP/[0-9.]+ 404 ' "$TAG_RESPONSE"; then
+            cat "$TAG_RESPONSE" >&2
+            echo "::error::tag availability check failed; only HTTP 404 means absent"
+            exit 1
+          fi
 
           RELEASE_RESPONSE="$(mktemp "$RUNNER_TEMP/prism-release-api.XXXXXX")"
           set +e
@@ -273,22 +271,18 @@ jobs:
           set -e
 
           if (( CREATE_STATUS != 0 )); then
-            TAG_STATE="absent"
+            TAG_STATE="unknown (read-only check failed)"
             set +e
-            REMOTE_TAG_OUTPUT="$(git ls-remote --exit-code origin "refs/tags/$TAG" 2>&1)"
+            TAG_AUDIT_SHA="$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha' 2>/dev/null)"
             TAG_AUDIT_STATUS=$?
             set -e
-            case "$TAG_AUDIT_STATUS" in
-              0)
-                TAG_STATE="present at $(awk 'NR == 1 { print $1 }' <<< "$REMOTE_TAG_OUTPUT")"
-                ;;
-              2)
-                TAG_STATE="absent"
-                ;;
-              *)
-                TAG_STATE="unknown (read-only check failed)"
-                ;;
-            esac
+            if (( TAG_AUDIT_STATUS == 0 )); then
+              if [[ "$TAG_AUDIT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+                TAG_STATE="present at $TAG_AUDIT_SHA"
+              else
+                TAG_STATE="present (invalid ref response)"
+              fi
+            fi
 
             RELEASE_STATE="absent or unavailable"
             DRAFT_STATE="unknown"
@@ -329,5 +323,19 @@ jobs:
             '.tagName == $tag and .targetCommitish == $target and any(.assets[]; .name == $asset) and (.body | contains($warning)) and .isPrerelease == $expected_prerelease and .isDraft == false' \
             <<< "$RELEASE_JSON" >/dev/null
 
-          REMOTE_TAG_SHA="$(git ls-remote --exit-code origin "refs/tags/$TAG" | awk 'NR == 1 { print $1 }')"
-          test "$REMOTE_TAG_SHA" = "$MASTER_SHA"
+          set +e
+          REMOTE_TAG_SHA="$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha' 2>/dev/null)"
+          REMOTE_TAG_STATUS=$?
+          set -e
+          if (( REMOTE_TAG_STATUS != 0 )); then
+            echo "::error::unable to verify the published tag through the GitHub API"
+            exit 1
+          fi
+          if [[ ! "$REMOTE_TAG_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::published tag API returned an invalid object SHA"
+            exit 1
+          fi
+          if [[ "$REMOTE_TAG_SHA" != "$MASTER_SHA" ]]; then
+            echo "::error::published tag does not target the checked-out master SHA"
+            exit 1
+          fi

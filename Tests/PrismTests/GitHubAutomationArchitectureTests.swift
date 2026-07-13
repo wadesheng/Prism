@@ -368,8 +368,8 @@ struct GitHubAutomationArchitectureTests {
         ]
         for command in harmlessHistoryData {
             let quotedHistory = workflow.replacingOccurrences(
-                of: "          REMOTE_TAG_SHA=\"$(git ls-remote --exit-code origin",
-                with: "          \(command)\n          REMOTE_TAG_SHA=\"$(git ls-remote --exit-code origin"
+                of: "          RELEASE_ARGS=(",
+                with: "          \(command)\n          RELEASE_ARGS=("
             )
             #expect(
                 releaseWorkflowViolations(in: quotedHistory).isEmpty,
@@ -377,19 +377,68 @@ struct GitHubAutomationArchitectureTests {
             )
         }
 
-        let wrongMissingTagStatus = workflow.replacingOccurrences(
-            of: "            2)",
-            with: "            7)"
+        let metadataEnvBlock = "          INPUT_VERSION: ${{ inputs.version }}\n          GH_TOKEN: ${{ github.token }}\n        run: |"
+        let metadataWithoutToken = workflow.replacingOccurrences(
+            of: metadataEnvBlock,
+            with: "          INPUT_VERSION: ${{ inputs.version }}\n        run: |"
         )
+        #expect(metadataWithoutToken != workflow, "Metadata token removal fixture must apply")
         #expect(
-            !releaseWorkflowViolations(in: wrongMissingTagStatus).isEmpty,
-            "Only git ls-remote status 2 may mean an absent tag"
+            !releaseWorkflowViolations(in: metadataWithoutToken).isEmpty,
+            "Metadata must receive the job token directly"
+        )
+        let metadataWithWrongToken = workflow.replacingOccurrences(
+            of: metadataEnvBlock,
+            with: metadataEnvBlock.replacingOccurrences(
+                of: "GH_TOKEN: ${{ github.token }}",
+                with: "GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}"
+            )
+        )
+        #expect(metadataWithWrongToken != workflow, "Metadata token mismatch fixture must apply")
+        #expect(
+            !releaseWorkflowViolations(in: metadataWithWrongToken).isEmpty,
+            "Metadata must use github.token rather than a separate secret"
+        )
+
+        let publishEnvBlock = "          GH_TOKEN: ${{ github.token }}\n          RELEASE_NOTES: ${{ inputs.release_notes }}"
+        let publishWithWrongToken = workflow.replacingOccurrences(
+            of: publishEnvBlock,
+            with: publishEnvBlock.replacingOccurrences(
+                of: "GH_TOKEN: ${{ github.token }}",
+                with: "GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}"
+            )
+        )
+        #expect(publishWithWrongToken != workflow, "Publish token mismatch fixture must apply")
+        #expect(
+            !releaseWorkflowViolations(in: publishWithWrongToken).isEmpty,
+            "Publish verification must use the direct job token"
+        )
+
+        let unauthenticatedTagCheck = workflow.replacingOccurrences(
+            of: "gh api --include \"/repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG\" >\"$TAG_RESPONSE\" 2>&1",
+            with: "git ls-remote --exit-code --tags origin \"refs/tags/$TAG\" >\"$TAG_RESPONSE\" 2>&1"
+        )
+        #expect(unauthenticatedTagCheck != workflow, "Tag API mutation fixture must apply")
+        #expect(
+            !releaseWorkflowViolations(in: unauthenticatedTagCheck).isEmpty,
+            "An unauthenticated private-origin tag check must be rejected"
+        )
+
+        let permissiveTagStatus = workflow.replacingOccurrences(
+            of: "if ! grep -Eq '^HTTP/[0-9.]+ 404 ' \"$TAG_RESPONSE\"; then",
+            with: "if ! grep -Eq '^HTTP/[0-9.]+ (403|404) ' \"$TAG_RESPONSE\"; then"
+        )
+        #expect(permissiveTagStatus != workflow, "Tag status mutation fixture must apply")
+        #expect(
+            !releaseWorkflowViolations(in: permissiveTagStatus).isEmpty,
+            "Only an HTTP 404 may mean an absent tag"
         )
 
         let permissiveReleaseStatus = workflow.replacingOccurrences(
-            of: "404",
-            with: "403"
+            of: "if ! grep -Eq '^HTTP/[0-9.]+ 404 ' \"$RELEASE_RESPONSE\"; then",
+            with: "if ! grep -Eq '^HTTP/[0-9.]+ (403|404) ' \"$RELEASE_RESPONSE\"; then"
         )
+        #expect(permissiveReleaseStatus != workflow, "Release status mutation fixture must apply")
         #expect(
             !releaseWorkflowViolations(in: permissiveReleaseStatus).isEmpty,
             "Only an HTTP 404 may mean an absent release"
@@ -592,7 +641,7 @@ struct GitHubAutomationArchitectureTests {
 
         let requiredSource = [
             "CFBundleShortVersionString", "CFBundleVersion", "refs/tags/$TAG",
-            "[[ ! \"$BUILD_NUMBER\" =~ ^[1-9][0-9]*$ ]]", "git ls-remote --exit-code",
+            "[[ ! \"$BUILD_NUMBER\" =~ ^[1-9][0-9]*$ ]]",
             "gh api --include \"/repos/$GITHUB_REPOSITORY/releases/tags/$TAG\"", "HTTP 404",
             "MASTER_SHA=\"$(git rev-parse HEAD)\"", "printf 'version=%s", "printf 'build=%s",
             "printf 'tag=%s", "printf 'master_sha=%s", "printf 'archive=%s",
@@ -607,25 +656,72 @@ struct GitHubAutomationArchitectureTests {
             require(source.contains(required), "missing release contract: \(required)")
         }
         require(!source.contains("git push"), "must not push tag")
-        require(source.contains("REMOTE_TAG_SHA=\"$(git ls-remote --exit-code origin"), "remote tag verification")
+        require(!source.contains("git ls-remote"), "must not query private tags without GH_TOKEN")
         require(source.contains("gh release view \"$TAG\""), "release verification")
 
-        guard let metadata = stepRunBlock(named: "Validate release metadata and availability", in: workflow) else {
-            violations.append("metadata run block")
+        let releaseStepsPath = ["jobs", "internal-release", "steps"]
+        require(
+            stepDirectMapping(
+                named: "Validate release metadata and availability",
+                below: releaseStepsPath,
+                header: "env",
+                in: lines
+            )?["GH_TOKEN"] == "${{ github.token }}",
+            "metadata direct GH_TOKEN"
+        )
+        require(
+            stepDirectMapping(
+                named: "Create and verify GitHub release",
+                below: releaseStepsPath,
+                header: "env",
+                in: lines
+            )?["GH_TOKEN"] == "${{ github.token }}",
+            "publish direct GH_TOKEN"
+        )
+
+        let metadataSteps = stepRunCommands(
+            named: "Validate release metadata and availability",
+            below: releaseStepsPath,
+            in: lines
+        )
+        guard metadataSteps.count == 1 else {
+            violations.append("jobs.internal-release.steps metadata run block")
             return violations
         }
-        let tagCases = shellCaseArms(for: "TAG_STATUS", in: metadata)
-        require(Set(tagCases.keys) == Set(["0", "2", "*"]), "tag status cases")
+        let metadata = metadataSteps[0].joined(separator: "\n")
         require(
-            tagCases["0"]?.contains("already exists") == true
-                && tagCases["0"]?.contains("exit 1") == true,
-            "tag status 0 must reject duplicates"
+            !metadata.contains("git ls-remote"),
+            "metadata tag check must not use an unauthenticated git remote"
         )
-        require(activeShellLines(in: tagCases["2"] ?? "").isEmpty, "tag status 2 must allow absence")
+        let tagAPICommand = "gh api --include \"/repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG\" >\"$TAG_RESPONSE\" 2>&1"
         require(
-            tagCases["*"]?.contains("unable to verify") == true
-                && tagCases["*"]?.contains("exit 1") == true,
-            "other tag statuses must fail closed"
+            metadata.contains("TAG_RESPONSE=\"$(mktemp \"$RUNNER_TEMP/prism-tag-api.XXXXXX\")\"")
+                && metadata.contains("set +e\n\(tagAPICommand)\nTAG_STATUS=$?\nset -e"),
+            "authenticated tag ref response capture"
+        )
+        let tagExistsBranches = shellIfBranches(
+            condition: "if (( TAG_STATUS == 0 )); then",
+            in: metadata
+        )
+        require(
+            tagExistsBranches?.thenLines.contains(where: { $0.contains("already exists") }) == true
+                && tagExistsBranches?.thenLines.contains("exit 1") == true
+                && tagExistsBranches?.elseLines.isEmpty == true,
+            "successful tag ref lookup must reject duplicates"
+        )
+        let tagMissingCondition = "if ! grep -Eq '^HTTP/[0-9.]+ 404 ' \"$TAG_RESPONSE\"; then"
+        let tagMissingBranches = shellIfBranches(
+            condition: tagMissingCondition,
+            in: metadata
+        )
+        require(
+            tagMissingBranches?.thenLines.contains("cat \"$TAG_RESPONSE\" >&2") == true
+                && tagMissingBranches?.thenLines.contains("exit 1") == true
+                && tagMissingBranches?.thenLines.contains(where: {
+                    $0.contains("only HTTP 404 means absent")
+                }) == true
+                && tagMissingBranches?.elseLines.isEmpty == true,
+            "only HTTP 404 may mean an absent tag"
         )
         let releaseMissingCondition = "if ! grep -Eq '^HTTP/[0-9.]+ 404 ' \"$RELEASE_RESPONSE\"; then"
         let releaseMissingBranches = shellIfBranches(
@@ -647,10 +743,16 @@ struct GitHubAutomationArchitectureTests {
             "supported SemVer validator"
         )
 
-        guard let publish = stepRunBlock(named: "Create and verify GitHub release", in: workflow) else {
-            violations.append("publish run block")
+        let publishSteps = stepRunCommands(
+            named: "Create and verify GitHub release",
+            below: releaseStepsPath,
+            in: lines
+        )
+        guard publishSteps.count == 1 else {
+            violations.append("jobs.internal-release.steps publish run block")
             return violations
         }
+        let publish = publishSteps[0].joined(separator: "\n")
         let warning = "内部测试包：ad-hoc 签名，仅支持 Apple Silicon arm64；未经过 Developer ID 签名和 Apple notarization，不可作为公开商业发行包。"
         require(
             activeShellLines(in: publish).contains("WARNING='\(warning)'"),
@@ -689,7 +791,9 @@ struct GitHubAutomationArchitectureTests {
         let recoveryGuidance = "人工确认后补传附件或删除未发布 Release；禁止移动 tag；不会自动清理"
         require(
             publish.contains("set +e\n\"${RELEASE_ARGS[@]}\"\nCREATE_STATUS=$?\nset -e")
-                && failedCreateSource.contains("git ls-remote")
+                && failedCreateSource.contains("TAG_STATE=\"unknown (read-only check failed)\"")
+                && failedCreateSource.contains("TAG_AUDIT_SHA=\"$(gh api \"/repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG\" --jq '.object.sha' 2>/dev/null)\"")
+                && failedCreateSource.contains("TAG_AUDIT_STATUS=$?")
                 && failedCreateSource.contains("gh release view")
                 && failedCreateSource.contains("isDraft")
                 && failedCreateSource.contains("assets")
@@ -710,6 +814,24 @@ struct GitHubAutomationArchitectureTests {
                 && publish.contains(".isDraft == false"),
             "published prerelease and draft verification"
         )
+        let remoteTagLookup = "REMOTE_TAG_SHA=\"$(gh api \"/repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG\" --jq '.object.sha' 2>/dev/null)\""
+        require(
+            publish.contains("set +e\n\(remoteTagLookup)\nREMOTE_TAG_STATUS=$?\nset -e"),
+            "authenticated published tag lookup"
+        )
+        for (condition, contract) in [
+            ("if (( REMOTE_TAG_STATUS != 0 )); then", "published tag API failure must fail closed"),
+            ("if [[ ! \"$REMOTE_TAG_SHA\" =~ ^[0-9a-f]{40}$ ]]; then", "published tag SHA must be validated"),
+            ("if [[ \"$REMOTE_TAG_SHA\" != \"$MASTER_SHA\" ]]; then", "published tag SHA must match master"),
+        ] {
+            let branches = shellIfBranches(condition: condition, in: publish)
+            require(
+                branches?.thenLines.contains("exit 1") == true
+                    && branches?.thenLines.contains(where: { $0.contains("::error::") }) == true
+                    && branches?.elseLines.isEmpty == true,
+                contract
+            )
+        }
 
         let orderedMarkers = [
             "swift test -c release",
@@ -718,7 +840,7 @@ struct GitHubAutomationArchitectureTests {
             "actions/upload-artifact@",
             "gh release create \"$TAG\" \"$ARCHIVE\"",
             "gh release view \"$TAG\"",
-            "REMOTE_TAG_SHA=\"$(git ls-remote --exit-code origin",
+            remoteTagLookup,
         ]
         var previous: String.Index?
         for marker in orderedMarkers {
@@ -1366,6 +1488,27 @@ struct GitHubAutomationArchitectureTests {
 
     private func stepDirectMapping(
         named name: String,
+        below path: [String],
+        header: String,
+        in lines: [ActiveYAMLLine]
+    ) -> [String: String]? {
+        guard let bounds = nestedBounds(at: path, in: lines) else { return nil }
+        let stepIndent = bounds.indent + 2
+        let matchingSteps = bounds.range.filter {
+            lines[$0].indent == stepIndent && lines[$0].text == "- name: \(name)"
+        }
+        guard matchingSteps.count == 1, let start = matchingSteps.first else { return nil }
+        let end = lines[(start + 1)..<bounds.range.upperBound].firstIndex(where: {
+            $0.indent == stepIndent && $0.text.hasPrefix("- ")
+        }) ?? bounds.range.upperBound
+        guard let mappingHeader = lines[(start + 1)..<end].firstIndex(where: {
+            $0.indent == stepIndent + 2 && $0.text == "\(header):"
+        }) else { return nil }
+        return directMapping(below: mappingHeader, before: end, in: lines)
+    }
+
+    private func stepDirectMapping(
+        named name: String,
         header: String,
         in source: String
     ) -> [String: String]? {
@@ -1412,10 +1555,16 @@ struct GitHubAutomationArchitectureTests {
     }
 
     private func supportedSemverFixtureFailures(in workflow: String) -> [String] {
-        guard let metadata = stepRunBlock(
+        let metadataSteps = stepRunCommands(
             named: "Validate release metadata and availability",
-            in: workflow
-        ), let function = shellFunction(named: "supported_semver", in: metadata) else {
+            below: ["jobs", "internal-release", "steps"],
+            in: activeYAMLLines(in: workflow)
+        )
+        guard metadataSteps.count == 1,
+              let function = shellFunction(
+                named: "supported_semver",
+                in: metadataSteps[0].joined(separator: "\n")
+              ) else {
             return ["supported_semver function is missing"]
         }
         let script = "\(function)\nsupported_semver \"$1\"\n"
