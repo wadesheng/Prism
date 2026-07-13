@@ -9,6 +9,7 @@ struct GitHubAutomationArchitectureTests {
             contentsOf: repositoryRoot().appending(path: ".github/workflows/ci.yml"),
             encoding: .utf8
         )
+        let activeLines = activeYAMLLines(in: workflow)
         let checkoutAction = "actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0"
 
         let contracts: [(area: String, requirements: [String])] = [
@@ -31,6 +32,11 @@ struct GitHubAutomationArchitectureTests {
                 "runs-on: macos-15",
                 "timeout-minutes: 30",
                 "# v7.0.0",
+                "Select Swift 6.2+ toolchain",
+                "/Applications/Xcode_26",
+                "xcode-select -s",
+                "xcodebuild -version",
+                "Swift 6.2 or newer is required",
                 "swift --version",
                 "sw_vers",
                 "uname -m",
@@ -66,6 +72,34 @@ struct GitHubAutomationArchitectureTests {
             }
         }
 
+        let selection = try #require(workflow.range(of: "Select Swift 6.2+ toolchain"))
+        for command in ["swift --version", "swift test -c release", "swift build -c release"] {
+            let commandRange = try #require(workflow.range(of: command))
+            #expect(selection.lowerBound < commandRange.lowerBound)
+        }
+
+        #expect(
+            directMapping(at: ["permissions"], in: activeLines)
+                == ["contents": "read"]
+        )
+        #expect(
+            directMapping(
+                at: ["jobs", "master-pr-association", "permissions"],
+                in: activeLines
+            ) == ["contents": "read", "pull-requests": "read"]
+        )
+        let buildPermissions = directMapping(
+            at: ["jobs", "arm64-release", "permissions"],
+            in: activeLines
+        )
+        #expect(buildPermissions == nil || buildPermissions == ["contents": "read"])
+        let permissionMappings = activeLines.indices.compactMap { index in
+            activeLines[index].text == "permissions:"
+                ? directMapping(below: index, in: activeLines)
+                : nil
+        }
+        #expect(permissionMappings.flatMap(\.values).allSatisfy { $0 != "write" })
+
         let actionReferences = workflow.split(separator: "\n").compactMap { line -> String? in
             var normalized = line.trimmingCharacters(in: .whitespaces)
             if normalized.hasPrefix("- ") {
@@ -86,5 +120,67 @@ struct GitHubAutomationArchitectureTests {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
+    }
+
+    private struct ActiveYAMLLine {
+        let indent: Int
+        let text: String
+    }
+
+    private func activeYAMLLines(in source: String) -> [ActiveYAMLLine] {
+        source.split(separator: "\n", omittingEmptySubsequences: false).compactMap { line in
+            let indent = line.prefix { $0 == " " }.count
+            var text = line.trimmingCharacters(in: .whitespaces)
+            guard !text.isEmpty, !text.hasPrefix("#") else { return nil }
+            if let comment = text.range(of: " #") {
+                text = String(text[..<comment.lowerBound])
+                    .trimmingCharacters(in: .whitespaces)
+            }
+            guard !text.isEmpty else { return nil }
+            return ActiveYAMLLine(indent: indent, text: text)
+        }
+    }
+
+    private func directMapping(
+        at path: [String],
+        in lines: [ActiveYAMLLine]
+    ) -> [String: String]? {
+        var searchRange = 0..<lines.count
+        for (depth, component) in path.enumerated() {
+            let indent = depth * 2
+            guard let header = searchRange.first(where: {
+                lines[$0].indent == indent && lines[$0].text == "\(component):"
+            }) else {
+                return nil
+            }
+            let end = lines[(header + 1)...].firstIndex(where: { $0.indent <= indent })
+                ?? lines.count
+            if depth == path.count - 1 {
+                return directMapping(below: header, before: end, in: lines)
+            }
+            searchRange = (header + 1)..<end
+        }
+        return nil
+    }
+
+    private func directMapping(
+        below header: Int,
+        before explicitEnd: Int? = nil,
+        in lines: [ActiveYAMLLine]
+    ) -> [String: String] {
+        let headerIndent = lines[header].indent
+        let end = explicitEnd
+            ?? lines[(header + 1)...].firstIndex(where: { $0.indent <= headerIndent })
+            ?? lines.count
+        var mapping: [String: String] = [:]
+        for line in lines[(header + 1)..<end] where line.indent == headerIndent + 2 {
+            guard let colon = line.text.firstIndex(of: ":") else { continue }
+            let key = String(line.text[..<colon])
+            let value = line.text[line.text.index(after: colon)...]
+                .trimmingCharacters(in: .whitespaces)
+            guard !value.isEmpty else { continue }
+            mapping[key] = value
+        }
+        return mapping
     }
 }

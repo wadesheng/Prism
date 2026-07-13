@@ -24,6 +24,76 @@ jobs:
         # v7.0.0
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
 
+      - name: Select Swift 6.2+ toolchain
+        run: |
+          set -euo pipefail
+
+          version_is_greater() {
+            local candidate="$1"
+            local current="$2"
+            local IFS=.
+            local -a candidate_parts current_parts
+            local count index candidate_part current_part
+            read -ra candidate_parts <<< "$candidate"
+            read -ra current_parts <<< "$current"
+            if (( ${#candidate_parts[@]} > ${#current_parts[@]} )); then
+              count=${#candidate_parts[@]}
+            else
+              count=${#current_parts[@]}
+            fi
+            for (( index = 0; index < count; index++ )); do
+              candidate_part="${candidate_parts[index]:-0}"
+              current_part="${current_parts[index]:-0}"
+              if (( 10#$candidate_part > 10#$current_part )); then
+                return 0
+              fi
+              if (( 10#$candidate_part < 10#$current_part )); then
+                return 1
+              fi
+            done
+            return 1
+          }
+
+          shopt -s nullglob
+          XCODE_CANDIDATES=(/Applications/Xcode_26*.app)
+          if (( ${#XCODE_CANDIDATES[@]} == 0 )); then
+            echo "::error::No Xcode 26 installation is available"
+            exit 1
+          fi
+
+          SELECTED_XCODE=""
+          SELECTED_VERSION=""
+          for candidate in "${XCODE_CANDIDATES[@]}"; do
+            version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$candidate/Contents/Info.plist")"
+            if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+              echo "Ignoring Xcode with non-numeric version: $candidate ($version)"
+              continue
+            fi
+            if [[ -z "$SELECTED_VERSION" ]] || version_is_greater "$version" "$SELECTED_VERSION"; then
+              SELECTED_XCODE="$candidate"
+              SELECTED_VERSION="$version"
+            fi
+          done
+          if [[ -z "$SELECTED_XCODE" ]]; then
+            echo "::error::No compatible Xcode 26 installation was found"
+            exit 1
+          fi
+
+          sudo xcode-select -s "$SELECTED_XCODE/Contents/Developer"
+          SWIFT_OUTPUT="$(swift --version)"
+          echo "$SWIFT_OUTPUT"
+          SWIFT_VERSION="$(sed -nE 's/.*Swift version ([0-9]+)\.([0-9]+).*/\1 \2/p' <<< "$SWIFT_OUTPUT")"
+          if [[ -z "$SWIFT_VERSION" ]]; then
+            echo "::error::Unable to determine the selected Swift version"
+            exit 1
+          fi
+          read -r SWIFT_MAJOR SWIFT_MINOR <<< "$SWIFT_VERSION"
+          if (( SWIFT_MAJOR < 6 || (SWIFT_MAJOR == 6 && SWIFT_MINOR < 2) )); then
+            echo "::error::Swift 6.2 or newer is required; selected $SWIFT_OUTPUT"
+            exit 1
+          fi
+          xcodebuild -version
+
       - name: Record toolchain and runner
         run: |
           set -euo pipefail
