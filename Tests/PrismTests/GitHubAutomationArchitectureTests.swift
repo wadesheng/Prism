@@ -652,52 +652,223 @@ struct GitHubAutomationArchitectureTests {
             contentsOf: root.appending(path: "docs/TESTING.md"),
             encoding: .utf8
         )
+        let ciWorkflow = try String(
+            contentsOf: root.appending(path: ".github/workflows/ci.yml"),
+            encoding: .utf8
+        )
+        let releaseWorkflow = try String(
+            contentsOf: root.appending(path: ".github/workflows/release.yml"),
+            encoding: .utf8
+        )
 
-        let contracts: [(document: String, source: String, requirements: [String])] = [
-            ("CONTRIBUTING.md", contributing, [
-                "master",
-                "Pull Request",
-                "Private + GitHub Free",
-                "无法在服务端阻止有写权限者直接 push",
-                "feature/*",
-                "bugfix/*",
-                "可直接 push",
-                "squash",
+        #expect(
+            governanceDocumentationViolations(
+                contributing: contributing,
+                pullRequestTemplate: pullRequestTemplate,
+                readme: readme,
+                testing: testing,
+                ciWorkflow: ciWorkflow,
+                releaseWorkflow: releaseWorkflow
+            ).isEmpty
+        )
+
+        let canonicalBranchPolicy =
+            "远端默认主分支是 `master`，日常开发不得直接 push `master`。"
+        let reversedBranchPolicy =
+            "远端默认主分支是 `main`，日常开发允许直接 push `master`。"
+        let reversedContribution = contributing.replacingOccurrences(
+            of: canonicalBranchPolicy,
+            with: reversedBranchPolicy
+        )
+        #expect(reversedContribution != contributing)
+        let reversedViolations = governanceDocumentationViolations(
+            contributing: reversedContribution,
+            pullRequestTemplate: pullRequestTemplate,
+            readme: readme,
+            testing: testing,
+            ciWorkflow: ciWorkflow,
+            releaseWorkflow: releaseWorkflow
+        )
+        #expect(
+            reversedViolations.contains(
+                "Missing policy from CONTRIBUTING.md: \(canonicalBranchPolicy)"
+            ),
+            "Reversing the branch policy must violate the documentation contract"
+        )
+
+        let missingJobReference = contributing.replacingOccurrences(
+            of: "`arm64-release`",
+            with: "arm64 release"
+        )
+        #expect(missingJobReference != contributing)
+        let missingJobViolations = governanceDocumentationViolations(
+            contributing: missingJobReference,
+            pullRequestTemplate: pullRequestTemplate,
+            readme: readme,
+            testing: testing,
+            ciWorkflow: ciWorkflow,
+            releaseWorkflow: releaseWorkflow
+        )
+        #expect(
+            missingJobViolations.contains(
+                "Missing active CI job `arm64-release` from CONTRIBUTING.md"
+            ),
+            "Removing an active CI job reference must violate the documentation contract"
+        )
+
+        let missingInputReference = contributing.replacingOccurrences(
+            of: "`release_notes`",
+            with: "release notes"
+        )
+        #expect(missingInputReference != contributing)
+        let missingInputViolations = governanceDocumentationViolations(
+            contributing: missingInputReference,
+            pullRequestTemplate: pullRequestTemplate,
+            readme: readme,
+            testing: testing,
+            ciWorkflow: ciWorkflow,
+            releaseWorkflow: releaseWorkflow
+        )
+        #expect(
+            missingInputViolations.contains(
+                "Missing active Release input `release_notes` from CONTRIBUTING.md"
+            ),
+            "Removing an active Release input reference must violate the documentation contract"
+        )
+    }
+
+    private func governanceDocumentationViolations(
+        contributing: String,
+        pullRequestTemplate: String,
+        readme: String,
+        testing: String,
+        ciWorkflow: String,
+        releaseWorkflow: String
+    ) -> [String] {
+        var violations: [String] = []
+        func require(_ condition: @autoclosure () -> Bool, _ message: String) {
+            if !condition() { violations.append(message) }
+        }
+
+        let normalizedContributing = normalizedDocumentation(contributing)
+        let normalizedReadme = normalizedDocumentation(readme)
+        let normalizedTesting = normalizedDocumentation(testing)
+        let normalizedTemplate = normalizedDocumentation(pullRequestTemplate)
+
+        let policyContracts: [(document: String, source: String, policies: [String])] = [
+            ("CONTRIBUTING.md", normalizedContributing, [
+                "远端默认主分支是 `master`，日常开发不得直接 push `master`。",
+                "工作分支可直接 push 到远端，并发起以 `master` 为 base 的 Pull Request。",
+                "仓库采用 squash-only 合并；一个 Pull Request 在 `master` 上形成一个经整理的提交。",
+                "本仓库当前是 Private + GitHub Free，GitHub 无法在服务端阻止有写权限者直接 push `master`；`master-pr-association` 只提供事后失败告警，不会撤销或回滚提交。",
+                "Release 只能从 GitHub Actions 手工触发 `workflow_dispatch`，并固定从 `master` 检出。",
             ]),
-            ("pull_request_template.md", pullRequestTemplate, [
-                "验证证据",
-                "隐私与数据边界",
-                "arm64",
-                "迁移",
+            ("README.md", normalizedReadme, [
+                "Private + GitHub Free 下，PR-only 只是团队约定，无法作为服务器端强制保护。",
+                "内部 Release 只从 GitHub Actions 对 `master` 手工触发 `workflow_dispatch`。",
+                "该 ZIP 使用 ad-hoc 签名，是非 Developer ID、未公证的内部验证产物，不代表商业发行。",
             ]),
-            ("README.md", readme, [
-                "arm64 内部测试包",
-                "workflow_dispatch",
-                "v<version>",
-                "ad-hoc",
-                "非 Developer ID",
-            ]),
-            ("docs/TESTING.md", testing, [
-                "arm64-release",
-                "master-pr-association",
-                "Private + GitHub Free",
-                "重复 version",
-                "fail-closed",
-                "ad-hoc",
-                "gh pr checks --watch --fail-fast",
+            ("docs/TESTING.md", normalizedTesting, [
+                "当前未执行远端验证；没有可引用的 Actions run、URL 或远端证据，本节保持开放。",
+                "Private + GitHub Free 不支持为私有仓库启用 protected branches 或 rulesets，因而无法在服务端阻止有写权限者直接 push `master`。",
+                "`master-pr-association` 是提交落到 `master` 后的事后失败告警，不撤销提交，也不等同于分支保护。",
+                "重复 version 必须 fail-closed，不得覆盖既有 tag、Release 或附件。",
+                "它是非 Developer ID、未 notarized 的内部测试产物，不是商业发行证据。",
+                "gh pr checks <PR-number-or-URL> --watch --fail-fast",
                 "gh run list --workflow ci.yml --branch master",
                 "gh workflow run release.yml --ref master -f version=0.1.0 -f prerelease=true",
-                "未执行远端验证",
             ]),
         ]
-        for contract in contracts {
-            for requirement in contract.requirements {
-                #expect(
-                    contract.source.contains(requirement),
-                    "Missing \(requirement) from \(contract.document)"
+        for contract in policyContracts {
+            for policy in contract.policies {
+                require(
+                    contract.source.contains(policy),
+                    "Missing policy from \(contract.document): \(policy)"
                 )
             }
         }
+
+        let templateContracts = [
+            "## 变更范围 <!-- 请描述本次改动、明确不在本次处理的内容，并链接相关 issue。 -->",
+            "## 测试 / 验证证据 <!-- 请列出实际运行的命令、结果，以及未执行的验证。 -->",
+            "## 隐私与数据边界 <!-- 请说明外发数据变化，并确认无密钥、凭据或真实财务数据。 -->",
+            "## 数据迁移与兼容性 <!-- 请说明迁移、兼容性与回滚方案；无影响时填写 N/A。 -->",
+            "## 文档 <!-- 请列出已更新的文档；无需更新时填写 N/A。 -->",
+        ]
+        for contract in templateContracts {
+            require(
+                normalizedTemplate.contains(contract),
+                "Missing actionable pull request template prompt: \(contract)"
+            )
+        }
+
+        let ciJobNames = directHeaders(
+            below: ["jobs"],
+            in: activeYAMLLines(in: ciWorkflow)
+        )
+        require(
+            ciJobNames == ["arm64-release", "master-pr-association"],
+            "Active CI job names changed: \(ciJobNames)"
+        )
+        let jobDocuments = [
+            ("CONTRIBUTING.md", contributing),
+            ("README.md", readme),
+            ("docs/TESTING.md", testing),
+        ]
+        for job in ciJobNames {
+            for document in jobDocuments {
+                require(
+                    document.1.contains("`\(job)`"),
+                    "Missing active CI job `\(job)` from \(document.0)"
+                )
+            }
+        }
+
+        let releaseInputNames = directHeaders(
+            below: ["on", "workflow_dispatch", "inputs"],
+            in: activeYAMLLines(in: releaseWorkflow)
+        )
+        require(
+            releaseInputNames == ["version", "release_notes", "prerelease"],
+            "Active Release inputs changed: \(releaseInputNames)"
+        )
+        let releaseInputDocuments = [
+            ("CONTRIBUTING.md", contributing),
+            ("docs/TESTING.md", testing),
+        ]
+        for input in releaseInputNames {
+            for document in releaseInputDocuments {
+                require(
+                    document.1.contains("`\(input)`"),
+                    "Missing active Release input `\(input)` from \(document.0)"
+                )
+            }
+        }
+
+        let governanceSource = [
+            normalizedContributing,
+            normalizedReadme,
+            normalizedTesting,
+        ].joined(separator: " ")
+        let bannedContradictions = [
+            "默认分支是 main。",
+            "允许直接 push 到 master。",
+            "允许直接 push master。",
+            "已经启用强制分支保护。",
+            "本仓库采用 merge commit。",
+            "本仓库采用 rebase merge。",
+        ]
+        for contradiction in bannedContradictions {
+            require(
+                !governanceSource.contains(contradiction),
+                "Contradictory governance policy is active: \(contradiction)"
+            )
+        }
+        return violations
+    }
+
+    private func normalizedDocumentation(_ source: String) -> String {
+        source.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     }
 
     private func repositoryRoot(filePath: String = #filePath) -> URL {

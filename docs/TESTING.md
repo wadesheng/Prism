@@ -21,16 +21,18 @@ CI 在以 `master` 为目标的 Pull Request、`master` push 和手工触发时�
 - `arm64-release`：在 macOS runner 上执行 `swift test -c release`，构建并确认可执行文件只有 arm64 架构；
 - `master-pr-association`：仅在 `master` push 后检查该提交是否关联已合并 PR。
 
-Private + GitHub Free 不支持为私有仓库启用 protected branches 或 rulesets，因而无法在服务端阻止有写权限者直接 push。`master-pr-association` 是提交落到 `master` 后的事后失败告警，不撤销提交，也不等同于分支保护。远端 CI 使用 GitHub Actions macOS 分钟；手工重跑与内部 Release 都会继续消耗额度。
+Private + GitHub Free 不支持为私有仓库启用 protected branches 或 rulesets，因而无法在服务端阻止有写权限者直接 push `master`。`master-pr-association` 是提交落到 `master` 后的事后失败告警，不撤销提交，也不等同于分支保护。远端 CI 使用 GitHub Actions macOS 分钟；手工重跑与内部 Release 都会继续消耗额度。
 
 PR 与主分支 CI 的可复现检查命令：
 
 ```bash
-gh pr checks --watch --fail-fast
+gh pr checks <PR-number-or-URL> --watch --fail-fast
 gh run list --workflow ci.yml --branch master
 ```
 
-内部 Release 只能对 `master` 手工运行。触发前先通过 PR 更新并合入 `Distribution/Info.plist`，确认输入 version 与 `CFBundleShortVersionString` 一致且不带 `v`。以下只是一条 prerelease 示例，不是已执行证据：
+如果当前分支已经关联目标 Pull Request，也可以省略 `<PR-number-or-URL>`，直接运行 `gh pr checks --watch --fail-fast`。
+
+内部 Release 只能对 `master` 手工运行。工作流输入为 `version`、`release_notes` 和 `prerelease`。触发前先通过 PR 更新并合入 `Distribution/Info.plist`，确认输入 `version` 与 `CFBundleShortVersionString` 一致且不带 `v`。以下只是一条 `prerelease` 示例，不是已执行证据：
 
 ```bash
 gh workflow run release.yml --ref master -f version=0.1.0 -f prerelease=true

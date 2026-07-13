@@ -27,7 +27,7 @@ Prism 永远不提供银行或券商直连、自动交易、具体证券推荐�
 
 ## GitHub CI 与内部 Release
 
-以 `master` 为目标的 Pull Request 和 `master` push 会运行 CI。稳定 job 名是 `arm64-release`（Release 测试与 arm64 构建检查）和仅在主分支 push 后审计 PR 关联的 `master-pr-association`。Private + GitHub Free 下，PR-only 只是团队约定，无法作为服务器端强制保护；具体贡献流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+以 `master` 为目标的 Pull Request 和 `master` push 会运行 CI。稳定 job 名是 `arm64-release`（Release 测试与 arm64 构建检查）和仅在主分支 push 后审计 PR 关联的 `master-pr-association`。Private + GitHub Free 下，PR-only 只是团队约定，无法作为服务器端强制保护。具体贡献流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 内部 Release 只从 GitHub Actions 对 `master` 手工触发 `workflow_dispatch`。输入的版本必须与 `Distribution/Info.plist` 一致且不带 `v`；工作流会创建 `v<version>` tag，并生成 arm64 内部测试包 ZIP。该 ZIP 使用 ad-hoc 签名，是非 Developer ID、未公证的内部验证产物，不代表商业发行。可复现的远端验收命令与当前开放状态见 [测试与发布门禁](docs/TESTING.md)。
 
