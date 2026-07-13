@@ -217,14 +217,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_NOTES: ${{ inputs.release_notes }}
-          PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
           ARCHIVE: ${{ steps.metadata.outputs.archive }}
           TAG: ${{ steps.metadata.outputs.tag }}
           MASTER_SHA: ${{ steps.metadata.outputs.master_sha }}
         run: |
           set -euo pipefail
 
-          WARNING='⚠️ 未经过 Developer ID 签名和 Apple notarization'
+          WARNING='内部测试包：ad-hoc 签名，仅支持 Apple Silicon arm64；未经过 Developer ID 签名和 Apple notarization，不可作为公开商业发行包。'
           RELEASE_ARGS=(
             gh release create "$TAG" "$ARCHIVE"
             --repo "$GITHUB_REPOSITORY"
@@ -238,7 +238,7 @@ jobs:
           else
             RELEASE_ARGS+=(--generate-notes --notes "$WARNING")
           fi
-          if [[ "$PRERELEASE" == "true" ]]; then
+          if [[ "$INPUT_PRERELEASE" == "true" ]]; then
             RELEASE_ARGS+=(--prerelease)
           fi
           "${RELEASE_ARGS[@]}"

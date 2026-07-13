@@ -138,17 +138,34 @@ struct GitHubAutomationArchitectureTests {
 
         #expect(releaseWorkflowViolations(in: workflow).isEmpty)
 
+        let missingStrictMode = workflow.replacingOccurrences(
+            of: "set -euo pipefail",
+            with: "echo strict-mode-removed",
+            options: [],
+            range: workflow.range(of: "set -euo pipefail")
+        )
+        #expect(
+            !releaseWorkflowViolations(in: missingStrictMode).isEmpty,
+            "Removing strict mode from one run block must be rejected"
+        )
+
         let excessivePermission = workflow.replacingOccurrences(
             of: "contents: write",
             with: "contents: write\n      id-token: write"
         )
-        #expect(!releaseWorkflowViolations(in: excessivePermission).isEmpty)
+        #expect(
+            !releaseWorkflowViolations(in: excessivePermission).isEmpty,
+            "Additional write permission must be rejected"
+        )
 
         let thirdPartyAction = workflow.replacingOccurrences(
             of: "steps:",
             with: "steps:\n      - uses: example/danger@0123456789abcdef"
         )
-        #expect(!releaseWorkflowViolations(in: thirdPartyAction).isEmpty)
+        #expect(
+            !releaseWorkflowViolations(in: thirdPartyAction).isEmpty,
+            "Third-party dash-uses action must be rejected"
+        )
 
         let withoutEarlySelection = workflow.replacingOccurrences(
             of: "sudo xcode-select -s \"$SELECTED_XCODE/Contents/Developer\"",
@@ -160,7 +177,56 @@ struct GitHubAutomationArchitectureTests {
             options: [],
             range: withoutEarlySelection.range(of: "swift test -c release")
         )
-        #expect(!releaseWorkflowViolations(in: delayedToolchain).isEmpty)
+        #expect(
+            !releaseWorkflowViolations(in: delayedToolchain).isEmpty,
+            "Toolchain selection after tests must be rejected"
+        )
+
+        let wrongMissingTagStatus = workflow.replacingOccurrences(
+            of: "            2)",
+            with: "            7)"
+        )
+        #expect(
+            !releaseWorkflowViolations(in: wrongMissingTagStatus).isEmpty,
+            "Only git ls-remote status 2 may mean an absent tag"
+        )
+
+        let permissiveReleaseStatus = workflow.replacingOccurrences(
+            of: "404",
+            with: "403"
+        )
+        #expect(
+            !releaseWorkflowViolations(in: permissiveReleaseStatus).isEmpty,
+            "Only an HTTP 404 may mean an absent release"
+        )
+
+        let invertedPrerelease = workflow.replacingOccurrences(
+            of: "[[ \"$INPUT_PRERELEASE\" == \"true\" ]]",
+            with: "[[ \"$INPUT_PRERELEASE\" == \"false\" ]]"
+        )
+        #expect(
+            !releaseWorkflowViolations(in: invertedPrerelease).isEmpty,
+            "Only an explicit true prerelease input may add --prerelease"
+        )
+
+        let publishMarker = "__PUBLISH_ORDER_MARKER__"
+        let publishAfterReview = workflow
+            .replacingOccurrences(
+                of: "gh release create \"$TAG\" \"$ARCHIVE\"",
+                with: publishMarker
+            )
+            .replacingOccurrences(
+                of: "gh release view \"$TAG\"",
+                with: "gh release create \"$TAG\" \"$ARCHIVE\""
+            )
+            .replacingOccurrences(
+                of: publishMarker,
+                with: "gh release view \"$TAG\""
+            )
+        #expect(
+            !releaseWorkflowViolations(in: publishAfterReview).isEmpty,
+            "Release creation must precede read-only release verification"
+        )
     }
 
     private func releaseWorkflowViolations(in workflow: String) -> [String] {
@@ -169,6 +235,29 @@ struct GitHubAutomationArchitectureTests {
         var violations: [String] = []
         func require(_ condition: @autoclosure () -> Bool, _ message: String) {
             if !condition() { violations.append(message) }
+        }
+
+        let runBlocks = literalRunBlocks(in: workflow)
+        require(!runBlocks.isEmpty, "run blocks")
+        let activeRunHeaders = lines.filter { $0.text.hasPrefix("run:") }
+        require(
+            activeRunHeaders.count == runBlocks.count
+                && activeRunHeaders.allSatisfy { $0.text == "run: |" },
+            "all active run steps must use literal blocks"
+        )
+        for (index, block) in runBlocks.enumerated() {
+            let commands = activeShellLines(in: block)
+            require(commands.first == "set -euo pipefail", "run block \(index) strict mode")
+            require(!commands.contains(where: containsEvalCommand), "run block \(index) eval")
+            let hasBashCommand = commands.contains {
+                $0.range(of: #"bash[[:space:]]+-c\b"#, options: .regularExpression) != nil
+            }
+            let carriesUserInput = block.contains("INPUT_")
+                || block.lowercased().contains("release_notes")
+            require(
+                !(hasBashCommand && carriesUserInput),
+                "run block \(index) unsafe bash-c input"
+            )
         }
 
         require(directScalar(named: "name", atIndent: 0, in: lines) == "Release", "name")
@@ -241,21 +330,97 @@ struct GitHubAutomationArchitectureTests {
             "swift test -c release", "./script/package_release.sh --local", "unzip",
             "./script/verify_release_bundle.sh --local", "lipo -archs", "= \"arm64\"",
             "if-no-files-found: error", "retention-days: 30", "arm64-internal",
-            "未经过 Developer ID 签名和 Apple notarization", "--notes-file", "--generate-notes",
+            "--notes-file", "--generate-notes",
             "--prerelease", "gh release create \"$TAG\" \"$ARCHIVE\"", "--target \"$MASTER_SHA\"",
             "--title \"Prism $TAG\"", "Prism-$VERSION-$BUILD_NUMBER.zip",
         ]
         for required in requiredSource {
-            require(workflow.contains(required), "missing release contract: \(required)")
+            require(source.contains(required), "missing release contract: \(required)")
         }
         require(!source.contains("git push"), "must not push tag")
         require(source.contains("REMOTE_TAG_SHA=\"$(git ls-remote --exit-code origin"), "remote tag verification")
         require(source.contains("gh release view \"$TAG\""), "release verification")
-        if let uploadRange = source.range(of: "actions/upload-artifact@"),
-           let publishRange = source.range(of: "gh release create \"$TAG\"") {
-            require(uploadRange.lowerBound < publishRange.lowerBound, "publish must be last")
-        } else {
-            violations.append("missing publish order markers")
+
+        guard let metadata = stepRunBlock(named: "Validate release metadata and availability", in: workflow) else {
+            violations.append("metadata run block")
+            return violations
+        }
+        let tagCases = shellCaseArms(for: "TAG_STATUS", in: metadata)
+        require(Set(tagCases.keys) == Set(["0", "2", "*"]), "tag status cases")
+        require(
+            tagCases["0"]?.contains("already exists") == true
+                && tagCases["0"]?.contains("exit 1") == true,
+            "tag status 0 must reject duplicates"
+        )
+        require(activeShellLines(in: tagCases["2"] ?? "").isEmpty, "tag status 2 must allow absence")
+        require(
+            tagCases["*"]?.contains("unable to verify") == true
+                && tagCases["*"]?.contains("exit 1") == true,
+            "other tag statuses must fail closed"
+        )
+        let releaseMissingCondition = "if ! grep -Eq '^HTTP/[0-9.]+ 404 ' \"$RELEASE_RESPONSE\"; then"
+        let releaseMissingBranches = shellIfBranches(
+            condition: releaseMissingCondition,
+            in: metadata
+        )
+        require(
+            releaseMissingBranches?.thenLines.contains("exit 1") == true
+                && releaseMissingBranches?.thenLines.contains(where: {
+                    $0.contains("only HTTP 404 means absent")
+                }) == true
+                && releaseMissingBranches?.elseLines.isEmpty == true,
+            "only HTTP 404 may mean an absent release"
+        )
+
+        guard let publish = stepRunBlock(named: "Create and verify GitHub release", in: workflow) else {
+            violations.append("publish run block")
+            return violations
+        }
+        let warning = "内部测试包：ad-hoc 签名，仅支持 Apple Silicon arm64；未经过 Developer ID 签名和 Apple notarization，不可作为公开商业发行包。"
+        require(
+            activeShellLines(in: publish).contains("WARNING='\(warning)'"),
+            "exact internal release warning"
+        )
+        let prereleaseBranches = shellIfBranches(
+            condition: "if [[ \"$INPUT_PRERELEASE\" == \"true\" ]]; then",
+            in: publish
+        )
+        require(
+            prereleaseBranches?.thenLines == ["RELEASE_ARGS+=(--prerelease)"]
+                && prereleaseBranches?.elseLines.isEmpty == true,
+            "explicit prerelease condition"
+        )
+        let notesBranches = shellIfBranches(
+            condition: "if [[ -n \"$RELEASE_NOTES\" ]]; then",
+            in: publish
+        )
+        require(
+            notesBranches?.thenLines.contains(where: {
+                $0.hasPrefix("printf '")
+                    && $0.contains("\"$WARNING\" \"$RELEASE_NOTES\"")
+            }) == true
+                && notesBranches?.thenLines.contains("RELEASE_ARGS+=(--notes-file \"$NOTES_FILE\")") == true
+                && notesBranches?.elseLines == ["RELEASE_ARGS+=(--generate-notes --notes \"$WARNING\")"],
+            "release notes branches"
+        )
+
+        let orderedMarkers = [
+            "swift test -c release",
+            "./script/package_release.sh --local",
+            "./script/verify_release_bundle.sh --local",
+            "actions/upload-artifact@",
+            "gh release create \"$TAG\" \"$ARCHIVE\"",
+            "gh release view \"$TAG\"",
+            "REMOTE_TAG_SHA=\"$(git ls-remote --exit-code origin",
+        ]
+        var previous: String.Index?
+        for marker in orderedMarkers {
+            guard let range = source.range(of: marker) else {
+                violations.append("missing order marker: \(marker)")
+                continue
+            }
+            if let previous { require(previous < range.lowerBound, "release step order: \(marker)") }
+            previous = range.lowerBound
         }
         return violations
     }
@@ -284,6 +449,114 @@ struct GitHubAutomationArchitectureTests {
             guard !text.isEmpty else { return nil }
             return ActiveYAMLLine(indent: indent, text: text)
         }
+    }
+
+    private func literalRunBlocks(in source: String) -> [String] {
+        let lines = source.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        var blocks: [String] = []
+        var index = 0
+        while index < lines.count {
+            let line = lines[index]
+            let indent = line.prefix { $0 == " " }.count
+            guard line.trimmingCharacters(in: .whitespaces) == "run: |" else {
+                index += 1
+                continue
+            }
+            index += 1
+            var body: [String] = []
+            while index < lines.count {
+                let bodyLine = lines[index]
+                if bodyLine.trimmingCharacters(in: .whitespaces).isEmpty {
+                    body.append("")
+                    index += 1
+                    continue
+                }
+                let bodyIndent = bodyLine.prefix { $0 == " " }.count
+                guard bodyIndent > indent else { break }
+                body.append(String(bodyLine.dropFirst(min(indent + 2, bodyLine.count))))
+                index += 1
+            }
+            blocks.append(body.joined(separator: "\n"))
+        }
+        return blocks
+    }
+
+    private func activeShellLines(in block: String) -> [String] {
+        block.split(separator: "\n").compactMap { line in
+            let command = line.trimmingCharacters(in: .whitespaces)
+            guard !command.isEmpty, !command.hasPrefix("#") else { return nil }
+            return command
+        }
+    }
+
+    private func containsEvalCommand(_ line: String) -> Bool {
+        line.range(of: #"\beval\b"#, options: .regularExpression) != nil
+    }
+
+    private func stepRunBlock(named name: String, in source: String) -> String? {
+        let lines = source.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        guard let start = lines.firstIndex(where: {
+            $0.trimmingCharacters(in: .whitespaces) == "- name: \(name)"
+        }) else { return nil }
+        let stepIndent = lines[start].prefix { $0 == " " }.count
+        let end = lines[(start + 1)...].firstIndex(where: { line in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            return line.prefix { $0 == " " }.count == stepIndent && trimmed.hasPrefix("- ")
+        }) ?? lines.count
+        return literalRunBlocks(in: lines[start..<end].joined(separator: "\n")).first
+    }
+
+    private func shellCaseArms(for variable: String, in block: String) -> [String: String] {
+        let lines = block.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        guard let start = lines.firstIndex(where: {
+            $0.trimmingCharacters(in: .whitespaces) == "case \"$\(variable)\" in"
+        }) else { return [:] }
+        var arms: [String: [String]] = [:]
+        var current: String?
+        for line in lines[(start + 1)...] {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed == "esac" { break }
+            if trimmed.hasSuffix(")"), !trimmed.contains(" ") {
+                current = String(trimmed.dropLast())
+                arms[current!, default: []] = []
+            } else if trimmed == ";;" {
+                current = nil
+            } else if let current, !trimmed.isEmpty {
+                arms[current, default: []].append(trimmed)
+            }
+        }
+        return arms.mapValues { $0.joined(separator: "\n") }
+    }
+
+    private struct ShellIfBranches {
+        let thenLines: [String]
+        let elseLines: [String]
+    }
+
+    private func shellIfBranches(condition: String, in block: String) -> ShellIfBranches? {
+        let lines = activeShellLines(in: block)
+        guard let start = lines.firstIndex(of: condition) else { return nil }
+        var thenLines: [String] = []
+        var elseLines: [String] = []
+        var inElse = false
+        var nestedDepth = 0
+        for line in lines[(start + 1)...] {
+            if line.hasPrefix("if ") && line.hasSuffix("then") {
+                nestedDepth += 1
+            } else if line == "fi" {
+                if nestedDepth == 0 {
+                    return ShellIfBranches(thenLines: thenLines, elseLines: elseLines)
+                }
+                nestedDepth -= 1
+            } else if line == "else", nestedDepth == 0 {
+                inElse = true
+            } else if inElse {
+                elseLines.append(line)
+            } else {
+                thenLines.append(line)
+            }
+        }
+        return nil
     }
 
     private func actionReferences(in source: String) -> [String] {
