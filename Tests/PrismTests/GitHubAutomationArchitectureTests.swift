@@ -1554,7 +1554,7 @@ struct GitHubAutomationArchitectureTests {
                 "该 ZIP 使用 ad-hoc 签名，是非 Developer ID、未公证的内部验证产物，不代表商业发行。",
             ]),
             ("docs/TESTING.md", normalizedTesting, [
-                "当前未执行远端验证；没有可引用的 Actions run、URL 或远端证据，本节保持开放。",
+                "2026-07-13 已完成从 PR 合入、`master` 全量 CI、内部 Release 到重复版本 fail-closed 的真实远端验收。",
                 "Private + GitHub Free 不支持为私有仓库启用 protected branches 或 rulesets，因而无法在服务端阻止有写权限者直接 push `master`。",
                 "`master-pr-association` 是提交落到 `master` 后的事后失败告警，不撤销提交，也不等同于分支保护。",
                 "重复 version 必须 fail-closed，不得覆盖既有 tag、Release 或附件。",
