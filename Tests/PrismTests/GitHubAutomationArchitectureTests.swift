@@ -3,6 +3,15 @@ import Testing
 
 @Suite("GitHub automation architecture")
 struct GitHubAutomationArchitectureTests {
+    private static let releaseSpecificTestCommands = [
+        "swift test -c release --filter GitHubAutomationArchitectureTests --no-parallel",
+        "swift test -c release --filter DistributionArchitectureTests --no-parallel",
+    ]
+
+    private static var releaseSpecificTestRunCommands: [String] {
+        ["set -euo pipefail"] + releaseSpecificTestCommands
+    }
+
     @Test("CI builds arm64 Release artifacts and audits master updates")
     func ciWorkflow() throws {
         let workflow = try String(
@@ -180,7 +189,7 @@ struct GitHubAutomationArchitectureTests {
         )
     }
 
-    @Test("Release serializes tests before publishing")
+    @Test("Release runs only release-specific tests after the master CI gate")
     func releaseTestCommand() throws {
         let root = repositoryRoot()
         let workflow = try String(
@@ -188,30 +197,54 @@ struct GitHubAutomationArchitectureTests {
             encoding: .utf8
         )
         let commands = stepRunCommands(
-            named: "Run Release tests",
+            named: "Run release-specific tests",
             below: ["jobs", "internal-release", "steps"],
             in: activeYAMLLines(in: workflow)
         )
 
         #expect(
-            commands == [[
-                "set -euo pipefail",
-                "swift test -c release --no-parallel",
-            ]],
-            "internal-release must run one serialized Release test command"
+            commands == [Self.releaseSpecificTestRunCommands],
+            "internal-release must run exactly the two serialized release-specific suites"
+        )
+
+        let forbiddenUnfilteredCommands = [
+            "swift test -c release",
+            "swift test -c release --no-parallel",
+        ]
+        let releaseShellCommands = literalRunBlocks(in: workflow)
+            .flatMap { normalizedActiveShellLines(in: $0) }
+        #expect(
+            forbiddenUnfilteredCommands.allSatisfy { !releaseShellCommands.contains($0) },
+            "The Release workflow must not repeat the unfiltered Release suite"
         )
 
         let renamedStep = workflow.replacingOccurrences(
-            of: "      - name: Run Release tests\n",
-            with: "      - name: Unrelated Release tests\n"
+            of: "      - name: Run release-specific tests\n",
+            with: "      - name: Unrelated release-specific tests\n"
         )
         #expect(
             stepRunCommands(
-                named: "Run Release tests",
+                named: "Run release-specific tests",
                 below: ["jobs", "internal-release", "steps"],
                 in: activeYAMLLines(in: renamedStep)
             ).isEmpty,
             "The same command in another step must not satisfy the Release contract"
+        )
+
+        let stepsHeader = try #require(workflow.range(of: "    steps:\n"))
+        let commandOutsideSteps = workflow.replacingOccurrences(
+            of: "    steps:\n",
+            with: "    unrelated:\n",
+            options: [],
+            range: stepsHeader
+        )
+        #expect(
+            stepRunCommands(
+                named: "Run release-specific tests",
+                below: ["jobs", "internal-release", "steps"],
+                in: activeYAMLLines(in: commandOutsideSteps)
+            ).isEmpty,
+            "A same-named step outside jobs.internal-release.steps must not satisfy the contract"
         )
 
         let ciWorkflow = try String(
@@ -220,7 +253,7 @@ struct GitHubAutomationArchitectureTests {
         )
         #expect(
             stepRunCommands(
-                named: "Run Release tests",
+                named: "Run release-specific tests",
                 below: ["jobs", "internal-release", "steps"],
                 in: activeYAMLLines(in: ciWorkflow)
             ).isEmpty,
@@ -498,8 +531,227 @@ struct GitHubAutomationArchitectureTests {
             "The CI gate must record the selected run in the step summary"
         )
 
+        let focusedCommands = Self.releaseSpecificTestCommands
+        for command in focusedCommands {
+            let missingFilter = workflow.replacingOccurrences(
+                of: "          \(command)\n",
+                with: "          swift test -c release --no-parallel\n"
+            )
+            #expect(missingFilter != workflow, "Focused filter removal fixture must apply: \(command)")
+            #expect(
+                !releaseWorkflowViolations(in: missingFilter).isEmpty,
+                "Removing either release-specific filter must be rejected: \(command)"
+            )
+        }
+
+        let exactUnfilteredCommand = workflow.replacingOccurrences(
+            of: "          \(focusedCommands[0])\n",
+            with: "          swift test -c release\n"
+        )
+        #expect(exactUnfilteredCommand != workflow, "Exact unfiltered Release fixture must apply")
+        #expect(
+            !releaseWorkflowViolations(in: exactUnfilteredCommand).isEmpty,
+            "An exact unfiltered swift test -c release command must be rejected"
+        )
+
+        let productSuite = workflow.replacingOccurrences(
+            of: "--filter GitHubAutomationArchitectureTests",
+            with: "--filter PortfolioTests"
+        )
+        #expect(productSuite != workflow, "Product-suite replacement fixture must apply")
+        #expect(
+            !releaseWorkflowViolations(in: productSuite).isEmpty,
+            "A product suite must not replace a release-specific suite"
+        )
+
+        let thirdSwiftTestCommand =
+            "swift test -c release --filter EncryptedSQLiteLedgerRepositoryTests --no-parallel"
+        let packageRun =
+            "        run: |\n          set -euo pipefail\n          ./script/package_release.sh --local\n"
+        let packageRunWithThirdTest =
+            "        run: |\n          set -euo pipefail\n          \(thirdSwiftTestCommand)\n          ./script/package_release.sh --local\n"
+        let thirdSwiftTest = workflow.replacingOccurrences(
+            of: packageRun,
+            with: packageRunWithThirdTest
+        )
+        #expect(thirdSwiftTest != workflow, "Third swift test fixture must apply")
+        #expect(
+            literalRunBlocks(in: thirdSwiftTest)
+                .flatMap { normalizedActiveShellLines(in: $0) }
+                .contains(thirdSwiftTestCommand),
+            "Third swift test fixture must be parsed as an active command"
+        )
+        #expect(
+            literalRunBlocks(in: thirdSwiftTest).count == literalRunBlocks(in: workflow).count,
+            "Third swift test fixture must preserve the workflow run blocks"
+        )
+        #expect(
+            bashSyntaxFailures(in: thirdSwiftTest).isEmpty,
+            "Third swift test fixture must remain valid Bash"
+        )
+        #expect(
+            !releaseWorkflowViolations(in: thirdSwiftTest).isEmpty,
+            "A third swift test command must be rejected"
+        )
+
+        let wrapperSwiftTestCommands: [(
+            name: String,
+            yamlCommand: String,
+            activeCommand: String
+        )] = [
+            (
+                "multiline env",
+                "env FOO=bar \\" + "\n            \(thirdSwiftTestCommand)",
+                "env FOO=bar \(thirdSwiftTestCommand)"
+            ),
+            ("command", "command \(thirdSwiftTestCommand)", "command \(thirdSwiftTestCommand)"),
+            ("xcrun", "xcrun \(thirdSwiftTestCommand)", "xcrun \(thirdSwiftTestCommand)"),
+            ("nice", "nice \(thirdSwiftTestCommand)", "nice \(thirdSwiftTestCommand)"),
+        ]
+        for wrapper in wrapperSwiftTestCommands {
+            let packageRunWithWrappedTest =
+                "        run: |\n          set -euo pipefail\n          \(wrapper.yamlCommand)\n          ./script/package_release.sh --local\n"
+            let wrappedSwiftTest = workflow.replacingOccurrences(
+                of: packageRun,
+                with: packageRunWithWrappedTest
+            )
+            #expect(
+                wrappedSwiftTest != workflow,
+                "Wrapped swift test fixture must apply: \(wrapper.name)"
+            )
+            let wrappedActiveCommands = literalRunBlocks(in: wrappedSwiftTest)
+                .flatMap { normalizedActiveShellLines(in: $0) }
+            #expect(
+                wrappedActiveCommands.contains(wrapper.activeCommand),
+                "Wrapped swift test fixture must be parsed as active: \(wrapper.name)"
+            )
+            #expect(
+                literalRunBlocks(in: wrappedSwiftTest).count == literalRunBlocks(in: workflow).count,
+                "Wrapped swift test fixture must preserve run blocks: \(wrapper.name)"
+            )
+            #expect(
+                bashSyntaxFailures(in: wrappedSwiftTest).isEmpty,
+                "Wrapped swift test fixture must remain valid Bash: \(wrapper.name)"
+            )
+            #expect(
+                !releaseWorkflowViolations(in: wrappedSwiftTest).isEmpty,
+                "A wrapped third swift test command must be rejected: \(wrapper.name)"
+            )
+        }
+
+        let bashCTestCommand = "bash -c 'swift test -c release --no-parallel'"
+        let packageRunWithBashCTest =
+            "        run: |\n          set -euo pipefail\n          \(bashCTestCommand)\n          ./script/package_release.sh --local\n"
+        let bashCTest = workflow.replacingOccurrences(
+            of: packageRun,
+            with: packageRunWithBashCTest
+        )
+        #expect(bashCTest != workflow, "bash-c swift test fixture must apply")
+        #expect(
+            literalRunBlocks(in: bashCTest)
+                .flatMap { normalizedActiveShellLines(in: $0) }
+                .contains(bashCTestCommand),
+            "bash-c swift test fixture must be parsed as active"
+        )
+        #expect(
+            bashSyntaxFailures(in: bashCTest).isEmpty,
+            "bash-c swift test fixture must remain valid Bash"
+        )
+        #expect(
+            !releaseWorkflowViolations(in: bashCTest).isEmpty,
+            "Any active bash-c command must be rejected"
+        )
+
+        let bashCPayload = "-c 'swift test -c release --no-parallel'"
+        let multilineBashCCommands: [(
+            name: String,
+            yamlCommand: String,
+            activeCommand: String
+        )] = [
+            (
+                "multiline bash-c",
+                "bash \\" + "\n            \(bashCPayload)",
+                "bash \(bashCPayload)"
+            ),
+            (
+                "nested wrappers with multiline bash-c",
+                "env FOO=bar command nice bash \\" + "\n            \(bashCPayload)",
+                "env FOO=bar command nice bash \(bashCPayload)"
+            ),
+        ]
+        for fixture in multilineBashCCommands {
+            let packageRunWithMultilineBashC =
+                "        run: |\n          set -euo pipefail\n          \(fixture.yamlCommand)\n          ./script/package_release.sh --local\n"
+            let multilineBashC = workflow.replacingOccurrences(
+                of: packageRun,
+                with: packageRunWithMultilineBashC
+            )
+            #expect(multilineBashC != workflow, "Fixture must apply: \(fixture.name)")
+            let multilineActiveCommands = literalRunBlocks(in: multilineBashC)
+                .flatMap { normalizedActiveShellLines(in: $0) }
+            #expect(
+                multilineActiveCommands.contains(fixture.activeCommand),
+                "Fixture must parse as one normalized active command: \(fixture.name)"
+            )
+            #expect(
+                bashSyntaxFailures(in: multilineBashC).isEmpty,
+                "Fixture must remain valid Bash 3.2: \(fixture.name)"
+            )
+            #expect(
+                !releaseWorkflowViolations(in: multilineBashC).isEmpty,
+                "Multiline or nested bash-c must be rejected: \(fixture.name)"
+            )
+        }
+
+        let quotedBashCDiagnostic = "echo \"bash -c 'swift test -c release --no-parallel'\""
+        let packageRunWithQuotedBashC =
+            "        run: |\n          set -euo pipefail\n          \(quotedBashCDiagnostic)\n          ./script/package_release.sh --local\n"
+        let quotedBashC = workflow.replacingOccurrences(
+            of: packageRun,
+            with: packageRunWithQuotedBashC
+        )
+        #expect(quotedBashC != workflow, "Quoted bash-c diagnostic fixture must apply")
+        #expect(
+            literalRunBlocks(in: quotedBashC)
+                .flatMap { normalizedActiveShellLines(in: $0) }
+                .contains(quotedBashCDiagnostic),
+            "Quoted bash-c diagnostic fixture must be parsed as active shell data"
+        )
+        #expect(
+            bashSyntaxFailures(in: quotedBashC).isEmpty,
+            "Quoted bash-c diagnostic fixture must remain valid Bash"
+        )
+        #expect(
+            releaseWorkflowViolations(in: quotedBashC).isEmpty,
+            "Quoted bash-c diagnostic data must not be treated as execution"
+        )
+
+        let renamedFocusedStep = workflow.replacingOccurrences(
+            of: "      - name: Run release-specific tests\n",
+            with: "      - name: Run selected Release tests\n"
+        )
+        #expect(renamedFocusedStep != workflow, "Focused step rename fixture must apply")
+        #expect(
+            !releaseWorkflowViolations(in: renamedFocusedStep).isEmpty,
+            "The release-specific test step name is part of the contract"
+        )
+
+        let stepsHeaderRange = try #require(workflow.range(of: "    steps:\n"))
+        let focusedStepOutsideSteps = workflow.replacingOccurrences(
+            of: "    steps:\n",
+            with: "    unrelated:\n",
+            options: [],
+            range: stepsHeaderRange
+        )
+        #expect(focusedStepOutsideSteps != workflow, "Focused step scope fixture must apply")
+        #expect(
+            !releaseWorkflowViolations(in: focusedStepOutsideSteps).isEmpty,
+            "A same-named focused step outside jobs.internal-release.steps must be rejected"
+        )
+
         let gateHeader = "      - name: Require successful master CI\n"
-        let testsHeader = "      - name: Run Release tests\n"
+        let testsHeader = "      - name: Run release-specific tests\n"
+        let packageHeader = "      - name: Package ad-hoc arm64 release\n"
         let extractHeader = "      - name: Extract and verify archive\n"
         let gateStart = try #require(workflow.range(of: gateHeader))
         let testsStart = try #require(
@@ -522,6 +774,29 @@ struct GitHubAutomationArchitectureTests {
         #expect(
             !releaseWorkflowViolations(in: gateAfterPackage).isEmpty,
             "The CI gate must run before packaging"
+        )
+
+        let focusedStart = try #require(workflow.range(of: testsHeader))
+        let packageStart = try #require(
+            workflow.range(
+                of: packageHeader,
+                range: focusedStart.upperBound..<workflow.endIndex
+            )
+        )
+        let focusedBlock = String(workflow[focusedStart.lowerBound..<packageStart.lowerBound])
+        let withoutFocusedStep = workflow.replacingCharacters(
+            in: focusedStart.lowerBound..<packageStart.lowerBound,
+            with: ""
+        )
+        let gateInWithoutFocused = try #require(withoutFocusedStep.range(of: gateHeader))
+        let focusedBeforeGate = withoutFocusedStep.replacingCharacters(
+            in: gateInWithoutFocused.lowerBound..<gateInWithoutFocused.lowerBound,
+            with: focusedBlock
+        )
+        #expect(focusedBeforeGate != workflow, "Focused step order fixture must apply")
+        #expect(
+            !releaseWorkflowViolations(in: focusedBeforeGate).isEmpty,
+            "Release-specific tests must run after the successful master CI gate"
         )
 
         let publishEnvBlock = "          GH_TOKEN: ${{ github.token }}\n          RELEASE_NOTES: ${{ inputs.release_notes }}"
@@ -676,15 +951,13 @@ struct GitHubAutomationArchitectureTests {
             let commands = activeShellLines(in: block)
             require(commands.first == "set -euo pipefail", "run block \(index) strict mode")
             require(!commands.contains(where: containsEvalCommand), "run block \(index) eval")
-            let hasBashCommand = commands.contains {
-                $0.range(of: #"bash[[:space:]]+-c\b"#, options: .regularExpression) != nil
+            let normalizedCommands = normalizedActiveShellLines(in: block)
+            let hasBashC = normalizedCommands.contains { command in
+                activeShellCommandSegments(in: command).contains { segment in
+                    shellWordsExecuteBashC(shellWords(in: segment))
+                }
             }
-            let carriesUserInput = block.contains("INPUT_")
-                || block.lowercased().contains("release_notes")
-            require(
-                !(hasBashCommand && carriesUserInput),
-                "run block \(index) unsafe bash-c input"
-            )
+            require(!hasBashC, "run block \(index) bash-c")
         }
         let shellCommands = runBlocks.flatMap { normalizedActiveShellLines(in: $0) }
         for block in runBlocks {
@@ -770,7 +1043,9 @@ struct GitHubAutomationArchitectureTests {
             "gh api --include \"/repos/$GITHUB_REPOSITORY/releases/tags/$TAG\"", "HTTP 404",
             "MASTER_SHA=\"$(git rev-parse HEAD)\"", "printf 'version=%s", "printf 'build=%s",
             "printf 'tag=%s", "printf 'master_sha=%s", "printf 'archive=%s",
-            "swift test -c release", "./script/package_release.sh --local", "unzip",
+            "- name: Run release-specific tests",
+        ] + Self.releaseSpecificTestCommands + [
+            "./script/package_release.sh --local", "unzip",
             "./script/verify_release_bundle.sh --local", "lipo -archs", "= \"arm64\"",
             "if-no-files-found: error", "retention-days: 30", "arm64-internal",
             "--notes-file", "--generate-notes",
@@ -865,6 +1140,34 @@ struct GitHubAutomationArchitectureTests {
                 "CI gate outputs and visible summary"
             )
         }
+        let expectedReleaseTestCommands = [Self.releaseSpecificTestRunCommands]
+        let releaseTestSteps = stepRunCommands(
+            named: "Run release-specific tests",
+            below: releaseStepsPath,
+            in: lines
+        )
+        require(
+            releaseTestSteps == expectedReleaseTestCommands,
+            "jobs.internal-release.steps exact release-specific test commands"
+        )
+        let expectedActiveSwiftTestCommands = Self.releaseSpecificTestCommands
+        let activeSwiftTestCommands = shellCommands.filter { command in
+            activeShellCommandSegments(in: command).contains { segment in
+                shellWordsExecuteSwiftTest(shellWords(in: segment))
+            }
+        }
+        require(
+            activeSwiftTestCommands == expectedActiveSwiftTestCommands,
+            "Release workflow exact global active swift test commands"
+        )
+        let forbiddenUnfilteredTestCommands = [
+            "swift test -c release",
+            "swift test -c release --no-parallel",
+        ]
+        require(
+            forbiddenUnfilteredTestCommands.allSatisfy { !shellCommands.contains($0) },
+            "Release workflow must not run an unfiltered Release test suite"
+        )
         require(
             stepDirectMapping(
                 named: "Validate release metadata and availability",
@@ -1041,7 +1344,8 @@ struct GitHubAutomationArchitectureTests {
         let orderedMarkers = [
             "- name: Validate release metadata and availability",
             "- name: Require successful master CI",
-            "swift test -c release",
+            "- name: Run release-specific tests",
+        ] + Self.releaseSpecificTestCommands + [
             "./script/package_release.sh --local",
             "./script/verify_release_bundle.sh --local",
             "actions/upload-artifact@",
@@ -1529,6 +1833,40 @@ struct GitHubAutomationArchitectureTests {
     }
 
     private func shellWordsExecuteSwift(_ words: [String]) -> Bool {
+        swiftInvocationArguments(in: words) != nil
+    }
+
+    private func shellWordsExecuteSwiftTest(_ words: [String]) -> Bool {
+        swiftInvocationArguments(in: words)?.first == "test"
+    }
+
+    private func shellWordsExecuteBashC(_ words: [String]) -> Bool {
+        guard let invocation = unwrappedShellInvocation(in: words),
+              invocation.executable == "bash" else {
+            return false
+        }
+        return invocation.arguments.contains { argument in
+            argument == "-c"
+                || (argument.hasPrefix("-")
+                    && !argument.hasPrefix("--")
+                    && argument.dropFirst().contains("c"))
+        }
+    }
+
+    private func swiftInvocationArguments(in words: [String]) -> [String]? {
+        guard let invocation = unwrappedShellInvocation(in: words),
+              invocation.executable == "swift" else {
+            return nil
+        }
+        return invocation.arguments
+    }
+
+    private struct ShellInvocation {
+        let executable: String
+        let arguments: [String]
+    }
+
+    private func unwrappedShellInvocation(in words: [String]) -> ShellInvocation? {
         var index = 0
         while index < words.count, ["!", "if", "then", "do"].contains(words[index]) {
             index += 1
@@ -1536,53 +1874,63 @@ struct GitHubAutomationArchitectureTests {
         while index < words.count, isShellAssignment(words[index]) {
             index += 1
         }
-        guard index < words.count else { return false }
-        if hasSwiftExecutableBasename(words[index]) { return true }
-
-        switch executableBasename(words[index]) {
-        case "command":
-            index += 1
-            while index < words.count, words[index] == "-p" || words[index] == "--" {
+        var wrapperDepth = 0
+        while index < words.count {
+            guard wrapperDepth < words.count else { return nil }
+            let wrapperStart = index
+            let executable = executableBasename(words[index])
+            switch executable {
+            case "command":
                 index += 1
-            }
-            guard index < words.count, words[index] != "-v", words[index] != "-V" else {
-                return false
-            }
-        case "xcrun":
-            index += 1
-            while index < words.count, words[index].hasPrefix("-") {
-                if ["--find", "-f"].contains(words[index]) { return false }
-                let consumesValue = ["--sdk", "--toolchain"].contains(words[index])
-                    && !words[index].contains("=")
-                index += consumesValue ? 2 : 1
-            }
-        case "env":
-            index += 1
-            while index < words.count {
-                if isShellAssignment(words[index]) {
+                while index < words.count, words[index] == "-p" || words[index] == "--" {
                     index += 1
-                } else if words[index] == "--" {
-                    index += 1
-                    break
-                } else if words[index].hasPrefix("-") {
-                    let consumesValue = ["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]
-                        .contains(words[index]) && !words[index].contains("=")
-                    index += consumesValue ? 2 : 1
-                } else {
-                    break
                 }
+                guard index < words.count, words[index] != "-v", words[index] != "-V" else {
+                    return nil
+                }
+            case "xcrun":
+                index += 1
+                while index < words.count, words[index].hasPrefix("-") {
+                    if ["--find", "-f"].contains(words[index]) { return nil }
+                    let consumesValue = ["--sdk", "--toolchain"].contains(words[index])
+                        && !words[index].contains("=")
+                    index += consumesValue ? 2 : 1
+                }
+            case "env":
+                index += 1
+                while index < words.count {
+                    if isShellAssignment(words[index]) {
+                        index += 1
+                    } else if words[index] == "--" {
+                        index += 1
+                        break
+                    } else if words[index].hasPrefix("-") {
+                        let consumesValue = ["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]
+                            .contains(words[index]) && !words[index].contains("=")
+                        index += consumesValue ? 2 : 1
+                    } else {
+                        break
+                    }
+                }
+            case "nice":
+                index += 1
+                while index < words.count, words[index].hasPrefix("-") {
+                    let consumesValue = ["-n", "--adjustment"].contains(words[index])
+                        && !words[index].contains("=")
+                    index += consumesValue ? 2 : 1
+                }
+            default:
+                return ShellInvocation(
+                    executable: executable,
+                    arguments: Array(words.dropFirst(index + 1))
+                )
             }
-        case "nice":
-            index += 1
-            while index < words.count, words[index].hasPrefix("-") {
-                let consumesValue = ["-n", "--adjustment"].contains(words[index])
-                    && !words[index].contains("=")
-                index += consumesValue ? 2 : 1
+            wrapperDepth += 1
+            guard index > wrapperStart else {
+                return nil
             }
-        default:
-            return false
         }
-        return index < words.count && hasSwiftExecutableBasename(words[index])
+        return nil
     }
 
     private func hasSwiftExecutableBasename(_ word: String) -> Bool {

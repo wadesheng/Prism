@@ -253,10 +253,11 @@ jobs:
             printf -- '- run URL: %s\n' "$CI_RUN_URL"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Run Release tests
+      - name: Run release-specific tests
         run: |
           set -euo pipefail
-          swift test -c release --no-parallel
+          swift test -c release --filter GitHubAutomationArchitectureTests --no-parallel
+          swift test -c release --filter DistributionArchitectureTests --no-parallel
 
       - name: Package ad-hoc arm64 release
         run: |
