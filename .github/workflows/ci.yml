@@ -104,7 +104,7 @@ jobs:
       - name: Run Release tests
         run: |
           set -euo pipefail
-          swift test -c release
+          swift test -c release --no-parallel
 
       - name: Build and verify arm64 Release executable
         run: |

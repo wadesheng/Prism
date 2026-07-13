@@ -143,6 +143,27 @@ struct GitHubAutomationArchitectureTests {
         )
     }
 
+    @Test("CI serializes the arm64 Release test step")
+    func ciArm64ReleaseTestCommand() throws {
+        let workflow = try String(
+            contentsOf: repositoryRoot().appending(path: ".github/workflows/ci.yml"),
+            encoding: .utf8
+        )
+        let commands = stepRunCommands(
+            named: "Run Release tests",
+            below: ["jobs", "arm64-release"],
+            in: activeYAMLLines(in: workflow)
+        )
+
+        #expect(
+            commands == [[
+                "set -euo pipefail",
+                "swift test -c release --no-parallel",
+            ]],
+            "arm64-release must run the Release suite serially"
+        )
+    }
+
     @Test("Release validates versions and publishes an arm64 internal archive")
     func releaseWorkflow() throws {
         let workflow = try String(
@@ -1253,6 +1274,30 @@ struct GitHubAutomationArchitectureTests {
             return line.prefix { $0 == " " }.count == stepIndent && trimmed.hasPrefix("- ")
         }) ?? lines.count
         return literalRunBlocks(in: lines[start..<end].joined(separator: "\n")).first
+    }
+
+    private func stepRunCommands(
+        named name: String,
+        below path: [String],
+        in lines: [ActiveYAMLLine]
+    ) -> [[String]] {
+        guard let bounds = nestedBounds(at: path, in: lines) else { return [] }
+        let stepIndent = bounds.indent + 4
+        return bounds.range.compactMap { start -> [String]? in
+            guard lines[start].indent == stepIndent,
+                  lines[start].text == "- name: \(name)" else { return nil }
+            let end = lines[(start + 1)..<bounds.range.upperBound].firstIndex(where: {
+                $0.indent == stepIndent && $0.text.hasPrefix("- ")
+            }) ?? bounds.range.upperBound
+            guard let run = lines[(start + 1)..<end].firstIndex(where: {
+                $0.indent == stepIndent + 2 && $0.text == "run: |"
+            }) else { return [] }
+            let runIndent = lines[run].indent
+            let runEnd = lines[(run + 1)..<end].firstIndex(where: {
+                $0.indent <= runIndent
+            }) ?? end
+            return lines[(run + 1)..<runEnd].map(\.text)
+        }
     }
 
     private func stepDirectMapping(
