@@ -23,7 +23,9 @@ struct DistributionArchitectureTests {
         #expect(package.contains("CFBundleShortVersionString"))
         #expect(package.contains("CFBundleVersion"))
         #expect(package.contains("Prism-$SHORT_VERSION-$BUILD_VERSION.zip"))
-        #expect(package.contains("archive_app"))
+        #expect(package.contains(
+            "fi\narchive_app\n\nif [[ \"$MODE\" == \"--notarize\" ]]"
+        ))
         #expect(package.contains("Release archive: $ARCHIVE"))
         #expect(!package.contains("Prism-0.1.0-1.zip"))
         #expect(verify.contains("ARCHITECTURES\" == \"arm64"))
