@@ -28,6 +28,86 @@ struct DistributionArchitectureTests {
         #expect(!package.contains("Prism-0.1.0-1.zip"))
         #expect(verify.contains("ARCHITECTURES\" == \"arm64"))
         #expect(!verify.contains("required_architecture in arm64 x86_64"))
+        #expect(!verify.contains("assert_plist CFBundleShortVersionString 0.1.0"))
+        #expect(!verify.contains("assert_plist CFBundleVersion 1"))
+        #expect(verify.contains("canonical_plist_value CFBundleShortVersionString"))
+        #expect(verify.contains("canonical_plist_value CFBundleVersion"))
+        #expect(verify.contains("assert_plist CFBundleShortVersionString \"$EXPECTED_SHORT_VERSION\""))
+        #expect(verify.contains("assert_plist CFBundleVersion \"$EXPECTED_BUILD_VERSION\""))
+    }
+
+    @Test("Release verification accepts validated versions from canonical metadata")
+    func canonicalReleaseVersions() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let temporaryRoot = FileManager.default.temporaryDirectory
+            .appending(path: "prism-release-version-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: temporaryRoot) }
+
+        let scriptDirectory = temporaryRoot.appending(path: "script")
+        let distributionDirectory = temporaryRoot.appending(path: "Distribution")
+        let appContents = temporaryRoot.appending(path: "Fixture.app/Contents")
+        try FileManager.default.createDirectory(
+            at: scriptDirectory,
+            withIntermediateDirectories: true
+        )
+        try FileManager.default.createDirectory(
+            at: distributionDirectory,
+            withIntermediateDirectories: true
+        )
+        try FileManager.default.createDirectory(
+            at: appContents,
+            withIntermediateDirectories: true
+        )
+        let script = scriptDirectory.appending(path: "verify_release_bundle.sh")
+        try FileManager.default.copyItem(
+            at: root.appending(path: "script/verify_release_bundle.sh"),
+            to: script
+        )
+        let canonicalInfo = distributionDirectory.appending(path: "Info.plist")
+        let fixtureInfo = appContents.appending(path: "Info.plist")
+        let plist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+            <key>CFBundleExecutable</key><string>Prism</string>
+            <key>CFBundleIdentifier</key><string>com.wadesheng.Prism</string>
+            <key>CFBundleShortVersionString</key><string>2.4.6-beta.2</string>
+            <key>CFBundleVersion</key><string>42</string>
+            <key>LSMinimumSystemVersion</key><string>15.0</string>
+            <key>LSApplicationCategoryType</key><string>public.app-category.finance</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleIconFile</key><string>Prism.icns</string>
+        </dict>
+        </plist>
+        """
+        try plist.write(to: canonicalInfo, atomically: true, encoding: .utf8)
+        try FileManager.default.copyItem(at: canonicalInfo, to: fixtureInfo)
+
+        let process = Process()
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = [
+            script.path,
+            "--local",
+            temporaryRoot.appending(path: "Fixture.app").path,
+        ]
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        process.waitUntilExit()
+        let message = String(
+            data: output.fileHandleForReading.readDataToEndOfFile(),
+            encoding: .utf8
+        ) ?? ""
+
+        #expect(process.terminationStatus != 0)
+        #expect(message.contains("missing executable"))
+        #expect(!message.contains("CFBundleShortVersionString must be '0.1.0'"))
+        #expect(!message.contains("CFBundleVersion must be '1'"))
     }
 
     @Test("Official performance entry point enables every isolated Release gate")
