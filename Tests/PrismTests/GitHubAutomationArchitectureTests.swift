@@ -137,6 +137,34 @@ struct GitHubAutomationArchitectureTests {
         )
 
         #expect(releaseWorkflowViolations(in: workflow).isEmpty)
+        #expect(bashSyntaxFailures(in: workflow).isEmpty)
+        #expect(supportedSemverFixtureFailures(in: workflow).isEmpty)
+
+        let shellMutation = workflow.replacingOccurrences(
+            of: "shell: bash",
+            with: "shell: sh"
+        )
+        #expect(
+            !releaseWorkflowViolations(in: shellMutation).isEmpty,
+            "All workflow run steps must use Bash"
+        )
+
+        let persistedCredentials = workflow.replacingOccurrences(
+            of: "persist-credentials: false",
+            with: "persist-credentials: true"
+        )
+        #expect(
+            !releaseWorkflowViolations(in: persistedCredentials).isEmpty,
+            "Checkout credentials must not persist in a contents-write job"
+        )
+        let missingCredentialPolicy = workflow.replacingOccurrences(
+            of: "          persist-credentials: false\n",
+            with: ""
+        )
+        #expect(
+            !releaseWorkflowViolations(in: missingCredentialPolicy).isEmpty,
+            "Checkout credential policy must be explicit"
+        )
 
         let missingStrictMode = workflow.replacingOccurrences(
             of: "set -euo pipefail",
@@ -189,6 +217,9 @@ struct GitHubAutomationArchitectureTests {
             "command swift --version",
             "xcrun swift --version",
             "env FOO=bar swift test",
+            "nice swift --version",
+            "/usr/bin/env FOO=bar swift test",
+            "env FOO=bar \\\n+            swift test",
             "WRAPPED=\"$(/usr/bin/swift --version)\"",
         ]
         for command in earlySwiftCommands {
@@ -217,6 +248,20 @@ struct GitHubAutomationArchitectureTests {
             #expect(
                 releaseWorkflowViolations(in: harmlessBeforeSelection).isEmpty,
                 "Non-Swift shell data must not be treated as a Swift command: \(command)"
+            )
+        }
+        let harmlessHistoryData = [
+            "echo 'gh release delete \"$TAG\" --yes'",
+            "printf '%s\\n' 'git tag -f \"$TAG\" \"$MASTER_SHA\"'",
+        ]
+        for command in harmlessHistoryData {
+            let quotedHistory = workflow.replacingOccurrences(
+                of: "          REMOTE_TAG_SHA=\"$(git ls-remote --exit-code origin",
+                with: "          \(command)\n          REMOTE_TAG_SHA=\"$(git ls-remote --exit-code origin"
+            )
+            #expect(
+                releaseWorkflowViolations(in: quotedHistory).isEmpty,
+                "Quoted diagnostic data must not be treated as history mutation: \(command)"
             )
         }
 
@@ -287,8 +332,43 @@ struct GitHubAutomationArchitectureTests {
                 "Destructive release history command must be rejected: \(command)"
             )
         }
+
+        let missingFailureSummary = workflow.replacingOccurrences(
+            of: "$GITHUB_STEP_SUMMARY",
+            with: "$REMOVED_STEP_SUMMARY"
+        )
+        #expect(
+            !releaseWorkflowViolations(in: missingFailureSummary).isEmpty,
+            "Partial publication failures must write the job summary"
+        )
+        let recoveryGuidance = "人工确认后补传附件或删除未发布 Release；禁止移动 tag；不会自动清理"
+        let missingRecoveryGuidance = workflow.replacingOccurrences(
+            of: recoveryGuidance,
+            with: "manual recovery required"
+        )
+        #expect(
+            !releaseWorkflowViolations(in: missingRecoveryGuidance).isEmpty,
+            "Partial publication failures must preserve recovery guidance"
+        )
+        let acceptsDraft = workflow.replacingOccurrences(
+            of: ".isDraft == false",
+            with: ".isDraft == true"
+        )
+        #expect(
+            !releaseWorkflowViolations(in: acceptsDraft).isEmpty,
+            "Published releases must not remain drafts"
+        )
+        let ignoresPrereleaseState = workflow.replacingOccurrences(
+            of: ".isPrerelease == $expected_prerelease",
+            with: ".isPrerelease == true"
+        )
+        #expect(
+            !releaseWorkflowViolations(in: ignoresPrereleaseState).isEmpty,
+            "Published prerelease state must match the input"
+        )
     }
 
+    // Reviewed release.yml contract checks; this is intentionally not a general YAML or shell parser.
     private func releaseWorkflowViolations(in workflow: String) -> [String] {
         let lines = activeYAMLLines(in: workflow)
         let source = lines.map(\.text).joined(separator: "\n")
@@ -299,7 +379,9 @@ struct GitHubAutomationArchitectureTests {
 
         let runBlocks = literalRunBlocks(in: workflow)
         require(!runBlocks.isEmpty, "run blocks")
-        let activeRunHeaders = lines.filter { $0.text.hasPrefix("run:") }
+        let activeRunHeaders = lines.filter {
+            $0.text == "run: |" || $0.text.hasPrefix("run: >")
+        }
         require(
             activeRunHeaders.count == runBlocks.count
                 && activeRunHeaders.allSatisfy { $0.text == "run: |" },
@@ -319,7 +401,7 @@ struct GitHubAutomationArchitectureTests {
                 "run block \(index) unsafe bash-c input"
             )
         }
-        let shellCommands = runBlocks.flatMap { activeShellLines(in: $0) }
+        let shellCommands = runBlocks.flatMap { normalizedActiveShellLines(in: $0) }
         for block in runBlocks {
             for reason in destructiveReleaseHistoryReasons(in: block) {
                 violations.append("immutable release history: \(reason)")
@@ -357,6 +439,10 @@ struct GitHubAutomationArchitectureTests {
         require(directScalar(named: "timeout-minutes", below: ["jobs", "internal-release"], in: lines) == "45", "timeout")
         require(source.contains("group: release-${{ inputs.version }}"), "concurrency group")
         require(source.contains("cancel-in-progress: false"), "concurrency cancellation")
+        require(
+            directMapping(at: ["defaults", "run"], in: lines) == ["shell": "bash"],
+            "default Bash shell"
+        )
 
         let checkout = "actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0"
         let upload = "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a"
@@ -364,6 +450,11 @@ struct GitHubAutomationArchitectureTests {
         require(actions == [checkout, upload], "action allowlist")
         require(source.contains("ref: master"), "checkout ref")
         require(source.contains("fetch-depth: 0"), "checkout history")
+        require(
+            stepDirectMapping(named: "Check out master", header: "with", in: workflow)?["persist-credentials"]
+                == "false",
+            "checkout persisted credentials"
+        )
         require(!source.contains("pull_request_target"), "unsafe trigger")
 
         let swiftCommandIndices = shellCommands.indices.filter {
@@ -389,7 +480,6 @@ struct GitHubAutomationArchitectureTests {
 
         let requiredSource = [
             "CFBundleShortVersionString", "CFBundleVersion", "refs/tags/$TAG",
-            "[[ ! \"$VERSION\" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z]+(\\.[0-9A-Za-z]+)*)?$ ]]",
             "[[ ! \"$BUILD_NUMBER\" =~ ^[1-9][0-9]*$ ]]", "git ls-remote --exit-code",
             "gh api --include \"/repos/$GITHUB_REPOSITORY/releases/tags/$TAG\"", "HTTP 404",
             "MASTER_SHA=\"$(git rev-parse HEAD)\"", "printf 'version=%s", "printf 'build=%s",
@@ -438,6 +528,12 @@ struct GitHubAutomationArchitectureTests {
                 && releaseMissingBranches?.elseLines.isEmpty == true,
             "only HTTP 404 may mean an absent release"
         )
+        require(
+            metadata.contains("supported_semver() {")
+                && metadata.contains("if ! supported_semver \"$VERSION\"; then")
+                && metadata.contains("supported SemVer without v prefix or build metadata"),
+            "supported SemVer validator"
+        )
 
         guard let publish = stepRunBlock(named: "Create and verify GitHub release", in: workflow) else {
             violations.append("publish run block")
@@ -453,8 +549,11 @@ struct GitHubAutomationArchitectureTests {
             in: publish
         )
         require(
-            prereleaseBranches?.thenLines == ["RELEASE_ARGS+=(--prerelease)"]
-                && prereleaseBranches?.elseLines.isEmpty == true,
+            prereleaseBranches?.thenLines == [
+                "EXPECTED_PRERELEASE=true",
+                "RELEASE_ARGS+=(--prerelease)",
+            ]
+                && prereleaseBranches?.elseLines == ["EXPECTED_PRERELEASE=false"],
             "explicit prerelease condition"
         )
         let notesBranches = shellIfBranches(
@@ -469,6 +568,35 @@ struct GitHubAutomationArchitectureTests {
                 && notesBranches?.thenLines.contains("RELEASE_ARGS+=(--notes-file \"$NOTES_FILE\")") == true
                 && notesBranches?.elseLines == ["RELEASE_ARGS+=(--generate-notes --notes \"$WARNING\")"],
             "release notes branches"
+        )
+        let failedCreate = shellIfBranches(
+            condition: "if (( CREATE_STATUS != 0 )); then",
+            in: publish
+        )
+        let failedCreateSource = failedCreate?.thenLines.joined(separator: "\n") ?? ""
+        let recoveryGuidance = "人工确认后补传附件或删除未发布 Release；禁止移动 tag；不会自动清理"
+        require(
+            publish.contains("set +e\n\"${RELEASE_ARGS[@]}\"\nCREATE_STATUS=$?\nset -e")
+                && failedCreateSource.contains("git ls-remote")
+                && failedCreateSource.contains("gh release view")
+                && failedCreateSource.contains("isDraft")
+                && failedCreateSource.contains("assets")
+                && failedCreateSource.contains("TAG_STATE")
+                && failedCreateSource.contains("RELEASE_STATE")
+                && failedCreateSource.contains("ASSET_STATE")
+                && failedCreateSource.contains("::error::")
+                && failedCreateSource.contains("可能部分完成")
+                && failedCreateSource.contains("$GITHUB_STEP_SUMMARY")
+                && failedCreateSource.contains(recoveryGuidance)
+                && failedCreateSource.contains("exit 1"),
+            "fail-closed partial publication audit"
+        )
+        require(
+            publish.contains("--json tagName,targetCommitish,assets,body,isPrerelease,isDraft")
+                && publish.contains("--argjson expected_prerelease \"$EXPECTED_PRERELEASE\"")
+                && publish.contains(".isPrerelease == $expected_prerelease")
+                && publish.contains(".isDraft == false"),
+            "published prerelease and draft verification"
         )
 
         let orderedMarkers = [
@@ -554,6 +682,23 @@ struct GitHubAutomationArchitectureTests {
             guard !command.isEmpty, !command.hasPrefix("#") else { return nil }
             return command
         }
+    }
+
+    private func normalizedActiveShellLines(in block: String) -> [String] {
+        var commands: [String] = []
+        var continued = ""
+        for line in activeShellLines(in: block) {
+            let fragment = line.hasSuffix("\\")
+                ? String(line.dropLast()).trimmingCharacters(in: .whitespaces)
+                : line
+            continued += continued.isEmpty ? fragment : " \(fragment)"
+            if !line.hasSuffix("\\") {
+                commands.append(continued)
+                continued = ""
+            }
+        }
+        if !continued.isEmpty { commands.append(continued) }
+        return commands
     }
 
     private func containsEvalCommand(_ line: String) -> Bool {
@@ -655,7 +800,7 @@ struct GitHubAutomationArchitectureTests {
         guard index < words.count else { return false }
         if hasSwiftExecutableBasename(words[index]) { return true }
 
-        switch words[index] {
+        switch executableBasename(words[index]) {
         case "command":
             index += 1
             while index < words.count, words[index] == "-p" || words[index] == "--" {
@@ -688,6 +833,13 @@ struct GitHubAutomationArchitectureTests {
                     break
                 }
             }
+        case "nice":
+            index += 1
+            while index < words.count, words[index].hasPrefix("-") {
+                let consumesValue = ["-n", "--adjustment"].contains(words[index])
+                    && !words[index].contains("=")
+                index += consumesValue ? 2 : 1
+            }
         default:
             return false
         }
@@ -695,7 +847,11 @@ struct GitHubAutomationArchitectureTests {
     }
 
     private func hasSwiftExecutableBasename(_ word: String) -> Bool {
-        word.split(separator: "/", omittingEmptySubsequences: false).last == "swift"
+        executableBasename(word) == "swift"
+    }
+
+    private func executableBasename(_ word: String) -> String {
+        String(word.split(separator: "/", omittingEmptySubsequences: false).last ?? "")
     }
 
     private func isShellAssignment(_ word: String) -> Bool {
@@ -706,50 +862,59 @@ struct GitHubAutomationArchitectureTests {
     }
 
     private func destructiveReleaseHistoryReasons(in block: String) -> [String] {
-        let active = activeShellLines(in: block).joined(separator: "\n")
-        let lowercased = active.lowercased()
         var reasons: [String] = []
-        func matches(_ pattern: String, in source: String = "") -> Bool {
-            let candidate = source.isEmpty ? lowercased : source
-            return candidate.range(of: pattern, options: .regularExpression) != nil
-        }
-
-        if matches(#"\bgh[[:space:]]+release[[:space:]]+delete\b"#) {
-            reasons.append("gh release delete is forbidden")
-        }
-        if matches(#"\bgh[[:space:]]+release[[:space:]]+edit\b"#) {
-            reasons.append("gh release edit is forbidden")
-        }
-        if matches(#"\bgh[[:space:]]+release[[:space:]]+upload\b[\s\S]*--clobber\b"#) {
-            reasons.append("gh release upload --clobber is forbidden")
-        }
-        if matches(#"\bgit[[:space:]]+tag\b[^;\n]*(?:[[:space:]]-f\b|[[:space:]]--force\b)"#) {
-            reasons.append("forced git tags are forbidden")
-        }
-        if matches(#"\bgit[[:space:]]+push\b"#) {
-            reasons.append("git push is forbidden")
-        }
-
-        for command in lowercased.components(separatedBy: ";") {
-            if matches(#"\bgit[[:space:]]+update-ref\b"#, in: command)
-                && matches(#"(?:refs/tags|\$tag\b)"#, in: command) {
-                reasons.append("git update-ref may not rewrite tags")
-            }
-            let mutatingAPI = matches(
-                #"(?:-x[[:space:]]*|--method(?:=|[[:space:]]+))(?:delete|patch)\b"#,
-                in: command
-            )
-            let tagOrReleaseEndpoint = matches(
-                #"(?:/releases(?:/|\b)|git/refs/tags|refs/tags)"#,
-                in: command
-            )
-            if matches(#"\bgh[[:space:]]+api\b"#, in: command)
-                && mutatingAPI
-                && tagOrReleaseEndpoint {
-                reasons.append("DELETE/PATCH against tag or release APIs is forbidden")
+        for line in normalizedActiveShellLines(in: block) {
+            for segment in activeShellCommandSegments(in: line) {
+                let words = executableShellWords(in: segment)
+                guard let executable = words.first.map(executableBasename) else { continue }
+                let arguments = Array(words.dropFirst())
+                let normalized = arguments.joined(separator: " ").lowercased()
+                if executable == "gh", arguments.starts(with: ["release", "delete"]) {
+                    reasons.append("gh release delete is forbidden")
+                }
+                if executable == "gh", arguments.starts(with: ["release", "edit"]) {
+                    reasons.append("gh release edit is forbidden")
+                }
+                if executable == "gh", arguments.starts(with: ["release", "upload"]),
+                   arguments.contains("--clobber") {
+                    reasons.append("gh release upload --clobber is forbidden")
+                }
+                if executable == "git", arguments.first == "tag",
+                   arguments.contains("-f") || arguments.contains("--force") {
+                    reasons.append("forced git tags are forbidden")
+                }
+                if executable == "git", arguments.first == "update-ref",
+                   normalized.contains("refs/tags") || normalized.contains("$tag") {
+                    reasons.append("git update-ref may not rewrite tags")
+                }
+                if executable == "git", arguments.first == "push" {
+                    reasons.append("git push is forbidden")
+                }
+                if executable == "gh", arguments.first == "api" {
+                    let mutating = normalized.range(
+                        of: #"(?:-x[[:space:]]*|--method(?:=|[[:space:]]+))(?:delete|patch)\b"#,
+                        options: .regularExpression
+                    ) != nil
+                    let historyEndpoint = normalized.contains("/releases")
+                        || normalized.contains("git/refs/tags")
+                        || normalized.contains("refs/tags")
+                    if mutating && historyEndpoint {
+                        reasons.append("DELETE/PATCH against tag or release APIs is forbidden")
+                    }
+                }
             }
         }
         return reasons
+    }
+
+    private func executableShellWords(in segment: String) -> [String] {
+        let words = shellWords(in: segment)
+        var index = 0
+        while index < words.count, ["!", "if", "then", "do"].contains(words[index]) {
+            index += 1
+        }
+        while index < words.count, isShellAssignment(words[index]) { index += 1 }
+        return index < words.count ? Array(words[index...]) : []
     }
 
     private func stepRunBlock(named name: String, in source: String) -> String? {
@@ -763,6 +928,111 @@ struct GitHubAutomationArchitectureTests {
             return line.prefix { $0 == " " }.count == stepIndent && trimmed.hasPrefix("- ")
         }) ?? lines.count
         return literalRunBlocks(in: lines[start..<end].joined(separator: "\n")).first
+    }
+
+    private func stepDirectMapping(
+        named name: String,
+        header: String,
+        in source: String
+    ) -> [String: String]? {
+        let sourceLines = source.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        guard let start = sourceLines.firstIndex(where: {
+            $0.trimmingCharacters(in: .whitespaces) == "- name: \(name)"
+        }) else { return nil }
+        let stepIndent = sourceLines[start].prefix { $0 == " " }.count
+        let end = sourceLines[(start + 1)...].firstIndex(where: { line in
+            line.prefix { $0 == " " }.count == stepIndent
+                && line.trimmingCharacters(in: .whitespaces).hasPrefix("- ")
+        }) ?? sourceLines.count
+        let lines = activeYAMLLines(in: sourceLines[start..<end].joined(separator: "\n"))
+        guard let mappingHeader = lines.firstIndex(where: { $0.text == "\(header):" }) else {
+            return nil
+        }
+        return directMapping(below: mappingHeader, in: lines)
+    }
+
+    private func bashSyntaxFailures(in workflow: String) -> [String] {
+        literalRunBlocks(in: workflow).enumerated().compactMap { index, script in
+            let path = FileManager.default.temporaryDirectory
+                .appending(path: "prism-release-run-\(UUID().uuidString).sh")
+            do {
+                try script.write(to: path, atomically: true, encoding: .utf8)
+                defer { try? FileManager.default.removeItem(at: path) }
+                let process = Process()
+                let errors = Pipe()
+                process.executableURL = URL(fileURLWithPath: "/bin/bash")
+                process.arguments = ["-n", path.path]
+                process.standardError = errors
+                try process.run()
+                process.waitUntilExit()
+                guard process.terminationStatus != 0 else { return nil }
+                let detail = String(
+                    data: errors.fileHandleForReading.readDataToEndOfFile(),
+                    encoding: .utf8
+                ) ?? "unknown bash syntax error"
+                return "run block \(index): \(detail)"
+            } catch {
+                return "run block \(index): \(error)"
+            }
+        }
+    }
+
+    private func supportedSemverFixtureFailures(in workflow: String) -> [String] {
+        guard let metadata = stepRunBlock(
+            named: "Validate release metadata and availability",
+            in: workflow
+        ), let function = shellFunction(named: "supported_semver", in: metadata) else {
+            return ["supported_semver function is missing"]
+        }
+        let script = "\(function)\nsupported_semver \"$1\"\n"
+        let path = FileManager.default.temporaryDirectory
+            .appending(path: "prism-supported-semver-\(UUID().uuidString).sh")
+        do {
+            try script.write(to: path, atomically: true, encoding: .utf8)
+        } catch {
+            return ["unable to write SemVer fixture: \(error)"]
+        }
+        defer { try? FileManager.default.removeItem(at: path) }
+
+        let fixtures: [(String, Bool)] = [
+            ("0.1.0", true),
+            ("1.2.3-alpha-beta", true),
+            ("1.2.3-rc.1", true),
+            ("01.2.3", false),
+            ("1.02.3", false),
+            ("1.2.03", false),
+            ("1.2.3-01", false),
+            ("v1.2.3", false),
+            ("1.2.3+build", false),
+            ("", false),
+            ("1.2.3-", false),
+            ("1.2.3-alpha..beta", false),
+        ]
+        return fixtures.compactMap { version, expected in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/bash")
+            process.arguments = [path.path, version]
+            do {
+                try process.run()
+                process.waitUntilExit()
+                let accepted = process.terminationStatus == 0
+                return accepted == expected
+                    ? nil
+                    : "supported_semver(\(version.debugDescription)) expected \(expected)"
+            } catch {
+                return "supported_semver(\(version.debugDescription)): \(error)"
+            }
+        }
+    }
+
+    private func shellFunction(named name: String, in block: String) -> String? {
+        let lines = block.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        guard let start = lines.firstIndex(where: {
+            $0.trimmingCharacters(in: .whitespaces) == "\(name)() {"
+        }), let end = lines[(start + 1)...].firstIndex(where: {
+            $0.trimmingCharacters(in: .whitespaces) == "}"
+        }) else { return nil }
+        return lines[start...end].joined(separator: "\n")
     }
 
     private func shellCaseArms(for variable: String, in block: String) -> [String: String] {
