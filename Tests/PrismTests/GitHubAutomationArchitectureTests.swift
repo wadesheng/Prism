@@ -151,7 +151,7 @@ struct GitHubAutomationArchitectureTests {
         )
         let commands = stepRunCommands(
             named: "Run Release tests",
-            below: ["jobs", "arm64-release"],
+            below: ["jobs", "arm64-release", "steps"],
             in: activeYAMLLines(in: workflow)
         )
 
@@ -161,6 +161,22 @@ struct GitHubAutomationArchitectureTests {
                 "swift test -c release --no-parallel",
             ]],
             "arm64-release must run the Release suite serially"
+        )
+
+        let stepsHeader = try #require(workflow.range(of: "    steps:\n"))
+        let commandOutsideSteps = workflow.replacingOccurrences(
+            of: "    steps:\n",
+            with: "    unrelated:\n",
+            options: [],
+            range: stepsHeader
+        )
+        #expect(
+            stepRunCommands(
+                named: "Run Release tests",
+                below: ["jobs", "arm64-release", "steps"],
+                in: activeYAMLLines(in: commandOutsideSteps)
+            ).isEmpty,
+            "A same-shaped list outside arm64-release.steps must not satisfy the contract"
         )
     }
 
@@ -1282,7 +1298,7 @@ struct GitHubAutomationArchitectureTests {
         in lines: [ActiveYAMLLine]
     ) -> [[String]] {
         guard let bounds = nestedBounds(at: path, in: lines) else { return [] }
-        let stepIndent = bounds.indent + 4
+        let stepIndent = bounds.indent + 2
         return bounds.range.compactMap { start -> [String]? in
             guard lines[start].indent == stepIndent,
                   lines[start].text == "- name: \(name)" else { return nil }
