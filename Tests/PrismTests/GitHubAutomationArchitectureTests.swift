@@ -10,6 +10,7 @@ struct GitHubAutomationArchitectureTests {
             encoding: .utf8
         )
         let activeLines = activeYAMLLines(in: workflow)
+        let activeSource = activeLines.map(\.text).joined(separator: "\n")
         let checkoutAction = "actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0"
 
         let contracts: [(area: String, requirements: [String])] = [
@@ -72,10 +73,23 @@ struct GitHubAutomationArchitectureTests {
             }
         }
 
-        let selection = try #require(workflow.range(of: "Select Swift 6.2+ toolchain"))
-        for command in ["swift --version", "swift test -c release", "swift build -c release"] {
-            let commandRange = try #require(workflow.range(of: command))
-            #expect(selection.lowerBound < commandRange.lowerBound)
+        let selection = try #require(activeSource.range(of: "Select Swift 6.2+ toolchain"))
+        let buildCommands = [
+            "swift test -c release",
+            "swift build -c release --arch arm64",
+        ]
+        let activations = [
+            "xcode-select -s",
+            "SWIFT_VERSION=\"$(sed",
+            "if (( SWIFT_MAJOR < 6 || (SWIFT_MAJOR == 6 && SWIFT_MINOR < 2) ))",
+        ]
+        for activation in activations {
+            let activationRange = try #require(activeSource.range(of: activation))
+            #expect(selection.lowerBound < activationRange.lowerBound)
+            for command in buildCommands {
+                let commandRange = try #require(activeSource.range(of: command))
+                #expect(activationRange.lowerBound < commandRange.lowerBound)
+            }
         }
 
         #expect(
