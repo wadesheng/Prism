@@ -126,7 +126,7 @@ verify_distribution_signature() {
 
 archive_app() {
   rm -f "$ARCHIVE"
-  /usr/bin/ditto -c -k --keepParent "$APP_BUNDLE" "$ARCHIVE"
+  /usr/bin/ditto -c -k --norsrc --noextattr --noqtn --noacl --keepParent "$APP_BUNDLE" "$ARCHIVE"
   [[ -s "$ARCHIVE" ]] || fail "release archive was not created"
 }
 

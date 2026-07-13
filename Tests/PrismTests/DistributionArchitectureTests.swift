@@ -3,6 +3,101 @@ import Testing
 
 @Suite("Apple Silicon release architecture")
 struct DistributionArchitectureTests {
+    @Test("Release archive command excludes AppleDouble metadata")
+    func releaseArchiveExcludesAppleDoubleMetadata() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let package = try String(
+            contentsOf: root.appending(path: "script/package_release.sh"),
+            encoding: .utf8
+        )
+        let archiveStart = try #require(package.range(of: "archive_app() {"))
+        let archiveTail = package[archiveStart.lowerBound...]
+        let archiveEnd = try #require(archiveTail.range(of: "\n}"))
+        let archiveFunction = archiveTail[..<archiveEnd.upperBound]
+        let dittoCommands = archiveFunction.split(separator: "\n").filter {
+            $0.contains("/usr/bin/ditto")
+        }
+        let archiveCommand = try #require(dittoCommands.first)
+
+        #expect(dittoCommands.count == 1)
+        let archiveTokens = Set(archiveCommand.split(whereSeparator: { $0.isWhitespace }))
+        for flag in ["--norsrc", "--noextattr", "--noqtn", "--noacl"] {
+            #expect(archiveTokens.contains(Substring(flag)), "Missing \(flag) from archive ditto command")
+        }
+        #expect(archiveTokens.contains("--keepParent"))
+        #expect(archiveCommand.contains("\"$APP_BUNDLE\" \"$ARCHIVE\""))
+    }
+
+    @Test("Metadata-free ditto archive extracts only fixture files")
+    func metadataFreeDittoArchiveContents() throws {
+        let fileManager = FileManager.default
+        let temporaryRoot = fileManager.temporaryDirectory
+            .appending(path: "prism-release-archive-\(UUID().uuidString)")
+        defer { try? fileManager.removeItem(at: temporaryRoot) }
+
+        let app = temporaryRoot.appending(path: "Fixture.app")
+        let contents = app.appending(path: "Contents")
+        let fixtureFile = contents.appending(path: "file")
+        let archive = temporaryRoot.appending(path: "Fixture.zip")
+        let extraction = temporaryRoot.appending(path: "extracted")
+        try fileManager.createDirectory(at: contents, withIntermediateDirectories: true)
+        try Data("fixture".utf8).write(to: fixtureFile)
+
+        let xattr = try runProcess(
+            "/usr/bin/xattr",
+            ["-w", "com.wadesheng.prism.test", "value", fixtureFile.path]
+        )
+        try #require(
+            xattr.status == 0,
+            "Fixture filesystem must support extended attributes: \(xattr.output)"
+        )
+
+        let ditto = try runProcess(
+            "/usr/bin/ditto",
+            [
+                "-c", "-k", "--norsrc", "--noextattr", "--noqtn", "--noacl",
+                "--keepParent", app.path, archive.path,
+            ]
+        )
+        try #require(ditto.status == 0, "ditto failed: \(ditto.output)")
+
+        let zipInfo = try runProcess("/usr/bin/unzip", ["-Z1", archive.path])
+        try #require(zipInfo.status == 0, "zip listing failed: \(zipInfo.output)")
+        let entries = zipInfo.output.split(separator: "\n").map(String.init)
+        #expect(!entries.contains { entry in
+            entry.split(separator: "/").contains { $0.hasPrefix("._") }
+        })
+        #expect(!entries.contains { entry in
+            entry.split(separator: "/").contains(".__CodeSignature")
+        })
+
+        try fileManager.createDirectory(at: extraction, withIntermediateDirectories: true)
+        let unzip = try runProcess(
+            "/usr/bin/unzip",
+            ["-q", archive.path, "-d", extraction.path]
+        )
+        try #require(unzip.status == 0, "unzip failed: \(unzip.output)")
+        let extractedURLs = try #require(
+            fileManager.enumerator(
+                at: extraction,
+                includingPropertiesForKeys: nil
+            )?.allObjects as? [URL]
+        )
+        let resolvedExtraction = extraction.resolvingSymlinksInPath()
+        let extractedPaths = Set(extractedURLs.map {
+            let resolvedURL = $0.resolvingSymlinksInPath()
+            return String(resolvedURL.path.dropFirst(resolvedExtraction.path.count + 1))
+        })
+        #expect(extractedPaths == [
+            "Fixture.app",
+            "Fixture.app/Contents",
+            "Fixture.app/Contents/file",
+        ])
+    }
+
     @Test("Packaging and verification require arm64 only")
     func arm64Only() throws {
         let root = URL(fileURLWithPath: #filePath)
@@ -294,4 +389,23 @@ struct DistributionArchitectureTests {
             #expect(!combined.contains(banned), "Unexpected local-model entry point: \(banned)")
         }
     }
+}
+
+private func runProcess(
+    _ executable: String,
+    _ arguments: [String]
+) throws -> (status: Int32, output: String) {
+    let process = Process()
+    let output = Pipe()
+    process.executableURL = URL(fileURLWithPath: executable)
+    process.arguments = arguments
+    process.standardOutput = output
+    process.standardError = output
+    try process.run()
+    process.waitUntilExit()
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+    return (
+        process.terminationStatus,
+        String(data: data, encoding: .utf8) ?? ""
+    )
 }
