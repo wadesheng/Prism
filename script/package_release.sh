@@ -41,7 +41,6 @@ VERIFY_SCRIPT="$ROOT_DIR/script/verify_release_bundle.sh"
 RELEASE_DIR="$ROOT_DIR/dist/release"
 BUILD_SCRATCH="$ROOT_DIR/.build-distribution"
 APP_BUNDLE="$RELEASE_DIR/Prism.app"
-ARCHIVE="$RELEASE_DIR/Prism-0.1.0-1.zip"
 APP_CONTENTS="$APP_BUNDLE/Contents"
 APP_MACOS="$APP_CONTENTS/MacOS"
 APP_RESOURCES="$APP_CONTENTS/Resources"
@@ -52,6 +51,17 @@ done
 for required_file in "$INFO_PLIST" "$ENTITLEMENTS" "$ICON" "$VERIFY_SCRIPT"; do
   [[ -f "$required_file" ]] || fail "missing required input: $required_file"
 done
+SHORT_VERSION="$(/usr/libexec/PlistBuddy \
+  -c 'Print :CFBundleShortVersionString' "$INFO_PLIST" 2>/dev/null)" \
+  || fail "Info.plist is missing CFBundleShortVersionString"
+BUILD_VERSION="$(/usr/libexec/PlistBuddy \
+  -c 'Print :CFBundleVersion' "$INFO_PLIST" 2>/dev/null)" \
+  || fail "Info.plist is missing CFBundleVersion"
+[[ "$SHORT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] \
+  || fail "CFBundleShortVersionString is malformed: $SHORT_VERSION"
+[[ "$BUILD_VERSION" =~ ^[1-9][0-9]*$ ]] \
+  || fail "CFBundleVersion must be a positive integer: $BUILD_VERSION"
+ARCHIVE="$RELEASE_DIR/Prism-$SHORT_VERSION-$BUILD_VERSION.zip"
 
 validate_distribution_identity() {
   [[ "$SIGNING_IDENTITY" == "Developer ID Application:"* ]] \
@@ -155,8 +165,8 @@ else
     --entitlements "$SIGNING_ENTITLEMENTS" "$APP_BUNDLE"
   "$VERIFY_SCRIPT" --signed "$APP_BUNDLE"
   verify_distribution_signature
-  archive_app
 fi
+archive_app
 
 if [[ "$MODE" == "--notarize" ]]; then
   /usr/bin/xcrun notarytool submit "$ARCHIVE" \
@@ -168,6 +178,4 @@ if [[ "$MODE" == "--notarize" ]]; then
 fi
 
 echo "Release app ($MODE): $APP_BUNDLE"
-if [[ "$MODE" != "--local" ]]; then
-  echo "Release archive: $ARCHIVE"
-fi
+echo "Release archive: $ARCHIVE"

@@ -20,6 +20,12 @@ struct DistributionArchitectureTests {
 
         #expect(package.contains("SWIFT_BUILD_ARGUMENTS=(-c release --arch arm64)"))
         #expect(!package.contains("--arch x86_64"))
+        #expect(package.contains("CFBundleShortVersionString"))
+        #expect(package.contains("CFBundleVersion"))
+        #expect(package.contains("Prism-$SHORT_VERSION-$BUILD_VERSION.zip"))
+        #expect(package.contains("archive_app"))
+        #expect(package.contains("Release archive: $ARCHIVE"))
+        #expect(!package.contains("Prism-0.1.0-1.zip"))
         #expect(verify.contains("ARCHITECTURES\" == \"arm64"))
         #expect(!verify.contains("required_architecture in arm64 x86_64"))
     }
