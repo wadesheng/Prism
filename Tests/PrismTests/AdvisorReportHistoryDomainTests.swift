@@ -67,4 +67,25 @@ struct AdvisorReportHistoryDomainTests {
         #expect(source.canonicalDigest != revised.canonicalDigest)
         #expect(try source.semanticDigest() == revised.semanticDigest())
     }
+
+    @Test("Date filters preserve the displayed civil day and use Beijing boundaries")
+    func beijingDateFilterBoundaries() throws {
+        let displayTimeZone = try #require(TimeZone(identifier: "Pacific/Kiritimati"))
+        var displayCalendar = Calendar(identifier: .gregorian)
+        displayCalendar.timeZone = displayTimeZone
+        let selection = try #require(displayCalendar.date(from: DateComponents(
+            year: 2026,
+            month: 7,
+            day: 14
+        )))
+
+        #expect(try AdvisorReportHistoryDateFilter.startOfBeijingDay(
+            for: selection,
+            displayedIn: displayTimeZone
+        ) == Date(timeIntervalSince1970: 1_783_958_400))
+        #expect(try AdvisorReportHistoryDateFilter.dayAfterBeijingDay(
+            for: selection,
+            displayedIn: displayTimeZone
+        ) == Date(timeIntervalSince1970: 1_784_044_800))
+    }
 }

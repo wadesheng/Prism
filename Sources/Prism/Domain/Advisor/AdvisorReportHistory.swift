@@ -6,6 +6,107 @@ public enum AdvisorReportOrigin: String, Codable, Equatable, Sendable {
     case automatic
 }
 
+public enum AdvisorReportNewsParticipation: String, CaseIterable, Equatable, Hashable, Sendable {
+    case any
+    case withNews
+    case financeOnly
+}
+
+public struct AdvisorReportHistoryQuery: Equatable, Sendable {
+    public let generatedFrom: Date?
+    public let generatedBefore: Date?
+    public let origin: AdvisorReportOrigin?
+    public let newsParticipation: AdvisorReportNewsParticipation
+    public let text: String
+
+    public init(
+        generatedFrom: Date? = nil,
+        generatedBefore: Date? = nil,
+        origin: AdvisorReportOrigin? = nil,
+        newsParticipation: AdvisorReportNewsParticipation = .any,
+        text: String = ""
+    ) throws {
+        let normalizedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasValidRange: Bool
+        if let generatedFrom, let generatedBefore {
+            hasValidRange = generatedFrom < generatedBefore
+        } else {
+            hasValidRange = true
+        }
+        guard generatedFrom.map(BusinessDateValidator.isSupportedUTCInstant) ?? true,
+              generatedBefore.map(BusinessDateValidator.isSupportedUTCInstant) ?? true,
+              hasValidRange,
+              normalizedText.utf8.count <= 512,
+              !normalizedText.unicodeScalars.contains(where: {
+                  CharacterSet.controlCharacters.contains($0)
+              }) else {
+            throw AdvisorReportHistoryError.invalidField("history.query")
+        }
+        self.generatedFrom = generatedFrom
+        self.generatedBefore = generatedBefore
+        self.origin = origin
+        self.newsParticipation = newsParticipation
+        self.text = normalizedText
+    }
+
+    static let all = try! AdvisorReportHistoryQuery()
+
+    var isUnfiltered: Bool {
+        generatedFrom == nil && generatedBefore == nil && origin == nil
+            && newsParticipation == .any && text.isEmpty
+    }
+
+    func matches(_ summary: AdvisorReportHistorySummary) -> Bool {
+        if let generatedFrom, summary.generatedAt < generatedFrom { return false }
+        if let generatedBefore, summary.generatedAt >= generatedBefore { return false }
+        if let origin, summary.origin != origin { return false }
+        switch newsParticipation {
+        case .any: break
+        case .withNews where summary.newsItemCount == 0: return false
+        case .financeOnly where summary.newsItemCount > 0: return false
+        case .withNews, .financeOnly: break
+        }
+        return true
+    }
+}
+
+enum AdvisorReportHistoryDateFilter {
+    static func startOfBeijingDay(
+        for selection: Date,
+        displayedIn displayTimeZone: TimeZone
+    ) throws -> Date {
+        var displayCalendar = Calendar(identifier: .gregorian)
+        displayCalendar.timeZone = displayTimeZone
+        let components = displayCalendar.dateComponents([.year, .month, .day], from: selection)
+
+        guard let beijingTimeZone = TimeZone(identifier: "Asia/Shanghai") else {
+            throw AdvisorReportHistoryError.invalidField("history.query.timeZone")
+        }
+        var beijingCalendar = Calendar(identifier: .gregorian)
+        beijingCalendar.timeZone = beijingTimeZone
+        guard let result = beijingCalendar.date(from: components) else {
+            throw AdvisorReportHistoryError.invalidField("history.query.date")
+        }
+        return result
+    }
+
+    static func dayAfterBeijingDay(
+        for selection: Date,
+        displayedIn displayTimeZone: TimeZone
+    ) throws -> Date {
+        let start = try startOfBeijingDay(for: selection, displayedIn: displayTimeZone)
+        guard let beijingTimeZone = TimeZone(identifier: "Asia/Shanghai") else {
+            throw AdvisorReportHistoryError.invalidField("history.query.timeZone")
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = beijingTimeZone
+        guard let result = calendar.date(byAdding: .day, value: 1, to: start) else {
+            throw AdvisorReportHistoryError.invalidField("history.query.date")
+        }
+        return result
+    }
+}
+
 enum AdvisorReportHistoryError: Error, Equatable, Sendable {
     case invalidField(String)
     case capacityReached(maximumReports: Int)
@@ -271,6 +372,51 @@ public struct AdvisorReportHistoryRecord: Codable, Equatable, Sendable, Identifi
         storedReport = stored
         self.presentation = presentation
         self.summary = summary
+    }
+}
+
+extension AdvisorReportHistoryRecord {
+    var localRenderedSearchFields: [String] {
+        var fields = [summary.modelID, Self.beijingListDate(summary.generatedAt)]
+        switch summary.origin {
+        case .manual:
+            fields.append(contentsOf: ["manual", "Manual", "手动生成"])
+        case .automatic:
+            fields.append(contentsOf: ["automatic", "Automatic", "每日自动"])
+        }
+        guard let presentation else { return fields }
+        fields.append(contentsOf: [
+            presentation.conclusion.summary,
+            presentation.accountEvidenceText,
+            presentation.newsCoverageText,
+            presentation.confidenceText,
+            presentation.generatedAtText,
+            presentation.ledgerRevisionText,
+            presentation.modelText,
+        ])
+        fields.append(contentsOf: presentation.conclusion.evidence)
+        fields.append(contentsOf: presentation.conclusion.newsCitations.flatMap {
+            [$0.title, $0.sourceName, $0.attributionText, $0.publishedAtText]
+        })
+        for section in presentation.sections {
+            fields.append(section.title)
+            for item in section.items {
+                fields.append(item.summary)
+                fields.append(contentsOf: item.evidence)
+                fields.append(contentsOf: item.newsCitations.flatMap {
+                    [$0.title, $0.sourceName, $0.attributionText, $0.publishedAtText]
+                })
+            }
+        }
+        return fields
+    }
+
+    private static func beijingListDate(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter.string(from: date)
     }
 }
 

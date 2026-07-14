@@ -75,6 +75,172 @@ struct EncryptedAdvisorReportHistoryRepositoryTests {
         #expect(shiftedPage.totalCount == 3)
     }
 
+    @Test("History filters date origin and local rendered body without changing newest-first order")
+    func filteredHistoryPage() async throws {
+        let root = temporaryRoot("advisor-history-filter")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: root.appending(path: "advisor-history.enc"),
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: InMemoryAdvisorReportEpochAnchor()
+        )
+        let firstDate = Date(timeIntervalSince1970: 1_900_000_000)
+        let secondDate = Date(timeIntervalSince1970: 1_900_000_100)
+        let thirdDate = Date(timeIntervalSince1970: 1_900_000_200)
+        let first = try record(date: firstDate, id: UUID(), origin: .manual)
+        let second = try record(date: secondDate, id: UUID(), origin: .automatic)
+        let third = try record(date: thirdDate, id: UUID(), origin: .manual)
+        try await repository.append(first)
+        try await repository.append(second)
+        try await repository.append(third)
+
+        let page = try await repository.page(
+            query: try AdvisorReportHistoryQuery(
+                generatedFrom: secondDate,
+                generatedBefore: thirdDate,
+                origin: .automatic,
+                newsParticipation: .any,
+                text: "流动性证据"
+            ),
+            offset: 0,
+            limit: 50
+        )
+
+        #expect(page.reports.map(\.id) == [second.id])
+        #expect(page.totalCount == 1)
+        #expect(page.nextOffset == nil)
+    }
+
+    @Test("History pages sort by generated time even when records arrive out of order")
+    func generatedTimeOrdering() async throws {
+        let root = temporaryRoot("advisor-history-generated-order")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: root.appending(path: "advisor-history.enc"),
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: InMemoryAdvisorReportEpochAnchor()
+        )
+        let newest = try record(
+            date: Date(timeIntervalSince1970: 1_900_000_200),
+            id: UUID()
+        )
+        let oldest = try record(
+            date: Date(timeIntervalSince1970: 1_900_000_000),
+            id: UUID()
+        )
+        try await repository.append(newest)
+        try await repository.append(oldest)
+
+        let unfiltered = try await repository.page(offset: 0, limit: 50)
+        let filtered = try await repository.page(
+            query: try AdvisorReportHistoryQuery(origin: .manual),
+            offset: 0,
+            limit: 50
+        )
+
+        #expect(unfiltered.reports.map(\.id) == [newest.id, oldest.id])
+        #expect(filtered.reports.map(\.id) == [newest.id, oldest.id])
+    }
+
+    @Test("Local body search includes origin and the Beijing list date")
+    func originAndBeijingDateSearch() async throws {
+        let root = temporaryRoot("advisor-history-visible-metadata-search")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: root.appending(path: "advisor-history.enc"),
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: InMemoryAdvisorReportEpochAnchor()
+        )
+        let generatedAt = Date(timeIntervalSince1970: 1_900_000_000)
+        let saved = try record(date: generatedAt, id: UUID(), origin: .automatic)
+        try await repository.append(saved)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+
+        let originPage = try await repository.page(
+            query: try AdvisorReportHistoryQuery(text: "每日自动"),
+            offset: 0,
+            limit: 50
+        )
+        let datePage = try await repository.page(
+            query: try AdvisorReportHistoryQuery(text: formatter.string(from: generatedAt)),
+            offset: 0,
+            limit: 50
+        )
+
+        #expect(originPage.reports.map(\.id) == [saved.id])
+        #expect(datePage.reports.map(\.id) == [saved.id])
+    }
+
+    @Test("History distinguishes reports with cited news from finance-only reports")
+    func newsParticipationFilter() async throws {
+        let root = temporaryRoot("advisor-history-news-filter")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: root.appending(path: "advisor-history.enc"),
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: InMemoryAdvisorReportEpochAnchor()
+        )
+        let finance = try record(
+            date: Date(timeIntervalSince1970: 1_900_000_000),
+            id: UUID()
+        )
+        let news = try recordWithNews(
+            date: Date(timeIntervalSince1970: 1_900_000_001),
+            id: UUID()
+        )
+        try await repository.append(finance)
+        try await repository.append(news)
+
+        let withNews = try await repository.page(
+            query: try AdvisorReportHistoryQuery(newsParticipation: .withNews),
+            offset: 0,
+            limit: 50
+        )
+        let financeOnly = try await repository.page(
+            query: try AdvisorReportHistoryQuery(newsParticipation: .financeOnly),
+            offset: 0,
+            limit: 50
+        )
+
+        #expect(withNews.reports.map(\.id) == [news.id])
+        #expect(financeOnly.reports.map(\.id) == [finance.id])
+    }
+
+    @Test("Existing report history backfills the encrypted local search index once")
+    func searchIndexBackfill() async throws {
+        let root = temporaryRoot("advisor-history-search-backfill")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appending(path: "advisor-history.enc")
+        let anchor = InMemoryAdvisorReportEpochAnchor()
+        let original = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: databaseURL,
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: anchor
+        )
+        let saved = try record(
+            date: Date(timeIntervalSince1970: 1_900_000_000),
+            id: UUID()
+        )
+        try await original.append(saved)
+        try executeSQL("DROP TABLE advisor_report_search", databaseURL: databaseURL)
+
+        let reopened = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: databaseURL,
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: anchor
+        )
+        let page = try await reopened.page(
+            query: try AdvisorReportHistoryQuery(text: "整体财务结构"),
+            offset: 0,
+            limit: 50
+        )
+
+        #expect(page.reports.map(\.id) == [saved.id])
+    }
+
     @Test("Capacity rejects before mutation and never evicts")
     func capacityNeverEvicts() async throws {
         let root = temporaryRoot("advisor-history-capacity")
@@ -122,6 +288,37 @@ struct EncryptedAdvisorReportHistoryRepositoryTests {
         #expect(try await repository.load(id: second.id) == nil)
         #expect(try await repository.load(id: first.id) == first)
         #expect(try await repository.latest() == first)
+    }
+
+    @Test("Batch deletion is atomic and removes only explicitly identified reports")
+    func atomicBatchDeletion() async throws {
+        let root = temporaryRoot("advisor-history-batch-delete")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: root.appending(path: "advisor-history.enc"),
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: InMemoryAdvisorReportEpochAnchor()
+        )
+        let first = try record(date: Date(timeIntervalSince1970: 1_900_000_000), id: UUID())
+        let second = try record(date: Date(timeIntervalSince1970: 1_900_000_001), id: UUID())
+        let third = try record(date: Date(timeIntervalSince1970: 1_900_000_002), id: UUID())
+        try await repository.append(first)
+        try await repository.append(second)
+        try await repository.append(third)
+
+        await #expect(throws: AdvisorReportHistoryRepositoryError.notFound) {
+            try await repository.remove(
+                ids: [first.id, AdvisorReportHistorySummary.historyID(UUID())]
+            )
+        }
+        #expect(try await repository.count() == 3)
+
+        try await repository.remove(ids: [first.id, third.id])
+
+        #expect(try await repository.count() == 1)
+        #expect(try await repository.load(id: first.id) == nil)
+        #expect(try await repository.load(id: second.id) == second)
+        #expect(try await repository.load(id: third.id) == nil)
     }
 
     @Test("History is encrypted at rest and the wrong key cannot read details")
@@ -448,13 +645,85 @@ struct EncryptedAdvisorReportHistoryRepositoryTests {
         }
     }
 
-    private func record(date: Date, id: UUID) throws -> AdvisorReportHistoryRecord {
+    private func record(
+        date: Date,
+        id: UUID,
+        origin: AdvisorReportOrigin = .manual
+    ) throws -> AdvisorReportHistoryRecord {
         let fixture = try latestAdvisorFixture(generatedAt: date)
         return try AdvisorReportHistoryRecord(
             id: id,
-            origin: .manual,
+            origin: origin,
             report: fixture.1,
             input: fixture.0
+        )
+    }
+
+    private func recordWithNews(
+        date: Date,
+        id: UUID
+    ) throws -> AdvisorReportHistoryRecord {
+        let fact = try AdvisorTestSupport.newsFact()
+        let input = try AdvisorTestSupport.input(
+            officialNewsItemIDs: [fact.newsItemID],
+            officialNewsFacts: [fact],
+            generatedAt: date
+        )
+        let candidateObject: [String: Any] = [
+            "schemaVersion": 1,
+            "conclusion": [
+                "templateID": "overallBalance", "metricIDs": ["balance.netWorth"],
+                "allocationIDs": [], "goalIDs": [], "officialNewsItemIDs": [],
+            ],
+            "support": [[
+                "templateID": "newsSourceFact", "metricIDs": [],
+                "allocationIDs": [], "goalIDs": [],
+                "officialNewsItemIDs": [fact.newsItemID],
+            ]],
+            "counterevidence": [], "advantages": [], "risks": [], "dataGaps": [],
+            "scenarios": [], "plans": [], "triggers": [], "reviewConditions": [],
+            "confidence": 0.4,
+        ]
+        let candidate = try JSONDecoder().decode(
+            AdvisorReportCandidate.self,
+            from: JSONSerialization.data(withJSONObject: candidateObject, options: [.sortedKeys])
+        )
+        let guarded = try AdvisorCandidateValidator().validate(candidate: candidate, against: input)
+        let audit = try AdvisorAuditMetadata(
+            providerID: OpenAIAdvisorConfiguration.providerID,
+            requestModelID: OpenAIAdvisorConfiguration.requestModelID,
+            responseModelID: OpenAIAdvisorConfiguration.requestModelID,
+            promptVersion: OpenAIAdvisorRequestFactory.promptVersion,
+            generatedAt: date,
+            validationStatus: .validated,
+            inputDigest: input.canonicalDigest
+        )
+        let evidence = try AdvisorReportNewsEvidenceSnapshot(
+            cloudFact: fact,
+            sourceName: "Example Authority",
+            originalURL: URL(string: "https://example.gov/releases/1")!,
+            attributionText: "Source: Example Authority",
+            licenseID: "EXAMPLE-OFFICIAL"
+        )
+        let report = try AdvisorReport.finalize(
+            guarded: guarded,
+            audit: audit,
+            labelSnapshot: .notRecorded,
+            availableNewsEvidence: [evidence],
+            newsCoverage: AdvisorNewsCoverage(
+                status: .included,
+                briefItemCount: 1,
+                selectedCount: 1,
+                permissionExcludedCount: 0,
+                byteBudgetExcludedCount: 0,
+                failedSourceCount: 0
+            )
+        )
+        return try AdvisorReportHistoryRecord(
+            id: id,
+            origin: .manual,
+            report: report,
+            input: input
         )
     }
 

@@ -5,6 +5,7 @@ struct AnalysisView: View {
     let store: AppStore
     let snapshot: LedgerSnapshot
     let referenceDate: Date
+    let query: String
     let diagnostics: LocalDiagnosticsController?
     let advisorController: AdvisorAnalysisController?
     let advisorFailureMessage: String?
@@ -106,6 +107,7 @@ struct AnalysisView: View {
                     initializationFailureMessage: advisorFailureMessage,
                     isPreparing: isPreparingAdvisor,
                     ledgerSnapshot: snapshot,
+                    historySearchText: query,
                     retryInitialization: retryAdvisor,
                     openDeterministicProposal: { proposal in
                         advisorProposal = proposal

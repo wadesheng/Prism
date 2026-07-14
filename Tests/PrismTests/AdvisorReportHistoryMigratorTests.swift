@@ -80,11 +80,31 @@ private actor AdvisorServiceHistoryRepositoryForMigration: AdvisorReportHistoryR
     func page(offset: Int, limit: Int) async throws -> AdvisorReportHistoryPage {
         AdvisorReportHistoryPage(reports: [], nextOffset: nil, totalCount: records.count)
     }
+    func page(
+        query: AdvisorReportHistoryQuery,
+        offset: Int,
+        limit: Int
+    ) async throws -> AdvisorReportHistoryPage {
+        let matches = records.reversed().filter {
+            query.matches($0.summary)
+                && (query.text.isEmpty || WorkspaceSearch.matches(
+                    query: query.text,
+                    fields: $0.localRenderedSearchFields
+                ))
+        }
+        let page = Array(matches.dropFirst(offset).prefix(limit))
+        let consumed = offset + page.count
+        return AdvisorReportHistoryPage(
+            reports: page.map(\.summary),
+            nextOffset: consumed < matches.count ? consumed : nil,
+            totalCount: matches.count
+        )
+    }
     func load(id: String) async throws -> AdvisorReportHistoryRecord? { records.first { $0.id == id } }
     func latest() async throws -> AdvisorReportHistoryRecord? { records.last }
     func count() async throws -> Int { records.count }
     func ensureCapacity() async throws {}
-    func remove(id: String) async throws { records.removeAll { $0.id == id } }
+    func remove(ids: [String]) async throws { records.removeAll { ids.contains($0.id) } }
 }
 
 private actor CorruptLegacyAdvisorRepository: LatestAdvisorReportRepository {

@@ -50,7 +50,9 @@ final class AdvisorAnalysisController {
     private(set) var historyPage = AdvisorReportHistoryPage(
         reports: [], nextOffset: nil, totalCount: 0
     )
+    private(set) var historyQuery = AdvisorReportHistoryQuery.all
     private(set) var selectedHistoryRecord: AdvisorReportHistoryRecord?
+    private(set) var isDeletingHistory = false
 
     @ObservationIgnored private let credentials: any OpenAIAdvisorCredentialManaging
     @ObservationIgnored private let provider: any AdvisorCandidateProviding
@@ -206,7 +208,7 @@ final class AdvisorAnalysisController {
     }
 
     func generate() async {
-        guard !isShutdown, !isDeletingKey else { return }
+        guard !isShutdown, !isDeletingKey, !isDeletingHistory else { return }
         let operation: Generation
         if let generation {
             operation = generation
@@ -256,15 +258,16 @@ final class AdvisorAnalysisController {
     func refreshHistory() async {
         guard !isShutdown, !isDeletingKey else { return }
         let id = makeOperationID()
+        let query = historyQuery
         historyPublicationID = id
         isLoadingHistoryPage = true
         do {
-            let page = try await service.historyPage(offset: 0, limit: 50)
-            guard !isShutdown, historyPublicationID == id else { return }
+            let page = try await service.historyPage(query: query, offset: 0, limit: 50)
+            guard !isShutdown, historyPublicationID == id, historyQuery == query else { return }
             isLoadingHistoryPage = false
             historyPage = page
         } catch {
-            guard !isShutdown, historyPublicationID == id else { return }
+            guard !isShutdown, historyPublicationID == id, historyQuery == query else { return }
             isLoadingHistoryPage = false
             if generation == nil {
                 generationStatus = .failed(Self.userError(for: error))
@@ -272,8 +275,15 @@ final class AdvisorAnalysisController {
         }
     }
 
-    func selectHistoryRecord(id: String) async {
+    func applyHistoryQuery(_ query: AdvisorReportHistoryQuery) async {
         guard !isShutdown, !isDeletingKey else { return }
+        historyQuery = query
+        selectedHistoryRecord = nil
+        await refreshHistory()
+    }
+
+    func selectHistoryRecord(id: String) async {
+        guard !isShutdown, !isDeletingKey, !isDeletingHistory else { return }
         let operationID = makeOperationID()
         historySelectionPublicationID = operationID
         do {
@@ -290,12 +300,13 @@ final class AdvisorAnalysisController {
         guard !isShutdown, !isDeletingKey, !isLoadingHistoryPage,
               let offset = historyPage.nextOffset else { return }
         let id = makeOperationID()
+        let query = historyQuery
         historyPublicationID = id
         isLoadingHistoryPage = true
         do {
-            let next = try await service.historyPage(offset: offset, limit: 50)
+            let next = try await service.historyPage(query: query, offset: offset, limit: 50)
             guard !isShutdown, historyPublicationID == id,
-                  historyPage.nextOffset == offset else { return }
+                  historyQuery == query, historyPage.nextOffset == offset else { return }
             guard next.snapshotGeneration == historyPage.snapshotGeneration,
                   next.totalCount == historyPage.totalCount else {
                 isLoadingHistoryPage = false
@@ -314,6 +325,37 @@ final class AdvisorAnalysisController {
             isLoadingHistoryPage = false
             if generation == nil { generationStatus = .failed(Self.userError(for: error)) }
         }
+    }
+
+    func deleteHistory(ids: [String]) async {
+        guard !isShutdown, !isDeletingKey, !isDeletingHistory, generation == nil,
+              !ids.isEmpty else { return }
+        isDeletingHistory = true
+        defer { isDeletingHistory = false }
+        historySelectionPublicationID = makeOperationID()
+        let reportID = makeOperationID()
+        reportPublicationID = reportID
+        do {
+            try await service.deleteHistory(ids: ids)
+        } catch {
+            guard !isShutdown else { return }
+            generationStatus = .failed(Self.userError(for: error))
+            return
+        }
+        if let selectedHistoryRecord, ids.contains(selectedHistoryRecord.id) {
+            self.selectedHistoryRecord = nil
+        }
+        do {
+            let result = try await service.restoreLatest()
+            if !isShutdown, reportPublicationID == reportID { applyRestoreResult(result) }
+        } catch {
+            if !isShutdown, reportPublicationID == reportID {
+                latestReport = nil
+                staleMetadata = nil
+                generationStatus = .failed(Self.userError(for: error))
+            }
+        }
+        await refreshHistory()
     }
 
     func cancelGeneration() async {
@@ -351,17 +393,7 @@ final class AdvisorAnalysisController {
             if ownsSlot { restore = nil }
             guard !isShutdown, ownsSlot,
                   reportPublicationID == operation.id else { return }
-            switch result {
-            case .none:
-                latestReport = nil
-                staleMetadata = nil
-            case .current(let report):
-                latestReport = report
-                staleMetadata = nil
-            case .stale(let metadata):
-                latestReport = nil
-                staleMetadata = metadata
-            }
+            applyRestoreResult(result)
             await refreshHistory()
         } catch {
             let ownsSlot = restore?.id == operation.id
@@ -371,6 +403,20 @@ final class AdvisorAnalysisController {
             if generation == nil {
                 generationStatus = .failed(Self.userError(for: error))
             }
+        }
+    }
+
+    private func applyRestoreResult(_ result: AdvisorRestoreResult) {
+        switch result {
+        case .none:
+            latestReport = nil
+            staleMetadata = nil
+        case .current(let report):
+            latestReport = report
+            staleMetadata = nil
+        case .stale(let metadata):
+            latestReport = nil
+            staleMetadata = metadata
         }
     }
 

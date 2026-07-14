@@ -51,7 +51,13 @@ public protocol AdvisorAnalysisServicing: Sendable {
     func clearLatest() async throws
     func preview() async throws -> AdvisorAnalysisPreview
     func historyPage(offset: Int, limit: Int) async throws -> AdvisorReportHistoryPage
+    func historyPage(
+        query: AdvisorReportHistoryQuery,
+        offset: Int,
+        limit: Int
+    ) async throws -> AdvisorReportHistoryPage
     func historyRecord(id: String) async throws -> AdvisorReportHistoryRecord?
+    func deleteHistory(ids: [String]) async throws
 }
 
 public extension AdvisorAnalysisServicing {
@@ -63,7 +69,19 @@ public extension AdvisorAnalysisServicing {
         AdvisorReportHistoryPage(reports: [], nextOffset: nil, totalCount: 0)
     }
 
+    func historyPage(
+        query: AdvisorReportHistoryQuery,
+        offset: Int,
+        limit: Int
+    ) async throws -> AdvisorReportHistoryPage {
+        guard query.isUnfiltered else { throw AdvisorAnalysisServiceError.invalidInput }
+        return try await historyPage(offset: offset, limit: limit)
+    }
+
     func historyRecord(id: String) async throws -> AdvisorReportHistoryRecord? { nil }
+    func deleteHistory(ids: [String]) async throws {
+        throw AdvisorAnalysisServiceError.storageFailure
+    }
 }
 
 public protocol AdvisorAnalysisInputBuilding: Sendable {
@@ -358,10 +376,37 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
         catch { throw Self.map(error) }
     }
 
+    public func historyPage(
+        query: AdvisorReportHistoryQuery,
+        offset: Int,
+        limit: Int
+    ) async throws -> AdvisorReportHistoryPage {
+        guard !isShutdown else { throw AdvisorAnalysisServiceError.cancelled }
+        guard let historyRepository else {
+            return AdvisorReportHistoryPage(reports: [], nextOffset: nil, totalCount: 0)
+        }
+        do {
+            return try await historyRepository.page(
+                query: query,
+                offset: offset,
+                limit: limit
+            )
+        } catch { throw Self.map(error) }
+    }
+
     public func historyRecord(id: String) async throws -> AdvisorReportHistoryRecord? {
         guard !isShutdown else { throw AdvisorAnalysisServiceError.cancelled }
         guard let historyRepository else { return nil }
         do { return try await historyRepository.load(id: id) }
+        catch { throw Self.map(error) }
+    }
+
+    public func deleteHistory(ids: [String]) async throws {
+        guard !isShutdown else { throw AdvisorAnalysisServiceError.cancelled }
+        guard let historyRepository else {
+            throw AdvisorAnalysisServiceError.storageFailure
+        }
+        do { try await historyRepository.remove(ids: ids) }
         catch { throw Self.map(error) }
     }
 
@@ -641,7 +686,7 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
                 return .historyCapacityReached(maximumReports: maximum)
             case .replayDetected: return .replayDetected
             case .database: return .storageFailure
-            case .invalidPage, .duplicateRecord, .unsupportedSchema, .decryptionFailed,
+            case .invalidPage, .invalidDeletion, .duplicateRecord, .unsupportedSchema, .decryptionFailed,
                     .encryptionFailed, .corruptState, .recordTooLarge,
                     .ciphertextTooLarge, .insecurePermissions, .uncertainState, .notFound:
                 return .corruptStorage

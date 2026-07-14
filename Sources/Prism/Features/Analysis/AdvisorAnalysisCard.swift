@@ -5,6 +5,7 @@ struct AdvisorAnalysisCard: View {
     let initializationFailureMessage: String?
     let isPreparing: Bool
     let ledgerSnapshot: LedgerSnapshot
+    let historySearchText: String
     let retryInitialization: () async -> Void
     let openDeterministicProposal: (ActionPlanProposal) -> Void
 
@@ -53,6 +54,7 @@ struct AdvisorAnalysisCard: View {
                 Divider()
                 AdvisorReportHistoryView(
                     controller: controller,
+                    searchText: historySearchText,
                     openDeterministicProposal: openDeterministicProposal
                 )
             }
@@ -146,7 +148,10 @@ struct AdvisorAnalysisCard: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(!presentation.canGenerate || controller == nil)
+                .disabled(
+                    !presentation.canGenerate || controller == nil
+                        || controller?.isDeletingHistory == true
+                )
 
                 if presentation.canCancel {
                     cancelButton

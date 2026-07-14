@@ -609,6 +609,38 @@ struct AdvisorAnalysisServiceTests {
         #expect(await history.appendCount == 0)
     }
 
+    @Test("History search and deletion touch only saved reports")
+    @MainActor
+    func historySearchAndDeletion() async throws {
+        let ledger = try PreviewData.sampleSnapshot()
+        let provider = RecordingAdvisorProvider()
+        let history = AdvisorServiceHistoryRepository()
+        let ids = AdvisorHistoryIDSequence([
+            UUID(uuidString: "d1000000-0000-0000-0000-000000000011")!,
+            UUID(uuidString: "d1000000-0000-0000-0000-000000000012")!,
+        ])
+        let service = AdvisorAnalysisService(
+            provider: provider,
+            historyRepository: history,
+            currentLedger: { ledger },
+            clock: AdvisorServiceClock(generatedAt),
+            timeZone: .gmt,
+            historyIDGenerator: { ids.next() }
+        )
+        _ = try await service.generate()
+        _ = try await service.generate()
+        let query = try AdvisorReportHistoryQuery(text: "整体财务结构")
+
+        let before = try await service.historyPage(query: query, offset: 0, limit: 50)
+        try await service.deleteHistory(ids: [before.reports[0].id])
+        let after = try await service.historyPage(query: query, offset: 0, limit: 50)
+
+        #expect(before.totalCount == 2)
+        #expect(after.totalCount == 1)
+        #expect(after.reports[0].id == before.reports[1].id)
+        #expect(await provider.callCount == 2)
+    }
+
     @MainActor
     private func makeService(
         ledger: @escaping @MainActor @Sendable () -> LedgerSnapshot?,
@@ -712,6 +744,27 @@ private actor AdvisorServiceHistoryRepository: AdvisorReportHistoryRepository {
         )
     }
 
+    func page(
+        query: AdvisorReportHistoryQuery,
+        offset: Int,
+        limit: Int
+    ) async throws -> AdvisorReportHistoryPage {
+        let newest = records.reversed().filter {
+            query.matches($0.summary)
+                && (query.text.isEmpty || WorkspaceSearch.matches(
+                    query: query.text,
+                    fields: $0.localRenderedSearchFields
+                ))
+        }
+        let page = Array(newest.dropFirst(offset).prefix(limit))
+        let consumed = offset + page.count
+        return AdvisorReportHistoryPage(
+            reports: page.map(\.summary),
+            nextOffset: consumed < newest.count ? consumed : nil,
+            totalCount: newest.count
+        )
+    }
+
     func load(id: String) async throws -> AdvisorReportHistoryRecord? {
         records.first { $0.id == id }
     }
@@ -726,6 +779,14 @@ private actor AdvisorServiceHistoryRepository: AdvisorReportHistoryRepository {
             throw AdvisorReportHistoryRepositoryError.notFound
         }
         records.remove(at: index)
+    }
+
+    func remove(ids: [String]) async throws {
+        guard !ids.isEmpty, Set(ids).count == ids.count,
+              ids.allSatisfy({ id in records.contains { $0.id == id } }) else {
+            throw AdvisorReportHistoryRepositoryError.notFound
+        }
+        records.removeAll { ids.contains($0.id) }
     }
 }
 

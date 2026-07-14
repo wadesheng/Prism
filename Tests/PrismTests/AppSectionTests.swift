@@ -15,7 +15,9 @@ func sectionsHavePresentationMetadata() {
 
 @Test("Search is exposed only where the query changes visible content")
 func searchScopeIsExplicit() {
-    let searchableSections: [AppSection] = [.assets, .intelligence, .plans, .reports]
+    let searchableSections: [AppSection] = [
+        .assets, .analysis, .intelligence, .plans, .reports,
+    ]
 
     #expect(AppSection.allCases.filter(\.supportsSearch) == searchableSections)
     #expect(

@@ -119,6 +119,11 @@ actor EncryptedAdvisorReportHistoryRepository: AdvisorReportHistoryRepository {
         let storageID = Self.storageID(record.id)
         let sealedRecord = try seal(encodedRecord, kind: "record", id: storageID)
         let sealedSummary = try seal(encodedSummary, kind: "summary", id: storageID)
+        let sealedSearch = try seal(
+            try searchData(record),
+            kind: "search",
+            id: storageID
+        )
         try withSecureStoreLock {
         try connection.execute("BEGIN IMMEDIATE", operation: "begin history append")
         var prior: AdvisorReportEpochToken?
@@ -140,7 +145,7 @@ actor EncryptedAdvisorReportHistoryRepository: AdvisorReportHistoryRepository {
                     summary: sealedSummary,
                     record: sealedRecord
                 ),
-                excludingID: nil
+                excludingIDs: []
             )
             let pending = try AdvisorReportEpochToken(
                 generation: (prior?.generation ?? 0) + 1,
@@ -177,6 +182,13 @@ actor EncryptedAdvisorReportHistoryRepository: AdvisorReportHistoryRepository {
                 }
                 throw error
             }
+            let searchInsert = try connection.prepare(
+                "INSERT INTO advisor_report_search (report_id, search_ciphertext) VALUES (?, ?)",
+                operation: "prepare history search append"
+            )
+            try searchInsert.bind(storageID, at: 1, operation: "bind history search id")
+            try searchInsert.bind(sealedSearch, at: 2, operation: "bind history search")
+            try searchInsert.requireDone(operation: "append history search")
             let update = try connection.prepare(
                 "UPDATE history_metadata SET generation = ?, chain_digest = ? WHERE id = 1",
                 operation: "prepare history metadata update"
@@ -210,48 +222,92 @@ actor EncryptedAdvisorReportHistoryRepository: AdvisorReportHistoryRepository {
     }
 
     func page(offset: Int, limit: Int) async throws -> AdvisorReportHistoryPage {
+        try await page(query: .all, offset: offset, limit: limit)
+    }
+
+    func page(
+        query: AdvisorReportHistoryQuery,
+        offset: Int,
+        limit: Int
+    ) async throws -> AdvisorReportHistoryPage {
         guard offset >= 0, (1...100).contains(limit) else {
             throw AdvisorReportHistoryRepositoryError.invalidPage
         }
         return try withReadTransaction {
             let snapshotGeneration = try metadataToken()?.generation ?? 0
-            let total = try rowCount()
             let statement = try connection.prepare(
                 """
-                SELECT report_id, summary_ciphertext, summary_digest
-                FROM advisor_reports
-                ORDER BY sequence DESC
-                LIMIT ? OFFSET ?
+                SELECT r.sequence, r.report_id, r.summary_ciphertext, r.summary_digest,
+                       s.search_ciphertext
+                FROM advisor_reports r
+                LEFT JOIN advisor_report_search s ON s.report_id = r.report_id
                 """,
-                operation: "prepare history page"
+                operation: "prepare filtered history page"
             )
-            try statement.bind(Int64(limit), at: 1, operation: "bind history page limit")
-            try statement.bind(Int64(offset), at: 2, operation: "bind history page offset")
-            var reports: [AdvisorReportHistorySummary] = []
-            while try statement.step(operation: "read history page") == SQLITE_ROW {
-                let storageID = try Self.validatedStorageID(statement, at: 0)
-                let ciphertext = try statement.data(
-                    at: 1,
+            var matches: [(sequence: Int, summary: AdvisorReportHistorySummary)] = []
+            var scannedCount = 0
+            while try statement.step(operation: "read filtered history page") == SQLITE_ROW {
+                scannedCount += 1
+                guard scannedCount <= reportLimit else {
+                    throw AdvisorReportHistoryRepositoryError.corruptState
+                }
+                guard let sequence = Int(exactly: statement.int64(at: 0)) else {
+                    throw AdvisorReportHistoryRepositoryError.corruptState
+                }
+                let storageID = try Self.validatedStorageID(statement, at: 1)
+                let summaryCiphertext = try statement.data(
+                    at: 2,
                     maximumBytes: Self.maximumSummaryCiphertextBytes
                 )
-                guard Self.digest(ciphertext) == (try statement.data(
-                    at: 2,
+                guard Self.digest(summaryCiphertext) == (try statement.data(
+                    at: 3,
                     maximumBytes: Self.authenticatedDigestBytes
                 )) else {
                     throw AdvisorReportHistoryRepositoryError.corruptState
                 }
-                let data = try open(ciphertext, kind: "summary", id: storageID)
-                let summary = try historyDecoder().decode(AdvisorReportHistorySummary.self, from: data)
-                guard Self.storageID(summary.id) == storageID else {
-                    throw AdvisorReportHistoryRepositoryError.corruptState
+                let summary = try historyDecoder().decode(
+                    AdvisorReportHistorySummary.self,
+                    from: open(summaryCiphertext, kind: "summary", id: storageID)
+                )
+                guard Self.storageID(summary.id) == storageID, query.matches(summary) else {
+                    if Self.storageID(summary.id) != storageID {
+                        throw AdvisorReportHistoryRepositoryError.corruptState
+                    }
+                    continue
                 }
-                reports.append(summary)
+                if !query.text.isEmpty {
+                    let searchCiphertext = try statement.data(
+                        at: 4,
+                        maximumBytes: maximumRecordBytes + 64
+                    )
+                    let searchData = try open(
+                        searchCiphertext,
+                        kind: "search",
+                        id: storageID
+                    )
+                    guard let searchableText = String(data: searchData, encoding: .utf8) else {
+                        throw AdvisorReportHistoryRepositoryError.corruptState
+                    }
+                    guard WorkspaceSearch.matches(
+                        query: query.text,
+                        fields: [searchableText]
+                    ) else { continue }
+                }
+                matches.append((sequence, summary))
             }
+            matches.sort {
+                if $0.summary.generatedAt != $1.summary.generatedAt {
+                    return $0.summary.generatedAt > $1.summary.generatedAt
+                }
+                return $0.sequence > $1.sequence
+            }
+            let reports = matches.dropFirst(offset).prefix(limit).map(\.summary)
+            let matchedCount = matches.count
             let consumed = offset + reports.count
             return AdvisorReportHistoryPage(
                 reports: reports,
-                nextOffset: consumed < total ? consumed : nil,
-                totalCount: total,
+                nextOffset: consumed < matchedCount ? consumed : nil,
+                totalCount: matchedCount,
                 snapshotGeneration: snapshotGeneration
             )
         }
@@ -330,10 +386,15 @@ actor EncryptedAdvisorReportHistoryRepository: AdvisorReportHistoryRepository {
     }
 
     func remove(id: String) async throws {
-        guard AdvisorReportHistorySummary.isHistoryID(id) else {
-            throw AdvisorReportHistoryRepositoryError.corruptState
+        try await remove(ids: [id])
+    }
+
+    func remove(ids: [String]) async throws {
+        guard !ids.isEmpty, ids.count <= reportLimit, Set(ids).count == ids.count,
+              ids.allSatisfy(AdvisorReportHistorySummary.isHistoryID) else {
+            throw AdvisorReportHistoryRepositoryError.invalidDeletion
         }
-        let storageID = Self.storageID(id)
+        let storageIDs = Set(ids.map(Self.storageID))
         try withSecureStoreLock {
         try connection.execute("BEGIN IMMEDIATE", operation: "begin history rollback")
         var prior: AdvisorReportEpochToken?
@@ -345,11 +406,14 @@ actor EncryptedAdvisorReportHistoryRepository: AdvisorReportHistoryRepository {
                 "SELECT 1 FROM advisor_reports WHERE report_id = ?",
                 operation: "prepare history rollback lookup"
             )
-            try lookup.bind(storageID, at: 1, operation: "bind history rollback id")
-            guard try lookup.step(operation: "read history rollback record") == SQLITE_ROW else {
-                throw AdvisorReportHistoryRepositoryError.notFound
+            for storageID in storageIDs {
+                try lookup.bind(storageID, at: 1, operation: "bind history rollback id")
+                guard try lookup.step(operation: "read history rollback record") == SQLITE_ROW else {
+                    throw AdvisorReportHistoryRepositoryError.notFound
+                }
+                try lookup.reset(operation: "reset history rollback lookup")
             }
-            let digest = try contentDigest(appending: nil, excludingID: storageID)
+            let digest = try contentDigest(appending: nil, excludingIDs: storageIDs)
             let pending = try AdvisorReportEpochToken(
                 generation: (prior?.generation ?? 0) + 1,
                 ciphertextDigest: digest
@@ -365,8 +429,22 @@ actor EncryptedAdvisorReportHistoryRepository: AdvisorReportHistoryRepository {
                 "DELETE FROM advisor_reports WHERE report_id = ?",
                 operation: "prepare history rollback delete"
             )
-            try deletion.bind(storageID, at: 1, operation: "bind history rollback delete id")
-            try deletion.requireDone(operation: "delete history rollback record")
+            let searchDeletion = try connection.prepare(
+                "DELETE FROM advisor_report_search WHERE report_id = ?",
+                operation: "prepare history search rollback delete"
+            )
+            for storageID in storageIDs {
+                try searchDeletion.bind(
+                    storageID,
+                    at: 1,
+                    operation: "bind history search rollback delete id"
+                )
+                try searchDeletion.requireDone(operation: "delete history search rollback record")
+                try searchDeletion.reset(operation: "reset history search rollback delete")
+                try deletion.bind(storageID, at: 1, operation: "bind history rollback delete id")
+                try deletion.requireDone(operation: "delete history rollback record")
+                try deletion.reset(operation: "reset history rollback delete")
+            }
             let update = try connection.prepare(
                 "UPDATE history_metadata SET generation = ?, chain_digest = ? WHERE id = 1",
                 operation: "prepare history rollback metadata"
@@ -433,6 +511,15 @@ actor EncryptedAdvisorReportHistoryRepository: AdvisorReportHistoryRepository {
         )
         try connection.execute(
             """
+            CREATE TABLE IF NOT EXISTS advisor_report_search (
+                report_id TEXT PRIMARY KEY,
+                search_ciphertext BLOB NOT NULL
+            )
+            """,
+            operation: "create history search index"
+        )
+        try connection.execute(
+            """
             INSERT OR IGNORE INTO history_metadata
                 (id, schema_version, generation, chain_digest)
             VALUES (1, 1, 0, zeroblob(32))
@@ -446,9 +533,10 @@ actor EncryptedAdvisorReportHistoryRepository: AdvisorReportHistoryRepository {
         guard schema == Self.schemaVersion else {
             throw AdvisorReportHistoryRepositoryError.unsupportedSchema(schema)
         }
-        try connection.execute("BEGIN", operation: "begin initial history verification")
+        try connection.execute("BEGIN IMMEDIATE", operation: "begin initial history verification")
         do {
             _ = try reconcileAnchor()
+            try synchronizeSearchIndex()
             try connection.execute("COMMIT", operation: "commit initial history verification")
         } catch {
             try? connection.execute("ROLLBACK", operation: "rollback initial history verification")
@@ -490,7 +578,7 @@ actor EncryptedAdvisorReportHistoryRepository: AdvisorReportHistoryRepository {
     private func reconcileAnchor() throws -> AdvisorReportEpochToken? {
         let databaseToken = try metadataToken()
         if let databaseToken {
-            guard try contentDigest(appending: nil, excludingID: nil)
+            guard try contentDigest(appending: nil, excludingIDs: [])
                     == databaseToken.ciphertextDigest else {
                 throw AdvisorReportHistoryRepositoryError.corruptState
             }
@@ -632,6 +720,74 @@ actor EncryptedAdvisorReportHistoryRepository: AdvisorReportHistoryRepository {
         return try encoder.encode(value)
     }
 
+    private func searchData(_ record: AdvisorReportHistoryRecord) throws -> Data {
+        let data = Data(record.localRenderedSearchFields.joined(separator: "\n").utf8)
+        guard data.count <= maximumRecordBytes else {
+            throw AdvisorReportHistoryRepositoryError.recordTooLarge(
+                maximumBytes: maximumRecordBytes
+            )
+        }
+        return data
+    }
+
+    private func synchronizeSearchIndex() throws {
+        try connection.execute(
+            """
+            DELETE FROM advisor_report_search
+            WHERE report_id NOT IN (SELECT report_id FROM advisor_reports)
+            """,
+            operation: "remove orphaned history search rows"
+        )
+        let missing = try connection.prepare(
+            """
+            SELECT r.report_id, r.record_ciphertext, r.record_digest
+            FROM advisor_reports r
+            LEFT JOIN advisor_report_search s ON s.report_id = r.report_id
+            WHERE s.report_id IS NULL
+            ORDER BY r.sequence ASC
+            """,
+            operation: "prepare missing history search rows"
+        )
+        let insert = try connection.prepare(
+            "INSERT INTO advisor_report_search (report_id, search_ciphertext) VALUES (?, ?)",
+            operation: "prepare history search backfill"
+        )
+        var backfilledCount = 0
+        while try missing.step(operation: "read missing history search row") == SQLITE_ROW {
+            backfilledCount += 1
+            guard backfilledCount <= reportLimit else {
+                throw AdvisorReportHistoryRepositoryError.corruptState
+            }
+            let storageID = try Self.validatedStorageID(missing, at: 0)
+            let ciphertext = try missing.data(
+                at: 1,
+                maximumBytes: maximumRecordBytes + 64
+            )
+            guard Self.digest(ciphertext) == (try missing.data(
+                at: 2,
+                maximumBytes: Self.authenticatedDigestBytes
+            )) else {
+                throw AdvisorReportHistoryRepositoryError.corruptState
+            }
+            let record = try historyDecoder().decode(
+                AdvisorReportHistoryRecord.self,
+                from: open(ciphertext, kind: "record", id: storageID)
+            )
+            guard Self.storageID(record.id) == storageID else {
+                throw AdvisorReportHistoryRepositoryError.corruptState
+            }
+            let sealedSearch = try seal(
+                try searchData(record),
+                kind: "search",
+                id: storageID
+            )
+            try insert.bind(storageID, at: 1, operation: "bind history search backfill id")
+            try insert.bind(sealedSearch, at: 2, operation: "bind history search backfill")
+            try insert.requireDone(operation: "insert history search backfill")
+            try insert.reset(operation: "reset history search backfill")
+        }
+    }
+
     private func historyDecoder() -> JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .millisecondsSince1970
@@ -668,7 +824,7 @@ actor EncryptedAdvisorReportHistoryRepository: AdvisorReportHistoryRepository {
 
     private func contentDigest(
         appending: (sequence: Int, id: String, summary: Data, record: Data)?,
-        excludingID: String?
+        excludingIDs: Set<String>
     ) throws -> Data {
         let statement = try connection.prepare(
             """
@@ -687,7 +843,7 @@ actor EncryptedAdvisorReportHistoryRepository: AdvisorReportHistoryRepository {
                 throw AdvisorReportHistoryRepositoryError.corruptState
             }
             let id = try Self.validatedStorageID(statement, at: 1)
-            if id == excludingID { continue }
+            if excludingIDs.contains(id) { continue }
             guard let sequence = Int(exactly: statement.int64(at: 0)) else {
                 throw AdvisorReportHistoryRepositoryError.corruptState
             }
@@ -985,6 +1141,11 @@ private final class AdvisorHistorySQLiteStatement {
         guard try step(operation: operation) == SQLITE_DONE else {
             throw AdvisorReportHistoryRepositoryError.corruptState
         }
+    }
+
+    func reset(operation: String) throws {
+        try require(sqlite3_reset(handle), operation: operation)
+        try require(sqlite3_clear_bindings(handle), operation: operation)
     }
 
     func int64(at index: Int32) -> Int64 { sqlite3_column_int64(handle, index) }

@@ -27,7 +27,7 @@ enum AppSection: String, CaseIterable, Hashable, Identifiable {
 
     var supportsSearch: Bool {
         switch self {
-        case .assets, .intelligence, .plans, .reports: true
+        case .assets, .analysis, .intelligence, .plans, .reports: true
         default: false
         }
     }

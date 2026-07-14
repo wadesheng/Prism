@@ -622,6 +622,133 @@ struct AdvisorAnalysisControllerTests {
         #expect(controller.selectedHistoryRecord == newest)
     }
 
+    @Test("Applying a history query and confirmed deletion refreshes list and detail state")
+    func historyQueryAndDeletionWorkflow() async throws {
+        let first = try Self.historyRecord(
+            generatedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            id: UUID(uuidString: "a2000000-0000-0000-0000-000000000031")!
+        )
+        let second = try Self.historyRecord(
+            generatedAt: Date(timeIntervalSince1970: 1_700_000_001),
+            id: UUID(uuidString: "a2000000-0000-0000-0000-000000000032")!
+        )
+        let service = MutableHistoryControllerService(records: [first, second])
+        let controller = AdvisorAnalysisController(
+            credentials: ControllerCredentialStore(),
+            provider: ControllerProvider(),
+            service: service
+        )
+        let query = try AdvisorReportHistoryQuery(
+            origin: .manual,
+            text: "整体财务结构"
+        )
+
+        await controller.applyHistoryQuery(query)
+        await controller.selectHistoryRecord(id: second.id)
+        await controller.deleteHistory(ids: [second.id])
+
+        #expect(controller.historyQuery == query)
+        #expect(controller.historyPage.reports.map(\.id) == [first.id])
+        #expect(controller.selectedHistoryRecord == nil)
+        #expect(await service.deletedIDs == [[second.id]])
+    }
+
+    @Test("History deletion is rejected while generation owns report publication")
+    func historyDeletionDuringGeneration() async throws {
+        let report = try Self.report()
+        let service = PublicationAdvisorService(
+            restoreResult: .success(.none),
+            generationResult: .success(report),
+            suspendGeneration: true
+        )
+        let controller = AdvisorAnalysisController(
+            credentials: ControllerCredentialStore(),
+            provider: ControllerProvider(),
+            service: service
+        )
+
+        let generation = Task { await controller.generate() }
+        await service.waitUntilGenerationStarted()
+        await controller.deleteHistory(ids: [AdvisorReportHistorySummary.historyID(UUID())])
+        await service.releaseGeneration()
+        await generation.value
+
+        #expect(await service.historyDeleteCount == 0)
+        #expect(controller.latestReport == report)
+    }
+
+    @Test("History deletion invalidates a blocked detail publication")
+    func historyDeletionInvalidatesDetail() async throws {
+        let saved = try Self.historyRecord(
+            generatedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            id: UUID(uuidString: "a2000000-0000-0000-0000-000000000041")!
+        )
+        let service = SequencedHistoryControllerService(
+            pages: [:],
+            records: [saved.id: saved],
+            blockedRecordIDs: [saved.id]
+        )
+        let controller = AdvisorAnalysisController(
+            credentials: ControllerCredentialStore(),
+            provider: ControllerProvider(),
+            service: service
+        )
+
+        let selection = Task { await controller.selectHistoryRecord(id: saved.id) }
+        await service.waitUntilRecordStarted(id: saved.id)
+        await controller.deleteHistory(ids: [saved.id])
+        await service.releaseRecord(id: saved.id)
+        await selection.value
+
+        #expect(controller.selectedHistoryRecord == nil)
+    }
+
+    @Test("History deletion excludes generation and detail reads until it finishes")
+    func historyDeletionOwnsMutationWindow() async throws {
+        let saved = try Self.historyRecord(
+            generatedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            id: UUID(uuidString: "a2000000-0000-0000-0000-000000000051")!
+        )
+        let service = MutableHistoryControllerService(
+            records: [saved],
+            blockDeletion: true
+        )
+        let controller = AdvisorAnalysisController(
+            credentials: ControllerCredentialStore(),
+            provider: ControllerProvider(),
+            service: service
+        )
+
+        let deletion = Task { await controller.deleteHistory(ids: [saved.id]) }
+        await service.waitUntilDeletionStarted()
+        await controller.generate()
+        await controller.selectHistoryRecord(id: saved.id)
+        #expect(await service.recordReadCount == 0)
+        await service.releaseDeletion()
+        await deletion.value
+
+        #expect(await service.generateCount == 0)
+        #expect(controller.selectedHistoryRecord == nil)
+    }
+
+    @Test("A failed post-deletion restore clears the possibly deleted current report")
+    func failedRestoreAfterHistoryDeletionFailsClosed() async throws {
+        let report = try Self.report()
+        let service = FailingPostDeletionRestoreControllerService(report: report)
+        let controller = AdvisorAnalysisController(
+            credentials: ControllerCredentialStore(),
+            provider: ControllerProvider(),
+            service: service
+        )
+
+        await controller.restoreLatest()
+        #expect(controller.latestReport == report)
+        await controller.deleteHistory(ids: [AdvisorReportHistorySummary.historyID(UUID())])
+
+        #expect(controller.latestReport == nil)
+        #expect(controller.staleMetadata == nil)
+    }
+
     private static func report(
         generatedAt: Date? = nil
     ) throws -> AdvisorReport {
@@ -719,6 +846,7 @@ private actor SequencedHistoryControllerService: AdvisorAnalysisServicing {
     func cancel() async {}
     func shutdown() async {}
     func clearLatest() async throws {}
+    func deleteHistory(ids: [String]) async throws {}
 
     func historyPage(offset: Int, limit: Int) async throws -> AdvisorReportHistoryPage {
         pageCalls[offset, default: 0] += 1
@@ -766,6 +894,102 @@ private actor SequencedHistoryControllerService: AdvisorAnalysisServicing {
     func setPage(_ page: AdvisorReportHistoryPage, offset: Int) {
         pages[offset] = page
     }
+}
+
+private actor MutableHistoryControllerService: AdvisorAnalysisServicing {
+    private var records: [AdvisorReportHistoryRecord]
+    private let blockDeletion: Bool
+    private var deletionStarted = false
+    private var deletionStartWaiters: [CheckedContinuation<Void, Never>] = []
+    private var deletionReleased = false
+    private var deletionReleaseWaiters: [CheckedContinuation<Void, Never>] = []
+    private(set) var deletedIDs: [[String]] = []
+    private(set) var generateCount = 0
+    private(set) var recordReadCount = 0
+
+    init(
+        records: [AdvisorReportHistoryRecord],
+        blockDeletion: Bool = false
+    ) {
+        self.records = records
+        self.blockDeletion = blockDeletion
+    }
+
+    func generate() async throws -> AdvisorReport {
+        generateCount += 1
+        throw AdvisorAnalysisServiceError.cancelled
+    }
+    func restoreLatest() async throws -> AdvisorRestoreResult { .none }
+    func cancel() async {}
+    func shutdown() async {}
+    func clearLatest() async throws {}
+
+    func historyPage(
+        query: AdvisorReportHistoryQuery,
+        offset: Int,
+        limit: Int
+    ) async throws -> AdvisorReportHistoryPage {
+        let matches = records.reversed().filter {
+            query.matches($0.summary)
+                && (query.text.isEmpty || WorkspaceSearch.matches(
+                    query: query.text,
+                    fields: $0.localRenderedSearchFields
+                ))
+        }
+        let page = Array(matches.dropFirst(offset).prefix(limit))
+        let consumed = offset + page.count
+        return AdvisorReportHistoryPage(
+            reports: page.map(\.summary),
+            nextOffset: consumed < matches.count ? consumed : nil,
+            totalCount: matches.count
+        )
+    }
+
+    func historyRecord(id: String) async throws -> AdvisorReportHistoryRecord? {
+        recordReadCount += 1
+        return records.first { $0.id == id }
+    }
+
+    func deleteHistory(ids: [String]) async throws {
+        deletionStarted = true
+        deletionStartWaiters.forEach { $0.resume() }
+        deletionStartWaiters.removeAll()
+        if blockDeletion && !deletionReleased {
+            await withCheckedContinuation { deletionReleaseWaiters.append($0) }
+        }
+        deletedIDs.append(ids)
+        records.removeAll { ids.contains($0.id) }
+    }
+
+    func waitUntilDeletionStarted() async {
+        if deletionStarted { return }
+        await withCheckedContinuation { deletionStartWaiters.append($0) }
+    }
+
+    func releaseDeletion() {
+        deletionReleased = true
+        deletionReleaseWaiters.forEach { $0.resume() }
+        deletionReleaseWaiters.removeAll()
+    }
+
+}
+
+private actor FailingPostDeletionRestoreControllerService: AdvisorAnalysisServicing {
+    private let report: AdvisorReport
+    private var restoreCount = 0
+
+    init(report: AdvisorReport) { self.report = report }
+
+    func generate() async throws -> AdvisorReport { throw AdvisorAnalysisServiceError.cancelled }
+    func restoreLatest() async throws -> AdvisorRestoreResult {
+        restoreCount += 1
+        if restoreCount == 1 { return .current(report) }
+        throw AdvisorAnalysisServiceError.storageFailure
+    }
+    func cancel() async {}
+    func shutdown() async {}
+    func clearLatest() async throws {}
+    func deleteHistory(ids: [String]) async throws {}
 }
 
 private final class ControllerCredentialStore: OpenAIAdvisorCredentialManaging, @unchecked Sendable {
@@ -970,6 +1194,7 @@ private actor PublicationAdvisorService: AdvisorAnalysisServicing {
     private var generationStartWaiters: [CheckedContinuation<Void, Never>] = []
     private var generationReleased = false
     private var generationReleaseWaiters: [CheckedContinuation<Void, Never>] = []
+    private(set) var historyDeleteCount = 0
 
     init(
         restoreResult: Result<AdvisorRestoreResult, Error>,
@@ -1003,6 +1228,7 @@ private actor PublicationAdvisorService: AdvisorAnalysisServicing {
     func cancel() async {}
     func shutdown() async {}
     func clearLatest() async throws {}
+    func deleteHistory(ids: [String]) async throws { historyDeleteCount += 1 }
     func waitUntilRestoreStarted() async {
         if restoreStarted { return }
         await withCheckedContinuation { restoreStartWaiters.append($0) }
