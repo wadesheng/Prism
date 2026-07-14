@@ -166,6 +166,7 @@ struct AccountsWorkspaceView: View {
     @State private var lifecycleError: String?
     @State private var isPerformingLifecycleAction = false
     @State private var showsArchivedHistory = false
+    @State private var showsAccountInsights = false
     private let formatter = MoneyFormatter()
 
     private var accounts: [Account] {
@@ -203,6 +204,11 @@ struct AccountsWorkspaceView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                Button {
+                    showsAccountInsights = true
+                } label: {
+                    Label("账户洞察", systemImage: "chart.pie")
+                }
                 Menu {
                     Button("添加机构…", systemImage: "building.2") {
                         institutionDraft = InstitutionEditorDraft()
@@ -305,6 +311,9 @@ struct AccountsWorkspaceView: View {
                     : await store.addAccount(account)
                 return saved ? nil : store.lastError?.userFacingDescription
             }
+        }
+        .sheet(isPresented: $showsAccountInsights) {
+            AccountInsightsView(snapshot: snapshot)
         }
         .sheet(item: $institutionDraft) { draft in
             InstitutionEditor(draft: draft) { institution in
