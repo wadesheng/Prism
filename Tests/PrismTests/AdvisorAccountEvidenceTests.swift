@@ -32,6 +32,7 @@ struct AdvisorAccountEvidenceTests {
         #expect(metrics["account.coverage.exchangeRate.share"]?.value == "1")
         #expect(metrics["account.gap.missingValuation.count"]?.value == "0")
         #expect(metrics["account.gap.missingExchangeRate.count"]?.value == "0")
+        #expect(metrics["account.possibleDuplicatePair.count"] == nil)
 
         let accountEvidenceID = try #require(metrics.keys.first {
             $0.hasPrefix("account.maximum.evidence:")
@@ -262,6 +263,22 @@ struct AdvisorAccountEvidenceTests {
         #expect(metrics["account.gap.cashAboveTargetEvaluation.count"]?.value == "1")
         #expect(metrics["account.cashAboveTarget.count"] == nil)
         #expect(metrics["account.cashAboveTarget.amount"] == nil)
+
+        let currencyGapLedger = try cashTargetCurrencyGapLedger()
+        let currencyGapInput = try DefaultAdvisorAnalysisInputBuilder().build(
+            ledger: currencyGapLedger,
+            generatedAt: generatedAt,
+            timeZone: TimeZone(identifier: "Asia/Shanghai")!
+        )
+        #expect(currencyGapInput.metrics.contains {
+            $0.id == "account.gap.cashAboveTargetEvaluation.count" && $0.value == "1"
+        })
+        let currencyGapReport = try finalizedReport(ledger: currencyGapLedger)
+        #expect(currencyGapReport.labelSnapshot.availability == .insufficientCoverage)
+        #expect(
+            AdvisorReportPresentation(report: currencyGapReport)
+                .accountEvidenceText.contains("估值或汇率覆盖不足")
+        )
     }
 
     private func finalizedReport(ledger: LedgerSnapshot) throws -> AdvisorReport {
@@ -492,6 +509,41 @@ struct AdvisorAccountEvidenceTests {
             transfers: ledger.transfers,
             revision: ledger.revision + 1,
             updatedAt: ledger.updatedAt.addingTimeInterval(60)
+        )
+    }
+
+    private func cashTargetCurrencyGapLedger() throws -> LedgerSnapshot {
+        let asOf = Date(timeIntervalSince1970: 1_768_348_800)
+        let account = try Account(
+            name: "美元现金目标账户",
+            type: .bank,
+            baseCurrency: .usd,
+            purpose: .emergencyReserve,
+            accessibility: .immediatelyAvailable,
+            targetCashCeiling: Money(100, currency: .usd)
+        )
+        let cash = try Asset(
+            name: "人民币现金",
+            category: .cash,
+            market: .notApplicable,
+            currency: .cny,
+            liquidity: .high,
+            accountID: account.id
+        )
+        let valuation = try Valuation(
+            assetID: cash.id,
+            value: Money(700, currency: .cny),
+            asOf: asOf,
+            source: "manual",
+            method: .manual
+        )
+        return try LedgerSnapshot(
+            portfolio: Portfolio(assets: [cash], valuations: [valuation]),
+            exchangeRateBook: ExchangeRateBook(rates: [], snapshotDate: asOf),
+            reportingCurrency: .cny,
+            accounts: [account],
+            revision: 14,
+            updatedAt: asOf
         )
     }
 }

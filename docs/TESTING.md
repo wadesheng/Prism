@@ -76,7 +76,7 @@ Release 的 metadata 阶段先检查版本、tag 与既有 Release。重复 vers
 
 | 类别 | 要求 |
 | --- | --- |
-| Privacy projection | `AdvisorInputBuilder` 只能投影稳定聚合事实。Account 只允许活跃/机构/空账户计数、未归属占比、Type/Purpose 聚合占比、最大 Account/Institution 占比及不透明证据 ID、具备用户目标与完整证据时的 Cash Above Target 聚合，以及估值/汇率覆盖；缺失可选证据时保持缺失并记录 data gap，不伪造指标、提案、Account 洞察或资讯引用。当前活跃账户名称唯一约束使父规格的 Possible Duplicate Pair 条件不可达，因此本轮不发送恒为 0 的重复候选指标 |
+| Privacy projection | `AdvisorInputBuilder` 只能投影稳定聚合事实。Account 只允许活跃/机构/空账户计数、未归属占比、Type/Purpose 聚合占比、最大 Account/Institution 占比及不透明证据 ID、具备用户目标与完整证据时的 Cash Above Target 聚合，以及估值/汇率覆盖；缺失可选证据时保持缺失并记录 data gap，不伪造指标、提案、Account 洞察或资讯引用。依 ADR 0022 保留 Possible Duplicate Pair 的静态白名单；当前活跃账户名称唯一约束使该条件不可达，因此 Builder 暂不产出恒为 0 的事实 |
 | Complete disclosure | UI 必须披露完整字段路径、字段值类型和允许的匿名 metric ID，并明确请求会发送这些字段对应的脱敏数值、日期、布尔值和枚举状态，而不只是项目数量。UI 不承诺、也不展示本次请求的当前 exact 数值预览。覆盖范围包括根版本/修订/公式/币种/日期/摘要/字段清单，66 个基础财务指标、Account 静态指标与不透明证据 ID 模式、类别配置字段、匿名目标字段、确定性提案引用字段，以及数据缺口、空资讯数组和置信上限。字段路径、指标 ID、Builder allowlist 与 UI 列表必须来自同一个 `AdvisorAnalysisInputDisclosure` 注册表，禁止维护会漂移的第二份 UI 清单 |
 | Forbidden fields | 规范输入和最终 HTTP 请求体的负面测试必须排除资产、负债、目标、Account 与 Institution 名称，金融账号，证券标识，估值来源/备注，汇率来源，内部 UUID，逐 Account 余额，Transfer 明细及原始/归一化金额，本地路径、API Key、Authorization header，以及 `portfolioInput`、`canonicalInput`、`entityID`、`instrumentIdentifier`、`orderedTransactions`、`allocationPolicyID`、`snapshot`、`portfolioAnalysis` 等内部结构名 |
 | Trust boundary | 根 `AdvisorAnalysisInput` 只有受信 `AdvisorInputBuilder` 持有内部构造授权，类型仅 `Encodable` 且不实现 `Decodable`，外部 JSON 因而不能构造或恢复受信根。Provider JSON 只能先严格解码为 `AdvisorReportCandidate`；候选的结构有效性不授予引用权限。只有以创建候选时的精确受信输入建立证据目录，并校验 revision、formula、input digest、metric/news/proposal 引用、置信度和独立请求/响应模型审计后，才能得到验证后的 `AdvisorReport`。从持久化解码时也必须重新对相同受信输入授权，候选或自洽伪造目录不能成为信任根 |
@@ -490,7 +490,7 @@ Phase B 固定负载：
 | 2026-07-13 | M4 / 48 GB, arm64 macOS, Swift 6.3.3 | 云端顾问 MVP Tasks 1–8 收口时历史树；10k CSV 资产行解析、指纹、提案与单次内存 CAS 应用，Release | 预览 2,225.373 ms；应用 12.386 ms | 独立测试进程 | `./script/run_performance_gates.sh` |
 | 2026-07-13 | M4 / 48 GB, arm64 macOS, Swift 6.3.3 | 云端顾问 MVP Tasks 1–8 收口时历史树；10k 资讯、50k 关系、365 份简报、500 条 RSS 与五次独立加密缓存往返，Release | 关系中位 1,723.100 ms、最慢 1,737.490 ms；简报中位 77.840 ms、最慢 79.903 ms；加密中位 310.041 ms、最慢 316.330 ms；保存中位 298.071 ms、最慢 303.781 ms；加载中位 11.967 ms、最慢 14.231 ms；冷加载 1,935.607 ms；RSS 中位 114.837 ms、最慢 116.089 ms | 独立进程 max RSS 469,254,144 bytes | `./script/run_performance_gates.sh` |
 
-| 2026-07-14 | M4 / 48 GB, arm64 macOS, Swift 6.3.3 | 100 个 Institution + 500 个 Account + 10,000 条 Transfer；构造账本、筛选历史、完整 JSON/CSV 导出、生产 600k PBKDF2 加密备份往返，Release | 900.636 ms；JSON 5,426,353 bytes；CSV 6,196,675 bytes；备份 4,368,096 bytes | 独立测试进程；本门不设内存阈值 | `PRISM_ASSERT_PERFORMANCE=1 swift test -c release --scratch-path .build-performance-tests --filter AccountTransferBenchmarkTests` |
+| 2026-07-14 | M4 / 48 GB, arm64 macOS, Swift 6.3.3 | 100 个 Institution + 500 个 Account + 10,000 条 Transfer；构造账本、顾问 Account 证据与完整请求体、筛选历史、完整 JSON/CSV 导出、生产 600k PBKDF2 加密备份往返，Release | 920.713 ms；顾问请求 8,763 bytes；JSON 5,426,353 bytes；CSV 6,196,675 bytes；备份 4,368,096 bytes | 独立测试进程；本门不设内存阈值 | `PRISM_ASSERT_PERFORMANCE=1 swift test -c release --scratch-path .build-performance-tests --filter AccountTransferBenchmarkTests` |
 
 内存数据来自已缓存 Release 构建的第二次运行，避免把 Swift 编译器的峰值计入应用基准。首次含编译运行的引擎中位延迟为 22.172 ms，与缓存运行一致。
 

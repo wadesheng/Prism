@@ -461,7 +461,7 @@ enum AdvisorAnalysisInputDisclosure {
         "quality.kind.orphanValuation.count",
         "account.active.count", "institution.active.count", "account.empty.count",
         "account.unassignedAsset.share", "account.cashAboveTarget.count",
-        "account.cashAboveTarget.amount",
+        "account.cashAboveTarget.amount", "account.possibleDuplicatePair.count",
         "account.coverage.valuation.share", "account.coverage.exchangeRate.share",
         "account.gap.missingValuation.count", "account.gap.missingExchangeRate.count",
         "account.gap.cashAboveTargetEvaluation.count",

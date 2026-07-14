@@ -109,11 +109,17 @@ struct AdvisorAccountEvidenceBuilder: Sendable {
             to: &metrics
         )
         let availability: AdvisorAccountEvidenceAvailability
+        let hasCashTargetEvaluationGap = cashPositions.contains { position in
+            guard position.targetCashCeiling != nil else { return false }
+            if case .insufficientData = position.assessment { return true }
+            return false
+        }
         if activeAccounts.isEmpty {
             availability = .noAccountData
         } else if concentration.coverage.activeAssetCount == 0
                     || concentration.coverage.coveredValue.amount <= .zero
-                    || !concentration.coverage.isComplete {
+                    || !concentration.coverage.isComplete
+                    || hasCashTargetEvaluationGap {
             availability = .insufficientCoverage
         } else {
             availability = .available
