@@ -75,6 +75,26 @@ struct AssetImportWorkflowTests {
         #expect(text.contains("\"2\",\"缺少 currency\",\"Fund, A | said \"\"hello\"\"\""))
     }
 
+    @Test("Account matching errors remain explicit in the exported row list")
+    func accountErrorsExport() throws {
+        let document = ImportErrorDocument(rows: [
+            InvalidImportRow(
+                sourceRow: 3,
+                rawFields: ["Cash", "Unknown Account"],
+                errors: [.unknownAccountName("Unknown Account")]
+            ),
+            InvalidImportRow(
+                sourceRow: 4,
+                rawFields: ["Cash", "Duplicate"],
+                errors: [.ambiguousAccountName("Duplicate")]
+            )
+        ])
+        let text = try #require(String(data: document.data, encoding: .utf8))
+
+        #expect(text.contains("找不到活跃账户：Unknown Account"))
+        #expect(text.contains("活跃账户名称不唯一：Duplicate"))
+    }
+
     private func temporaryDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("PrismImportTests-\(UUID().uuidString)", isDirectory: true)

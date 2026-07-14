@@ -12,19 +12,21 @@ public enum ImportValidationError: Error, Equatable, Sendable {
     case invalidValue(field: String, value: String)
     case negativeValue(field: String)
     case duplicateFingerprint(String)
+    case unknownAccountName(String)
+    case ambiguousAccountName(String)
     case mappedColumnOutOfRange(column: AssetImportColumn, index: Int)
 }
 
 public enum AssetImportColumn: String, CaseIterable, Codable, Hashable, Sendable {
     case name, category, market, currency, liquidity
-    case currentValue, valuationDate, costBasis, quantity, externalId
+    case currentValue, valuationDate, costBasis, quantity, externalId, accountName
 
     public var isRequired: Bool {
         switch self {
         case .name, .category, .market, .currency, .liquidity,
              .currentValue, .valuationDate:
             true
-        case .costBasis, .quantity, .externalId:
+        case .costBasis, .quantity, .externalId, .accountName:
             false
         }
     }

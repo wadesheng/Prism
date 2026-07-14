@@ -22,7 +22,10 @@ struct AssetsView: View {
 
     private var snapshot: LedgerSnapshot? { store.snapshot }
     private var assets: [Asset] {
-        snapshot?.portfolio.activeAssets.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.category.displayName.localizedCaseInsensitiveContains(query) } ?? []
+        guard let snapshot else { return [] }
+        return snapshot.portfolio.activeAssets.filter {
+            WorkspaceSearch.matches(query: query, asset: $0, in: snapshot)
+        }
     }
     private var liabilities: [Liability] {
         snapshot?.portfolio.activeLiabilities.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.kind.displayName.localizedCaseInsensitiveContains(query) } ?? []

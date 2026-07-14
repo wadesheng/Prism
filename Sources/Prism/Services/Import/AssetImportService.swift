@@ -4,7 +4,8 @@ import Foundation
 public struct AssetImportService: Sendable {
     private static let standardHeaders = [
         "name", "category", "market", "currency", "liquidity",
-        "currentValue", "valuationDate", "costBasis", "quantity", "externalId"
+        "currentValue", "valuationDate", "costBasis", "quantity", "externalId",
+        "accountName"
     ]
     private static let requiredHeaders = Array(standardHeaders.prefix(7))
     private static let normalizedStandardHeaders = Dictionary(
@@ -21,7 +22,8 @@ public struct AssetImportService: Sendable {
         csv: String,
         source: ImportSource,
         existingIdentityFingerprints: Set<String> = [],
-        existingCandidateFingerprints: Set<String> = []
+        existingCandidateFingerprints: Set<String> = [],
+        accounts: [Account] = []
     ) -> ImportPreview {
         let normalizedSourceID = source.id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Self.isSafeSourceText(normalizedSourceID, maximum: 128) else {
@@ -60,6 +62,7 @@ public struct AssetImportService: Sendable {
             sourceID: normalizedSourceID,
             sourceDisplayName: normalizedDisplayName,
             mapping: mapping,
+            accounts: accounts,
             warnings: headerResult.warnings,
             existingIdentityFingerprints: existingIdentityFingerprints,
             existingCandidateFingerprints: existingCandidateFingerprints
@@ -71,7 +74,8 @@ public struct AssetImportService: Sendable {
         source: ImportSource,
         mapping: AssetImportMapping,
         existingIdentityFingerprints: Set<String> = [],
-        existingCandidateFingerprints: Set<String> = []
+        existingCandidateFingerprints: Set<String> = [],
+        accounts: [Account] = []
     ) -> ImportPreview {
         let normalizedSourceID = source.id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Self.isSafeSourceText(normalizedSourceID, maximum: 128) else {
@@ -112,6 +116,7 @@ public struct AssetImportService: Sendable {
             sourceID: normalizedSourceID,
             sourceDisplayName: normalizedDisplayName,
             mapping: mapping,
+            accounts: accounts,
             warnings: warnings,
             existingIdentityFingerprints: existingIdentityFingerprints,
             existingCandidateFingerprints: existingCandidateFingerprints
@@ -190,6 +195,7 @@ public struct AssetImportService: Sendable {
         sourceID: String,
         sourceDisplayName: String,
         mapping: AssetImportMapping,
+        accounts: [Account],
         warnings: [ImportWarning],
         existingIdentityFingerprints: Set<String>,
         existingCandidateFingerprints: Set<String>
@@ -216,7 +222,11 @@ public struct AssetImportService: Sendable {
             }
 
             let values = standardValues(from: record.fields, mapping: mapping)
-            let mapped = mapRow(values: values, sourceDisplayName: sourceDisplayName)
+            let mapped = mapRow(
+                values: values,
+                sourceDisplayName: sourceDisplayName,
+                accounts: accounts
+            )
             guard mapped.errors.isEmpty, let asset = mapped.asset, let valuation = mapped.valuation else {
                 invalidRows.append(InvalidImportRow(
                     sourceRow: record.physicalStartRow,
@@ -313,7 +323,11 @@ public struct AssetImportService: Sendable {
         return values
     }
 
-    private func mapRow(values: [String: String], sourceDisplayName: String) -> MappedRow {
+    private func mapRow(
+        values: [String: String],
+        sourceDisplayName: String,
+        accounts: [Account]
+    ) -> MappedRow {
         var errors: [ImportValidationError] = []
         for header in Self.requiredHeaders where values[header, default: ""].isEmpty {
             errors.append(.missingValue(field: header))
@@ -328,6 +342,25 @@ public struct AssetImportService: Sendable {
         let costBasis = decimalValue(field: "costBasis", values: values, errors: &errors)
         let quantity = decimalValue(field: "quantity", values: values, errors: &errors)
         let valuationDate = dateValue(values["valuationDate", default: ""], errors: &errors)
+        let accountName = values["accountName", default: ""]
+        let accountID: UUID?
+        if accountName.isEmpty {
+            accountID = nil
+        } else {
+            let matches = accounts.filter {
+                !$0.isArchived
+                    && ledgerNameComparisonKey($0.name) == ledgerNameComparisonKey(accountName)
+            }
+            guard !matches.isEmpty else {
+                errors.append(.unknownAccountName(accountName))
+                return MappedRow(errors: errors)
+            }
+            guard matches.count == 1 else {
+                errors.append(.ambiguousAccountName(accountName))
+                return MappedRow(errors: errors)
+            }
+            accountID = matches[0].id
+        }
 
         guard errors.isEmpty,
               let category, let market, let currency, let liquidity, let currentValue, let valuationDate else {
@@ -342,7 +375,8 @@ public struct AssetImportService: Sendable {
                 currency: currency,
                 liquidity: liquidity,
                 quantity: quantity,
-                costBasis: try costBasis.map { try Money($0, currency: currency) }
+                costBasis: try costBasis.map { try Money($0, currency: currency) },
+                accountID: accountID
             )
             let valuation = try Valuation(
                 assetID: asset.id,

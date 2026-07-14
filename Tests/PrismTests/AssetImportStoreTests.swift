@@ -66,6 +66,87 @@ struct AssetImportStoreTests {
         #expect(await repository.saves().count == 2)
     }
 
+    @Test("Account ownership applies and safely reverts without creating containers")
+    @MainActor
+    func accountOwnershipApplyAndUndo() async throws {
+        let account = try Account(
+            name: "现金账户",
+            type: .cash,
+            baseCurrency: .cny,
+            purpose: .dailySpending,
+            accessibility: .immediatelyAvailable
+        )
+        let original = try snapshot(accounts: [account])
+        let repository = ImportRecordingRepository(snapshot: original)
+        let store = AppStore(repository: repository, clock: ImportFixedClock(date: now))
+        await store.load()
+        let csv = """
+        name,category,market,currency,liquidity,currentValue,valuationDate,accountName
+        Wallet,cash,notApplicable,CNY,high,18,2026-07-09T00:00:00Z,现金账户
+        """
+        let service = AssetImportService()
+        let source = ImportSource(id: "manual", displayName: "Manual")
+        let preview = service.preview(csv: csv, source: source, accounts: [account])
+        let proposal = try service.proposal(
+            preview: preview,
+            source: source,
+            fileName: "accounts.csv",
+            fileFingerprint: String(repeating: "9", count: 64),
+            createdAt: now
+        )
+
+        #expect(await store.applyAssetImport(proposal))
+        #expect(store.snapshot?.portfolio.assets.first?.accountID == account.id)
+        #expect(store.snapshot?.accounts == [account])
+        #expect(store.snapshot?.institutions.isEmpty == true)
+        #expect(await repository.saves().count == 1)
+
+        #expect(await store.revertAssetImport(batchID: proposal.batch.id))
+        #expect(store.snapshot?.portfolio.assets.isEmpty == true)
+        #expect(store.snapshot?.accounts == [account])
+        #expect(store.snapshot?.referencedAccountIDs == [account.id])
+        #expect(await repository.saves().count == 2)
+    }
+
+    @Test("An Account archived after preview rejects the whole import atomically")
+    @MainActor
+    func archivedAccountRejectsPreviewedImport() async throws {
+        let account = try Account(
+            name: "待归档账户",
+            type: .cash,
+            baseCurrency: .cny,
+            purpose: .other,
+            accessibility: .immediatelyAvailable
+        )
+        let repository = ImportRecordingRepository(
+            snapshot: try snapshot(accounts: [account])
+        )
+        let store = AppStore(repository: repository, clock: ImportFixedClock(date: now))
+        await store.load()
+        let service = AssetImportService()
+        let source = ImportSource(id: "manual", displayName: "Manual")
+        let csv = """
+        name,category,market,currency,liquidity,currentValue,valuationDate,accountName
+        Cash,cash,notApplicable,CNY,high,18,2026-07-09T00:00:00Z,待归档账户
+        """
+        let proposal = try service.proposal(
+            preview: service.preview(csv: csv, source: source, accounts: [account]),
+            source: source,
+            fileName: "stale-account.csv",
+            fileFingerprint: String(repeating: "8", count: 64),
+            createdAt: now
+        )
+        #expect(await store.archiveAccount(id: account.id))
+        let archivedSnapshot = store.snapshot
+
+        let imported = await store.applyAssetImport(proposal)
+
+        #expect(!imported)
+        #expect(store.lastError == .inactiveAccount(account.id))
+        #expect(store.snapshot == archivedSnapshot)
+        #expect(await repository.saves().count == 1)
+    }
+
     @Test("Duplicate active file is rejected before save")
     @MainActor
     func duplicateFileFailsBeforeSave() async throws {
@@ -179,11 +260,16 @@ struct AssetImportStoreTests {
         )
     }
 
-    private func snapshot(assets: [Asset] = [], revision: Int = 0) throws -> LedgerSnapshot {
+    private func snapshot(
+        assets: [Asset] = [],
+        accounts: [Account] = [],
+        revision: Int = 0
+    ) throws -> LedgerSnapshot {
         try LedgerSnapshot(
             portfolio: Portfolio(assets: assets),
             exchangeRateBook: ExchangeRateBook(rates: [], snapshotDate: now),
             reportingCurrency: .cny,
+            accounts: accounts,
             revision: revision,
             updatedAt: now
         )

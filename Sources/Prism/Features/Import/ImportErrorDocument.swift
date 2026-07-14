@@ -45,6 +45,8 @@ private extension ImportValidationError {
         case let .invalidValue(field, _): "\(field) 值无效"
         case let .negativeValue(field): "\(field) 不能为负数"
         case .duplicateFingerprint: "确定重复"
+        case let .unknownAccountName(name): "找不到活跃账户：\(name)"
+        case let .ambiguousAccountName(name): "活跃账户名称不唯一：\(name)"
         case .mappedColumnOutOfRange: "映射列不存在"
         }
     }

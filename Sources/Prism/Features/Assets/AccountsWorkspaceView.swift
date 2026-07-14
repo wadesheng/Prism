@@ -170,12 +170,14 @@ struct AccountsWorkspaceView: View {
 
     private var accounts: [Account] {
         snapshot.accounts.filter { account in
-            !account.isArchived && (
-                query.isEmpty
-                    || account.name.localizedCaseInsensitiveContains(query)
-                    || account.type.displayName.localizedCaseInsensitiveContains(query)
-                    || institutionName(for: account).localizedCaseInsensitiveContains(query)
-            )
+            WorkspaceSearch.matches(query: query, account: account, in: snapshot)
+        }
+    }
+
+    private var matchingInstitutions: [Institution] {
+        guard !normalizedLedgerName(query).isEmpty else { return [] }
+        return snapshot.institutions.filter {
+            WorkspaceSearch.matches(query: query, institution: $0)
         }
     }
 
@@ -266,6 +268,7 @@ struct AccountsWorkspaceView: View {
                         .frame(minWidth: 240, idealWidth: 300, maxWidth: 360)
                 }
             }
+            institutionSearchResults
             archivedHistory
             if !unassignedAssets.isEmpty {
                 Divider()
@@ -439,6 +442,32 @@ struct AccountsWorkspaceView: View {
         }
     }
 
+    @ViewBuilder private var institutionSearchResults: some View {
+        if !matchingInstitutions.isEmpty {
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                Text("匹配机构")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                ForEach(matchingInstitutions) { institution in
+                    Label {
+                        HStack {
+                            Text(institution.name)
+                            Spacer()
+                            Text("\(activeAccountCount(for: institution.id)) 个活跃账户")
+                                .foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "building.2")
+                    }
+                }
+            }
+            .font(.callout)
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+        }
+    }
+
     @ViewBuilder private func accountLifecycleButton(_ account: Account) -> some View {
         if !snapshot.referencedAccountIDs.contains(account.id) {
             Button("永久删除账户…", role: .destructive) {
@@ -473,6 +502,12 @@ struct AccountsWorkspaceView: View {
 
     private func activeAssetCount(for accountID: UUID) -> Int {
         snapshot.portfolio.activeAssets.count { $0.accountID == accountID }
+    }
+
+    private func activeAccountCount(for institutionID: UUID) -> Int {
+        snapshot.accounts.count {
+            !$0.isArchived && $0.institutionID == institutionID
+        }
     }
 
     private func perform(_ confirmation: AccountLifecycleConfirmation) {

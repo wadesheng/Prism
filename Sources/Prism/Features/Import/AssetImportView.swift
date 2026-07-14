@@ -158,6 +158,9 @@ struct AssetImportView: View {
                     }.width(48)
                     TableColumn("行") { Text(rowNumber($0.sourceRow)).monospacedDigit() }.width(44)
                     TableColumn("名称", value: \.asset.name)
+                    TableColumn("所属账户") { row in
+                        Text(accountName(for: row.asset.accountID))
+                    }
                     TableColumn("类别") { Text($0.asset.category.displayName) }
                     TableColumn("币种") { Text($0.asset.currency.isoCode) }.width(56)
                     TableColumn("价值") { Text($0.valuation.value.amount.formatted()).monospacedDigit() }
@@ -285,6 +288,7 @@ struct AssetImportView: View {
         let source = ImportSource(id: sourceID, displayName: sourceDisplayName)
         let identities = activeRows.compactMap(\.identityFingerprint)
         let candidates = activeRows.map(\.candidateFingerprint)
+        let accounts = store.snapshot?.accounts ?? []
         Task {
             let result = await Task.detached(priority: .userInitiated) {
                 AssetImportService().preview(
@@ -292,7 +296,8 @@ struct AssetImportView: View {
                     source: source,
                     mapping: mapping,
                     existingIdentityFingerprints: Set(identities),
-                    existingCandidateFingerprints: Set(candidates)
+                    existingCandidateFingerprints: Set(candidates),
+                    accounts: accounts
                 )
             }.value
             if result.globalErrors.isEmpty {
@@ -364,6 +369,11 @@ struct AssetImportView: View {
 
     private var activeRows: [ImportedAssetRecord] {
         activeBatches.flatMap(\.acceptedRows)
+    }
+
+    private func accountName(for accountID: UUID?) -> String {
+        guard let accountID else { return "未归属" }
+        return store.snapshot?.accounts.first { $0.id == accountID }?.name ?? "账户不可用"
     }
 
     private func automaticAssignments(headers: [String]) -> [AssetImportColumn: Int] {
@@ -453,6 +463,7 @@ private extension AssetImportColumn {
         case .costBasis: "成本"
         case .quantity: "数量"
         case .externalId: "外部唯一标识"
+        case .accountName: "所属账户名称"
         }
     }
 }
@@ -471,6 +482,8 @@ private extension ImportValidationError {
         case let .invalidValue(field, _): "\(field) 值无效"
         case let .negativeValue(field): "\(field) 不能为负数"
         case .duplicateFingerprint: "确定重复"
+        case .unknownAccountName: "找不到活跃账户"
+        case .ambiguousAccountName: "匹配到多个活跃账户"
         case .mappedColumnOutOfRange: "映射列不存在"
         }
     }
