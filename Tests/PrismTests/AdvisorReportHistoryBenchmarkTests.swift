@@ -14,13 +14,13 @@ struct AdvisorReportHistoryBenchmarkTests {
             keyProvider: FixedAdvisorReportKeyProvider(key: Data(repeating: 0x74, count: 32)),
             epochAnchor: InMemoryAdvisorReportEpochAnchor()
         )
-        let fixture = try latestAdvisorFixture()
+        let (input, report) = try latestAdvisorFixture()
         let records = try (0..<EncryptedAdvisorReportHistoryRepository.maximumReports).map { index in
             try AdvisorReportHistoryRecord(
                 id: benchmarkUUID(index),
                 origin: index.isMultiple(of: 2) ? .manual : .automatic,
-                report: fixture.1,
-                input: fixture.0
+                report: report,
+                input: input
             )
         }
 

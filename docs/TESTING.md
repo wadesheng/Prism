@@ -80,7 +80,7 @@ Release 的 metadata 阶段先检查版本、tag 与既有 Release。重复 vers
 | Complete disclosure | UI 必须披露完整字段路径、字段值类型和允许的匿名 metric ID，并明确请求会发送这些字段对应的脱敏数值、日期、布尔值和枚举状态，而不只是项目数量。UI 不承诺、也不展示本次请求的当前 exact 数值预览。覆盖范围包括根版本/修订/公式/币种/日期/摘要/字段清单，基础财务指标、Account 静态指标与不透明证据 ID 模式、类别配置字段、匿名目标字段、确定性提案引用字段、数据缺口、Cloud-Eligible News 最小事实和置信上限。字段路径、指标 ID、Builder allowlist 与 UI 列表必须来自同一个 `AdvisorAnalysisInputDisclosure` 注册表，禁止维护会漂移的第二份 UI 清单 |
 | Forbidden fields | 规范输入和最终 HTTP 请求体的负面测试必须排除资产、负债、目标、Account 与 Institution 名称，金融账号，证券标识，估值来源/备注，汇率来源，内部 UUID，逐 Account 余额，Transfer 明细及原始/归一化金额，本地路径、API Key、Authorization header，以及 `portfolioInput`、`canonicalInput`、`entityID`、`instrumentIdentifier`、`orderedTransactions`、`allocationPolicyID`、`snapshot`、`portfolioAnalysis` 等内部结构名 |
 | Trust boundary | 根 `AdvisorAnalysisInput` 只有受信 `AdvisorInputBuilder` 持有内部构造授权，类型仅 `Encodable` 且不实现 `Decodable`，外部 JSON 因而不能构造或恢复受信根。Provider JSON 只能先严格解码为 `AdvisorReportCandidate`；候选的结构有效性不授予引用权限。只有以创建候选时的精确受信输入建立证据目录，并校验 revision、formula、input digest、metric/news/proposal 引用、置信度和独立请求/响应模型审计后，才能得到验证后的 `AdvisorReport`。从持久化解码时也必须重新对相同受信输入授权，候选或自洽伪造目录不能成为信任根 |
-| Provider request | 固定 `https://api.openai.com/v1/responses`、`openai.responses` / `gpt-5.6-terra`；请求必须含 `store:false`、`background:false`、`stream:false`、空 `tools`、medium reasoning 和 strict JSON Schema，且拒绝全部重定向和超过 64 KiB 输入/请求。资讯只允许当天 Daily Brief 中同时满足云端处理、长期证据保留、导出署名三项权限的最小事实；URL、作者、正文、摘要、关系分数和未获准资讯必须排除 |
+| Provider request | 固定 `https://api.openai.com/v1/responses`、`openai.responses` / `gpt-5.6-terra`；请求必须含 `store:false`、`background:false`、`stream:false`、空 `tools`、medium reasoning 和 strict JSON Schema，且拒绝全部重定向和超过 64 KiB 输入/请求。资讯只允许当天 Daily Brief 中同时满足云端处理、长期证据保留、导出署名三项权限的最小事实：不透明资讯/来源 ID、有界标题与最多 1,024 字节的截断摘要、发布时间，以及关系类型、强度和匿名敞口引用；原始 URL、作者、来源自由文本名称、许可文本、抓取元数据和未获准资讯必须排除 |
 | Provider response | 最多 128 KiB；重复键、未知 envelope、非 JSON、非 completed、refusal/incomplete、多 message、非空工具/previous response、模型不匹配或 Candidate 不合法全部 fail closed；日志和 UI 不暴露原始正文、response ID 或密钥 |
 | Local publication | Candidate 只能选择闭集模板和当前输入中的受信 ID；所有中文显示文本与数值在本地确定性渲染。Account 模板使用 renderer v2；已发布 renderer v1 的 23 项 literal 与组件 ID golden 保持冻结并可恢复旧报告。Account/Institution 名称仅在本地按不透明证据 ID 解析，并随最终报告保存生成时不可变快照；后续改名不得回写旧报告。无 Account 或覆盖不足时必须显式降级，不得编造账户洞察。生成前后重检同一账本修订和输入摘要，只有验证后报告可发布 |
 | Encrypted history | `advisor-history.enc` 保存最多 5,000 份不可编辑、可明确删除的最终报告，使用独立密钥且绝不自动淘汰；不保存失败 Candidate、原始输入或请求/响应正文。完整历史进入口令保护备份与版本化 JSON，单份可导出 Markdown/HTML，但不进入 CSV。损坏、重放、未知版本和容量越界 fail closed |
@@ -115,7 +115,7 @@ swift test --filter AdvisorAnalysisPresentationTests
 | `AdvisorAnalysisController` + `AdvisorAnalysisService` | 匿名 Account 证据、Cloud-Eligible News 联合输入及资讯失败降级、严格 Candidate 验证、不可变历史、Markdown/HTML/版本化 JSON 导出由顾问输入、资讯证据、服务、历史仓库与导出测试共同覆盖 |
 | `AppBootstrap` + lifecycle | 首次打开新仓库时旧 `advisor-latest.enc` 成功迁移一次，损坏迁移失败关闭；显式授权、北京时间调度、排除后台/重试/通知、重启、协调备份恢复与彻底删除由启动和运行时生命周期测试共同覆盖 |
 
-隐私负面门必须证明云请求排除 Account/Institution 名称、金融账号、逐 Account 余额、Transfer 明细、资讯 URL/作者及未获准资讯。生产目录中任何资讯来源只要三项云许可未全部完成就保持禁用；文档门禁确保 README、隐私政策、EULA、来源合规记录和发布说明与代码同步。专项命令：
+隐私负面门必须证明云请求排除 Account/Institution 名称、金融账号、逐 Account 余额、Transfer 明细、资讯原始 URL/作者及未获准资讯，同时只允许有界标题/截断摘要和关系类型/强度/匿名敞口引用。生产目录中任何资讯来源只要三项云许可未全部完成就保持禁用；文档门禁确保 README、隐私政策、EULA、来源合规记录和发布说明与代码同步。专项命令：
 
 ```bash
 swift test --filter 'AccountDataOwnershipCapacityTests|AccountTransferBenchmarkTests'

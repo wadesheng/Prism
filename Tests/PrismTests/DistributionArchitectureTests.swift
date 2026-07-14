@@ -364,36 +364,39 @@ struct DistributionArchitectureTests {
         let compliance = try document("docs/compliance/intelligence-sources.md")
         let testing = try document("docs/TESTING.md")
         let releaseGate = try document("docs/release/phase-d-intelligence-gate.md")
+        func expectContains(_ document: String, _ required: [String], name: String) {
+            for value in required {
+                #expect(document.contains(value), "\(name) missing: \(value)")
+            }
+        }
+        func expectExcludes(_ document: String, _ stale: [String], name: String) {
+            for value in stale {
+                #expect(!document.contains(value), "\(name) retains stale claim: \(value)")
+            }
+        }
 
-        for required in [
+        expectContains(readme, [
             "500 个 Account", "10,000 条 Transfer", "advisor-history.enc",
             "5,000 份", "每日自动顾问分析", "Markdown、HTML 和版本化 JSON",
-        ] {
-            #expect(readme.contains(required), "README missing: \(required)")
-        }
-        for stale in [
+        ], name: "README")
+        expectExcludes(readme, [
             "容量 1", "最近云端顾问报告", "首版资讯 ID 固定为空",
             "不存在每日自动顾问调度", "不联合资讯分析",
-        ] {
-            #expect(!readme.contains(stale), "README retains stale claim: \(stale)")
-        }
+        ], name: "README")
 
-        for required in [
+        expectContains(privacy, [
             "匿名 Account 聚合证据", "Account 与 Institution 名称",
             "Transfer 明细", "资讯 URL、作者", "完整 Advisor Report History 随财务账本进入",
-            "单份顾问报告可分别导出为 Markdown 或 HTML",
-        ] {
-            #expect(privacy.contains(required), "Privacy draft missing: \(required)")
-        }
+            "单份顾问报告可分别导出为 Markdown 或 HTML", "有界标题与截断摘要",
+            "关系类型、强度和匿名敞口引用",
+        ], name: "Privacy draft")
         #expect(!privacy.contains("固定为空的资讯 ID 数组"))
         #expect(!privacy.contains("最近云端顾问报告"))
 
-        for required in [
+        expectContains(eula, [
             "每日自动顾问分析默认关闭", "完整顾问报告历史", "Cloud-Eligible News",
             "当前内置来源全部保持禁用",
-        ] {
-            #expect(eula.contains(required), "EULA draft missing: \(required)")
-        }
+        ], name: "EULA draft")
         #expect(!eula.contains("当前云端顾问仅允许用户手动请求"))
         #expect(!eula.contains("最近一份顾问报告"))
 
