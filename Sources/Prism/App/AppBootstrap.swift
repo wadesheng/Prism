@@ -98,9 +98,40 @@ enum AppBootstrap {
     struct AdvisorRuntime: Sendable {
         let credentials: any OpenAIAdvisorCredentialManaging
         let provider: any AdvisorCandidateProviding
-        let repository: any LatestAdvisorReportRepository
+        let repository: (any LatestAdvisorReportRepository)?
+        let historyRepository: (any AdvisorReportHistoryRepository)?
         let service: any AdvisorAnalysisServicing
         let controller: AdvisorAnalysisController
+
+        init(
+            credentials: any OpenAIAdvisorCredentialManaging,
+            provider: any AdvisorCandidateProviding,
+            repository: any LatestAdvisorReportRepository,
+            service: any AdvisorAnalysisServicing,
+            controller: AdvisorAnalysisController
+        ) {
+            self.credentials = credentials
+            self.provider = provider
+            self.repository = repository
+            historyRepository = nil
+            self.service = service
+            self.controller = controller
+        }
+
+        init(
+            credentials: any OpenAIAdvisorCredentialManaging,
+            provider: any AdvisorCandidateProviding,
+            historyRepository: any AdvisorReportHistoryRepository,
+            service: any AdvisorAnalysisServicing,
+            controller: AdvisorAnalysisController
+        ) {
+            self.credentials = credentials
+            self.provider = provider
+            repository = nil
+            self.historyRepository = historyRepository
+            self.service = service
+            self.controller = controller
+        }
     }
 
     static var intelligenceUserAgent: String {
@@ -180,6 +211,11 @@ enum AppBootstrap {
     static func advisorReportURL(applicationSupportURL: URL) -> URL {
         storageRootURL(applicationSupportURL: applicationSupportURL)
             .appending(path: EncryptedLatestAdvisorReportRepository.fileName)
+    }
+
+    static func advisorReportHistoryURL(applicationSupportURL: URL) -> URL {
+        storageRootURL(applicationSupportURL: applicationSupportURL)
+            .appending(path: EncryptedAdvisorReportHistoryRepository.fileName)
     }
 
     private static func storageRootURL(applicationSupportURL: URL) -> URL {
@@ -294,24 +330,54 @@ enum AppBootstrap {
         httpClient: any HTTPClient = URLSessionHTTPClient(redirectPolicy: .rejectAll),
         keyProvider: (any AdvisorReportKeyProvider)? = nil,
         epochAnchor: (any AdvisorReportEpochAnchor)? = nil,
+        historyEpochAnchor: (any AdvisorReportEpochAnchor)? = nil,
         newsEvidenceLoader: (any AdvisorNewsEvidenceLoading)? = nil,
         clock: any AppClock = SystemAppClock(),
         timeZone: TimeZone = TimeZone(identifier: "Asia/Shanghai")!
     ) async throws -> AdvisorRuntime {
         let storageRoot = storageRootURL(applicationSupportURL: applicationSupportURL)
         let reportURL = advisorReportURL(applicationSupportURL: applicationSupportURL)
+        let historyURL = advisorReportHistoryURL(applicationSupportURL: applicationSupportURL)
         let resolvedKeyProvider = keyProvider ?? defaultAdvisorReportKeyProvider(
             storageRoot: storageRoot,
             createIfMissing: !FileManager.default.fileExists(atPath: reportURL.path)
+                && !FileManager.default.fileExists(atPath: historyURL.path)
         )
-        let resolvedEpochAnchor = epochAnchor ?? KeychainAdvisorReportEpochAnchor()
-        let repository = try await Task.detached(priority: .userInitiated) {
-            try await EncryptedLatestAdvisorReportRepository.open(
-                storageDirectory: storageRoot,
+        let legacyRepository: (any LatestAdvisorReportRepository)?
+        if FileManager.default.fileExists(atPath: reportURL.path) {
+            let resolvedLegacyAnchor = epochAnchor ?? KeychainAdvisorReportEpochAnchor()
+            let opened = try await Task.detached(priority: .userInitiated) {
+                try await EncryptedLatestAdvisorReportRepository.open(
+                    storageDirectory: storageRoot,
+                    keyProvider: resolvedKeyProvider,
+                    epochAnchor: resolvedLegacyAnchor
+                )
+            }.value
+            if let legacy = try await opened.load() {
+                _ = try AdvisorReportHistoryRecord(migrating: legacy)
+            }
+            legacyRepository = opened
+        } else {
+            legacyRepository = nil
+        }
+        let resolvedHistoryAnchor = historyEpochAnchor ?? epochAnchor
+            ?? KeychainAdvisorReportEpochAnchor(
+                historyClient: SecurityAdvisorReportEpochKeychainClient()
+            )
+        let historyRepository = try await Task.detached(priority: .userInitiated) {
+            try await EncryptedAdvisorReportHistoryRepository.open(
+                databaseURL: historyURL,
                 keyProvider: resolvedKeyProvider,
-                epochAnchor: resolvedEpochAnchor
+                epochAnchor: resolvedHistoryAnchor
             )
         }.value
+        if let legacyRepository {
+            try await AdvisorReportHistoryMigrator.migrateIfNeeded(
+                legacyRepository: legacyRepository,
+                historyRepository: historyRepository,
+                legacyFileURL: reportURL
+            )
+        }
         let provider = OpenAIResponsesAdvisorProvider(
             credentials: credentials,
             httpClient: httpClient
@@ -330,7 +396,7 @@ enum AppBootstrap {
         }
         let service = AdvisorAnalysisService(
             provider: provider,
-            repository: repository,
+            historyRepository: historyRepository,
             currentLedger: { @MainActor [weak store] in store?.snapshot },
             newsEvidenceLoader: resolvedNewsEvidenceLoader,
             clock: clock,
@@ -344,7 +410,7 @@ enum AppBootstrap {
         return AdvisorRuntime(
             credentials: credentials,
             provider: provider,
-            repository: repository,
+            historyRepository: historyRepository,
             service: service,
             controller: controller
         )

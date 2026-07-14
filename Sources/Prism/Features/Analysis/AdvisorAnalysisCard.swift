@@ -49,6 +49,14 @@ struct AdvisorAnalysisCard: View {
 
             phaseContent(presentation)
 
+            if let controller {
+                Divider()
+                AdvisorReportHistoryView(
+                    controller: controller,
+                    openDeterministicProposal: openDeterministicProposal
+                )
+            }
+
             Divider()
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "info.circle")
@@ -94,7 +102,7 @@ struct AdvisorAnalysisCard: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("正在生成分析")
                         .font(.headline)
-                    Text("只有通过结构校验的完整报告才会替换本地结果。")
+                    Text("只有通过结构校验的完整报告才会写入本地历史。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

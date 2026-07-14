@@ -555,6 +555,60 @@ struct AdvisorAnalysisServiceTests {
         #expect(await repository.saveCount == 0)
     }
 
+    @Test("History generation appends local records and exposes list and detail")
+    @MainActor
+    func historyGeneration() async throws {
+        let ledger = try PreviewData.sampleSnapshot()
+        let provider = RecordingAdvisorProvider()
+        let history = AdvisorServiceHistoryRepository()
+        let ids = AdvisorHistoryIDSequence([
+            UUID(uuidString: "d1000000-0000-0000-0000-000000000001")!,
+            UUID(uuidString: "d1000000-0000-0000-0000-000000000002")!,
+        ])
+        let service = AdvisorAnalysisService(
+            provider: provider,
+            historyRepository: history,
+            currentLedger: { ledger },
+            clock: AdvisorServiceClock(generatedAt),
+            timeZone: .gmt,
+            historyIDGenerator: { ids.next() }
+        )
+
+        _ = try await service.generate()
+        _ = try await service.generate()
+        let page = try await service.historyPage(offset: 0, limit: 50)
+
+        #expect(page.totalCount == 2)
+        #expect(page.reports.map(\.id) == [
+            "advisor-history:d1000000-0000-0000-0000-000000000002",
+            "advisor-history:d1000000-0000-0000-0000-000000000001",
+        ])
+        #expect(page.reports[0].semanticInputDigest == page.reports[1].semanticInputDigest)
+        #expect(try await service.historyRecord(id: page.reports[0].id)?.id == page.reports[0].id)
+        #expect(await provider.callCount == 2)
+    }
+
+    @Test("Full history rejects before the provider request")
+    @MainActor
+    func historyCapacityPreflight() async throws {
+        let ledger = try PreviewData.sampleSnapshot()
+        let provider = RecordingAdvisorProvider()
+        let history = AdvisorServiceHistoryRepository(isFull: true)
+        let service = AdvisorAnalysisService(
+            provider: provider,
+            historyRepository: history,
+            currentLedger: { ledger },
+            clock: AdvisorServiceClock(generatedAt),
+            timeZone: .gmt
+        )
+
+        await #expect(throws: AdvisorAnalysisServiceError.historyCapacityReached(maximumReports: 5_000)) {
+            try await service.generate()
+        }
+        #expect(await provider.callCount == 0)
+        #expect(await history.appendCount == 0)
+    }
+
     @MainActor
     private func makeService(
         ledger: @escaping @MainActor @Sendable () -> LedgerSnapshot?,
@@ -621,6 +675,57 @@ struct AdvisorAnalysisServiceTests {
             revision: 13,
             updatedAt: asOf
         )
+    }
+}
+
+private final class AdvisorHistoryIDSequence: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [UUID]
+    init(_ values: [UUID]) { self.values = values }
+    func next() -> UUID { lock.withLock { values.removeFirst() } }
+}
+
+private actor AdvisorServiceHistoryRepository: AdvisorReportHistoryRepository {
+    private var records: [AdvisorReportHistoryRecord] = []
+    private let isFull: Bool
+    private(set) var appendCount = 0
+
+    init(isFull: Bool = false) { self.isFull = isFull }
+
+    func append(_ record: AdvisorReportHistoryRecord) async throws {
+        try await ensureCapacity()
+        guard !records.contains(where: { $0.id == record.id }) else {
+            throw AdvisorReportHistoryRepositoryError.duplicateRecord
+        }
+        records.append(record)
+        appendCount += 1
+    }
+
+    func page(offset: Int, limit: Int) async throws -> AdvisorReportHistoryPage {
+        let newest = Array(records.reversed())
+        let page = Array(newest.dropFirst(offset).prefix(limit))
+        let consumed = offset + page.count
+        return AdvisorReportHistoryPage(
+            reports: page.map(\.summary),
+            nextOffset: consumed < newest.count ? consumed : nil,
+            totalCount: newest.count
+        )
+    }
+
+    func load(id: String) async throws -> AdvisorReportHistoryRecord? {
+        records.first { $0.id == id }
+    }
+
+    func latest() async throws -> AdvisorReportHistoryRecord? { records.last }
+    func count() async throws -> Int { records.count }
+    func ensureCapacity() async throws {
+        if isFull { throw AdvisorReportHistoryRepositoryError.capacityReached(maximumReports: 5_000) }
+    }
+    func remove(id: String) async throws {
+        guard let index = records.firstIndex(where: { $0.id == id }) else {
+            throw AdvisorReportHistoryRepositoryError.notFound
+        }
+        records.remove(at: index)
     }
 }
 

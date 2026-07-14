@@ -202,6 +202,26 @@ public struct StoredLatestAdvisorReport: Codable, Equatable, Sendable {
         return report
     }
 
+    func restoreArchived() throws -> AdvisorReport {
+        do {
+            guard AdvisorReportMetadata.digest(reportData) == metadata.reportDigest else {
+                throw StoredLatestAdvisorReportError.corruptReport
+            }
+            try AdvisorReport.validatePersistenceIntegrity(
+                from: reportData,
+                sourceLedgerRevision: metadata.sourceLedgerRevision,
+                formulaVersion: metadata.formulaVersion,
+                generatedAt: metadata.generatedAt,
+                inputDigest: metadata.inputDigest,
+                rendererVersion: metadata.rendererVersion,
+                audit: audit
+            )
+            return try AdvisorReport.decodeArchived(from: reportData, audit: audit)
+        } catch {
+            throw StoredLatestAdvisorReportError.corruptReport
+        }
+    }
+
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case schemaVersion, metadata, audit, reportData
     }

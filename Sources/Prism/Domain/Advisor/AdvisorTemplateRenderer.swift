@@ -3,6 +3,7 @@ import Foundation
 
 struct AdvisorRenderedComponentAuthorization: Sendable {
     fileprivate init() {}
+    static let archivedRestore = AdvisorRenderedComponentAuthorization()
 }
 
 public enum AdvisorTemplateRenderer {

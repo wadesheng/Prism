@@ -930,6 +930,64 @@ public struct AdvisorAnalysisInput: Encodable, Equatable, Sendable {
         )
     }
 
+    func semanticDigest() throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        let data = try encoder.encode(SemanticPayload(
+            digestSchemaVersion: 1,
+            schemaVersion: schemaVersion,
+            formulaVersion: formulaVersion,
+            reportingCurrency: reportingCurrency,
+            metrics: metrics,
+            allocations: allocations,
+            goals: goals,
+            dataGapIDs: dataGapIDs,
+            proposal: proposal.map(SemanticProposal.init),
+            officialNewsItemIDs: officialNewsItemIDs,
+            officialNewsFacts: schemaVersion == 1 ? nil : officialNewsFacts,
+            maximumAllowedConfidence: maximumAllowedConfidence,
+            sentFieldNames: sentFieldNames
+        ))
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private struct SemanticPayload: Encodable {
+        let digestSchemaVersion: Int
+        let schemaVersion: Int
+        let formulaVersion: String
+        let reportingCurrency: Currency
+        let metrics: [AdvisorMetric]
+        let allocations: [AdvisorAllocationFact]
+        let goals: [AdvisorGoalFact]
+        let dataGapIDs: [String]
+        let proposal: SemanticProposal?
+        let officialNewsItemIDs: [String]
+        let officialNewsFacts: [AdvisorOfficialNewsFact]?
+        let maximumAllowedConfidence: Double
+        let sentFieldNames: [String]
+    }
+
+    private struct SemanticProposal: Encodable {
+        let formulaVersion: String
+        let tasks: [SemanticProposalTask]
+
+        init(_ proposal: AdvisorProposalReference) {
+            formulaVersion = proposal.formulaVersion
+            tasks = proposal.tasks.map(SemanticProposalTask.init)
+        }
+    }
+
+    private struct SemanticProposalTask: Encodable {
+        let category: AssetCategory
+        let priority: ActionPlanPriority
+
+        init(_ task: AdvisorProposalTaskReference) {
+            category = task.category
+            priority = task.priority
+        }
+    }
+
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case schemaVersion
         case sourceLedgerRevision

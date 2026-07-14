@@ -229,12 +229,27 @@ struct KeychainAdvisorReportEpochAnchor: AdvisorReportEpochAnchor {
     static let account = "primary"
 
     private let client: any AdvisorReportEpochKeychainClient
+    private let service: String
+    private let account: String
 
-    init() { client = SecurityAdvisorReportEpochKeychainClient() }
-    init(client: any AdvisorReportEpochKeychainClient) { self.client = client }
+    init() {
+        client = SecurityAdvisorReportEpochKeychainClient()
+        service = Self.service
+        account = Self.account
+    }
+    init(client: any AdvisorReportEpochKeychainClient) {
+        self.client = client
+        service = Self.service
+        account = Self.account
+    }
+    init(historyClient client: any AdvisorReportEpochKeychainClient = SecurityAdvisorReportEpochKeychainClient()) {
+        self.client = client
+        service = Self.service
+        account = "history-primary"
+    }
 
     func load() throws -> AdvisorReportEpochState? {
-        switch client.read(service: Self.service, account: Self.account) {
+        switch client.read(service: service, account: account) {
         case .missing:
             return nil
         case .found(let data):
@@ -255,7 +270,7 @@ struct KeychainAdvisorReportEpochAnchor: AdvisorReportEpochAnchor {
         } catch {
             throw AdvisorReportEpochAnchorError.invalidState
         }
-        let status = client.upsert(data: data, service: Self.service, account: Self.account)
+        let status = client.upsert(data: data, service: service, account: account)
         guard status == errSecSuccess else { throw Self.map(status) }
     }
 

@@ -289,6 +289,29 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
         }
     }
 
+    static func decodeArchived(from data: Data, audit: AdvisorAuditMetadata) throws -> AdvisorReport {
+        let envelope = try JSONDecoder().decode(PersistedEnvelope.self, from: data)
+        let rendered = try AdvisorRenderedReport(
+            conclusion: envelope.conclusion.archived(),
+            support: envelope.support.map { try $0.archived() },
+            counterevidence: envelope.counterevidence.map { try $0.archived() },
+            advantages: envelope.advantages.map { try $0.archived() },
+            risks: envelope.risks.map { try $0.archived() },
+            dataGaps: envelope.dataGaps.map { try $0.archived() },
+            scenarios: envelope.scenarios.map { try $0.archived() },
+            plans: envelope.plans.map { try $0.archived() },
+            triggers: envelope.triggers.map { try $0.archived() },
+            reviewConditions: envelope.reviewConditions.map { try $0.archived() }
+        )
+        let report = AdvisorReport(envelope: envelope, rendered: rendered)
+        guard envelope.audit == audit,
+              envelope.matches(report),
+              envelope.id == "advisor:\(audit.inputDigest)" else {
+            throw AdvisorReportError.derivedFieldMismatch("persistedReport.archive")
+        }
+        return report
+    }
+
     private struct PersistedEnvelope: Decodable {
         let schemaVersion, rendererVersion, sourceLedgerRevision: Int
         let id: String; let catalog: AdvisorEvidenceCatalog; let conclusion: PersistedStatement
@@ -428,6 +451,19 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
                 && text == value.text && metricIDs == value.metricIDs && allocationIDs == value.allocationIDs
                 && goalIDs == value.goalIDs && officialNewsItemIDs == value.officialNewsItemIDs
         }
+        func archived() throws -> AdvisorCitedStatement {
+            try AdvisorCitedStatement(
+                authorization: .archivedRestore,
+                id: id,
+                templateID: templateID,
+                rendererVersion: rendererVersion,
+                text: text,
+                metricIDs: metricIDs,
+                allocationIDs: allocationIDs,
+                goalIDs: goalIDs,
+                officialNewsItemIDs: officialNewsItemIDs
+            )
+        }
     }
 
     private struct PersistedScenario: Decodable {
@@ -460,6 +496,19 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
                 && scenarioID == value.scenarioID && text == value.text && metricIDs == value.metricIDs
                 && allocationIDs == value.allocationIDs && goalIDs == value.goalIDs && value.officialNewsItemIDs.isEmpty
         }
+        func archived() throws -> AdvisorScenarioInterpretation {
+            try AdvisorScenarioInterpretation(
+                authorization: .archivedRestore,
+                id: id,
+                templateID: templateID,
+                rendererVersion: rendererVersion,
+                scenarioID: scenarioID,
+                text: text,
+                metricIDs: metricIDs,
+                allocationIDs: allocationIDs,
+                goalIDs: goalIDs
+            )
+        }
     }
 
     private struct PersistedPlan: Decodable {
@@ -491,6 +540,19 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
             id == value.id && templateID == value.templateID && rendererVersion == value.rendererVersion
                 && text == value.text && proposalTaskID == value.proposalTaskID && metricIDs == value.metricIDs
                 && allocationIDs == value.allocationIDs && goalIDs == value.goalIDs && value.officialNewsItemIDs.isEmpty
+        }
+        func archived() throws -> AdvisorPlanInterpretation {
+            try AdvisorPlanInterpretation(
+                authorization: .archivedRestore,
+                id: id,
+                templateID: templateID,
+                rendererVersion: rendererVersion,
+                text: text,
+                proposalTaskID: proposalTaskID,
+                metricIDs: metricIDs,
+                allocationIDs: allocationIDs,
+                goalIDs: goalIDs
+            )
         }
     }
 }

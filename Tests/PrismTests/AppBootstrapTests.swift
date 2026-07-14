@@ -122,6 +122,7 @@ struct AppBootstrapTests {
         let market = AppBootstrap.marketCacheURL(applicationSupportURL: base)
         let intelligence = AppBootstrap.intelligenceCacheURL(applicationSupportURL: base)
         let diagnostics = AppBootstrap.localDiagnosticsURL(applicationSupportURL: base)
+        let advisorHistory = AppBootstrap.advisorReportHistoryURL(applicationSupportURL: base)
 
 #if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
         let expectedDirectory = "/Library/Application Support/Prism"
@@ -132,6 +133,79 @@ struct AppBootstrapTests {
         #expect(market.path == "\(expectedDirectory)/market-cache.enc")
         #expect(intelligence.path == "\(expectedDirectory)/intelligence-cache.enc")
         #expect(diagnostics.path == "\(expectedDirectory)/diagnostics.enc")
+        #expect(advisorHistory.path == "\(expectedDirectory)/advisor-history.enc")
+    }
+
+    @Test("Corrupt legacy Advisor storage fails before creating an empty history")
+    @MainActor
+    func corruptLegacyDoesNotCreateHistory() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("prism-corrupt-advisor-migration-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let legacyURL = AppBootstrap.advisorReportURL(applicationSupportURL: base)
+        let historyURL = AppBootstrap.advisorReportHistoryURL(applicationSupportURL: base)
+        try FileManager.default.createDirectory(
+            at: legacyURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        try Data("corrupt legacy".utf8).write(to: legacyURL)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o600],
+            ofItemAtPath: legacyURL.path
+        )
+
+        await #expect(throws: (any Error).self) {
+            _ = try await AppBootstrap.makeAdvisorRuntime(
+                applicationSupportURL: base,
+                store: try makeStore(),
+                keyProvider: FixedAdvisorReportKeyProvider(key: Data(repeating: 0x25, count: 32)),
+                epochAnchor: InMemoryAdvisorReportEpochAnchor(),
+                historyEpochAnchor: InMemoryAdvisorReportEpochAnchor()
+            )
+        }
+        #expect(FileManager.default.fileExists(atPath: legacyURL.path))
+        #expect(!FileManager.default.fileExists(atPath: historyURL.path))
+    }
+
+    @Test("Deeply corrupt legacy report fails validation before history creation")
+    @MainActor
+    func corruptLegacyReportDoesNotCreateHistory() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("prism-corrupt-advisor-report-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let legacyURL = AppBootstrap.advisorReportURL(applicationSupportURL: base)
+        let historyURL = AppBootstrap.advisorReportHistoryURL(applicationSupportURL: base)
+        let key = Data(repeating: 0x26, count: 32)
+        let legacyAnchor = InMemoryAdvisorReportEpochAnchor()
+        let legacyRepository = try await EncryptedLatestAdvisorReportRepository.open(
+            storageDirectory: legacyURL.deletingLastPathComponent(),
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: legacyAnchor
+        )
+        let fixture = try latestAdvisorFixture()
+        let valid = try StoredLatestAdvisorReport(report: fixture.1)
+        var object = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(valid)) as? [String: Any]
+        )
+        object["reportData"] = Data("tampered rendered report".utf8).base64EncodedString()
+        let corrupt = try JSONDecoder().decode(
+            StoredLatestAdvisorReport.self,
+            from: JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        )
+        _ = try await legacyRepository.save(corrupt)
+
+        await #expect(throws: (any Error).self) {
+            _ = try await AppBootstrap.makeAdvisorRuntime(
+                applicationSupportURL: base,
+                store: try makeStore(),
+                keyProvider: FixedAdvisorReportKeyProvider(key: key),
+                epochAnchor: legacyAnchor,
+                historyEpochAnchor: InMemoryAdvisorReportEpochAnchor()
+            )
+        }
+        #expect(FileManager.default.fileExists(atPath: legacyURL.path))
+        #expect(!FileManager.default.fileExists(atPath: historyURL.path))
     }
 
 #if !PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN

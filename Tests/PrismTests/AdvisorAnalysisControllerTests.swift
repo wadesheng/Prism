@@ -490,6 +490,138 @@ struct AdvisorAnalysisControllerTests {
         #expect(controller.keyStatus != .configured)
     }
 
+    @Test("History pagination is single-flight and a refresh supersedes an older page")
+    func historyPaginationOwnership() async throws {
+        let firstRecord = try Self.historyRecord(
+            generatedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            id: UUID(uuidString: "a2000000-0000-0000-0000-000000000001")!
+        )
+        let olderRecord = try Self.historyRecord(
+            generatedAt: Date(timeIntervalSince1970: 1_699_999_000),
+            id: UUID(uuidString: "a2000000-0000-0000-0000-000000000002")!
+        )
+        let refreshedRecord = try Self.historyRecord(
+            generatedAt: Date(timeIntervalSince1970: 1_700_001_000),
+            id: UUID(uuidString: "a2000000-0000-0000-0000-000000000003")!
+        )
+        let service = SequencedHistoryControllerService(
+            pages: [
+                0: AdvisorReportHistoryPage(
+                    reports: [firstRecord.summary], nextOffset: 1, totalCount: 2
+                ),
+                1: AdvisorReportHistoryPage(
+                    reports: [olderRecord.summary], nextOffset: nil, totalCount: 2
+                ),
+            ],
+            records: [:],
+            blockedPageOffsets: [1]
+        )
+        let controller = AdvisorAnalysisController(
+            credentials: ControllerCredentialStore(),
+            provider: ControllerProvider(),
+            service: service
+        )
+        await controller.refreshHistory()
+
+        let firstLoad = Task { await controller.loadMoreHistory() }
+        await service.waitUntilPageStarted(offset: 1)
+        let duplicateLoad = Task { await controller.loadMoreHistory() }
+        await Task.yield()
+        #expect(await service.pageCallCount(offset: 1) == 1)
+
+        await service.setPage(
+            AdvisorReportHistoryPage(
+                reports: [refreshedRecord.summary], nextOffset: nil, totalCount: 1
+            ),
+            offset: 0
+        )
+        await controller.refreshHistory()
+        await service.releasePage(offset: 1)
+        await firstLoad.value
+        await duplicateLoad.value
+
+        #expect(controller.historyPage.reports.map(\.id) == [refreshedRecord.id])
+        #expect(controller.historyPage.totalCount == 1)
+    }
+
+    @Test("History pagination refreshes when the repository generation changes")
+    func historyPaginationSnapshotChange() async throws {
+        let original = try Self.historyRecord(
+            generatedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            id: UUID(uuidString: "a2000000-0000-0000-0000-000000000021")!
+        )
+        let shifted = try Self.historyRecord(
+            generatedAt: Date(timeIntervalSince1970: 1_699_999_000),
+            id: UUID(uuidString: "a2000000-0000-0000-0000-000000000022")!
+        )
+        let newest = try Self.historyRecord(
+            generatedAt: Date(timeIntervalSince1970: 1_700_001_000),
+            id: UUID(uuidString: "a2000000-0000-0000-0000-000000000023")!
+        )
+        let service = SequencedHistoryControllerService(
+            pages: [
+                0: AdvisorReportHistoryPage(
+                    reports: [original.summary], nextOffset: 1, totalCount: 2,
+                    snapshotGeneration: 1
+                ),
+                1: AdvisorReportHistoryPage(
+                    reports: [shifted.summary], nextOffset: 2, totalCount: 3,
+                    snapshotGeneration: 2
+                ),
+            ],
+            records: [:]
+        )
+        let controller = AdvisorAnalysisController(
+            credentials: ControllerCredentialStore(),
+            provider: ControllerProvider(),
+            service: service
+        )
+        await controller.refreshHistory()
+        await service.setPage(
+            AdvisorReportHistoryPage(
+                reports: [newest.summary], nextOffset: 1, totalCount: 3,
+                snapshotGeneration: 2
+            ),
+            offset: 0
+        )
+
+        await controller.loadMoreHistory()
+
+        #expect(controller.historyPage.reports.map(\.id) == [newest.id])
+        #expect(controller.historyPage.snapshotGeneration == 2)
+        #expect(await service.pageCallCount(offset: 0) == 2)
+    }
+
+    @Test("A late history detail cannot replace a newer selection")
+    func historySelectionOwnership() async throws {
+        let old = try Self.historyRecord(
+            generatedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            id: UUID(uuidString: "a2000000-0000-0000-0000-000000000011")!
+        )
+        let newest = try Self.historyRecord(
+            generatedAt: Date(timeIntervalSince1970: 1_700_000_001),
+            id: UUID(uuidString: "a2000000-0000-0000-0000-000000000012")!
+        )
+        let service = SequencedHistoryControllerService(
+            pages: [:],
+            records: [old.id: old, newest.id: newest],
+            blockedRecordIDs: [old.id]
+        )
+        let controller = AdvisorAnalysisController(
+            credentials: ControllerCredentialStore(),
+            provider: ControllerProvider(),
+            service: service
+        )
+
+        let firstSelection = Task { await controller.selectHistoryRecord(id: old.id) }
+        await service.waitUntilRecordStarted(id: old.id)
+        await controller.selectHistoryRecord(id: newest.id)
+        await service.releaseRecord(id: old.id)
+        await firstSelection.value
+
+        #expect(controller.selectedHistoryRecord == newest)
+    }
+
     private static func report(
         generatedAt: Date? = nil
     ) throws -> AdvisorReport {
@@ -520,6 +652,22 @@ struct AdvisorAnalysisControllerTests {
         )
         return try AdvisorReport.finalize(guarded: guarded, audit: audit)
     }
+
+    private static func historyRecord(
+        generatedAt: Date,
+        id: UUID
+    ) throws -> AdvisorReportHistoryRecord {
+        let input = try AdvisorTestSupport.input(
+            officialNewsItemIDs: [],
+            generatedAt: generatedAt
+        )
+        return try AdvisorReportHistoryRecord(
+            id: id,
+            origin: .manual,
+            report: report(generatedAt: generatedAt),
+            input: input
+        )
+    }
 }
 
 private struct SecretControllerError: Error, CustomStringConvertible {
@@ -537,6 +685,87 @@ private final class ControllerOrderRecorder: @unchecked Sendable {
 private actor ControllerCompletionCounter {
     private(set) var value = 0
     func record() { value += 1 }
+}
+
+private actor SequencedHistoryControllerService: AdvisorAnalysisServicing {
+    private var pages: [Int: AdvisorReportHistoryPage]
+    private let records: [String: AdvisorReportHistoryRecord]
+    private var blockedPageOffsets: Set<Int>
+    private var blockedRecordIDs: Set<String>
+    private var releasedPageOffsets: Set<Int> = []
+    private var releasedRecordIDs: Set<String> = []
+    private var pageCalls: [Int: Int] = [:]
+    private var startedPageOffsets: Set<Int> = []
+    private var startedRecordIDs: Set<String> = []
+    private var pageStartWaiters: [Int: [CheckedContinuation<Void, Never>]] = [:]
+    private var recordStartWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+    private var pageReleaseWaiters: [Int: [CheckedContinuation<Void, Never>]] = [:]
+    private var recordReleaseWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+
+    init(
+        pages: [Int: AdvisorReportHistoryPage],
+        records: [String: AdvisorReportHistoryRecord],
+        blockedPageOffsets: Set<Int> = [],
+        blockedRecordIDs: Set<String> = []
+    ) {
+        self.pages = pages
+        self.records = records
+        self.blockedPageOffsets = blockedPageOffsets
+        self.blockedRecordIDs = blockedRecordIDs
+    }
+
+    func generate() async throws -> AdvisorReport { throw AdvisorAnalysisServiceError.cancelled }
+    func restoreLatest() async throws -> AdvisorRestoreResult { .none }
+    func cancel() async {}
+    func shutdown() async {}
+    func clearLatest() async throws {}
+
+    func historyPage(offset: Int, limit: Int) async throws -> AdvisorReportHistoryPage {
+        pageCalls[offset, default: 0] += 1
+        startedPageOffsets.insert(offset)
+        pageStartWaiters.removeValue(forKey: offset)?.forEach { $0.resume() }
+        if blockedPageOffsets.contains(offset), !releasedPageOffsets.contains(offset) {
+            await withCheckedContinuation { pageReleaseWaiters[offset, default: []].append($0) }
+        }
+        return pages[offset] ?? AdvisorReportHistoryPage(
+            reports: [], nextOffset: nil, totalCount: 0
+        )
+    }
+
+    func historyRecord(id: String) async throws -> AdvisorReportHistoryRecord? {
+        startedRecordIDs.insert(id)
+        recordStartWaiters.removeValue(forKey: id)?.forEach { $0.resume() }
+        if blockedRecordIDs.contains(id), !releasedRecordIDs.contains(id) {
+            await withCheckedContinuation { recordReleaseWaiters[id, default: []].append($0) }
+        }
+        return records[id]
+    }
+
+    func waitUntilPageStarted(offset: Int) async {
+        if startedPageOffsets.contains(offset) { return }
+        await withCheckedContinuation { pageStartWaiters[offset, default: []].append($0) }
+    }
+
+    func waitUntilRecordStarted(id: String) async {
+        if startedRecordIDs.contains(id) { return }
+        await withCheckedContinuation { recordStartWaiters[id, default: []].append($0) }
+    }
+
+    func releasePage(offset: Int) {
+        releasedPageOffsets.insert(offset)
+        pageReleaseWaiters.removeValue(forKey: offset)?.forEach { $0.resume() }
+    }
+
+    func releaseRecord(id: String) {
+        releasedRecordIDs.insert(id)
+        recordReleaseWaiters.removeValue(forKey: id)?.forEach { $0.resume() }
+    }
+
+    func pageCallCount(offset: Int) -> Int { pageCalls[offset, default: 0] }
+
+    func setPage(_ page: AdvisorReportHistoryPage, offset: Int) {
+        pages[offset] = page
+    }
 }
 
 private final class ControllerCredentialStore: OpenAIAdvisorCredentialManaging, @unchecked Sendable {

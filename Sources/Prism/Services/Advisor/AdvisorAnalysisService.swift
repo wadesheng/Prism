@@ -14,6 +14,7 @@ public enum AdvisorAnalysisServiceError: Error, Equatable, Sendable {
     case replayDetected
     case corruptStorage
     case storageFailure
+    case historyCapacityReached(maximumReports: Int)
     case rollbackFailed(
         reason: AdvisorAnalysisRollbackReason,
         storageError: EncryptedLatestAdvisorReportRepositoryError
@@ -49,12 +50,20 @@ public protocol AdvisorAnalysisServicing: Sendable {
     func shutdown() async
     func clearLatest() async throws
     func preview() async throws -> AdvisorAnalysisPreview
+    func historyPage(offset: Int, limit: Int) async throws -> AdvisorReportHistoryPage
+    func historyRecord(id: String) async throws -> AdvisorReportHistoryRecord?
 }
 
 public extension AdvisorAnalysisServicing {
     func preview() async throws -> AdvisorAnalysisPreview {
         AdvisorAnalysisPreview(newsItemCount: 0, newsCoverage: .noBrief)
     }
+
+    func historyPage(offset: Int, limit: Int) async throws -> AdvisorReportHistoryPage {
+        AdvisorReportHistoryPage(reports: [], nextOffset: nil, totalCount: 0)
+    }
+
+    func historyRecord(id: String) async throws -> AdvisorReportHistoryRecord? { nil }
 }
 
 public protocol AdvisorAnalysisInputBuilding: Sendable {
@@ -158,12 +167,14 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
     }
 
     private let provider: any AdvisorCandidateProviding
-    private let repository: any LatestAdvisorReportRepository
+    private let repository: (any LatestAdvisorReportRepository)?
+    private let historyRepository: (any AdvisorReportHistoryRepository)?
     private let currentLedger: CurrentLedger
     private let inputBuilder: any AdvisorAnalysisInputBuilding
     private let clock: any AppClock
     private let timeZone: TimeZone
     private let newsEvidenceLoader: any AdvisorNewsEvidenceLoading
+    private let historyIDGenerator: @Sendable () -> UUID
     private var activeGeneration: Generation?
     private var isShutdown = false
 
@@ -178,11 +189,34 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
     ) {
         self.provider = provider
         self.repository = repository
+        historyRepository = nil
+        self.currentLedger = currentLedger
+        self.inputBuilder = inputBuilder
+        self.newsEvidenceLoader = newsEvidenceLoader
+        historyIDGenerator = UUID.init
+        self.clock = clock
+        self.timeZone = timeZone
+    }
+
+    init(
+        provider: any AdvisorCandidateProviding,
+        historyRepository: any AdvisorReportHistoryRepository,
+        currentLedger: @escaping CurrentLedger,
+        inputBuilder: any AdvisorAnalysisInputBuilding = DefaultAdvisorAnalysisInputBuilder(),
+        newsEvidenceLoader: any AdvisorNewsEvidenceLoading = FinanceOnlyAdvisorNewsEvidenceLoader(),
+        clock: any AppClock,
+        timeZone: TimeZone,
+        historyIDGenerator: @escaping @Sendable () -> UUID = UUID.init
+    ) {
+        self.provider = provider
+        repository = nil
+        self.historyRepository = historyRepository
         self.currentLedger = currentLedger
         self.inputBuilder = inputBuilder
         self.newsEvidenceLoader = newsEvidenceLoader
         self.clock = clock
         self.timeZone = timeZone
+        self.historyIDGenerator = historyIDGenerator
     }
 
     public func generate() async throws -> AdvisorReport {
@@ -194,6 +228,7 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
             let id = UUID()
             let provider = provider
             let repository = repository
+            let historyRepository = historyRepository
             let currentLedger = currentLedger
             let inputBuilder = inputBuilder
             let generatedAt = clock.now()
@@ -203,11 +238,13 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
                 try await Self.performGeneration(
                     provider: provider,
                     repository: repository,
+                    historyRepository: historyRepository,
                     currentLedger: currentLedger,
                     inputBuilder: inputBuilder,
                     newsEvidenceLoader: newsEvidenceLoader,
                     generatedAt: generatedAt,
-                    timeZone: timeZone
+                    timeZone: timeZone,
+                    historyIDGenerator: historyIDGenerator
                 )
             }
             generation = Generation(id: id, task: task)
@@ -233,7 +270,12 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
         guard !isShutdown else { throw AdvisorAnalysisServiceError.cancelled }
         let stored: StoredLatestAdvisorReport
         do {
-            guard let value = try await repository.load() else { return .none }
+            let value = if let historyRepository {
+                try await historyRepository.latest()?.storedReport
+            } else {
+                try await repository?.load()
+            }
+            guard let value else { return .none }
             stored = value
         } catch {
             throw Self.map(error)
@@ -280,7 +322,11 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
     public func clearLatest() async throws {
         guard !isShutdown else { throw AdvisorAnalysisServiceError.cancelled }
         do {
-            try await repository.clear()
+            if let historyRepository, let latest = try await historyRepository.latest() {
+                try await historyRepository.remove(id: latest.id)
+            } else {
+                try await repository?.clear()
+            }
         } catch {
             throw Self.map(error)
         }
@@ -303,6 +349,22 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
         )
     }
 
+    public func historyPage(offset: Int, limit: Int) async throws -> AdvisorReportHistoryPage {
+        guard !isShutdown else { throw AdvisorAnalysisServiceError.cancelled }
+        guard let historyRepository else {
+            return AdvisorReportHistoryPage(reports: [], nextOffset: nil, totalCount: 0)
+        }
+        do { return try await historyRepository.page(offset: offset, limit: limit) }
+        catch { throw Self.map(error) }
+    }
+
+    public func historyRecord(id: String) async throws -> AdvisorReportHistoryRecord? {
+        guard !isShutdown else { throw AdvisorAnalysisServiceError.cancelled }
+        guard let historyRepository else { return nil }
+        do { return try await historyRepository.load(id: id) }
+        catch { throw Self.map(error) }
+    }
+
     private func clearGeneration(if id: UUID) {
         guard activeGeneration?.id == id else { return }
         activeGeneration = nil
@@ -314,12 +376,14 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
 
     private static func performGeneration(
         provider: any AdvisorCandidateProviding,
-        repository: any LatestAdvisorReportRepository,
+        repository: (any LatestAdvisorReportRepository)?,
+        historyRepository: (any AdvisorReportHistoryRepository)?,
         currentLedger: CurrentLedger,
         inputBuilder: any AdvisorAnalysisInputBuilding,
         newsEvidenceLoader: any AdvisorNewsEvidenceLoading,
         generatedAt: Date,
-        timeZone: TimeZone
+        timeZone: TimeZone,
+        historyIDGenerator: @Sendable () -> UUID
     ) async throws -> AdvisorReport {
         try Task.checkCancellation()
         let initialLedger = await currentLedger()
@@ -347,12 +411,17 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
         }
 
         try Task.checkCancellation()
-        let repositorySnapshot: AdvisorReportRepositorySnapshot
+        let repositorySnapshot: AdvisorReportRepositorySnapshot?
         do {
-            repositorySnapshot = try await repository.snapshot()
-        } catch {
-            throw map(error)
-        }
+            if let historyRepository {
+                try await historyRepository.ensureCapacity()
+                repositorySnapshot = nil
+            } else if let repository {
+                repositorySnapshot = try await repository.snapshot()
+            } else {
+                throw AdvisorAnalysisServiceError.storageFailure
+            }
+        } catch { throw map(error) }
         try Task.checkCancellation()
         let result = try await provider.generateCandidate(for: input)
         try Task.checkCancellation()
@@ -396,7 +465,6 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
 
         let audit: AdvisorAuditMetadata
         let report: AdvisorReport
-        let storedReport: StoredLatestAdvisorReport
         do {
             audit = try AdvisorAuditMetadata(
                 providerID: "openai.responses",
@@ -417,18 +485,35 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
                 availableNewsEvidence: newsSelection.localEvidence,
                 newsCoverage: newsSelection.coverage
             )
-            storedReport = try StoredLatestAdvisorReport(report: report)
         } catch {
             throw AdvisorAnalysisServiceError.invalidCandidate
         }
 
         try Task.checkCancellation()
-        let writeReceipt: AdvisorReportWriteReceipt
+        let storedReport: StoredLatestAdvisorReport
+        let writeReceipt: AdvisorReportWriteReceipt?
+        let historyRecord: AdvisorReportHistoryRecord?
         do {
-            writeReceipt = try await repository.save(
-                storedReport,
-                expected: repositorySnapshot.anchor
-            )
+            storedReport = try StoredLatestAdvisorReport(report: report)
+            if let historyRepository {
+                let record = try AdvisorReportHistoryRecord(
+                    id: historyIDGenerator(),
+                    origin: .manual,
+                    report: report,
+                    input: input
+                )
+                try await historyRepository.append(record)
+                historyRecord = record
+                writeReceipt = nil
+            } else if let repository, let repositorySnapshot {
+                writeReceipt = try await repository.save(
+                    storedReport,
+                    expected: repositorySnapshot.anchor
+                )
+                historyRecord = nil
+            } else {
+                throw AdvisorAnalysisServiceError.storageFailure
+            }
         } catch {
             throw map(error)
         }
@@ -453,13 +538,18 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
         } catch {
             let reason: AdvisorAnalysisRollbackReason = error is CancellationError
                 ? .cancelled : .staleInput
-            try await rollback(
-                previous: repositorySnapshot.report,
-                invalid: storedReport,
-                receipt: writeReceipt,
-                reason: reason,
-                repository: repository
-            )
+            if let historyRepository, let historyRecord {
+                do { try await historyRepository.remove(id: historyRecord.id) }
+                catch { throw AdvisorAnalysisServiceError.rollbackUncertain(reason: reason) }
+            } else if let repository, let repositorySnapshot, let writeReceipt {
+                try await rollback(
+                    previous: repositorySnapshot.report,
+                    invalid: storedReport,
+                    receipt: writeReceipt,
+                    reason: reason,
+                    repository: repository
+                )
+            }
             if error is CancellationError { throw CancellationError() }
             throw AdvisorAnalysisServiceError.staleInput
         }
@@ -543,6 +633,18 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
                 return .corruptStorage
             case .encryptionFailed, .storage:
                 return .storageFailure
+            }
+        }
+        if let historyError = error as? AdvisorReportHistoryRepositoryError {
+            switch historyError {
+            case .capacityReached(let maximum):
+                return .historyCapacityReached(maximumReports: maximum)
+            case .replayDetected: return .replayDetected
+            case .database: return .storageFailure
+            case .invalidPage, .duplicateRecord, .unsupportedSchema, .decryptionFailed,
+                    .encryptionFailed, .corruptState, .recordTooLarge,
+                    .ciphertextTooLarge, .insecurePermissions, .uncertainState, .notFound:
+                return .corruptStorage
             }
         }
         return .storageFailure

@@ -17,6 +17,7 @@ enum AdvisorUserError: Equatable, Sendable {
     case missingKey, invalidKey, permissionDenied, rateLimitedOrQuota
     case timeout, networkUnavailable, serviceUnavailable, refusal
     case incompleteResponse, invalidResponse, staleData, secureStorage, cancelled
+    case historyCapacityReached
 }
 
 @MainActor
@@ -46,6 +47,10 @@ final class AdvisorAnalysisController {
         newsItemCount: 0,
         newsCoverage: .noBrief
     )
+    private(set) var historyPage = AdvisorReportHistoryPage(
+        reports: [], nextOffset: nil, totalCount: 0
+    )
+    private(set) var selectedHistoryRecord: AdvisorReportHistoryRecord?
 
     @ObservationIgnored private let credentials: any OpenAIAdvisorCredentialManaging
     @ObservationIgnored private let provider: any AdvisorCandidateProviding
@@ -59,6 +64,9 @@ final class AdvisorAnalysisController {
     @ObservationIgnored private var keyPublicationID: UInt64 = 0
     @ObservationIgnored private var connectionPublicationID: UInt64 = 0
     @ObservationIgnored private var reportPublicationID: UInt64 = 0
+    @ObservationIgnored private var historyPublicationID: UInt64 = 0
+    @ObservationIgnored private var historySelectionPublicationID: UInt64 = 0
+    @ObservationIgnored private var isLoadingHistoryPage = false
     @ObservationIgnored private var isShutdown = false
     @ObservationIgnored private var isDeletingKey = false
     @ObservationIgnored private var shutdownTask: Task<Void, Never>?
@@ -224,6 +232,7 @@ final class AdvisorAnalysisController {
                 newsItemCount: report.newsCoverage.selectedCount,
                 newsCoverage: report.newsCoverage
             )
+            await refreshHistory()
         } catch {
             guard !isShutdown, generation?.id == operation.id else { return }
             generation = nil
@@ -241,6 +250,69 @@ final class AdvisorAnalysisController {
                 newsItemCount: 0,
                 newsCoverage: .unavailable
             )
+        }
+    }
+
+    func refreshHistory() async {
+        guard !isShutdown, !isDeletingKey else { return }
+        let id = makeOperationID()
+        historyPublicationID = id
+        isLoadingHistoryPage = true
+        do {
+            let page = try await service.historyPage(offset: 0, limit: 50)
+            guard !isShutdown, historyPublicationID == id else { return }
+            isLoadingHistoryPage = false
+            historyPage = page
+        } catch {
+            guard !isShutdown, historyPublicationID == id else { return }
+            isLoadingHistoryPage = false
+            if generation == nil {
+                generationStatus = .failed(Self.userError(for: error))
+            }
+        }
+    }
+
+    func selectHistoryRecord(id: String) async {
+        guard !isShutdown, !isDeletingKey else { return }
+        let operationID = makeOperationID()
+        historySelectionPublicationID = operationID
+        do {
+            let record = try await service.historyRecord(id: id)
+            guard !isShutdown, historySelectionPublicationID == operationID else { return }
+            selectedHistoryRecord = record
+        } catch {
+            guard !isShutdown, historySelectionPublicationID == operationID else { return }
+            generationStatus = .failed(Self.userError(for: error))
+        }
+    }
+
+    func loadMoreHistory() async {
+        guard !isShutdown, !isDeletingKey, !isLoadingHistoryPage,
+              let offset = historyPage.nextOffset else { return }
+        let id = makeOperationID()
+        historyPublicationID = id
+        isLoadingHistoryPage = true
+        do {
+            let next = try await service.historyPage(offset: offset, limit: 50)
+            guard !isShutdown, historyPublicationID == id,
+                  historyPage.nextOffset == offset else { return }
+            guard next.snapshotGeneration == historyPage.snapshotGeneration,
+                  next.totalCount == historyPage.totalCount else {
+                isLoadingHistoryPage = false
+                await refreshHistory()
+                return
+            }
+            isLoadingHistoryPage = false
+            historyPage = AdvisorReportHistoryPage(
+                reports: historyPage.reports + next.reports,
+                nextOffset: next.nextOffset,
+                totalCount: next.totalCount,
+                snapshotGeneration: next.snapshotGeneration
+            )
+        } catch {
+            guard !isShutdown, historyPublicationID == id else { return }
+            isLoadingHistoryPage = false
+            if generation == nil { generationStatus = .failed(Self.userError(for: error)) }
         }
     }
 
@@ -290,6 +362,7 @@ final class AdvisorAnalysisController {
                 latestReport = nil
                 staleMetadata = metadata
             }
+            await refreshHistory()
         } catch {
             let ownsSlot = restore?.id == operation.id
             if ownsSlot { restore = nil }
@@ -360,6 +433,7 @@ final class AdvisorAnalysisController {
             case .invalidInput, .invalidCandidate, .invalidProviderIdentity:
                 return .invalidResponse
             case .provider(let providerError): return userError(for: providerError)
+            case .historyCapacityReached: return .historyCapacityReached
             case .storageConflict, .storageLocked, .replayDetected, .corruptStorage,
                     .storageFailure, .rollbackFailed, .rollbackUncertain:
                 return .secureStorage

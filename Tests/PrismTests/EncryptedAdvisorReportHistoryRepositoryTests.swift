@@ -1,0 +1,563 @@
+import Darwin
+import Foundation
+import SQLite3
+import Testing
+@testable import Prism
+
+@Suite("Encrypted Advisor Report History repository")
+struct EncryptedAdvisorReportHistoryRepositoryTests {
+    private let key = Data(repeating: 0x73, count: 32)
+
+    @Test("Append preserves multiple reports and pages newest summaries first")
+    func appendAndPage() async throws {
+        let root = temporaryRoot("advisor-history-page")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: root.appending(path: "advisor-history.enc"),
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: InMemoryAdvisorReportEpochAnchor()
+        )
+        let first = try record(
+            date: Date(timeIntervalSince1970: 1_900_000_000),
+            id: UUID(uuidString: "a2000000-0000-0000-0000-000000000001")!
+        )
+        let second = try record(
+            date: Date(timeIntervalSince1970: 1_900_086_400),
+            id: UUID(uuidString: "a2000000-0000-0000-0000-000000000002")!
+        )
+
+        try await repository.append(first)
+        try await repository.append(second)
+        let firstPage = try await repository.page(offset: 0, limit: 1)
+        let secondPage = try await repository.page(offset: 1, limit: 1)
+
+        #expect(firstPage.reports.map(\.id) == [second.id])
+        #expect(firstPage.nextOffset == 1)
+        #expect(firstPage.totalCount == 2)
+        #expect(secondPage.reports.map(\.id) == [first.id])
+        #expect(secondPage.nextOffset == nil)
+        #expect(try await repository.load(id: first.id) == first)
+        #expect(try await repository.load(id: second.id) == second)
+        #expect(try await repository.latest() == second)
+    }
+
+    @Test("Page generation changes when another repository instance appends")
+    func pageGenerationDetectsConcurrentAppend() async throws {
+        let root = temporaryRoot("advisor-history-page-generation")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appending(path: "advisor-history.enc")
+        let anchor = InMemoryAdvisorReportEpochAnchor()
+        let reader = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: databaseURL,
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: anchor
+        )
+        let writer = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: databaseURL,
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: anchor
+        )
+        try await writer.append(
+            record(date: Date(timeIntervalSince1970: 1_900_000_000), id: UUID())
+        )
+        try await writer.append(
+            record(date: Date(timeIntervalSince1970: 1_900_000_001), id: UUID())
+        )
+        let firstPage = try await reader.page(offset: 0, limit: 1)
+
+        try await writer.append(
+            record(date: Date(timeIntervalSince1970: 1_900_000_002), id: UUID())
+        )
+        let shiftedPage = try await reader.page(offset: 1, limit: 1)
+
+        #expect(firstPage.snapshotGeneration != shiftedPage.snapshotGeneration)
+        #expect(firstPage.totalCount == 2)
+        #expect(shiftedPage.totalCount == 3)
+    }
+
+    @Test("Capacity rejects before mutation and never evicts")
+    func capacityNeverEvicts() async throws {
+        let root = temporaryRoot("advisor-history-capacity")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: root.appending(path: "advisor-history.enc"),
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: InMemoryAdvisorReportEpochAnchor(),
+            maximumReports: 2
+        )
+        let first = try record(date: Date(timeIntervalSince1970: 1_900_000_000), id: UUID())
+        let second = try record(date: Date(timeIntervalSince1970: 1_900_000_001), id: UUID())
+        try await repository.append(first)
+        try await repository.append(second)
+
+        await #expect(throws: AdvisorReportHistoryRepositoryError.capacityReached(maximumReports: 2)) {
+            try await repository.ensureCapacity()
+        }
+        await #expect(throws: AdvisorReportHistoryRepositoryError.capacityReached(maximumReports: 2)) {
+            try await repository.append(
+                record(date: Date(timeIntervalSince1970: 1_900_000_002), id: UUID())
+            )
+        }
+        #expect(try await repository.count() == 2)
+        #expect(try await repository.load(id: first.id) == first)
+        #expect(try await repository.load(id: second.id) == second)
+    }
+
+    @Test("Exact rollback removal preserves every other report")
+    func exactRollbackRemoval() async throws {
+        let root = temporaryRoot("advisor-history-rollback")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: root.appending(path: "advisor-history.enc"),
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: InMemoryAdvisorReportEpochAnchor()
+        )
+        let first = try record(date: Date(timeIntervalSince1970: 1_900_000_000), id: UUID())
+        let second = try record(date: Date(timeIntervalSince1970: 1_900_000_001), id: UUID())
+        try await repository.append(first)
+        try await repository.append(second)
+
+        try await repository.remove(id: second.id)
+
+        #expect(try await repository.load(id: second.id) == nil)
+        #expect(try await repository.load(id: first.id) == first)
+        #expect(try await repository.latest() == first)
+    }
+
+    @Test("History is encrypted at rest and the wrong key cannot read details")
+    func encryptionAtRest() async throws {
+        let root = temporaryRoot("advisor-history-encryption")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appending(path: "advisor-history.enc")
+        let anchor = InMemoryAdvisorReportEpochAnchor()
+        let repository = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: databaseURL,
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: anchor
+        )
+        let saved = try record(date: Date(timeIntervalSince1970: 1_900_000_000), id: UUID())
+        try await repository.append(saved)
+        let bytes = try Data(contentsOf: databaseURL)
+        #expect(bytes.range(of: Data(saved.id.utf8)) == nil)
+        #expect(bytes.range(of: Data(saved.summary.modelID.utf8)) == nil)
+
+        let wrongKeyRepository = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: databaseURL,
+            keyProvider: FixedAdvisorReportKeyProvider(key: Data(repeating: 0x19, count: 32)),
+            epochAnchor: anchor
+        )
+        await #expect(throws: AdvisorReportHistoryRepositoryError.decryptionFailed) {
+            _ = try await wrongKeyRepository.latest()
+        }
+    }
+
+    @Test("Concurrent writers serialize without losing either report")
+    func concurrentWriters() async throws {
+        let root = temporaryRoot("advisor-history-concurrent")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appending(path: "advisor-history.enc")
+        let anchor = InMemoryAdvisorReportEpochAnchor()
+        let firstRepository = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: databaseURL,
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: anchor
+        )
+        let secondRepository = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: databaseURL,
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: anchor
+        )
+        let first = try record(date: Date(timeIntervalSince1970: 1_900_000_000), id: UUID())
+        let second = try record(date: Date(timeIntervalSince1970: 1_900_000_001), id: UUID())
+
+        async let firstWrite: Void = firstRepository.append(first)
+        async let secondWrite: Void = secondRepository.append(second)
+        _ = try await (firstWrite, secondWrite)
+
+        #expect(try await firstRepository.count() == 2)
+        #expect(try await firstRepository.load(id: first.id) == first)
+        #expect(try await firstRepository.load(id: second.id) == second)
+    }
+
+    @Test("A second instance cannot reconcile another writer's in-flight pending anchor")
+    func pendingAnchorIsCrossInstanceAtomic() async throws {
+        let root = temporaryRoot("advisor-history-pending-lock")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appending(path: "advisor-history.enc")
+        let anchor = BlockingPendingHistoryAnchor()
+        let writer = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: databaseURL,
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: anchor
+        )
+        let reader = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: databaseURL,
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: anchor
+        )
+        let saved = try record(date: Date(timeIntervalSince1970: 1_900_000_000), id: UUID())
+        let write = Task { try await writer.append(saved) }
+        await anchor.waitUntilPendingStore()
+        let probe = HistoryReadProbe()
+        let read = Task {
+            await probe.markStarted()
+            let value = try await reader.count()
+            await probe.markFinished()
+            return value
+        }
+        await probe.waitUntilStarted()
+        for _ in 0..<20 { await Task.yield() }
+        #expect(!(await probe.isFinished))
+
+        anchor.releasePendingStore()
+
+        try await write.value
+        #expect(try await read.value == 1)
+        #expect(try anchor.load()?.commitPhase == .stable)
+    }
+
+    @Test("Ciphertext tampering fails authentication and files remain owner-only")
+    func tamperAndPermissions() async throws {
+        let root = temporaryRoot("advisor-history-tamper")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appending(path: "advisor-history.enc")
+        let anchor = InMemoryAdvisorReportEpochAnchor()
+        let repository = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: databaseURL,
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: anchor
+        )
+        let saved = try record(date: Date(timeIntervalSince1970: 1_900_000_000), id: UUID())
+        try await repository.append(saved)
+        let directoryMode = (try FileManager.default.attributesOfItem(atPath: root.path)[.posixPermissions] as? NSNumber)?.intValue
+        #expect(directoryMode == 0o700)
+        for path in [databaseURL.path, databaseURL.path + "-journal", databaseURL.path + ".lock"] {
+            let mode = (try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? NSNumber)?.intValue
+            #expect(mode == 0o600)
+        }
+
+        try executeSQL(
+            "UPDATE advisor_reports SET record_ciphertext = zeroblob(length(record_ciphertext))",
+            databaseURL: databaseURL
+        )
+        let reader = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: databaseURL,
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: anchor
+        )
+        await #expect(throws: AdvisorReportHistoryRepositoryError.corruptState) {
+            _ = try await reader.load(id: saved.id)
+        }
+    }
+
+    @Test("Silent row deletion or reordering is rejected by the authenticated manifest")
+    func manifestDetectsRowSetTampering() async throws {
+        for (name, mutation) in [
+            ("delete", "DELETE FROM advisor_reports WHERE sequence = 1"),
+            ("reorder", "UPDATE advisor_reports SET sequence = sequence + 100 WHERE sequence = 1"),
+        ] {
+            let root = temporaryRoot("advisor-history-manifest-\(name)")
+            defer { try? FileManager.default.removeItem(at: root) }
+            let databaseURL = root.appending(path: "advisor-history.enc")
+            let anchor = InMemoryAdvisorReportEpochAnchor()
+            let repository = try await EncryptedAdvisorReportHistoryRepository.open(
+                databaseURL: databaseURL,
+                keyProvider: FixedAdvisorReportKeyProvider(key: key),
+                epochAnchor: anchor
+            )
+            try await repository.append(
+                record(date: Date(timeIntervalSince1970: 1_900_000_000), id: UUID())
+            )
+            try await repository.append(
+                record(date: Date(timeIntervalSince1970: 1_900_000_001), id: UUID())
+            )
+
+            try executeSQL(mutation, databaseURL: databaseURL)
+
+            await #expect(throws: AdvisorReportHistoryRepositoryError.corruptState) {
+                _ = try await EncryptedAdvisorReportHistoryRepository.open(
+                    databaseURL: databaseURL,
+                    keyProvider: FixedAdvisorReportKeyProvider(key: key),
+                    epochAnchor: anchor
+                )
+            }
+        }
+    }
+
+    @Test("Unsafe existing database paths are rejected before SQLite opens them")
+    func unsafeDatabasePathRejected() async throws {
+        for suffix in ["", "-journal"] {
+            let root = temporaryRoot("advisor-history-unsafe-path\(suffix)")
+            defer { try? FileManager.default.removeItem(at: root) }
+            try FileManager.default.createDirectory(
+                at: root,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            let target = root.appending(path: "target")
+            try Data("must-not-change".utf8).write(to: target)
+            let databaseURL = root.appending(path: "advisor-history.enc")
+            if suffix.isEmpty {
+                try FileManager.default.createSymbolicLink(
+                    at: databaseURL,
+                    withDestinationURL: target
+                )
+            } else {
+                try FileManager.default.createSymbolicLink(
+                    at: URL(fileURLWithPath: databaseURL.path + suffix),
+                    withDestinationURL: target
+                )
+            }
+
+            await #expect(throws: AdvisorReportHistoryRepositoryError.insecurePermissions) {
+                _ = try await EncryptedAdvisorReportHistoryRepository.open(
+                    databaseURL: databaseURL,
+                    keyProvider: FixedAdvisorReportKeyProvider(key: key),
+                    epochAnchor: InMemoryAdvisorReportEpochAnchor()
+                )
+            }
+            #expect(try Data(contentsOf: target) == Data("must-not-change".utf8))
+        }
+    }
+
+    @Test("Replacing the persistent journal after open is rejected before another write")
+    func runtimeJournalReplacementRejected() async throws {
+        let root = temporaryRoot("advisor-history-runtime-journal")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appending(path: "advisor-history.enc")
+        let repository = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: databaseURL,
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: InMemoryAdvisorReportEpochAnchor()
+        )
+        try await repository.append(
+            record(date: Date(timeIntervalSince1970: 1_900_000_000), id: UUID())
+        )
+        let journalURL = URL(fileURLWithPath: databaseURL.path + "-journal")
+        let target = root.appending(path: "journal-target")
+        try Data("must-not-change".utf8).write(to: target)
+        try FileManager.default.removeItem(at: journalURL)
+        try FileManager.default.createSymbolicLink(at: journalURL, withDestinationURL: target)
+
+        await #expect(throws: AdvisorReportHistoryRepositoryError.insecurePermissions) {
+            try await repository.append(
+                record(date: Date(timeIntervalSince1970: 1_900_000_001), id: UUID())
+            )
+        }
+        #expect(try Data(contentsOf: target) == Data("must-not-change".utf8))
+    }
+
+    @Test("Oversized ciphertext is rejected before allocating the SQLite blob")
+    func oversizedCiphertextRejected() async throws {
+        for (column, size, expectedMaximum) in [
+            ("summary_ciphertext", 9_000, 8 * 1_024),
+            ("record_ciphertext", 300_000, 256 * 1_024 + 64),
+        ] {
+            let root = temporaryRoot("advisor-history-oversized-\(column)")
+            defer { try? FileManager.default.removeItem(at: root) }
+            let databaseURL = root.appending(path: "advisor-history.enc")
+            let anchor = InMemoryAdvisorReportEpochAnchor()
+            let repository = try await EncryptedAdvisorReportHistoryRepository.open(
+                databaseURL: databaseURL,
+                keyProvider: FixedAdvisorReportKeyProvider(key: key),
+                epochAnchor: anchor
+            )
+            let saved = try record(
+                date: Date(timeIntervalSince1970: 1_900_000_000),
+                id: UUID()
+            )
+            try await repository.append(saved)
+            try executeSQL(
+                "UPDATE advisor_reports SET \(column) = zeroblob(\(size))",
+                databaseURL: databaseURL
+            )
+            let reader = try await EncryptedAdvisorReportHistoryRepository.open(
+                databaseURL: databaseURL,
+                keyProvider: FixedAdvisorReportKeyProvider(key: key),
+                epochAnchor: anchor
+            )
+
+            await #expect(throws: AdvisorReportHistoryRepositoryError.ciphertextTooLarge(
+                maximumBytes: expectedMaximum
+            )) {
+                if column == "summary_ciphertext" {
+                    _ = try await reader.page(offset: 0, limit: 50)
+                } else {
+                    _ = try await reader.load(id: saved.id)
+                }
+            }
+        }
+    }
+
+    @Test("Storage IDs are bounded and validated before manifest authentication")
+    func malformedStorageIDRejectedBeforeAllocation() async throws {
+        for (name, expression) in [
+            ("oversized", "lower(hex(zeroblob(65)))"),
+            ("invalid", "replace(hex(zeroblob(32)), '00', 'GG')"),
+        ] {
+            let root = temporaryRoot("advisor-history-id-\(name)")
+            defer { try? FileManager.default.removeItem(at: root) }
+            let databaseURL = root.appending(path: "advisor-history.enc")
+            let anchor = InMemoryAdvisorReportEpochAnchor()
+            let repository = try await EncryptedAdvisorReportHistoryRepository.open(
+                databaseURL: databaseURL,
+                keyProvider: FixedAdvisorReportKeyProvider(key: key),
+                epochAnchor: anchor
+            )
+            try await repository.append(
+                record(date: Date(timeIntervalSince1970: 1_900_000_000), id: UUID())
+            )
+            try executeSQL(
+                "UPDATE advisor_reports SET report_id = \(expression)",
+                databaseURL: databaseURL
+            )
+
+            await #expect(throws: AdvisorReportHistoryRepositoryError.corruptState) {
+                _ = try await EncryptedAdvisorReportHistoryRepository.open(
+                    databaseURL: databaseURL,
+                    keyProvider: FixedAdvisorReportKeyProvider(key: key),
+                    epochAnchor: anchor
+                )
+            }
+        }
+    }
+
+    @Test("An older database generation is rejected as replay")
+    func replayRejected() async throws {
+        let root = temporaryRoot("advisor-history-replay")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appending(path: "advisor-history.enc")
+        let anchor = InMemoryAdvisorReportEpochAnchor()
+        let repository = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: databaseURL,
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: anchor
+        )
+        try await repository.append(record(date: Date(timeIntervalSince1970: 1_900_000_000), id: UUID()))
+        let firstToken = try #require(anchor.load()?.current)
+        try await repository.append(record(date: Date(timeIntervalSince1970: 1_900_000_001), id: UUID()))
+
+        try replayDatabase(databaseURL, token: firstToken)
+
+        await #expect(throws: AdvisorReportHistoryRepositoryError.replayDetected) {
+            _ = try await EncryptedAdvisorReportHistoryRepository.open(
+                databaseURL: databaseURL,
+                keyProvider: FixedAdvisorReportKeyProvider(key: key),
+                epochAnchor: anchor
+            )
+        }
+    }
+
+    private func record(date: Date, id: UUID) throws -> AdvisorReportHistoryRecord {
+        let fixture = try latestAdvisorFixture(generatedAt: date)
+        return try AdvisorReportHistoryRecord(
+            id: id,
+            origin: .manual,
+            report: fixture.1,
+            input: fixture.0
+        )
+    }
+
+    private func temporaryRoot(_ name: String) -> URL {
+        FileManager.default.temporaryDirectory
+            .appending(path: "\(name)-\(UUID().uuidString)", directoryHint: .isDirectory)
+    }
+
+
+    private func executeSQL(_ sql: String, databaseURL: URL) throws {
+        var database: OpaquePointer?
+        guard sqlite3_open_v2(databaseURL.path, &database, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
+              let database else { throw AdvisorReportHistoryRepositoryError.corruptState }
+        defer { sqlite3_close_v2(database) }
+        guard sqlite3_exec(database, "PRAGMA journal_mode=OFF", nil, nil, nil) == SQLITE_OK,
+              sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else {
+            throw AdvisorReportHistoryRepositoryError.corruptState
+        }
+    }
+
+    private func replayDatabase(_ databaseURL: URL, token: AdvisorReportEpochToken) throws {
+        var database: OpaquePointer?
+        guard sqlite3_open_v2(databaseURL.path, &database, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
+              let database else { throw AdvisorReportHistoryRepositoryError.corruptState }
+        defer { sqlite3_close_v2(database) }
+        guard sqlite3_exec(database, "PRAGMA journal_mode=OFF", nil, nil, nil) == SQLITE_OK,
+              sqlite3_exec(
+            database,
+            "BEGIN IMMEDIATE; DELETE FROM advisor_reports WHERE sequence > 1;",
+            nil, nil, nil
+        ) == SQLITE_OK else { throw AdvisorReportHistoryRepositoryError.corruptState }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            database,
+            "UPDATE history_metadata SET generation = ?, chain_digest = ? WHERE id = 1",
+            -1,
+            &statement,
+            nil
+        ) == SQLITE_OK, let statement else { throw AdvisorReportHistoryRepositoryError.corruptState }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_bind_int64(statement, 1, Int64(token.generation)) == SQLITE_OK,
+              token.ciphertextDigest.withUnsafeBytes({
+                  sqlite3_bind_blob(statement, 2, $0.baseAddress, Int32($0.count), unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+              }) == SQLITE_OK,
+              sqlite3_step(statement) == SQLITE_DONE,
+              sqlite3_exec(database, "COMMIT", nil, nil, nil) == SQLITE_OK else {
+            _ = sqlite3_exec(database, "ROLLBACK", nil, nil, nil)
+            throw AdvisorReportHistoryRepositoryError.corruptState
+        }
+    }
+}
+
+private final class BlockingPendingHistoryAnchor: AdvisorReportEpochAnchor, @unchecked Sendable {
+    private let lock = NSLock()
+    private let release = DispatchSemaphore(value: 0)
+    private var state: AdvisorReportEpochState?
+    private var pendingSeen = false
+    private var pendingContinuation: CheckedContinuation<Void, Never>?
+
+    func load() throws -> AdvisorReportEpochState? { lock.withLock { state } }
+
+    func store(_ state: AdvisorReportEpochState) throws {
+        var continuation: CheckedContinuation<Void, Never>?
+        let shouldBlock = lock.withLock {
+            self.state = state
+            guard state.commitPhase == .pending else { return false }
+            pendingSeen = true
+            continuation = pendingContinuation
+            pendingContinuation = nil
+            return true
+        }
+        continuation?.resume()
+        if shouldBlock { release.wait() }
+    }
+
+    func waitUntilPendingStore() async {
+        if lock.withLock({ pendingSeen }) { return }
+        await withCheckedContinuation { continuation in
+            let resumeNow = lock.withLock {
+                if pendingSeen { return true }
+                pendingContinuation = continuation
+                return false
+            }
+            if resumeNow { continuation.resume() }
+        }
+    }
+
+    func releasePendingStore() { release.signal() }
+}
+
+private actor HistoryReadProbe {
+    private var started = false
+    private var finished = false
+    private var continuation: CheckedContinuation<Void, Never>?
+    var isFinished: Bool { finished }
+    func markStarted() {
+        started = true
+        continuation?.resume()
+        continuation = nil
+    }
+    func markFinished() { finished = true }
+    func waitUntilStarted() async {
+        guard !started else { return }
+        await withCheckedContinuation { continuation = $0 }
+    }
+}

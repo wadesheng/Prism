@@ -179,6 +179,7 @@ struct AdvisorAnalysisPresentation: Equatable, Sendable {
         case .invalidResponse: "收到的结构不符合安全模板，未保存本次结果。"
         case .staleData: "生成期间账本已变化，请基于最新账本重新生成。"
         case .secureStorage: "无法安全保存或读取报告，请检查本地存储后重试。"
+        case .historyCapacityReached: "报告历史已达到 5,000 份上限；请先手动删除旧报告。"
         case .cancelled: "已取消本次生成。"
         }
     }
@@ -211,7 +212,7 @@ struct AdvisorAnalysisPresentation: Equatable, Sendable {
     }()
 }
 
-struct AdvisorReportPresentation: Equatable, Sendable {
+struct AdvisorReportPresentation: Codable, Equatable, Sendable {
     let conclusion: AdvisorReportItemPresentation
     let sections: [AdvisorReportSectionPresentation]
     let confidenceText: String
@@ -366,7 +367,7 @@ struct AdvisorReportPresentation: Equatable, Sendable {
     }()
 }
 
-enum AdvisorReportSectionKind: String, Equatable, Sendable {
+enum AdvisorReportSectionKind: String, Codable, Equatable, Sendable {
     case support
     case counterevidence
     case advantages
@@ -389,7 +390,7 @@ struct AdvisorInputDisclosurePresentation: Equatable, Sendable {
     let privacyText = "0 个资讯 URL、作者、自由文本来源名、许可文本、抓取元数据、资产名称、证券代码、Account/Institution 名称、逐 Account 余额、Transfer 明细、金融账号、内部 UUID、备注或路径。"
 }
 
-struct AdvisorReportSectionPresentation: Equatable, Sendable, Identifiable {
+struct AdvisorReportSectionPresentation: Codable, Equatable, Sendable, Identifiable {
     let kind: AdvisorReportSectionKind
     let title: String
     let symbolName: String
@@ -418,7 +419,7 @@ struct AdvisorReportSectionPresentation: Equatable, Sendable, Identifiable {
     }
 }
 
-struct AdvisorReportItemPresentation: Equatable, Sendable, Identifiable {
+struct AdvisorReportItemPresentation: Codable, Equatable, Sendable, Identifiable {
     let id: String
     let summary: String
     let evidence: [String]
@@ -449,9 +450,41 @@ struct AdvisorReportItemPresentation: Equatable, Sendable, Identifiable {
             .split(separator: "；")
             .map(String.init)
     }
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case id, summary, evidence, proposalTaskID, newsCitations
+    }
+
+    init(from decoder: Decoder) throws {
+        try AdvisorReportValidation.requireKnownKeys(
+            decoder,
+            keys: CodingKeys.allCases.map(\.rawValue),
+            field: "history.presentation.item"
+        )
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        summary = try values.decode(String.self, forKey: .summary)
+        evidence = try values.decode([String].self, forKey: .evidence)
+        proposalTaskID = try values.decodeIfPresent(String.self, forKey: .proposalTaskID)
+        newsCitations = try values.decode(
+            [AdvisorNewsCitationPresentation].self,
+            forKey: .newsCitations
+        )
+        deterministicProposal = nil
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(id, forKey: .id)
+        try values.encode(summary, forKey: .summary)
+        try values.encode(evidence, forKey: .evidence)
+        try values.encodeIfPresent(proposalTaskID, forKey: .proposalTaskID)
+        if proposalTaskID == nil { try values.encodeNil(forKey: .proposalTaskID) }
+        try values.encode(newsCitations, forKey: .newsCitations)
+    }
 }
 
-struct AdvisorNewsCitationPresentation: Equatable, Sendable, Identifiable {
+struct AdvisorNewsCitationPresentation: Codable, Equatable, Sendable, Identifiable {
     let id: String
     let title: String
     let sourceName: String
