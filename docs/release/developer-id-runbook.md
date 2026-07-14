@@ -118,8 +118,8 @@ xcrun notarytool log "$SUBMISSION_ID" --keychain-profile "Prism-Notary"
 3. 双击启动并确认 Gatekeeper 没有“开发者无法验证”或“应用已损坏”提示。
 4. 完成新建账本、退出后重开并读取账本、行情 Provider API Key 新建/读取/删除、CSV 选择、官方来源失败降级和事实简报 smoke test；任一 Keychain 操作出现 `errSecMissingEntitlement` 都必须停止发布。
 5. 在“设置 → 云分析”保存个人 OpenAI API Key、测试固定 `gpt-5.6-terra` 连接；确认 UI 披露 BYOK 费用、完整字段路径/类型/允许的匿名 metric ID、会发送脱敏数值/日期/布尔/枚举但不提供当前 exact 数值预览、`store:false` 但不保证 OpenAI 全部保留关闭，以及不发送名称/代码/交易/账户/备注/路径。
-6. 在“分析”页手动生成报告；确认只在点击后请求、不会由资讯或调度自动触发，报告由本地模板显示并在退出重开后从当前 Mac 的容量 1 加密文件恢复。
-7. 删除 OpenAI API Key，确认在途生成被取消但最近报告保留；执行彻底删除，确认 API Key、`advisor-latest.enc` 与独立报告密钥均删除且不会被晚到任务重建。
+6. 在“分析”页手动生成报告并确认进入加密历史；随后在“云分析”设置完成连接测试、查看发送预览和费用确认后开启每日自动分析，验证它只在 Prism 活动期间按北京时间触发、同日不重复、资讯失败时仍生成纯财务报告，且退出重开后从当前 Mac 的加密历史恢复。
+7. 删除 OpenAI API Key，确认在途生成被取消、每日授权立即撤销但报告历史保留；执行彻底删除，确认 API Key、`advisor-history.enc`、独立报告密钥、每日授权、北京时间设置和最近 30 天执行日志均删除且不会被晚到任务重建。
 8. 退出并重新打开，确认其余本地加密数据仍可读取。
 
 只有签名、公证、stapling、Gatekeeper 和上述 smoke test 均有当次发行证据时，才可勾选商业发布门禁。

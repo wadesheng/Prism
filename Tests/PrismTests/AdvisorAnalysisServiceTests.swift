@@ -575,7 +575,7 @@ struct AdvisorAnalysisServiceTests {
         )
 
         _ = try await service.generate()
-        _ = try await service.generate()
+        _ = try await service.generate(origin: .automatic)
         let page = try await service.historyPage(offset: 0, limit: 50)
 
         #expect(page.totalCount == 2)
@@ -584,6 +584,9 @@ struct AdvisorAnalysisServiceTests {
             "advisor-history:d1000000-0000-0000-0000-000000000001",
         ])
         #expect(page.reports[0].semanticInputDigest == page.reports[1].semanticInputDigest)
+        #expect(page.reports[0].semanticInputChanged == false)
+        #expect(page.reports[1].semanticInputChanged == nil)
+        #expect(page.reports.map(\.origin) == [.automatic, .manual])
         #expect(try await service.historyRecord(id: page.reports[0].id)?.id == page.reports[0].id)
         #expect(await provider.callCount == 2)
     }

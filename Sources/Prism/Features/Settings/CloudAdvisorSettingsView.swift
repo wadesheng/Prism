@@ -9,12 +9,15 @@ enum AdvisorKeyDraftPolicy {
 
 struct CloudAdvisorSettingsView: View {
     let controller: AdvisorAnalysisController?
+    let hasCompletedOnboarding: Bool
     let initializationFailureMessage: String?
     let isPreparing: Bool
     let retryInitialization: () async -> Void
 
     @State private var apiKeyDraft = ""
     @State private var isKeyOperationInFlight = false
+    @State private var hasViewedLatestPreview = false
+    @State private var showsAutomaticConfirmation = false
 
     var body: some View {
         Form {
@@ -84,7 +87,7 @@ struct CloudAdvisorSettingsView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 Label(
-                    "最新报告仅在当前 Mac 加密保存，不同步到其他设备。",
+                    "完整报告历史仅在当前 Mac 加密保存，不同步到其他设备。",
                     systemImage: "lock.doc"
                 )
                 .font(.callout)
@@ -97,6 +100,77 @@ struct CloudAdvisorSettingsView: View {
                 Text("Prism 使用结构化模板约束响应，并在本地进行安全校验与确定性渲染。")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
+            }
+
+            Section("每日自动分析") {
+                LabeledContent("状态") {
+                    Label(
+                        dailyPreferences?.isEnabled == true ? "已开启" : "已关闭",
+                        systemImage: dailyPreferences?.isEnabled == true
+                            ? "checkmark.circle.fill" : "pause.circle"
+                    )
+                    .foregroundStyle(dailyPreferences?.isEnabled == true ? .green : .secondary)
+                }
+
+                HStack {
+                    Picker("北京时间", selection: scheduleHourBinding) {
+                        ForEach(0..<24, id: \.self) { hour in
+                            Text(String(format: "%02d 时", hour)).tag(hour)
+                        }
+                    }
+                    Picker("分钟", selection: scheduleMinuteBinding) {
+                        ForEach([0, 15, 30, 45], id: \.self) { minute in
+                            Text(String(format: "%02d 分", minute)).tag(minute)
+                        }
+                    }
+                    Spacer()
+                }
+                .disabled(controller == nil)
+
+                Button(hasViewedLatestPreview ? "已查看最新发送预览" : "查看最新发送预览") {
+                    Task {
+                        hasViewedLatestPreview = await controller?.refreshPreview() == true
+                    }
+                }
+                .disabled(controller?.keyStatus != .configured)
+
+                if hasViewedLatestPreview {
+                    let scope = AdvisorInputDisclosurePresentation()
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(scope.valueDisclosure)
+                        Text(scope.releaseBoundaryDisclosure)
+                        Text("最新预览：将发送 \(controller?.analysisPreview.newsItemCount ?? 0) 条合格资讯事实；其余字段仅限下列固定组。")
+                            .fontWeight(.semibold)
+                        Text(scope.groups.map(\.title).joined(separator: " · "))
+                        Text(scope.privacyText)
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                }
+
+                HStack {
+                    if dailyPreferences?.isEnabled == true {
+                        Button("关闭每日自动分析", role: .destructive) {
+                            controller?.disableDailyAnalysis()
+                        }
+                    } else {
+                        Button("开启每日自动分析") {
+                            showsAutomaticConfirmation = true
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!canEnableDailyAnalysis)
+                    }
+                    Spacer()
+                }
+
+                if !canEnableDailyAnalysis, dailyPreferences?.isEnabled != true {
+                    Text(dailyEnablementRequirements)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Text("仅在 Prism 运行且处于活动状态时按北京时间执行；错过时只补当天一次。自动请求失败不重试，也不发送 macOS 通知。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             if controller == nil {
@@ -131,6 +205,27 @@ struct CloudAdvisorSettingsView: View {
         .onDisappear {
             apiKeyDraft = AdvisorKeyDraftPolicy.clearedOnDisappear(apiKeyDraft)
         }
+        .confirmationDialog(
+            "确认开启每日自动分析？",
+            isPresented: $showsAutomaticConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("确认自动发送并承担 API 费用") {
+                do {
+                    try controller?.enableDailyAnalysis(
+                        hasCompletedOnboarding: hasCompletedOnboarding,
+                        hasViewedLatestPreview: hasViewedLatestPreview,
+                        confirmsAutomaticSendingAndBilling: true
+                    )
+                    controller?.startDailyScheduling()
+                } catch {
+                    controller?.disableDailyAnalysis()
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("Prism 将每天自动向 OpenAI 发送刚刚预览的脱敏结构化财务数据和合格资讯事实。API 用量与费用由你的 OpenAI 账户承担。")
+        }
     }
 
     private var canSave: Bool {
@@ -144,6 +239,50 @@ struct CloudAdvisorSettingsView: View {
         controller?.keyStatus == .configured
             && controller?.connectionStatus != .testing
             && controller?.generationStatus != .generating
+    }
+
+    private var dailyPreferences: AdvisorDailyAnalysisPreferences? {
+        controller?.dailyAnalysisPreferences
+    }
+
+    private var canEnableDailyAnalysis: Bool {
+        hasCompletedOnboarding
+            && controller?.keyStatus == .configured
+            && controller?.connectionStatus == .succeeded
+            && hasViewedLatestPreview
+    }
+
+    private var dailyEnablementRequirements: String {
+        var requirements: [String] = []
+        if !hasCompletedOnboarding { requirements.append("完成首次引导") }
+        if controller?.keyStatus != .configured { requirements.append("配置 API Key") }
+        if controller?.connectionStatus != .succeeded { requirements.append("成功测试连接") }
+        if !hasViewedLatestPreview { requirements.append("查看最新发送预览") }
+        return "开启前需要：\(requirements.joined(separator: "、"))。"
+    }
+
+    private var scheduleHourBinding: Binding<Int> {
+        Binding(
+            get: { dailyPreferences?.schedule.hour ?? 8 },
+            set: { hour in
+                try? controller?.setDailySchedule(
+                    hour: hour,
+                    minute: dailyPreferences?.schedule.minute ?? 0
+                )
+            }
+        )
+    }
+
+    private var scheduleMinuteBinding: Binding<Int> {
+        Binding(
+            get: { dailyPreferences?.schedule.minute ?? 0 },
+            set: { minute in
+                try? controller?.setDailySchedule(
+                    hour: dailyPreferences?.schedule.hour ?? 8,
+                    minute: minute
+                )
+            }
+        )
     }
 
     private var keyStatusText: String {

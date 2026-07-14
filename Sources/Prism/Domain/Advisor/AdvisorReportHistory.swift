@@ -123,6 +123,7 @@ public struct AdvisorReportHistorySummary: Codable, Equatable, Sendable, Identif
     let sourceLedgerRevision: Int
     let exactInputDigest: String
     let semanticInputDigest: String?
+    let semanticInputChanged: Bool?
 
     init(
         id: String,
@@ -132,7 +133,8 @@ public struct AdvisorReportHistorySummary: Codable, Equatable, Sendable, Identif
         newsItemCount: Int,
         sourceLedgerRevision: Int,
         exactInputDigest: String,
-        semanticInputDigest: String?
+        semanticInputDigest: String?,
+        semanticInputChanged: Bool? = nil
     ) throws {
         guard Self.isHistoryID(id),
               BusinessDateValidator.isSupportedUTCInstant(generatedAt),
@@ -152,6 +154,7 @@ public struct AdvisorReportHistorySummary: Codable, Equatable, Sendable, Identif
         self.sourceLedgerRevision = sourceLedgerRevision
         self.exactInputDigest = exactInputDigest
         self.semanticInputDigest = semanticInputDigest
+        self.semanticInputChanged = semanticInputChanged
     }
 
     static func historyID(_ uuid: UUID) -> String {
@@ -167,7 +170,7 @@ public struct AdvisorReportHistorySummary: Codable, Equatable, Sendable, Identif
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case id, generatedAt, origin, modelID, newsItemCount, sourceLedgerRevision
-        case exactInputDigest, semanticInputDigest
+        case exactInputDigest, semanticInputDigest, semanticInputChanged
     }
 
     public init(from decoder: Decoder) throws {
@@ -188,6 +191,10 @@ public struct AdvisorReportHistorySummary: Codable, Equatable, Sendable, Identif
             semanticInputDigest: values.decodeIfPresent(
                 String.self,
                 forKey: .semanticInputDigest
+            ),
+            semanticInputChanged: values.decodeIfPresent(
+                Bool.self,
+                forKey: .semanticInputChanged
             )
         )
     }
@@ -203,6 +210,8 @@ public struct AdvisorReportHistorySummary: Codable, Equatable, Sendable, Identif
         try values.encode(exactInputDigest, forKey: .exactInputDigest)
         try values.encodeIfPresent(semanticInputDigest, forKey: .semanticInputDigest)
         if semanticInputDigest == nil { try values.encodeNil(forKey: .semanticInputDigest) }
+        try values.encodeIfPresent(semanticInputChanged, forKey: .semanticInputChanged)
+        if semanticInputChanged == nil { try values.encodeNil(forKey: .semanticInputChanged) }
     }
 }
 
@@ -214,6 +223,7 @@ public struct AdvisorReportHistoryRecord: Codable, Equatable, Sendable, Identifi
     let origin: AdvisorReportOrigin
     let exactInputDigest: String
     let semanticInputDigest: String?
+    let semanticInputChanged: Bool?
     let legacyReportID: String?
     let storedReport: StoredLatestAdvisorReport
     let presentation: AdvisorReportPresentation?
@@ -223,7 +233,8 @@ public struct AdvisorReportHistoryRecord: Codable, Equatable, Sendable, Identifi
         id: UUID,
         origin: AdvisorReportOrigin,
         report: AdvisorReport,
-        input: AdvisorAnalysisInput
+        input: AdvisorAnalysisInput,
+        semanticInputChanged: Bool? = nil
     ) throws {
         guard report.audit.inputDigest == input.canonicalDigest else {
             throw AdvisorReportHistoryError.invalidField("history.exactInputDigest")
@@ -240,13 +251,15 @@ public struct AdvisorReportHistoryRecord: Codable, Equatable, Sendable, Identifi
             newsItemCount: report.newsEvidence.count,
             sourceLedgerRevision: report.sourceLedgerRevision,
             exactInputDigest: input.canonicalDigest,
-            semanticInputDigest: semanticInputDigest
+            semanticInputDigest: semanticInputDigest,
+            semanticInputChanged: semanticInputChanged
         )
         self.schemaVersion = Self.currentSchemaVersion
         self.id = historyID
         self.origin = origin
         exactInputDigest = input.canonicalDigest
         self.semanticInputDigest = semanticInputDigest
+        self.semanticInputChanged = semanticInputChanged
         legacyReportID = nil
         storedReport = stored
         self.presentation = presentation
@@ -275,13 +288,15 @@ public struct AdvisorReportHistoryRecord: Codable, Equatable, Sendable, Identifi
             newsItemCount: newsCount,
             sourceLedgerRevision: storedReport.metadata.sourceLedgerRevision,
             exactInputDigest: storedReport.metadata.inputDigest,
-            semanticInputDigest: nil
+            semanticInputDigest: nil,
+            semanticInputChanged: nil
         )
         schemaVersion = Self.currentSchemaVersion
         id = historyID
         origin = .manual
         exactInputDigest = storedReport.metadata.inputDigest
         semanticInputDigest = nil
+        semanticInputChanged = nil
         legacyReportID = legacyID
         self.storedReport = storedReport
         presentation = AdvisorReportPresentation(report: archivedReport)
@@ -312,6 +327,7 @@ public struct AdvisorReportHistoryRecord: Codable, Equatable, Sendable, Identifi
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case schemaVersion, id, origin, exactInputDigest, semanticInputDigest
+        case semanticInputChanged
         case legacyReportID, storedReport, presentation, summary
     }
 
@@ -322,6 +338,8 @@ public struct AdvisorReportHistoryRecord: Codable, Equatable, Sendable, Identifi
         try values.encode(origin, forKey: .origin)
         try values.encode(exactInputDigest, forKey: .exactInputDigest)
         try values.encode(semanticInputDigest, forKey: .semanticInputDigest)
+        try values.encodeIfPresent(semanticInputChanged, forKey: .semanticInputChanged)
+        if semanticInputChanged == nil { try values.encodeNil(forKey: .semanticInputChanged) }
         try values.encodeIfPresent(legacyReportID, forKey: .legacyReportID)
         if legacyReportID == nil { try values.encodeNil(forKey: .legacyReportID) }
         try values.encode(storedReport, forKey: .storedReport)
@@ -342,6 +360,10 @@ public struct AdvisorReportHistoryRecord: Codable, Equatable, Sendable, Identifi
         let origin = try values.decode(AdvisorReportOrigin.self, forKey: .origin)
         let exact = try values.decode(String.self, forKey: .exactInputDigest)
         let semantic = try values.decodeIfPresent(String.self, forKey: .semanticInputDigest)
+        let semanticChanged = try values.decodeIfPresent(
+            Bool.self,
+            forKey: .semanticInputChanged
+        )
         let legacy = try values.decodeIfPresent(String.self, forKey: .legacyReportID)
         let stored = try values.decode(StoredLatestAdvisorReport.self, forKey: .storedReport)
         let presentation = try values.decodeIfPresent(
@@ -357,6 +379,7 @@ public struct AdvisorReportHistoryRecord: Codable, Equatable, Sendable, Identifi
               summary.id == id, summary.origin == origin,
               summary.exactInputDigest == exact,
               summary.semanticInputDigest == semantic,
+              summary.semanticInputChanged == semanticChanged,
               summary.generatedAt == stored.metadata.generatedAt,
               summary.sourceLedgerRevision == stored.metadata.sourceLedgerRevision,
               summary.modelID == stored.audit.responseModelID,
@@ -368,6 +391,7 @@ public struct AdvisorReportHistoryRecord: Codable, Equatable, Sendable, Identifi
         self.origin = origin
         exactInputDigest = exact
         semanticInputDigest = semantic
+        semanticInputChanged = semanticChanged
         legacyReportID = legacy
         storedReport = stored
         self.presentation = presentation

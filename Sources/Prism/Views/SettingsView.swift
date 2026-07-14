@@ -20,6 +20,7 @@ struct SettingsView: View {
 
             CloudAdvisorSettingsView(
                 controller: context.advisorController,
+                hasCompletedOnboarding: preferences.hasCompletedOnboarding,
                 initializationFailureMessage: context.advisorFailureMessage,
                 isPreparing: context.isPreparingAdvisor,
                 retryInitialization: { await context.prepareAdvisor() }

@@ -72,7 +72,7 @@ Release 的 metadata 阶段先检查版本、tag 与既有 Release。重复 vers
 
 ## OpenAI BYOK 云端顾问 MVP 门禁
 
-当前 Beta 已实现 OpenAI Responses API-only 的手动财务顾问：独立 Keychain API Key、固定 `gpt-5.6-terra`、严格 Structured Outputs Candidate、本地确定性模板渲染、匿名 Account 聚合证据、生成时本地 Account/Institution 名称快照、容量 1 的当前 Mac 加密报告、基础错误状态、设置页与分析页。没有 Ollama、本地模型、每日自动顾问生成或资讯联合分析。
+当前 Beta 已实现 OpenAI Responses API-only 的手动与显式授权每日财务顾问：独立 Keychain API Key、固定 `gpt-5.6-terra`、严格 Structured Outputs Candidate、本地确定性模板渲染、匿名 Account 聚合证据、合格 Daily Brief 事实联合分析、完整加密报告历史、版本化授权、北京时间应用内调度和最近 30 天最小执行日志。没有 Ollama、本地模型、常驻后台进程、系统定时任务或自动重试。
 
 | 类别 | 要求 |
 | --- | --- |
@@ -83,8 +83,8 @@ Release 的 metadata 阶段先检查版本、tag 与既有 Release。重复 vers
 | Provider request | 固定 `https://api.openai.com/v1/responses`、`openai.responses` / `gpt-5.6-terra`；请求必须含 `store:false`、`background:false`、`stream:false`、空 `tools`、medium reasoning 和 strict JSON Schema，且拒绝全部重定向、资讯 ID 非空和超过 64 KiB 输入/请求 |
 | Provider response | 最多 128 KiB；重复键、未知 envelope、非 JSON、非 completed、refusal/incomplete、多 message、非空工具/previous response、模型不匹配或 Candidate 不合法全部 fail closed；日志和 UI 不暴露原始正文、response ID 或密钥 |
 | Local publication | Candidate 只能选择闭集模板和当前输入中的受信 ID；所有中文显示文本与数值在本地确定性渲染。Account 模板使用 renderer v2；已发布 renderer v1 的 23 项 literal 与组件 ID golden 保持冻结并可恢复旧报告。Account/Institution 名称仅在本地按不透明证据 ID 解析，并随最终报告保存生成时不可变快照；后续改名不得回写旧报告。无 Account 或覆盖不足时必须显式降级，不得编造账户洞察。生成前后重检同一账本修订和输入摘要，只有验证后报告可发布 |
-| Encrypted latest | `advisor-latest.enc` 只保存最近一份最终报告与恢复元数据，独立 ChaChaPoly 密钥；不保存 Candidate、输入、请求/响应正文，不进入账本、备份或 JSON/CSV 导出。恢复必须按当前账本重建精确输入再授权；损坏、旧输入和未知版本 fail closed |
-| Manual lifecycle | 只允许用户手动生成；同一运行时 single-flight。Key 删除取消在途生成但保留最近报告；彻底删除取消并等待任务后删除报告文件、报告密钥和 OpenAI Key，且不得被晚到任务重建 |
+| Encrypted history | `advisor-history.enc` 保存最多 5,000 份不可编辑、可明确删除的最终报告，使用独立密钥且绝不自动淘汰；不保存失败 Candidate、原始输入或请求/响应正文。完整历史进入口令保护备份与版本化 JSON，单份可导出 Markdown/HTML，但不进入 CSV。损坏、重放、未知版本和容量越界 fail closed |
+| Advisor lifecycle | 手动与自动请求共用 single-flight；自动准备、资讯刷新和 POST 期间禁止并发手动请求。Key 删除取消在途生成、撤销每日授权但保留报告历史；彻底删除取消并等待任务后删除报告历史、报告密钥、OpenAI Key、授权、时间设置和执行日志，且不得被晚到任务重建 |
 | Data controls truth | `store:false` 必须在请求和 UI/文档披露中一致；不得声称 OpenAI 的所有数据保留都被关闭，OpenAI 滥用监控和组织策略仍可能适用 |
 | Confidence | `maximumAllowedConfidence = min(completeness, freshness, consistency)`。完整/部分/降级完整性上限为 0.8/0.6/0.35；关键缺估值或汇率、过期估值、正常新鲜度上限为 0.35/0.5/0.8；无缺口、计算不可用或缺压力测试、其他缺口的一致性上限为 0.8/0.5/0.6。验证后的报告置信度不得超过该上限 |
 
@@ -117,7 +117,7 @@ swift test --filter AdvisorAnalysisPresentationTests
 - [x] 最终独立隐私与安全审查 READY：202 项测试、23 个套件，零 Critical / Important。
 - [x] 最终独立代码质量审查 READY：60 项测试、5 个套件，零 Critical / Important。
 
-本批没有更新截图证据。用户已同意个人 Beta 先按日志和自动化验证、后续发现 UI 问题再反馈；浅色/深色/提高对比度截图以及完整键盘交互仍是开放的商业发布门禁。VoiceOver 明确不在范围内。三路 READY 只代表本批产品范围、隐私安全和代码质量审查没有 Critical / Important，不代表法律或商业发布验收。当前实现是可日常使用的个人 Beta MVP，不是商业发布完成声明；完整历史/导出、每日自动生成、资讯联合分析、高级负债预测、法律定稿、Developer ID、公证与商业发布验收继续延后。
+本批没有更新截图证据。用户已同意个人 Beta 先按日志和自动化验证、后续发现 UI 问题再反馈；浅色/深色/提高对比度截图以及完整键盘交互仍是开放的商业发布门禁。VoiceOver 明确不在范围内。三路 READY 只代表本批产品范围、隐私安全和代码质量审查没有 Critical / Important，不代表法律或商业发布验收。当前实现是可日常使用的个人 Beta，不是商业发布完成声明；法律定稿、Developer ID、公证与商业发布验收继续延后。
 
 ## 工作区工具栏搜索门禁
 

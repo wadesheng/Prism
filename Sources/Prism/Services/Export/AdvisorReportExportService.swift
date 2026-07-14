@@ -51,6 +51,7 @@ struct AdvisorReportHistoryExportRecord: Codable, Equatable, Sendable {
     let origin: AdvisorReportOrigin
     let exactInputDigest: String
     let semanticInputDigest: String?
+    let semanticInputChanged: Bool?
     let legacyReportID: String?
     let summary: AdvisorReportHistorySummary
     let presentation: AdvisorReportPresentation
@@ -69,6 +70,7 @@ struct AdvisorReportHistoryExportRecord: Codable, Equatable, Sendable {
         origin = record.origin
         exactInputDigest = record.exactInputDigest
         semanticInputDigest = record.semanticInputDigest
+        semanticInputChanged = record.semanticInputChanged
         legacyReportID = record.legacyReportID
         summary = record.summary
         self.presentation = presentation
@@ -77,6 +79,7 @@ struct AdvisorReportHistoryExportRecord: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case schemaVersion, id, origin, exactInputDigest, semanticInputDigest
+        case semanticInputChanged
         case legacyReportID, summary, presentation, report
     }
 
@@ -88,6 +91,8 @@ struct AdvisorReportHistoryExportRecord: Codable, Equatable, Sendable {
         try values.encode(exactInputDigest, forKey: .exactInputDigest)
         try values.encodeIfPresent(semanticInputDigest, forKey: .semanticInputDigest)
         if semanticInputDigest == nil { try values.encodeNil(forKey: .semanticInputDigest) }
+        try values.encodeIfPresent(semanticInputChanged, forKey: .semanticInputChanged)
+        if semanticInputChanged == nil { try values.encodeNil(forKey: .semanticInputChanged) }
         try values.encodeIfPresent(legacyReportID, forKey: .legacyReportID)
         if legacyReportID == nil { try values.encodeNil(forKey: .legacyReportID) }
         try values.encode(summary, forKey: .summary)
@@ -107,6 +112,10 @@ struct AdvisorReportHistoryExportRecord: Codable, Equatable, Sendable {
         let origin = try values.decode(AdvisorReportOrigin.self, forKey: .origin)
         let exact = try values.decode(String.self, forKey: .exactInputDigest)
         let semantic = try values.decodeIfPresent(String.self, forKey: .semanticInputDigest)
+        let semanticChanged = try values.decodeIfPresent(
+            Bool.self,
+            forKey: .semanticInputChanged
+        )
         let legacy = try values.decodeIfPresent(String.self, forKey: .legacyReportID)
         let summary = try values.decode(AdvisorReportHistorySummary.self, forKey: .summary)
         let presentation = try values.decode(
@@ -118,6 +127,7 @@ struct AdvisorReportHistoryExportRecord: Codable, Equatable, Sendable {
               summary.id == id, summary.origin == origin,
               summary.exactInputDigest == exact,
               summary.semanticInputDigest == semantic,
+              summary.semanticInputChanged == semanticChanged,
               AdvisorReportValidation.isSHA256(exact),
               semantic == nil || AdvisorReportValidation.isSHA256(semantic!),
               legacy == nil || AdvisorReportValidation.isStableID(legacy!),
@@ -129,6 +139,7 @@ struct AdvisorReportHistoryExportRecord: Codable, Equatable, Sendable {
         self.origin = origin
         exactInputDigest = exact
         semanticInputDigest = semantic
+        semanticInputChanged = semanticChanged
         legacyReportID = legacy
         self.summary = summary
         self.presentation = presentation
@@ -322,6 +333,7 @@ struct AdvisorReportExportService: Sendable {
             "- 来源账本修订：\(record.summary.sourceLedgerRevision)",
             "- 精确输入摘要：\(record.exactInputDigest)",
             "- 语义输入摘要：\(record.semanticInputDigest ?? "迁移报告未记录")",
+            "- 语义输入变化：\(semanticChangeText(record.semanticInputChanged))",
             "- \(escapeMarkdown(presentation.confidenceText))",
             "- \(escapeMarkdown(presentation.modelText))",
             "",
@@ -399,6 +411,7 @@ struct AdvisorReportExportService: Sendable {
               <dt>置信度</dt><dd>\(htmlEscape(presentation.confidenceText))</dd>
               <dt>精确输入摘要</dt><dd><code>\(record.exactInputDigest)</code></dd>
               <dt>语义输入摘要</dt><dd><code>\(record.semanticInputDigest ?? "迁移报告未记录")</code></dd>
+              <dt>语义输入变化</dt><dd>\(htmlEscape(semanticChangeText(record.semanticInputChanged)))</dd>
             </dl>
           </section>
         </main>
@@ -494,6 +507,14 @@ struct AdvisorReportExportService: Sendable {
         switch origin {
         case .manual: "手动生成"
         case .automatic: "每日自动"
+        }
+    }
+
+    private func semanticChangeText(_ changed: Bool?) -> String {
+        switch changed {
+        case true: "相较上一份报告已变化"
+        case false: "相较上一份报告未变化"
+        case nil: "没有可比较的上一份语义摘要"
         }
     }
 

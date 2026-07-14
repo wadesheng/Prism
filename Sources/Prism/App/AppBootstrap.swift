@@ -402,10 +402,15 @@ enum AppBootstrap {
             clock: clock,
             timeZone: timeZone
         )
+        let dailyPreferences = AdvisorDailyAnalysisPreferences()
+        let dailyJournal = AdvisorDailyExecutionJournal(clock: clock)
         let controller = AdvisorAnalysisController(
             credentials: credentials,
             provider: provider,
-            service: service
+            service: service,
+            dailyPreferences: dailyPreferences,
+            dailyJournal: dailyJournal,
+            clock: clock
         )
         return AdvisorRuntime(
             credentials: credentials,
@@ -976,6 +981,9 @@ final class SharedAppContext {
             advisorPreparation = nil
             advisorRuntime = runtime
             advisorController = runtime.controller
+            runtime.controller.configureDailyBriefRefresh { [weak self] in
+                await self?.intelligenceController?.refresh()
+            }
             advisorFailureMessage = nil
             await runtime.controller.refreshKeyStatus()
             await runtime.controller.restoreLatest()
@@ -1110,6 +1118,9 @@ final class SharedAppContext {
             store = replacementStore
             advisorRuntime = replacementRuntime
             advisorController = replacementRuntime.controller
+            replacementRuntime.controller.configureDailyBriefRefresh { [weak self] in
+                await self?.intelligenceController?.refresh()
+            }
             advisorFailureMessage = nil
             await replacementRuntime.controller.refreshKeyStatus()
             await replacementRuntime.controller.restoreLatest()

@@ -4,7 +4,7 @@
 
 ## 1. 本地优先原则
 
-Prism 是 macOS 个人财务决策支持工具。应用不要求创建 Prism 账户，不包含广告、用户画像、远程遥测或自动崩溃上传，也不会自动发送财务分析请求。
+Prism 是 macOS 个人财务决策支持工具。应用不要求创建 Prism 账户，不包含广告、用户画像、远程遥测或自动崩溃上传；每日财务分析默认关闭，只有完成显式授权后才会自动发送。
 
 以下数据默认只保存在用户 Mac：
 
@@ -13,7 +13,7 @@ Prism 是 macOS 个人财务决策支持工具。应用不要求创建 Prism 账
 - 行动计划历史：包含用户确认的类别事实、手动任务状态和最多 24 次复盘记录，作为有界数据保存在加密财务账本中；
 - 行情缓存：`Application Support/Prism/market-cache.enc`，独立加密文件；
 - 持仓情报与简报：`Application Support/Prism/intelligence-cache.enc`，独立 ChaChaPoly 加密文件；
-- 最近一份云端顾问报告：`Application Support/Prism/advisor-latest.enc`，容量为 1 的独立 ChaChaPoly 加密文件；
+- 云端顾问报告历史：`Application Support/Prism/advisor-history.enc`，最多 5,000 份且不自动淘汰的独立加密存储；
 - 本地诊断历史：`Application Support/Prism/diagnostics.enc`，独立 ChaChaPoly 加密文件；只含固定事件码、结果、失败分类、时间和版本，最多保留最近 100 条；
 - 设置：macOS `UserDefaults` 中的非秘密偏好。
 - 提醒：从本地账本即时推导，不建立云端提醒账户；可选系统通知只包含待复核事项数量。
@@ -35,7 +35,7 @@ Prism 不接受审核目录之外的 RSS/Atom 端点，不发现局域网新闻�
 
 ## 3. 财务分析与提醒
 
-当前资讯功能只生成并展示确定性事实简报，不调用模型，也不把资讯内容或资讯 ID 加入首版顾问请求。云端财务分析仅在用户主动选择“生成分析”时连接 OpenAI Responses API；不存在每日自动顾问生成、资讯触发或后台调度。
+资讯功能先在本地生成并展示确定性事实简报。云端财务分析可在用户手动请求时运行；用户也可在完成引导、成功测试 API Key、查看最新发送预览并确认自付 API 费用后，显式开启每日自动分析。自动分析只复用北京时间当天 Daily Brief 中经过许可复核的有界事实；资讯刷新失败不阻止纯财务报告。它只在 Prism 运行且处于活动状态时调度，不创建常驻后台进程或系统定时任务，不自动重试，也不发送系统通知。授权、北京时间设置和最近 30 天最小执行状态仅保存在当前 Mac，不进入备份或可读导出；删除 API Key 会撤销授权。
 
 用户自备 OpenAI API Key，并负责其 OpenAI 账户产生的用量与费用。当前固定请求 Provider/模型为 `openai.responses` / `gpt-5.6-terra`。Prism 向 OpenAI 发送以下结构化字段及其对应的脱敏数值、日期、布尔值和枚举状态，不只是项目数量：
 

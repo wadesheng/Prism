@@ -97,7 +97,12 @@ private struct BootstrapView: View {
                 advisorController: context.advisorController,
                 advisorFailureMessage: context.advisorFailureMessage,
                 isPreparingAdvisor: context.isPreparingAdvisor,
-                retryAdvisor: { await context.prepareAdvisor() },
+                retryAdvisor: {
+                    await context.prepareAdvisor()
+                    if scenePhase == .active {
+                        context.advisorController?.startDailyScheduling()
+                    }
+                },
                 reminderPreferences: reminderPreferences,
                 reminderNotificationController: reminderNotificationController
             )
@@ -137,6 +142,7 @@ private struct BootstrapView: View {
                     if scenePhase == .active {
                         context.marketDataController?.startScheduling()
                         context.intelligenceController?.startScheduling()
+                        context.advisorController?.startDailyScheduling()
                     }
                 }
             }
@@ -144,13 +150,16 @@ private struct BootstrapView: View {
                 if phase == .active {
                     context.marketDataController?.startScheduling()
                     context.intelligenceController?.startScheduling()
+                    context.advisorController?.startDailyScheduling()
                 } else {
                     Task {
                         await context.marketDataController?.stopScheduling()
                         await context.intelligenceController?.stopScheduling()
+                        await context.advisorController?.stopDailyScheduling()
                         if scenePhase == .active {
                             context.marketDataController?.startScheduling()
                             context.intelligenceController?.startScheduling()
+                            context.advisorController?.startDailyScheduling()
                         }
                     }
                 }
@@ -220,6 +229,7 @@ private struct BootstrapView: View {
         if scenePhase == .active {
             context.marketDataController?.startScheduling()
             context.intelligenceController?.startScheduling()
+            context.advisorController?.startDailyScheduling()
         }
     }
 }

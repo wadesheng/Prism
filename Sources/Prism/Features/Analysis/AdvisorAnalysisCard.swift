@@ -20,7 +20,7 @@ struct AdvisorAnalysisCard: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Label("OpenAI 财务分析", systemImage: "wand.and.stars")
                         .font(.title3.weight(.semibold))
-                    Text("手动生成 · 结构化校验 · 本地确定性展示")
+                    Text("手动请求与每日任务 · 结构化校验 · 本地确定性展示")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -48,6 +48,8 @@ struct AdvisorAnalysisCard: View {
                     .foregroundStyle(.secondary)
             }
 
+            dailyAutomationStatus
+
             phaseContent(presentation)
 
             if let controller {
@@ -72,6 +74,73 @@ struct AdvisorAnalysisCard: View {
         .analysisSurface()
         .task(id: ledgerSnapshot.revision) {
             await controller?.refreshPreview()
+        }
+    }
+
+    @ViewBuilder private var dailyAutomationStatus: some View {
+        if let controller, controller.dailyAnalysisPreferences?.isEnabled == true {
+            let record = controller.dailyExecutionStatus
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: dailyStatusSymbol(record?.status))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("每日自动分析 · \(dailyStatusTitle(record?.status))")
+                        .font(.callout.weight(.semibold))
+                    Text(dailyStatusDetail(record))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if record?.status == .failed {
+                    Button("手动重试") { runManualGeneration() }
+                    .disabled(controller.generationStatus == .generating)
+                }
+            }
+            .padding(10)
+            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 9))
+        }
+    }
+
+    private func dailyStatusTitle(_ status: AdvisorDailyExecutionStatus?) -> String {
+        switch status {
+        case .waiting, nil: "等待执行"
+        case .running: "生成中"
+        case .completed: "已完成"
+        case .skipped: "已跳过"
+        case .failed: "失败"
+        }
+    }
+
+    private func dailyStatusSymbol(_ status: AdvisorDailyExecutionStatus?) -> String {
+        switch status {
+        case .waiting, nil: "clock"
+        case .running: "arrow.triangle.2.circlepath"
+        case .completed: "checkmark.circle.fill"
+        case .skipped: "forward.end.circle"
+        case .failed: "exclamationmark.triangle.fill"
+        }
+    }
+
+    private func dailyStatusDetail(_ record: AdvisorDailyExecutionRecord?) -> String {
+        guard let record else { return "等待北京时间计划时点；不会追补过去日期。" }
+        switch record.status {
+        case .waiting: return "等待北京时间计划时点；不会追补过去日期。"
+        case .running: return "正在执行当天唯一一次请求。"
+        case .completed: return record.origin == .manual
+            ? "今天的手动报告已满足每日任务。" : "今天的自动报告已保存到历史。"
+        case .skipped: return "今天已有成功的手动报告，因此未发送自动请求。"
+        case .failed:
+            let reason = switch record.errorCode {
+            case .credentialUnavailable: "API Key 不可用"
+            case .providerUnavailable: "OpenAI 或网络暂时不可用"
+            case .storageUnavailable: "本地执行状态或报告历史不可用"
+            case .cancelled: "当天请求已取消"
+            case .interrupted: "上次运行在完成前中断"
+            case .invalidResponse: "响应未通过完整性或安全校验"
+            case .authorizationUnavailable: "每日自动分析授权不可用"
+            case .manualReportCompleted: "当天已有手动报告"
+            case nil: "原因未记录"
+            }
+            return "\(reason)。今天不会自动重试；如需再次发送，请明确选择手动重试。"
         }
     }
 
@@ -144,7 +213,7 @@ struct AdvisorAnalysisCard: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 Button(primaryTitle) {
-                    Task { await controller?.generate() }
+                    runManualGeneration()
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
@@ -254,6 +323,10 @@ struct AdvisorAnalysisCard: View {
         Button("取消生成", role: .cancel) {
             Task { await controller?.cancelGeneration() }
         }
+    }
+
+    private func runManualGeneration() {
+        Task { await controller?.generate() }
     }
 
     private func statusBanner(_ text: String, symbol: String, color: Color) -> some View {

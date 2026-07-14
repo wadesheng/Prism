@@ -160,7 +160,7 @@ struct CloudAdvisorUISourceShapeTests {
         return try String(contentsOf: root.appending(path: path), encoding: .utf8)
     }
 
-    @Test("Recursive source gates allow one manual generation and no advisor UI mutations")
+    @Test("Recursive source gates keep automatic scheduling in the controller and UI mutations guarded")
     func recursiveSourceGates() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -194,7 +194,9 @@ struct CloudAdvisorUISourceShapeTests {
         let cardSource = try source(
             "Sources/Prism/Features/Analysis/AdvisorAnalysisCard.swift"
         )
-        #expect(AdvisorSourceGate.cardGenerationIsManualOnly(cardSource))
+        #expect(cardSource.contains("Button(\"手动重试\") { runManualGeneration() }"))
+        #expect(cardSource.contains("Button(primaryTitle)"))
+        #expect(!cardSource.contains(".task { await controller?.generate()"))
 
         let confirmationFiles = try files.compactMap { file -> String? in
             let text = try String(contentsOf: file, encoding: .utf8)

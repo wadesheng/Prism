@@ -45,6 +45,7 @@ public struct AdvisorAnalysisPreview: Equatable, Sendable {
 
 public protocol AdvisorAnalysisServicing: Sendable {
     func generate() async throws -> AdvisorReport
+    func generate(origin: AdvisorReportOrigin) async throws -> AdvisorReport
     func restoreLatest() async throws -> AdvisorRestoreResult
     func cancel() async
     func shutdown() async
@@ -64,6 +65,10 @@ public protocol AdvisorAnalysisServicing: Sendable {
 }
 
 public extension AdvisorAnalysisServicing {
+    func generate(origin: AdvisorReportOrigin) async throws -> AdvisorReport {
+        try await generate()
+    }
+
     func preview() async throws -> AdvisorAnalysisPreview {
         AdvisorAnalysisPreview(newsItemCount: 0, newsCoverage: .noBrief)
     }
@@ -246,6 +251,10 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
     }
 
     public func generate() async throws -> AdvisorReport {
+        try await generate(origin: .manual)
+    }
+
+    public func generate(origin: AdvisorReportOrigin) async throws -> AdvisorReport {
         guard !isShutdown else { throw AdvisorAnalysisServiceError.cancelled }
         let generation: Generation
         if let activeGeneration {
@@ -270,6 +279,7 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
                     newsEvidenceLoader: newsEvidenceLoader,
                     generatedAt: generatedAt,
                     timeZone: timeZone,
+                    origin: origin,
                     historyIDGenerator: historyIDGenerator
                 )
             }
@@ -447,6 +457,7 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
         newsEvidenceLoader: any AdvisorNewsEvidenceLoading,
         generatedAt: Date,
         timeZone: TimeZone,
+        origin: AdvisorReportOrigin,
         historyIDGenerator: @Sendable () -> UUID
     ) async throws -> AdvisorReport {
         try Task.checkCancellation()
@@ -560,11 +571,17 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
         do {
             storedReport = try StoredLatestAdvisorReport(report: report)
             if let historyRepository {
+                let semanticDigest = try input.semanticDigest()
+                let previousSemanticDigest = try await historyRepository.latest()?
+                    .semanticInputDigest
                 let record = try AdvisorReportHistoryRecord(
                     id: historyIDGenerator(),
-                    origin: .manual,
+                    origin: origin,
                     report: report,
-                    input: input
+                    input: input,
+                    semanticInputChanged: previousSemanticDigest.map {
+                        $0 != semanticDigest
+                    }
                 )
                 try await historyRepository.append(record)
                 historyRecord = record

@@ -53,9 +53,9 @@
 
 ### OpenAI BYOK 云端顾问 MVP 当前批次
 
-当前实现采用 OpenAI Responses API-only，固定 `openai.responses` / `gpt-5.6-terra`。用户自备 API Key 并承担其 OpenAI 账户费用；Key 使用独立 Data Protection Keychain 项目，仅留当前 Mac。只在用户手动操作时生成，不存在每日自动顾问调度或资讯联合分析。
+当前实现采用 OpenAI Responses API-only，固定 `openai.responses` / `gpt-5.6-terra`。用户自备 API Key 并承担其 OpenAI 账户费用；Key 使用独立 Data Protection Keychain 项目，仅留当前 Mac。除手动生成外，用户可在完成版本化显式授权后开启仅限 Prism 活动期间的北京时间每日调度；自动任务先尝试刷新 Daily Brief，失败时降级为纯财务报告，不创建后台进程、不自动重试或发送系统通知。
 
-发送输入的完整字段路径、类型、允许匿名 metric ID、禁止字段、`store:false` 边界与信任链见 `docs/TESTING.md` 和应用内可展开披露。UI 明确会发送相应脱敏值类别，但不展示本次请求的当前 exact 数值预览。请求拒绝全部重定向，云端 Candidate 只能选择闭集模板与受信证据 ID；中文展示文本和数值由本地确定性渲染。最近一份验证后报告容量为 1，以独立密钥加密保存在 `advisor-latest.enc`，不进入备份或导出。
+发送输入的完整字段路径、类型、允许匿名 metric ID、禁止字段、`store:false` 边界与信任链见 `docs/TESTING.md` 和应用内可展开披露。UI 明确会发送相应脱敏值类别，但不展示本次请求的当前 exact 数值预览。请求拒绝全部重定向，云端 Candidate 只能选择闭集模板与受信证据 ID；中文展示文本和数值由本地确定性渲染。所有验证后报告以独立密钥加密保存在 `advisor-history.enc`，最多 5,000 份且不自动淘汰；完整历史进入协调加密备份，只有用户明确导出时才产生未加密 Markdown、HTML 或 JSON 副本。
 
 - [x] Tasks 1–8 已完成并分别提交：结构化信任链、本地模型移除、Keychain、严格 Responses Provider、加密最新报告、生成/恢复 actor、生命周期/彻底删除、设置与分析 UI。
 - [x] 当前云端 MVP Debug 全量：958 项测试、107 个套件、零失败。
@@ -107,4 +107,4 @@
 
 ## 当前结论
 
-**已完成 OpenAI BYOK 手动顾问的个人 Beta MVP 实现、当前树自动化收口和三路独立审查，但未达到商业发布放行状态。** Debug、Release、ASan、TSan 均为 958 项/107 套件零失败；性能门、本地 arm64 包、严格 ad-hoc codesign，以及 `--verify` 的 build/launch/`pgrep` 均通过。产品范围、隐私安全和代码质量审查均 READY 且无 Critical / Important；这不等于法律或商业发布批准。另记录一次非自动化、配置相关的手工日志 smoke，不把它描述为脚本门禁。截图按用户决定跳过。完整历史/导出、每日自动生成、资讯联合分析、Account 模型、高级负债预测、发行日来源与 OpenAI 条款复核、法律审阅、Developer ID、notarization/stapling 和干净 Mac 验收仍开放或延后；所有商业发布门禁完成前不得描述为可商业发布。
+**已完成 OpenAI BYOK 顾问个人 Beta、完整历史/导出、资讯联合分析、Account 模型与每日自动分析实现，但未达到商业发布放行状态。** 历史测试数字仅代表当时基线；本轮变更以后续测试记录为准。产品功能完成不等于法律或商业发布批准。截图按用户决定跳过；发行日来源与 OpenAI 条款复核、法律审阅、Developer ID、notarization/stapling 和干净 Mac 验收仍开放，所有商业发布门禁完成前不得描述为可商业发布。
