@@ -13,6 +13,7 @@ FILTERS=(
   "PrismBackupServiceTests.productionPerformance"
   "PhaseDIntelligenceBenchmarkTests"
   "AccountTransferBenchmarkTests"
+  "AdvisorReportHistoryBenchmarkTests"
 )
 
 for filter in "${FILTERS[@]}"; do

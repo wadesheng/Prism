@@ -77,10 +77,10 @@ Release 的 metadata 阶段先检查版本、tag 与既有 Release。重复 vers
 | 类别 | 要求 |
 | --- | --- |
 | Privacy projection | `AdvisorInputBuilder` 只能投影稳定聚合事实。Account 只允许活跃/机构/空账户计数、未归属占比、Type/Purpose 聚合占比、最大 Account/Institution 占比及不透明证据 ID、具备用户目标与完整证据时的 Cash Above Target 聚合，以及估值/汇率覆盖；缺失可选证据时保持缺失并记录 data gap，不伪造指标、提案、Account 洞察或资讯引用。依 ADR 0022 保留 Possible Duplicate Pair 的静态白名单；当前活跃账户名称唯一约束使该条件不可达，因此 Builder 暂不产出恒为 0 的事实 |
-| Complete disclosure | UI 必须披露完整字段路径、字段值类型和允许的匿名 metric ID，并明确请求会发送这些字段对应的脱敏数值、日期、布尔值和枚举状态，而不只是项目数量。UI 不承诺、也不展示本次请求的当前 exact 数值预览。覆盖范围包括根版本/修订/公式/币种/日期/摘要/字段清单，66 个基础财务指标、Account 静态指标与不透明证据 ID 模式、类别配置字段、匿名目标字段、确定性提案引用字段，以及数据缺口、空资讯数组和置信上限。字段路径、指标 ID、Builder allowlist 与 UI 列表必须来自同一个 `AdvisorAnalysisInputDisclosure` 注册表，禁止维护会漂移的第二份 UI 清单 |
+| Complete disclosure | UI 必须披露完整字段路径、字段值类型和允许的匿名 metric ID，并明确请求会发送这些字段对应的脱敏数值、日期、布尔值和枚举状态，而不只是项目数量。UI 不承诺、也不展示本次请求的当前 exact 数值预览。覆盖范围包括根版本/修订/公式/币种/日期/摘要/字段清单，基础财务指标、Account 静态指标与不透明证据 ID 模式、类别配置字段、匿名目标字段、确定性提案引用字段、数据缺口、Cloud-Eligible News 最小事实和置信上限。字段路径、指标 ID、Builder allowlist 与 UI 列表必须来自同一个 `AdvisorAnalysisInputDisclosure` 注册表，禁止维护会漂移的第二份 UI 清单 |
 | Forbidden fields | 规范输入和最终 HTTP 请求体的负面测试必须排除资产、负债、目标、Account 与 Institution 名称，金融账号，证券标识，估值来源/备注，汇率来源，内部 UUID，逐 Account 余额，Transfer 明细及原始/归一化金额，本地路径、API Key、Authorization header，以及 `portfolioInput`、`canonicalInput`、`entityID`、`instrumentIdentifier`、`orderedTransactions`、`allocationPolicyID`、`snapshot`、`portfolioAnalysis` 等内部结构名 |
 | Trust boundary | 根 `AdvisorAnalysisInput` 只有受信 `AdvisorInputBuilder` 持有内部构造授权，类型仅 `Encodable` 且不实现 `Decodable`，外部 JSON 因而不能构造或恢复受信根。Provider JSON 只能先严格解码为 `AdvisorReportCandidate`；候选的结构有效性不授予引用权限。只有以创建候选时的精确受信输入建立证据目录，并校验 revision、formula、input digest、metric/news/proposal 引用、置信度和独立请求/响应模型审计后，才能得到验证后的 `AdvisorReport`。从持久化解码时也必须重新对相同受信输入授权，候选或自洽伪造目录不能成为信任根 |
-| Provider request | 固定 `https://api.openai.com/v1/responses`、`openai.responses` / `gpt-5.6-terra`；请求必须含 `store:false`、`background:false`、`stream:false`、空 `tools`、medium reasoning 和 strict JSON Schema，且拒绝全部重定向、资讯 ID 非空和超过 64 KiB 输入/请求 |
+| Provider request | 固定 `https://api.openai.com/v1/responses`、`openai.responses` / `gpt-5.6-terra`；请求必须含 `store:false`、`background:false`、`stream:false`、空 `tools`、medium reasoning 和 strict JSON Schema，且拒绝全部重定向和超过 64 KiB 输入/请求。资讯只允许当天 Daily Brief 中同时满足云端处理、长期证据保留、导出署名三项权限的最小事实；URL、作者、正文、摘要、关系分数和未获准资讯必须排除 |
 | Provider response | 最多 128 KiB；重复键、未知 envelope、非 JSON、非 completed、refusal/incomplete、多 message、非空工具/previous response、模型不匹配或 Candidate 不合法全部 fail closed；日志和 UI 不暴露原始正文、response ID 或密钥 |
 | Local publication | Candidate 只能选择闭集模板和当前输入中的受信 ID；所有中文显示文本与数值在本地确定性渲染。Account 模板使用 renderer v2；已发布 renderer v1 的 23 项 literal 与组件 ID golden 保持冻结并可恢复旧报告。Account/Institution 名称仅在本地按不透明证据 ID 解析，并随最终报告保存生成时不可变快照；后续改名不得回写旧报告。无 Account 或覆盖不足时必须显式降级，不得编造账户洞察。生成前后重检同一账本修订和输入摘要，只有验证后报告可发布 |
 | Encrypted history | `advisor-history.enc` 保存最多 5,000 份不可编辑、可明确删除的最终报告，使用独立密钥且绝不自动淘汰；不保存失败 Candidate、原始输入或请求/响应正文。完整历史进入口令保护备份与版本化 JSON，单份可导出 Markdown/HTML，但不进入 CSV。损坏、重放、未知版本和容量越界 fail closed |
@@ -103,6 +103,25 @@ swift test --filter AdvisorAnalysisControllerTests
 swift test --filter AdvisorDailyAutomationTests
 swift test --filter AdvisorRuntimeLifecycleTests
 swift test --filter AdvisorAnalysisPresentationTests
+```
+
+## Issue #22 集成收口门禁
+
+本轮不重复实现前置 Issue 已完成的单项能力，而是用三个高层测试 seam 验证它们在真实边界上能够共同工作：
+
+| 高层 seam | 集成证据 |
+| --- | --- |
+| `AppStore` + `LedgerRepository` | Account/Institution/Transfer 的完整所有权链路、旧账本兼容、容量上限、CAS/原子失败、备份恢复和可读导出由 Account 生命周期、Transfer、数据所有权与最大负载测试共同覆盖 |
+| `AdvisorAnalysisController` + `AdvisorAnalysisService` | 匿名 Account 证据、Cloud-Eligible News 联合输入及资讯失败降级、严格 Candidate 验证、不可变历史、Markdown/HTML/版本化 JSON 导出由顾问输入、资讯证据、服务、历史仓库与导出测试共同覆盖 |
+| `AppBootstrap` + lifecycle | 首次打开新仓库时旧 `advisor-latest.enc` 成功迁移一次，损坏迁移失败关闭；显式授权、北京时间调度、排除后台/重试/通知、重启、协调备份恢复与彻底删除由启动和运行时生命周期测试共同覆盖 |
+
+隐私负面门必须证明云请求排除 Account/Institution 名称、金融账号、逐 Account 余额、Transfer 明细、资讯 URL/作者及未获准资讯。生产目录中任何资讯来源只要三项云许可未全部完成就保持禁用；文档门禁确保 README、隐私政策、EULA、来源合规记录和发布说明与代码同步。专项命令：
+
+```bash
+swift test --filter 'AccountDataOwnershipCapacityTests|AccountTransferBenchmarkTests'
+swift test --filter 'AdvisorAccountEvidenceTests|AdvisorNewsEvidenceBuilderTests|AdvisorAnalysisServiceTests|AdvisorReportExportTests'
+swift test --filter 'AppBootstrapTests|AdvisorDailyAutomationTests|AdvisorRuntimeLifecycleTests|DistributionArchitectureTests'
+swift test --filter AdvisorReportHistoryBenchmarkTests
 ```
 
 2026-07-13 云端顾问 MVP Tasks 1–8 收口时的历史树已完成 Debug、Release、Address Sanitizer 与 Thread Sanitizer 全量复跑：四者均为 **958 项测试、107 个套件、零失败**。五进程 Release 性能门、本地 arm64 包和严格 codesign 通过；`build_and_run.sh --verify` 只验证 build、launch 与 `pgrep`。随后另行完成一次有界的手工 `/usr/bin/log show` 观察，证据见 `docs/release/evidence/2026-07-13-openai-advisor-mvp-log-smoke.md`。Tasks 1–8 已分别完成 TDD、专项验证与独立审查并提交。该树早于治理与 Release 契约测试；`v0.1.0` 发布提交的最新全量远端基线是 **967 项测试、108 个套件、零失败**，见本页“GitHub Actions 远端验收”。
@@ -290,7 +309,7 @@ swift test --filter 'SettingsTests|AppStoreTests.onboardingConfigurationIsAtomic
 | Integrity | header 作为 associated data；口令错误、header/ciphertext/tag 任一篡改均不能得到 payload |
 | Import boundary | 只接受普通非符号链接文件，读取上限 64 MiB；解密后先展示摘要，显式确认前不可得到可恢复 snapshot |
 | Atomic restore | 导入 revision/timestamp 不成为本地 CAS 身份；恢复只生成 `current + 1`，保存失败、并发和溢出保持当前账本不变 |
-| Scope | 包含账本、汇率、分析输入、导入审计、周期报告历史和行动计划历史；不包含缓存、Provider API Key、资讯或应用偏好 |
+| Scope | 包含完整账本、Institution/Account/Asset 归属/Transfer、汇率、分析输入、导入审计、周期报告、行动计划和完整顾问报告历史；不包含缓存、本地诊断、Provider API Key、顾问自动化状态、资讯仓库或应用偏好 |
 | Valuation evidence | appraisal 方式、来源和备注必须经 seal/open/restore 精确保留；加密备份本体不得出现备注明文 |
 
 专项命令：
@@ -306,11 +325,11 @@ swift test --filter 'AppStoreTests.restore|AppStoreTests.concurrentRestore'
 
 | 类别 | 要求 |
 | --- | --- |
-| Complete JSON | 版本化 envelope、排序键、毫秒级 ISO 8601 时间；解码后必须与完整 `LedgerSnapshot` 相等 |
-| Complete CSV | 资产、全部估值和负债为表格行；`completeSnapshot.detailsJSON` 必须精确还原完整账本 |
+| Complete JSON | 版本化 envelope、排序键、毫秒级 ISO 8601 时间；解码后必须与完整 `LedgerSnapshot` 和顾问报告历史相等 |
+| Complete CSV | Institution、Account、Asset、全部估值、Transfer 和负债为表格行；`completeSnapshot.detailsJSON` 必须精确还原财务账本；顾问报告历史不进入 CSV |
 | Valuation evidence | JSON 解码及 CSV `completeSnapshot.detailsJSON` 解码后，估值方式、来源和备注必须精确保留 |
 | Spreadsheet safety | RFC 4180、UTF-8、CRLF；`= + - @` 及前导空白变体不得成为电子表格公式 |
-| Privacy | 只接受 `LedgerSnapshot` 输入；不得包含缓存、API Key、偏好或完整本地路径 |
+| Privacy | 只接受受信账本和已验证顾问历史输入；不得包含缓存、本地诊断、API Key、顾问自动化状态、偏好或完整本地路径 |
 | Product truth | 明确标示 JSON/CSV 为未加密明文，且不可替代 `.prismbackup` 恢复文件 |
 
 专项命令：
@@ -462,7 +481,7 @@ Phase B 固定负载：
 
 基准结果必须记录测试日期、硬件、Swift 版本、命令、中位延迟、最慢延迟和峰值内存，不只保留“通过”结论。当前基线将在下方表格中写入：
 
-正式性能门只有一个入口：`./script/run_performance_gates.sh`。脚本在内部固定设置 `PRISM_ASSERT_PERFORMANCE=1`，并用六个独立 Release 测试进程依次运行 Phase B、Phase C、资产导入、加密备份、Phase D 以及 Account/Transfer 基准；任一进程失败时脚本立即失败。不要用普通 `swift test` 结果代替该脚本。普通全量测试仍执行最大负载的功能正确性断言并打印观测值，但不使用会被其他并行套件污染的墙钟或进程生命周期 `ru_maxrss` 判定发布失败。
+正式性能门只有一个入口：`./script/run_performance_gates.sh`。脚本在内部固定设置 `PRISM_ASSERT_PERFORMANCE=1`，并用七个独立 Release 测试进程依次运行 Phase B、Phase C、资产导入、加密备份、Phase D、Account/Transfer，以及 5,000 份顾问报告历史分页/搜索基准；任一进程失败时脚本立即失败。不要用普通 `swift test` 结果代替该脚本。普通全量测试仍执行最大负载的功能正确性断言并打印观测值，但不使用会被其他并行套件污染的墙钟或进程生命周期 `ru_maxrss` 判定发布失败。
 
 | 日期 | 硬件 | 负载 | 延迟 | 峰值内存 | 命令 |
 | --- | --- | --- | --- | --- | --- |
@@ -493,8 +512,11 @@ Phase B 固定负载：
 | 2026-07-13 | M4 / 48 GB, arm64 macOS, Swift 6.3.3 | 云端顾问 MVP Tasks 1–8 收口时历史树；10k 资讯、50k 关系、365 份简报、500 条 RSS 与五次独立加密缓存往返，Release | 关系中位 1,723.100 ms、最慢 1,737.490 ms；简报中位 77.840 ms、最慢 79.903 ms；加密中位 310.041 ms、最慢 316.330 ms；保存中位 298.071 ms、最慢 303.781 ms；加载中位 11.967 ms、最慢 14.231 ms；冷加载 1,935.607 ms；RSS 中位 114.837 ms、最慢 116.089 ms | 独立进程 max RSS 469,254,144 bytes | `./script/run_performance_gates.sh` |
 
 | 2026-07-14 | M4 / 48 GB, arm64 macOS, Swift 6.3.3 | 100 个 Institution + 500 个 Account + 10,000 条 Transfer；构造账本、顾问 Account 证据与完整请求体、筛选历史、完整 JSON/CSV 导出、生产 600k PBKDF2 加密备份往返，Release | 920.713 ms；顾问请求 8,763 bytes；JSON 5,426,353 bytes；CSV 6,196,675 bytes；备份 4,368,096 bytes | 独立测试进程；本门不设内存阈值 | `PRISM_ASSERT_PERFORMANCE=1 swift test -c release --scratch-path .build-performance-tests --filter AccountTransferBenchmarkTests` |
+| 2026-07-14 | M4 / 48 GB, arm64 macOS, Swift 6.3.3 | 5,000 份完整加密顾问报告记录；整库替换、100 条首屏分页与命中全部记录的本地搜索，Release | 整库替换 2,186.873 ms；分页与搜索 426.410 ms | 独立测试进程；门限分别为 5,000 ms 与 1,000 ms | `./script/run_performance_gates.sh` |
 
 内存数据来自已缓存 Release 构建的第二次运行，避免把 Swift 编译器的峰值计入应用基准。首次含编译运行的引擎中位延迟为 22.172 ms，与缓存运行一致。
+
+2026-07-14 Issue #22 收口树通过七门正式脚本：Phase B、Phase C、资产导入、加密备份、Phase D、Account/Transfer 和 5,000 份顾问历史均在独立 Release 进程中通过；新增历史门使用上表实测值。
 
 Phase C 基准同样使用已缓存的 Release 测试包。刷新路径覆盖 Provider 分批、提案验证、AppStore 和加密 SQLite 原子写入；缓存路径覆盖生产 ChaChaPoly 密文、CAS、原子文件替换和解密加载。RSS 是对应独立测试进程的保守上界；`peak footprint` 和测试内部墙钟指标用于比较后续回归，不代表 Provider 网络延迟。
 

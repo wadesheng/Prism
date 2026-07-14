@@ -12,7 +12,9 @@
 
 ## 与云端顾问的隔离
 
-OpenAI Responses API 是用户手动启用的 BYOK 财务分析 Provider，不是资讯来源、替代 Feed 或网页抓取回退。当前 Beta 的云端顾问请求把 `officialNewsItemIDs` 固定为空，不发送资讯标题、摘要、链接、来源、正文或资讯关系，也不联合资讯生成顾问分析。资讯工作区只生成本地确定性事实简报；Ollama 与本地 narrative 路径已经移除。
+OpenAI Responses API 是用户显式启用的 BYOK 财务分析 Provider，不是资讯来源、替代 Feed 或网页抓取回退。Prism 用 Cloud-Eligible News 三项独立权限隔离本地展示与云端使用：来源必须分别获得云端处理、长期证据保留和导出署名许可，三项全部为 `true` 才能参与云端顾问。当前内置来源的三项权限全部为 `false`，所以生产请求保持纯财务分析；本地 Daily Brief、来源详情和原始链接仍按各自展示许可运行。
+
+将来的合格来源也只能从北京时间当天 Daily Brief 提供稳定资讯 ID、来源 ID、标题、发布时间和持仓关系类型。资讯 URL、作者、正文、原始摘要、条款 URL、关系分数和未获准资讯不会发送。联合分析先尝试资讯，但资讯刷新或证据加载失败不阻塞纯财务报告。引用 URL、作者与 Account 名称快照只在本地报告渲染、历史保存和用户主动导出中出现。
 
 顾问请求固定模型 `gpt-5.6-terra`，明确设置 `store:false` 并拒绝重定向；`store:false` 不能被描述为 OpenAI 关闭全部数据保留，仍需在商业发布前复核 OpenAI 当日条款、数据控制、滥用监控边界和面向付费产品的披露。
 
@@ -76,4 +78,5 @@ OpenAI Responses API 是用户手动启用的 BYOK 财务分析 Provider，不�
 - [ ] 所有启用描述与当日审核目录精确一致，且目录外描述仍在 DNS/HTTP 前被拒绝。
 - [ ] 所有启用来源通过 HTTPS、DNS/SSRF、2 MiB、重定向和 XML 安全契约测试。
 - [ ] 解锁主窗口完成来源署名、原始链接和条款链接视觉验收。
-- [ ] 确认顾问请求仍不包含任何资讯字段，且 OpenAI 当日条款、数据控制与 BYOK 费用披露已完成发行方复核。
+- [ ] 确认当前内置来源的 `cloudProcessing`、`longTermEvidenceRetention`、`exportAttribution` 仍全部为 `false`；如有来源拟启用，归档三项独立权利证据并复跑网络请求、历史保留和导出署名门禁。
+- [ ] 确认顾问请求只允许当天 Daily Brief 的最小 Cloud-Eligible News 字段，不包含 URL、作者、正文、摘要、条款 URL、关系分数或未获准资讯；OpenAI 当日条款、数据控制与 BYOK 费用披露已完成发行方复核。

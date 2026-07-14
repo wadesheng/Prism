@@ -23,7 +23,7 @@
 
 ## Release 实测
 
-下表是 2026-07-13 当前云端 MVP 最终树的性能证据；正式五进程 Release 性能脚本全部通过。
+下表是 2026-07-13 云端 MVP 历史树的 Phase D 性能证据；当时正式五进程 Release 性能脚本全部通过。当前发布入口已经扩展为七个独立 Release 性能门，新增 Account/Transfer 与 5,000 份顾问报告历史门；2026-07-14 Issue #22 收口树七门全部通过，最新值见 `docs/TESTING.md`。
 
 | 指标 | 中位数 | 最大值 | 门禁 |
 | --- | ---: | ---: | ---: |
@@ -36,7 +36,7 @@
 | 500 条 RSS 解析 | 114.837 ms | 116.089 ms | < 500 ms |
 | 进程最大常驻内存 | — | 469,254,144 bytes | < 512 MiB |
 
-同一次五进程脚本的其余门：Phase B 中位 22.918 ms、最大 23.724 ms；Phase C 应用中位 20.006 ms、最大 20.365 ms，加密中位 341.586 ms、最大 342.247 ms；CSV Import 预览 2,225.373 ms、应用 12.386 ms；Backup seal 90.666 ms、open 92.128 ms。全部通过各自门槛，完整表见 `docs/TESTING.md`。
+同一次历史五进程脚本的其余门：Phase B 中位 22.918 ms、最大 23.724 ms；Phase C 应用中位 20.006 ms、最大 20.365 ms，加密中位 341.586 ms、最大 342.247 ms；CSV Import 预览 2,225.373 ms、应用 12.386 ms；Backup seal 90.666 ms、open 92.128 ms。全部通过各自门槛，完整表见 `docs/TESTING.md`。
 
 热读取每次重新读取有界密文并计算 SHA-256；只有密文指纹与上次已认证内容一致时，才复用 actor 内的已验证状态。元数据被伪造也不能绕过密文变更检测。冷启动指标使用新建仓库实例，覆盖真实解密、JSON 解码和全部领域校验。保存路径使用 owner-only advisory lock 包住跨实例 CAS 读取、revision 检查和原子替换。
 
@@ -62,7 +62,7 @@
 - [x] 当前云端 MVP Release 全量：958 项测试、107 个套件、零失败。
 - [x] 当前最终树 Address Sanitizer：958 项/107 套件/零失败，无 sanitizer 报告。
 - [x] 当前最终树 Thread Sanitizer 最终复跑：958 项/107 套件/零失败，无 race 报告；此前文档中间态 3 个断言和 lock 取消时序 1 个失败均修复后再完整复跑。
-- [x] 当前最终树五进程 Release 性能门通过；Phase B/C、Import、Backup 与 Phase D 数值已记录。
+- [x] 云端 MVP 历史树五进程 Release 性能门通过；2026-07-14 Issue #22 收口树七门入口也已通过，新增 Account/Transfer 与 5,000 份顾问历史数值见 `docs/TESTING.md`。
 - [x] `package_release --local` 通过；Mach-O 64-bit arm64、`lipo` 仅 `arm64`，严格 codesign 有效并满足 designated requirement。该产物为 ad-hoc local，不是 Developer ID/notarized。
 - [x] `build_and_run.sh --verify` 的 build、launch 与 `pgrep` 通过；脚本不读取日志或断言 fault。
 - [x] 已记录 2026-07-13 单次手工 `/usr/bin/log show` 证据：在当次有界窗口观察到 `app_launched`、`ledger_opened`、`market_data_refreshed`、`daily_brief_generated` 为 succeeded，且未观察到 Prism 自有 fault。该观察依赖当时账本/配置，不是可重复脚本门禁。系统 AppIntents `com.apple.linkd.autoShortcut` Code 4097 为非阻断环境日志。见 `docs/release/evidence/2026-07-13-openai-advisor-mvp-log-smoke.md`。

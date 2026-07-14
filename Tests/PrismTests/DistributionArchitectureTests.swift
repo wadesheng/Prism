@@ -227,6 +227,7 @@ struct DistributionArchitectureTests {
             "PrismBackupServiceTests.productionPerformance",
             "PhaseDIntelligenceBenchmarkTests",
             "AccountTransferBenchmarkTests",
+            "AdvisorReportHistoryBenchmarkTests",
         ] {
             #expect(script.contains("\"\(filter)\""))
         }
@@ -346,6 +347,61 @@ struct DistributionArchitectureTests {
         #expect(compliance.contains("任意自定义 RSS/Atom 已从 Beta 移除"))
         #expect(compliance.contains("已认证的历史证据可能仍加密保留在本机"))
         #expect(compliance.contains("不会再被调度或请求"))
+    }
+
+    @Test("Release documents describe the integrated Account and Advisor capability boundary")
+    func integratedAccountAdvisorDocumentation() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        func document(_ path: String) throws -> String {
+            try String(contentsOf: root.appending(path: path), encoding: .utf8)
+        }
+        let readme = try document("README.md")
+        let privacy = try document("docs/legal/PRIVACY.md")
+        let eula = try document("docs/legal/EULA.md")
+        let compliance = try document("docs/compliance/intelligence-sources.md")
+        let testing = try document("docs/TESTING.md")
+        let releaseGate = try document("docs/release/phase-d-intelligence-gate.md")
+
+        for required in [
+            "500 个 Account", "10,000 条 Transfer", "advisor-history.enc",
+            "5,000 份", "每日自动顾问分析", "Markdown、HTML 和版本化 JSON",
+        ] {
+            #expect(readme.contains(required), "README missing: \(required)")
+        }
+        for stale in [
+            "容量 1", "最近云端顾问报告", "首版资讯 ID 固定为空",
+            "不存在每日自动顾问调度", "不联合资讯分析",
+        ] {
+            #expect(!readme.contains(stale), "README retains stale claim: \(stale)")
+        }
+
+        for required in [
+            "匿名 Account 聚合证据", "Account 与 Institution 名称",
+            "Transfer 明细", "资讯 URL、作者", "完整 Advisor Report History 随财务账本进入",
+            "单份顾问报告可分别导出为 Markdown 或 HTML",
+        ] {
+            #expect(privacy.contains(required), "Privacy draft missing: \(required)")
+        }
+        #expect(!privacy.contains("固定为空的资讯 ID 数组"))
+        #expect(!privacy.contains("最近云端顾问报告"))
+
+        for required in [
+            "每日自动顾问分析默认关闭", "完整顾问报告历史", "Cloud-Eligible News",
+            "当前内置来源全部保持禁用",
+        ] {
+            #expect(eula.contains(required), "EULA draft missing: \(required)")
+        }
+        #expect(!eula.contains("当前云端顾问仅允许用户手动请求"))
+        #expect(!eula.contains("最近一份顾问报告"))
+
+        #expect(compliance.contains("Cloud-Eligible News 三项独立权限"))
+        #expect(compliance.contains("当前内置来源的三项权限全部为 `false`"))
+        #expect(compliance.contains("云端处理、长期证据保留和导出署名"))
+        #expect(testing.contains("三个高层测试 seam"))
+        #expect(releaseGate.contains("七个独立 Release 性能门"))
     }
 
     @Test("Production sources contain no local-model entry point beyond exact preference cleanup keys")

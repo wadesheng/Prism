@@ -136,6 +136,51 @@ struct AppBootstrapTests {
         #expect(advisorHistory.path == "\(expectedDirectory)/advisor-history.enc")
     }
 
+    @Test("Opening the new Advisor runtime migrates the legacy latest report once")
+    @MainActor
+    func successfulLegacyAdvisorMigration() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("prism-successful-advisor-migration-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let legacyURL = AppBootstrap.advisorReportURL(applicationSupportURL: base)
+        let historyURL = AppBootstrap.advisorReportHistoryURL(applicationSupportURL: base)
+        let key = Data(repeating: 0x24, count: 32)
+        let legacyAnchor = InMemoryAdvisorReportEpochAnchor()
+        let historyAnchor = InMemoryAdvisorReportEpochAnchor()
+        let fixture = try latestAdvisorFixture()
+        let legacyRepository = try await EncryptedLatestAdvisorReportRepository.open(
+            storageDirectory: legacyURL.deletingLastPathComponent(),
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: legacyAnchor
+        )
+        _ = try await legacyRepository.save(fixture.1)
+
+        let runtime = try await AppBootstrap.makeAdvisorRuntime(
+            applicationSupportURL: base,
+            store: try makeStore(),
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: legacyAnchor,
+            historyEpochAnchor: historyAnchor
+        )
+        let history = try #require(runtime.historyRepository)
+        let migrated = try #require(await history.latest())
+        let expectedStored = try StoredLatestAdvisorReport(report: fixture.1)
+
+        #expect(try await history.count() == 1)
+        #expect(migrated.legacyReportID == fixture.1.id)
+        #expect(migrated.storedReport == expectedStored)
+        #expect(FileManager.default.fileExists(atPath: historyURL.path))
+        #expect(!FileManager.default.fileExists(atPath: legacyURL.path))
+
+        let reopened = try await AppBootstrap.makeAdvisorRuntime(
+            applicationSupportURL: base,
+            store: try makeStore(),
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            historyEpochAnchor: historyAnchor
+        )
+        #expect(try await reopened.historyRepository?.count() == 1)
+    }
+
     @Test("Corrupt legacy Advisor storage fails before creating an empty history")
     @MainActor
     func corruptLegacyDoesNotCreateHistory() async throws {

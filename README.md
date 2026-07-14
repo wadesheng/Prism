@@ -8,6 +8,7 @@ Prism 是一款面向 macOS 的本地优先个人财务分析、持仓情报与�
 
 - 首次启动解释本地存储与外部数据边界，并以一次账本修订保存报告币种与五维风险画像；
 - 手工记录存款、股票、基金、理财、债券、不动产等资产，以及负债、估值和交易历史；资产估值的方式、来源和可选备注均可编辑；
+- 在资产条目之上手工建立 Institution 与 Account 容器，按机构、账户类型、币种、用途和流动性查看资产；只支持现金资金 Transfer，并分别记录转出和转入金额；
 - 选择资产可查看完整的只读估值历史，包括日期、金额、方式、来源和备注；
 - 工具栏搜索覆盖资产、经审核的官方资讯、周期报告、财务目标和行动计划；
 - 多币种汇总、数据质量、盈亏、收益、风险、压力测试、资产配置与目标计划分析；
@@ -21,7 +22,8 @@ Prism 是一款面向 macOS 的本地优先个人财务分析、持仓情报与�
 - 本地提醒中心覆盖理财到期、保险续期、目标复核、应急金不足、配置越界和数据过期；可选 macOS 通知只显示待复核数量；
 - 可显式启用 macOS 登录项，让 Prism 在登录后运行并更新日报与提醒；
 - 经审核的官方来源、保留期与独立资讯缓存管理；Beta 不接受任意自定义 RSS/Atom 地址。
-- 使用个人 OpenAI API Key 手动生成脱敏财务顾问报告，经严格结构验证和本地确定性模板渲染后，仅在当前 Mac 加密保存最近一份。
+- 使用个人 OpenAI API Key 手动生成脱敏财务顾问报告；也可显式开启仅在应用活动期间运行的北京时间每日自动顾问分析；资讯失败不阻塞纯财务分析；
+- 在当前 Mac 的 `advisor-history.enc` 中完整保存最多 5,000 份不可编辑且绝不自动淘汰的顾问报告，支持搜索、备份、恢复，以及单份 Markdown、HTML 和版本化 JSON 历史导出。
 
 Prism 永远不提供银行或券商直连、自动交易、具体证券推荐、税务申报或家庭多成员协作。
 
@@ -33,20 +35,20 @@ Prism 永远不提供银行或券商直连、自动交易、具体证券推荐�
 
 ## 云端财务顾问状态
 
-当前 Beta 已实现 OpenAI Responses API-only 的手动财务顾问：在“设置 → 云分析”保存用户自己的 OpenAI API Key、测试连接；在“分析”页手动生成并查看报告。固定 Provider 为 `openai.responses`，固定模型为 `gpt-5.6-terra`。API 用量和费用计入用户自己的 OpenAI 账户；API Key 使用独立 Data Protection Keychain 项目，仅留在当前 Mac 且不通过 iCloud 同步。
+当前 Beta 已实现 OpenAI Responses API-only 财务顾问：在“设置 → 云分析”保存用户自己的 OpenAI API Key、测试连接；在“分析”页手动生成并查看报告。用户还可在完成版本化授权后显式开启每日自动顾问分析；该功能默认关闭，只在 Prism 活动期间按北京时间调度，不创建常驻后台进程或系统定时任务，不自动重试或发通知。固定 Provider 为 `openai.responses`，固定模型为 `gpt-5.6-terra`。API 用量和费用计入用户自己的 OpenAI 账户；API Key 使用独立 Data Protection Keychain 项目，仅留在当前 Mac 且不通过 iCloud 同步。
 
-发送内容是由受信 Builder 生成的脱敏结构化聚合输入：根版本/修订/公式/报告币种/生成时间/规范摘要/字段清单，66 个白名单匿名指标，类别配置，匿名目标，确定性类别计划引用，数据缺口和置信上限。首版资讯 ID 固定为空。Prism 不发送资产名称、证券代码、交易明细、账户信息、备注、本地路径、API Key 或其他凭据。完整发送结构可在应用的顾问说明中展开查看。
+发送内容是由受信 Builder 生成的脱敏结构化聚合输入：根版本/修订/公式/报告币种/生成时间/规范摘要/字段清单，白名单匿名指标，匿名 Account 聚合证据，类别配置，匿名目标，确定性类别计划引用，数据缺口、经过 Cloud-Eligible News 三项权限审核的最小资讯事实和置信上限。Prism 不发送资产、Account 或 Institution 名称、金融账号、证券代码、逐账户余额、Transfer 明细、备注、本地路径、API Key 或其他凭据；资讯 URL 与作者也只在本地渲染。当前内置资讯来源的三项云权限全部关闭，因此默认生成纯财务报告。完整发送结构可在应用的顾问说明中展开查看。
 
 请求明确设置 `store:false`、`background:false`、`stream:false` 和空工具列表，并拒绝全部重定向；这不等同于保证 OpenAI 的所有数据保留均关闭，仍适用 OpenAI 的滥用监控和组织数据策略。云端只返回严格结构化的模板/证据候选，全部中文文案和数值由 Prism 在本地确定性渲染并再次验证。
 
-最近一份验证后报告以容量 1 的独立加密文件 `Application Support/Prism/advisor-latest.enc` 保存在当前 Mac，不进入账本备份或 JSON/CSV 导出。生成只由用户手动触发，不存在每日自动顾问调度，也不联合资讯分析。本地模型、Ollama 和资讯 narrative 路径已移除；资讯只生成确定性事实简报。
+全部验证后报告以独立加密历史 `Application Support/Prism/advisor-history.enc` 保存在当前 Mac，最多 5,000 份且绝不自动淘汰；达到上限后拒绝新增。完整历史随账本进入协调加密备份及完整可读 JSON，不进入 CSV。单份报告可分别导出为未加密 Markdown 或无脚本、无外部资源的 HTML，完整历史可另行导出为版本化 JSON。首次打开新历史仓库时会把旧 `advisor-latest.enc` 自动迁移一次；损坏迁移失败关闭且保留旧文件。本地模型、Ollama 和资讯 narrative 路径已移除。
 
 ## 隐私与数据边界
 
 - 财务账本：`Application Support/Prism/prism.sqlite3`，本地加密 SQLite；
 - 行情缓存：`Application Support/Prism/market-cache.enc`，独立密钥；
 - 资讯缓存：`Application Support/Prism/intelligence-cache.enc`，独立密钥与 ChaChaPoly；
-- 最近云端顾问报告：`Application Support/Prism/advisor-latest.enc`，容量 1、独立密钥与 ChaChaPoly；
+- 云端顾问报告历史：`Application Support/Prism/advisor-history.enc`，最多 5,000 份、独立密钥与逐记录 ChaChaPoly；
 - 正式签名发行包的密钥保存在 macOS Data Protection Keychain 且不通过 iCloud 同步。
 
 数据来源许可记录见 [行情来源](docs/DATA_PROVIDER_LICENSES.md) 与 [资讯来源](docs/compliance/intelligence-sources.md)。
@@ -57,16 +59,16 @@ Prism 永远不提供银行或券商直连、自动交易、具体证券推荐�
 
 ## 加密备份
 
-在“设置 → 数据”中创建或恢复 `.prismbackup`。备份包含完整财务账本（含估值方式、来源和备注）、汇率、分析输入、导入审计、周期报告历史和行动计划历史，不包含可重建的行情/资讯缓存、最近云端顾问报告、Provider API Key 或应用偏好。口令至少 12 个 UTF-8 字节；Prism 不保存口令，遗失后无法恢复。恢复会先验证并显示摘要，只有再次确认后才创建一个新的本地账本修订。
+在“设置 → 数据”中创建或恢复 `.prismbackup`。备份包含完整财务账本（含 Institution、Account、Asset 归属、Transfer、估值方式、来源和备注）、汇率、分析输入、导入审计、周期报告历史、行动计划历史和完整顾问报告历史；不包含可重建的行情/资讯缓存、本地诊断、Provider API Key、顾问自动化授权/日程/执行日志或应用偏好。口令至少 12 个 UTF-8 字节；Prism 不保存口令，遗失后无法恢复。恢复会先验证并显示摘要，只有再次确认后才将账本与顾问历史整体替换，不自动合并。
 
 ## 可读账本导出
 
 “设置 → 数据 → 可读数据导出”提供两个不依赖 Prism 的数据所有权格式：
 
-- 完整 JSON：版本化、排序且带毫秒级 ISO 8601 时间，包含财务账本、估值方式/来源/备注、汇率、分析输入、导入历史、周期报告历史和行动计划历史；
-- 完整 CSV：包含便于电子表格查看的资产、全部估值和负债行，并在 `completeSnapshot` 行的 `detailsJSON` 字段中精确保留完整账本及估值方式、来源和备注。
+- 完整 JSON：版本化、排序且带毫秒级 ISO 8601 时间，包含财务账本、Institution、Account、Asset 归属、Transfer、估值方式/来源/备注、汇率、分析输入、导入历史、周期报告、行动计划和完整顾问报告历史；
+- 完整 CSV：包含便于电子表格查看的 Institution、Account、Asset、全部估值、Transfer 和负债行，并在 `completeSnapshot` 行的 `detailsJSON` 字段中精确保留完整财务账本；顾问报告历史不进入 CSV。
 
-两个格式都不包含行情/资讯缓存、最近云端顾问报告、Provider API Key 或应用偏好。它们是未加密明文文件，适合数据检查和迁移，但不能替代可恢复的加密 `.prismbackup`；请只保存到可信位置。CSV 使用 UTF-8、RFC 4180 和 CRLF，并对可能被电子表格解释为公式的文本添加安全前缀。
+两个格式都不包含行情/资讯缓存、本地诊断、Provider API Key、顾问自动化状态或应用偏好。它们是未加密明文文件，适合数据检查和迁移，但不能替代可恢复的加密 `.prismbackup`；请只保存到可信位置。CSV 使用 UTF-8、RFC 4180 和 CRLF，并对可能被电子表格解释为公式的文本添加安全前缀。
 
 ## 周期报告中心
 
@@ -119,7 +121,7 @@ swift test
 swift build -c release
 ```
 
-2026-07-13 当前云端 MVP 最终树的 Debug、Release、Address Sanitizer 与 Thread Sanitizer 均为 958 项测试、107 个套件、零失败；五进程性能门、本地 arm64-only ad-hoc 包和严格签名验证通过。`build_and_run.sh --verify` 只验证 build、launch 与 `pgrep`；另有一次配置相关的手工统一日志观察记录，不是自动化脚本门禁。截图按用户决定跳过；这些结果不等于 Developer ID、公证、法律或商业发布验收完成。
+当前发布门包含 100 个 Institution、500 个 Account、10,000 条 Transfer 和 5,000 份顾问报告历史的最大负载验证。可复现命令、最新实测和仍开放的人工门禁以 [测试与发布门禁](docs/TESTING.md) 为准；自动化通过不等于 Developer ID、公证、法律或商业发布验收完成。
 
 ## 运行
 
