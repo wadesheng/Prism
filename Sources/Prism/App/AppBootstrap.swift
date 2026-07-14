@@ -1100,22 +1100,27 @@ final class SharedAppContext {
                 from: payload.snapshot
             )
             var succeeded = restoredLedger
+            var replacedWholeState = false
             if restoredLedger {
                 do {
                     guard let history = replacementRuntime.historyRepository else {
                         throw AdvisorAnalysisServiceError.storageFailure
                     }
                     try await history.replaceAll(with: payload.advisorReportHistory)
+                    replacedWholeState = true
                 } catch AdvisorReportHistoryRepositoryError.committedStateUncertain {
                     // Both imported stores are committed. Keep them paired, but do not
                     // claim success until the epoch anchor can reconcile on a later read.
                     succeeded = false
+                    replacedWholeState = true
                 } catch {
                     succeeded = false
                     _ = await replacementStore.restoreLedger(from: originalSnapshot)
                 }
             }
-            await replacementRuntime.controller.resetDailyAutomationAfterRestore()
+            if replacedWholeState {
+                await replacementRuntime.controller.resetDailyAutomationForLedgerReplacement()
+            }
             store = replacementStore
             advisorRuntime = replacementRuntime
             advisorController = replacementRuntime.controller

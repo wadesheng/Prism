@@ -154,6 +154,30 @@ struct AdvisorDailyAutomationTests {
         #expect(!text.contains("response"))
     }
 
+    @Test("journal removes expired persisted records on restart without requiring a new attempt")
+    func journalPurgesExpiredStorageOnRestart() throws {
+        let defaults = isolatedDefaults()
+        let clock = MutableDailyClock(beijingDate("2026-06-01 12:00"))
+        let journal = AdvisorDailyExecutionJournal(defaults: defaults, clock: clock)
+        try journal.save(AdvisorDailyExecutionRecord(
+            beijingDay: "2026-06-01",
+            status: .failed,
+            attemptedAt: clock.now(),
+            origin: .automatic,
+            inputDigest: nil,
+            errorCode: .providerUnavailable
+        ))
+        clock.set(beijingDate("2026-07-01 12:00"))
+
+        let restarted = AdvisorDailyExecutionJournal(defaults: defaults, clock: clock)
+
+        #expect(restarted.records.isEmpty)
+        let encoded = try #require(defaults.data(
+            forKey: AdvisorDailyExecutionJournal.StorageKey.records
+        ))
+        #expect(!String(decoding: encoded, as: UTF8.self).contains("2026-06-01"))
+    }
+
     @Test("due automation refreshes news once, generates once, and deduplicates restarts")
     func automaticExecutionAndRestartDedupe() async throws {
         let defaults = isolatedDefaults()
@@ -211,6 +235,33 @@ struct AdvisorDailyAutomationTests {
         #expect(await service.origins == [.automatic])
         #expect(controller.dailyExecutionStatus?.status == .failed)
         #expect(controller.dailyExecutionStatus?.errorCode == .providerUnavailable)
+    }
+
+    @Test("an automatic request is never sent when its running journal record cannot persist")
+    func journalFailurePreventsAutomaticRequest() async throws {
+        let defaults = isolatedDefaults()
+        let preferences = AdvisorDailyAnalysisPreferences(defaults: defaults)
+        try enable(preferences)
+        let service = DailyAdvisorService(result: .success(try report()))
+        let journal = AdvisorDailyExecutionJournal(
+            defaults: defaults,
+            persistRecords: { _ in throw DailyJournalWriteFailure.expected }
+        )
+        let controller = AdvisorAnalysisController(
+            credentials: DailyCredentialStore(),
+            provider: DailyProvider(),
+            service: service,
+            dailyPreferences: preferences,
+            dailyJournal: journal,
+            clock: MutableDailyClock(beijingDate("2026-07-14 09:00"))
+        )
+        await controller.refreshKeyStatus()
+
+        await controller.evaluateDailyAutomation()
+
+        #expect(await service.origins.isEmpty)
+        #expect(controller.generationStatus == .failed(.secureStorage))
+        #expect(journal.records.isEmpty)
     }
 
     @Test("an interrupted sent request is repaired on restart and never resent that day")
@@ -514,6 +565,10 @@ private final class MutableDailyClock: AppClock, @unchecked Sendable {
     init(_ date: Date) { self.date = date }
     func now() -> Date { lock.withLock { date } }
     func set(_ value: Date) { lock.withLock { date = value } }
+}
+
+private enum DailyJournalWriteFailure: Error {
+    case expected
 }
 
 private final class DailyCredentialStore: OpenAIAdvisorCredentialManaging, @unchecked Sendable {

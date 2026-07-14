@@ -264,6 +264,77 @@ struct AdvisorRuntimeLifecycleTests {
         ) == nil)
     }
 
+    @Test("A failed runtime replacement preserves daily authorization and journal")
+    func failedRestorePreservesDailyAutomationState() async throws {
+        enum ExpectedFailure: Error { case runtimeUnavailable }
+        let domain = "AdvisorRuntimeLifecycleTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defaults.removePersistentDomain(forName: domain)
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let preferences = AdvisorDailyAnalysisPreferences(defaults: defaults)
+        try preferences.enable(
+            providerID: OpenAIAdvisorConfiguration.providerID,
+            disclosureVersion: AdvisorAutomaticAuthorization.currentDisclosureVersion,
+            privacyVersion: AdvisorAutomaticAuthorization.currentPrivacyVersion,
+            enabledAt: Date(timeIntervalSince1970: 100)
+        )
+        let journal = AdvisorDailyExecutionJournal(defaults: defaults)
+        let now = Date(timeIntervalSince1970: 1_784_022_400)
+        try journal.save(AdvisorDailyExecutionRecord(
+            beijingDay: AdvisorDailySchedule.default.beijingDay(at: now),
+            status: .failed,
+            attemptedAt: now,
+            origin: .automatic,
+            inputDigest: nil,
+            errorCode: .providerUnavailable
+        ))
+        let history = RuntimeHistoryRepository(records: [])
+        let credentials = RuntimeCredentialStore()
+        let provider = RuntimeAdvisorProvider()
+        let service = RuntimeAdvisorService()
+        let runtime = AppBootstrap.AdvisorRuntime(
+            credentials: credentials,
+            provider: provider,
+            historyRepository: history,
+            service: service,
+            controller: AdvisorAnalysisController(
+                credentials: credentials,
+                provider: provider,
+                service: service,
+                dailyPreferences: preferences,
+                dailyJournal: journal
+            )
+        )
+        var runtimeCreationCount = 0
+        let originalStore = try makeStore()
+        await originalStore.load()
+        let snapshot = try #require(originalStore.snapshot)
+        let ledgerRepository = InMemoryLedgerRepository(snapshot: snapshot)
+        let context = SharedAppContext(
+            makeStore: { AppStore(repository: ledgerRepository) },
+            makeAdvisorRuntime: { _ in
+                runtimeCreationCount += 1
+                guard runtimeCreationCount == 1 else {
+                    throw ExpectedFailure.runtimeUnavailable
+                }
+                return runtime
+            }
+        )
+        await context.retry()
+        await context.store?.load()
+        await context.prepareAdvisor()
+        let payload = PrismBackupPayload(
+            version: PrismBackupService.payloadVersion,
+            exportedAt: Date(timeIntervalSince1970: 1_800_000_000),
+            snapshot: snapshot,
+            advisorReportHistory: []
+        )
+
+        #expect(!(await context.restoreCoordinatedBackup(payload)))
+        #expect(preferences.isEnabled)
+        #expect(journal.records.count == 1)
+    }
+
     @Test("Coordinated backup waits for the validated in-flight report")
     func coordinatedBackupWaitsForHistoryCommit() async throws {
         let store = try makeStore()

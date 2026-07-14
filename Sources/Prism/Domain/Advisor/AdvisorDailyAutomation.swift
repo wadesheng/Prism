@@ -359,16 +359,27 @@ final class AdvisorDailyExecutionJournal {
     private(set) var records: [AdvisorDailyExecutionRecord]
     private let defaults: UserDefaults
     private let clock: any AppClock
+    private let persistRecords: (Data) throws -> Void
 
-    init(defaults: UserDefaults = .standard, clock: any AppClock = SystemAppClock()) {
+    init(
+        defaults: UserDefaults = .standard,
+        clock: any AppClock = SystemAppClock(),
+        persistRecords: ((Data) throws -> Void)? = nil
+    ) {
         self.defaults = defaults
         self.clock = clock
+        self.persistRecords = persistRecords ?? { data in
+            defaults.set(data, forKey: StorageKey.records)
+        }
         if let data = defaults.data(forKey: StorageKey.records),
            let restored = try? Self.decoder.decode(
                 [AdvisorDailyExecutionRecord].self,
                 from: data
            ) {
             records = Self.normalized(restored, referenceDate: clock.now())
+            if records != restored, let normalized = try? Self.encoder.encode(records) {
+                try? self.persistRecords(normalized)
+            }
         } else {
             records = []
             defaults.removeObject(forKey: StorageKey.records)
@@ -381,11 +392,15 @@ final class AdvisorDailyExecutionJournal {
     }
 
     func save(_ record: AdvisorDailyExecutionRecord) throws {
-        records.removeAll { $0.beijingDay == record.beijingDay }
-        records.append(record)
+        var updated = records
+        updated.removeAll { $0.beijingDay == record.beijingDay }
+        updated.append(record)
         let referenceDate = max(clock.now(), record.attemptedAt ?? clock.now())
-        records = Self.normalized(records, referenceDate: referenceDate)
-        do { defaults.set(try Self.encoder.encode(records), forKey: StorageKey.records) }
+        updated = Self.normalized(updated, referenceDate: referenceDate)
+        do {
+            try persistRecords(Self.encoder.encode(updated))
+            records = updated
+        }
         catch { throw AdvisorDailyAutomationError.storageFailure }
     }
 
@@ -409,7 +424,7 @@ final class AdvisorDailyExecutionJournal {
             )) ?? record
         }
         if changed, let data = try? Self.encoder.encode(records) {
-            defaults.set(data, forKey: StorageKey.records)
+            try? persistRecords(data)
         }
     }
 

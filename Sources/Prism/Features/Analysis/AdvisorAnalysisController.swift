@@ -244,7 +244,10 @@ final class AdvisorAnalysisController {
         } else {
             let id = makeOperationID()
             let service = service
-            recordDailyAttemptStarted(origin: origin)
+            guard recordDailyAttemptStarted(origin: origin) else {
+                generationStatus = .failed(.secureStorage)
+                return
+            }
             let task = Task { try await service.generate(origin: origin) }
             operation = Generation(id: id, origin: origin, task: task)
             generation = operation
@@ -340,7 +343,7 @@ final class AdvisorAnalysisController {
         await task?.value
     }
 
-    func resetDailyAutomationAfterRestore() async {
+    func resetDailyAutomationForLedgerReplacement() async {
         await stopDailyScheduling()
         dailyPreferences?.disable()
         dailyJournal?.clear()
@@ -424,7 +427,11 @@ final class AdvisorAnalysisController {
             return
         }
         isPreparingAutomaticAnalysis = true
-        recordDailyAttemptStarted(origin: .automatic)
+        guard recordDailyAttemptStarted(origin: .automatic) else {
+            isPreparingAutomaticAnalysis = false
+            generationStatus = .failed(.secureStorage)
+            return
+        }
         defer { isPreparingAutomaticAnalysis = false }
         await dailyBriefRefresh?()
         if Task.isCancelled {
@@ -450,9 +457,10 @@ final class AdvisorAnalysisController {
         return try await service.historyPage(query: query, offset: 0, limit: 1).reports.first
     }
 
-    private func recordDailyAttemptStarted(origin: AdvisorReportOrigin) {
-        guard dailyPreferences?.isEnabled == true,
-              let schedule = dailyPreferences?.schedule else { return }
+    private func recordDailyAttemptStarted(origin: AdvisorReportOrigin) -> Bool {
+        guard dailyPreferences?.isEnabled == true else { return true }
+        guard let schedule = dailyPreferences?.schedule,
+              dailyJournal != nil else { return false }
         let now = clock.now()
         let record = try? AdvisorDailyExecutionRecord(
             beijingDay: schedule.beijingDay(at: now),
@@ -462,7 +470,7 @@ final class AdvisorAnalysisController {
             inputDigest: nil,
             errorCode: nil
         )
-        saveDailyRecord(record)
+        return saveDailyRecord(record)
     }
 
     private func recordDailyAttemptCompleted(
@@ -513,13 +521,16 @@ final class AdvisorAnalysisController {
         ))
     }
 
-    private func saveDailyRecord(_ record: AdvisorDailyExecutionRecord?) {
-        guard let record, let dailyJournal else { return }
+    @discardableResult
+    private func saveDailyRecord(_ record: AdvisorDailyExecutionRecord?) -> Bool {
+        guard let record, let dailyJournal else { return false }
         do {
             try dailyJournal.save(record)
             dailyExecutionStatus = record
+            return true
         } catch {
             dailyExecutionStatus = nil
+            return false
         }
     }
 
