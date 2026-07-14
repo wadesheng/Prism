@@ -269,6 +269,7 @@ private struct SectionSearchModifier: ViewModifier {
 
     private var prompt: String {
         switch section {
+        case .assets: "搜索资产、账户或机构"
         case .intelligence: "搜索事件、来源或关联原因"
         case .reports: "搜索报告类型、期间或状态"
         case .plans: "搜索目标、计划、状态或类别"

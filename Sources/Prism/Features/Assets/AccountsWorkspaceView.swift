@@ -233,17 +233,17 @@ struct AccountsWorkspaceView: View {
             }
             .padding()
             Divider()
-            if accounts.isEmpty {
+            if accounts.isEmpty && matchingInstitutions.isEmpty {
                 ContentUnavailableView(
                     query.isEmpty ? "还没有账户" : "没有匹配的账户",
                     systemImage: "rectangle.stack",
                     description: Text(
                         query.isEmpty
                             ? "创建银行、证券或现金账户，再把资产归属到对应账户。"
-                            : "尝试其他账户名、类型或机构。"
+                            : "尝试其他账户名、类型、用途或机构。"
                     )
                 )
-            } else {
+            } else if !accounts.isEmpty {
                 HSplitView {
                     Table(accounts, selection: $selectedAccountID) {
                         TableColumn("账户", value: \.name)
