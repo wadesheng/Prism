@@ -99,6 +99,18 @@ struct CompleteLocalDataDeletionTests {
         let domain = "com.wadesheng.Prism.tests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: domain))
         defaults.set("secret", forKey: "ledger.preference")
+        defaults.set(
+            Data("authorization".utf8),
+            forKey: AdvisorDailyAnalysisPreferences.StorageKey.authorization
+        )
+        defaults.set(
+            480,
+            forKey: AdvisorDailyAnalysisPreferences.StorageKey.scheduleMinuteOfDay
+        )
+        defaults.set(
+            Data("journal".utf8),
+            forKey: AdvisorDailyExecutionJournal.StorageKey.records
+        )
         UserDefaults.standard.set("safe", forKey: domain)
         defer {
             defaults.removePersistentDomain(forName: domain)

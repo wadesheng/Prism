@@ -1115,6 +1115,7 @@ final class SharedAppContext {
                     _ = await replacementStore.restoreLedger(from: originalSnapshot)
                 }
             }
+            await replacementRuntime.controller.resetDailyAutomationAfterRestore()
             store = replacementStore
             advisorRuntime = replacementRuntime
             advisorController = replacementRuntime.controller

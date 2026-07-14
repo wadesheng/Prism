@@ -309,14 +309,12 @@ final class AdvisorAnalysisController {
 
     func disableDailyAnalysis() {
         dailyPreferences?.disable()
-        dailyScheduleTask?.cancel()
-        dailyScheduleTask = nil
+        cancelDailyScheduleTask()
     }
 
     func setDailySchedule(hour: Int, minute: Int) throws {
         try dailyPreferences?.setSchedule(hour: hour, minute: minute)
-        dailyScheduleTask?.cancel()
-        dailyScheduleTask = nil
+        cancelDailyScheduleTask()
         startDailyScheduling()
     }
 
@@ -338,8 +336,15 @@ final class AdvisorAnalysisController {
     }
 
     func stopDailyScheduling() async {
-        dailyScheduleTask?.cancel()
-        dailyScheduleTask = nil
+        let task = cancelDailyScheduleTask()
+        await task?.value
+    }
+
+    func resetDailyAutomationAfterRestore() async {
+        await stopDailyScheduling()
+        dailyPreferences?.disable()
+        dailyJournal?.clear()
+        dailyExecutionStatus = nil
     }
 
     func evaluateDailyAutomation() async {
@@ -602,8 +607,14 @@ final class AdvisorAnalysisController {
               !isCreatingBackup else {
             throw AdvisorAnalysisServiceError.cancelled
         }
+        let shouldResumeDailyScheduling = dailyScheduleTask != nil
         isCreatingBackup = true
-        defer { isCreatingBackup = false }
+        let dailyTask = cancelDailyScheduleTask()
+        defer {
+            isCreatingBackup = false
+            if shouldResumeDailyScheduling { startDailyScheduling() }
+        }
+        await dailyTask?.value
         if let active = generation {
             _ = await active.task.result
             while generation?.id == active.id {
@@ -760,7 +771,7 @@ final class AdvisorAnalysisController {
     }
 
     private func performShutdown() async {
-        await stopDailyScheduling()
+        let dailyTask = cancelDailyScheduleTask()
         await cancelConnectionTest()
         let restoreOperation = restore
         restore = nil
@@ -769,12 +780,21 @@ final class AdvisorAnalysisController {
         generation = nil
         operation?.task.cancel()
         await service.shutdown()
+        await dailyTask?.value
         if let operation { _ = await operation.task.result }
         if let restoreOperation { _ = await restoreOperation.task.result }
         await credentialMutationTail?.value
         credentialMutationTail = nil
         credentialMutationTailID = nil
         generationStatus = .idle
+    }
+
+    @discardableResult
+    private func cancelDailyScheduleTask() -> Task<Void, Never>? {
+        let task = dailyScheduleTask
+        dailyScheduleTask = nil
+        task?.cancel()
+        return task
     }
 
     static func userError(for error: Error) -> AdvisorUserError {

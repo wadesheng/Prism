@@ -184,6 +184,86 @@ struct AdvisorRuntimeLifecycleTests {
         #expect(await history.allRecords() == [importedRecord])
     }
 
+    @Test("Coordinated restore clears device-local daily authorization and execution journal")
+    func coordinatedRestoreClearsDailyAutomationState() async throws {
+        let domain = "AdvisorRuntimeLifecycleTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defaults.removePersistentDomain(forName: domain)
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let firstPreferences = AdvisorDailyAnalysisPreferences(defaults: defaults)
+        try firstPreferences.enable(
+            providerID: OpenAIAdvisorConfiguration.providerID,
+            disclosureVersion: AdvisorAutomaticAuthorization.currentDisclosureVersion,
+            privacyVersion: AdvisorAutomaticAuthorization.currentPrivacyVersion,
+            enabledAt: Date(timeIntervalSince1970: 100)
+        )
+        let firstJournal = AdvisorDailyExecutionJournal(defaults: defaults)
+        try firstJournal.save(AdvisorDailyExecutionRecord(
+            beijingDay: "2026-07-14",
+            status: .failed,
+            attemptedAt: Date(timeIntervalSince1970: 1_783_987_200),
+            origin: .automatic,
+            inputDigest: nil,
+            errorCode: .providerUnavailable
+        ))
+        let replacementPreferences = AdvisorDailyAnalysisPreferences(defaults: defaults)
+        let replacementJournal = AdvisorDailyExecutionJournal(defaults: defaults)
+        let history = RuntimeHistoryRepository(records: [])
+
+        func runtime(
+            preferences: AdvisorDailyAnalysisPreferences,
+            journal: AdvisorDailyExecutionJournal
+        ) -> AppBootstrap.AdvisorRuntime {
+            let credentials = RuntimeCredentialStore()
+            let provider = RuntimeAdvisorProvider()
+            let service = RuntimeAdvisorService()
+            return AppBootstrap.AdvisorRuntime(
+                credentials: credentials,
+                provider: provider,
+                historyRepository: history,
+                service: service,
+                controller: AdvisorAnalysisController(
+                    credentials: credentials,
+                    provider: provider,
+                    service: service,
+                    dailyPreferences: preferences,
+                    dailyJournal: journal
+                )
+            )
+        }
+        var runtimes = [
+            runtime(preferences: firstPreferences, journal: firstJournal),
+            runtime(preferences: replacementPreferences, journal: replacementJournal),
+        ]
+        let originalStore = try makeStore()
+        await originalStore.load()
+        let snapshot = try #require(originalStore.snapshot)
+        let ledgerRepository = InMemoryLedgerRepository(snapshot: snapshot)
+        let context = SharedAppContext(
+            makeStore: { AppStore(repository: ledgerRepository) },
+            makeAdvisorRuntime: { _ in runtimes.removeFirst() }
+        )
+        await context.retry()
+        await context.store?.load()
+        await context.prepareAdvisor()
+        let payload = PrismBackupPayload(
+            version: PrismBackupService.payloadVersion,
+            exportedAt: Date(timeIntervalSince1970: 1_800_000_000),
+            snapshot: snapshot,
+            advisorReportHistory: []
+        )
+
+        #expect(await context.restoreCoordinatedBackup(payload))
+        #expect(replacementPreferences.isEnabled == false)
+        #expect(replacementJournal.records.isEmpty)
+        #expect(defaults.data(
+            forKey: AdvisorDailyAnalysisPreferences.StorageKey.authorization
+        ) == nil)
+        #expect(defaults.data(
+            forKey: AdvisorDailyExecutionJournal.StorageKey.records
+        ) == nil)
+    }
+
     @Test("Coordinated backup waits for the validated in-flight report")
     func coordinatedBackupWaitsForHistoryCommit() async throws {
         let store = try makeStore()

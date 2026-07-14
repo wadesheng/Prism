@@ -343,10 +343,10 @@ struct AdvisorDailyExecutionRecord: Codable, Equatable, Sendable {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(beijingDay, forKey: .beijingDay)
         try values.encode(status, forKey: .status)
-        try values.encodeIfPresent(attemptedAt, forKey: .attemptedAt)
-        try values.encodeIfPresent(origin, forKey: .origin)
-        try values.encodeIfPresent(inputDigest, forKey: .inputDigest)
-        try values.encodeIfPresent(errorCode, forKey: .errorCode)
+        try values.encode(attemptedAt, forKey: .attemptedAt)
+        try values.encode(origin, forKey: .origin)
+        try values.encode(inputDigest, forKey: .inputDigest)
+        try values.encode(errorCode, forKey: .errorCode)
     }
 }
 

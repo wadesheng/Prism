@@ -84,7 +84,7 @@ Release 的 metadata 阶段先检查版本、tag 与既有 Release。重复 vers
 | Provider response | 最多 128 KiB；重复键、未知 envelope、非 JSON、非 completed、refusal/incomplete、多 message、非空工具/previous response、模型不匹配或 Candidate 不合法全部 fail closed；日志和 UI 不暴露原始正文、response ID 或密钥 |
 | Local publication | Candidate 只能选择闭集模板和当前输入中的受信 ID；所有中文显示文本与数值在本地确定性渲染。Account 模板使用 renderer v2；已发布 renderer v1 的 23 项 literal 与组件 ID golden 保持冻结并可恢复旧报告。Account/Institution 名称仅在本地按不透明证据 ID 解析，并随最终报告保存生成时不可变快照；后续改名不得回写旧报告。无 Account 或覆盖不足时必须显式降级，不得编造账户洞察。生成前后重检同一账本修订和输入摘要，只有验证后报告可发布 |
 | Encrypted history | `advisor-history.enc` 保存最多 5,000 份不可编辑、可明确删除的最终报告，使用独立密钥且绝不自动淘汰；不保存失败 Candidate、原始输入或请求/响应正文。完整历史进入口令保护备份与版本化 JSON，单份可导出 Markdown/HTML，但不进入 CSV。损坏、重放、未知版本和容量越界 fail closed |
-| Advisor lifecycle | 手动与自动请求共用 single-flight；自动准备、资讯刷新和 POST 期间禁止并发手动请求。Key 删除取消在途生成、撤销每日授权但保留报告历史；彻底删除取消并等待任务后删除报告历史、报告密钥、OpenAI Key、授权、时间设置和执行日志，且不得被晚到任务重建 |
+| Advisor lifecycle | 手动与自动请求共用 single-flight；自动准备、资讯刷新和 POST 期间禁止并发手动请求。请求发送前先持久化最小执行记录，崩溃重启、手动失败或删除当日报告均不得触发同日自动重发。备份取消并等待自动准备、等待已发请求完成后再取一致快照；整账恢复清除设备本地授权与执行日志并要求重新显式开启。Key 删除取消在途生成、撤销每日授权但保留报告历史；彻底删除取消并等待任务后删除报告历史、报告密钥、OpenAI Key、授权、时间设置和执行日志，且不得被晚到任务重建 |
 | Data controls truth | `store:false` 必须在请求和 UI/文档披露中一致；不得声称 OpenAI 的所有数据保留都被关闭，OpenAI 滥用监控和组织策略仍可能适用 |
 | Confidence | `maximumAllowedConfidence = min(completeness, freshness, consistency)`。完整/部分/降级完整性上限为 0.8/0.6/0.35；关键缺估值或汇率、过期估值、正常新鲜度上限为 0.35/0.5/0.8；无缺口、计算不可用或缺压力测试、其他缺口的一致性上限为 0.8/0.5/0.6。验证后的报告置信度不得超过该上限 |
 
@@ -100,6 +100,8 @@ swift test --filter OpenAIResponsesAdvisorProviderTests
 swift test --filter EncryptedLatestAdvisorReportRepositoryTests
 swift test --filter AdvisorAnalysisServiceTests
 swift test --filter AdvisorAnalysisControllerTests
+swift test --filter AdvisorDailyAutomationTests
+swift test --filter AdvisorRuntimeLifecycleTests
 swift test --filter AdvisorAnalysisPresentationTests
 ```
 

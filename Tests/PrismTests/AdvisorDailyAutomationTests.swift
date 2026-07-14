@@ -5,7 +5,7 @@ import Testing
 @Suite("Advisor daily automation")
 @MainActor
 struct AdvisorDailyAutomationTests {
-    @Test("authorization is off by default and fails closed when disclosure changes")
+    @Test("authorization fails closed when provider, disclosure, or privacy version changes")
     func authorizationVersioning() throws {
         let defaults = isolatedDefaults()
         let preferences = AdvisorDailyAnalysisPreferences(defaults: defaults)
@@ -25,6 +25,30 @@ struct AdvisorDailyAutomationTests {
         )
         #expect(changedDisclosure.isEnabled == false)
         #expect(defaults.data(forKey: AdvisorDailyAnalysisPreferences.StorageKey.authorization) == nil)
+
+        try preferences.enable(
+            providerID: OpenAIAdvisorConfiguration.providerID,
+            disclosureVersion: AdvisorAutomaticAuthorization.currentDisclosureVersion,
+            privacyVersion: AdvisorAutomaticAuthorization.currentPrivacyVersion,
+            enabledAt: Date(timeIntervalSince1970: 101)
+        )
+        let changedPrivacy = AdvisorDailyAnalysisPreferences(
+            defaults: defaults,
+            requiredPrivacyVersion: AdvisorAutomaticAuthorization.currentPrivacyVersion + 1
+        )
+        #expect(changedPrivacy.isEnabled == false)
+
+        try preferences.enable(
+            providerID: OpenAIAdvisorConfiguration.providerID,
+            disclosureVersion: AdvisorAutomaticAuthorization.currentDisclosureVersion,
+            privacyVersion: AdvisorAutomaticAuthorization.currentPrivacyVersion,
+            enabledAt: Date(timeIntervalSince1970: 102)
+        )
+        let changedProvider = AdvisorDailyAnalysisPreferences(
+            defaults: defaults,
+            providerID: "different-provider"
+        )
+        #expect(changedProvider.isEnabled == false)
     }
 
     @Test("controller requires onboarding, a tested key, viewed preview, and billing confirmation")
@@ -64,6 +88,9 @@ struct AdvisorDailyAutomationTests {
         )
         #expect(preferences.isEnabled)
         await controller.deleteKey()
+        #expect(preferences.isEnabled == false)
+        await controller.saveKey("replacement")
+        await controller.testConnection()
         #expect(preferences.isEnabled == false)
     }
 
@@ -186,6 +213,44 @@ struct AdvisorDailyAutomationTests {
         #expect(controller.dailyExecutionStatus?.errorCode == .providerUnavailable)
     }
 
+    @Test("an interrupted sent request is repaired on restart and never resent that day")
+    func interruptedRequestIsNotResent() async throws {
+        let defaults = isolatedDefaults()
+        let preferences = AdvisorDailyAnalysisPreferences(defaults: defaults)
+        try enable(preferences)
+        let clock = MutableDailyClock(beijingDate("2026-07-14 09:00"))
+        let journal = AdvisorDailyExecutionJournal(defaults: defaults, clock: clock)
+        try journal.save(AdvisorDailyExecutionRecord(
+            beijingDay: "2026-07-14",
+            status: .running,
+            attemptedAt: clock.now(),
+            origin: .automatic,
+            inputDigest: nil,
+            errorCode: nil
+        ))
+        #expect(journal.record(for: "2026-07-14")?.status == .running)
+        #expect(defaults.data(forKey: AdvisorDailyExecutionJournal.StorageKey.records) != nil)
+        let restartedJournal = AdvisorDailyExecutionJournal(defaults: defaults, clock: clock)
+        #expect(restartedJournal.record(for: "2026-07-14")?.status == .failed)
+        #expect(restartedJournal.record(for: "2026-07-14")?.errorCode == .interrupted)
+        let service = DailyAdvisorService(result: .success(try report()))
+        let controller = AdvisorAnalysisController(
+            credentials: DailyCredentialStore(),
+            provider: DailyProvider(),
+            service: service,
+            dailyPreferences: preferences,
+            dailyJournal: restartedJournal,
+            clock: clock
+        )
+        await controller.refreshKeyStatus()
+
+        await controller.evaluateDailyAutomation()
+
+        #expect(await service.origins.isEmpty)
+        #expect(controller.dailyExecutionStatus?.status == .failed)
+        #expect(controller.dailyExecutionStatus?.errorCode == .interrupted)
+    }
+
     @Test("a successful manual report satisfies the day and automatic run is skipped")
     func manualSatisfiesDailyRun() async throws {
         let defaults = isolatedDefaults()
@@ -272,6 +337,56 @@ struct AdvisorDailyAutomationTests {
         #expect(await service.origins == [.manual, .automatic])
     }
 
+    @Test("manual failure after the schedule consumes the day without an automatic retry")
+    func lateManualFailureConsumesSchedule() async throws {
+        let defaults = isolatedDefaults()
+        let preferences = AdvisorDailyAnalysisPreferences(defaults: defaults)
+        try enable(preferences)
+        let service = DailyAdvisorService(
+            result: .failure(AdvisorAnalysisServiceError.provider(.serviceUnavailable))
+        )
+        let controller = AdvisorAnalysisController(
+            credentials: DailyCredentialStore(),
+            provider: DailyProvider(),
+            service: service,
+            dailyPreferences: preferences,
+            dailyJournal: AdvisorDailyExecutionJournal(defaults: defaults),
+            clock: MutableDailyClock(beijingDate("2026-07-14 09:00"))
+        )
+        await controller.refreshKeyStatus()
+
+        await controller.generate()
+        await controller.evaluateDailyAutomation()
+
+        #expect(await service.origins == [.manual])
+        #expect(controller.dailyExecutionStatus?.status == .failed)
+        #expect(controller.dailyExecutionStatus?.origin == .manual)
+    }
+
+    @Test("deleting today's report preserves the execution journal and cannot trigger another request")
+    func reportDeletionDoesNotResetDailyExecution() async throws {
+        let defaults = isolatedDefaults()
+        let preferences = AdvisorDailyAnalysisPreferences(defaults: defaults)
+        try enable(preferences)
+        let service = DailyAdvisorService(result: .success(try report()))
+        let controller = AdvisorAnalysisController(
+            credentials: DailyCredentialStore(),
+            provider: DailyProvider(),
+            service: service,
+            dailyPreferences: preferences,
+            dailyJournal: AdvisorDailyExecutionJournal(defaults: defaults),
+            clock: MutableDailyClock(beijingDate("2026-07-14 09:00"))
+        )
+        await controller.refreshKeyStatus()
+        await controller.evaluateDailyAutomation()
+
+        await controller.deleteHistory(ids: ["today-report"])
+        await controller.evaluateDailyAutomation()
+
+        #expect(await service.origins == [.automatic])
+        #expect(controller.dailyExecutionStatus?.status == .completed)
+    }
+
     @Test("manual generation cannot overlap the automatic Daily Brief refresh window")
     func refreshWindowExcludesManualGeneration() async throws {
         let defaults = isolatedDefaults()
@@ -298,6 +413,45 @@ struct AdvisorDailyAutomationTests {
         await automatic.value
 
         #expect(await service.origins == [.automatic])
+    }
+
+    @Test("backup waits for and cancels the automatic preparation window before reading data")
+    func backupCancelsAutomaticPreparation() async throws {
+        let defaults = isolatedDefaults()
+        let preferences = AdvisorDailyAnalysisPreferences(defaults: defaults)
+        try enable(preferences)
+        let gate = DailyRefreshGate()
+        let service = DailyAdvisorService(result: .success(try report()))
+        let controller = AdvisorAnalysisController(
+            credentials: DailyCredentialStore(),
+            provider: DailyProvider(),
+            service: service,
+            dailyPreferences: preferences,
+            dailyJournal: AdvisorDailyExecutionJournal(defaults: defaults),
+            clock: MutableDailyClock(beijingDate("2026-07-14 09:00"))
+        )
+        controller.configureDailyBriefRefresh { await gate.wait() }
+        await controller.refreshKeyStatus()
+        controller.startDailyScheduling()
+        await gate.waitUntilStarted()
+
+        let completion = DailyCounter()
+        let backup = Task { @MainActor in
+            let value = try await controller.withGenerationPausedForBackup {
+                await completion.increment()
+                return 21
+            }
+            return value
+        }
+        for _ in 0..<10 { await Task.yield() }
+        #expect(await completion.value == 0)
+
+        await gate.release()
+        #expect(try await backup.value == 21)
+        #expect(await service.origins.isEmpty)
+        #expect(controller.dailyExecutionStatus?.status == .failed)
+        #expect(controller.dailyExecutionStatus?.errorCode == .cancelled)
+        await controller.stopDailyScheduling()
     }
 
     private func enable(_ preferences: AdvisorDailyAnalysisPreferences) throws {
@@ -407,6 +561,7 @@ private actor DailyAdvisorService: AdvisorAnalysisServicing {
     func cancel() async {}
     func shutdown() async {}
     func clearLatest() async throws {}
+    func deleteHistory(ids: [String]) async throws {}
 }
 
 private actor DailyCounter {
