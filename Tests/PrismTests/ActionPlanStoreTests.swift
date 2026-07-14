@@ -128,8 +128,11 @@ struct ActionPlanStoreTests {
         let completeRow = try #require(
             CSVParser().parse(csvText).first { $0.fields.first == "completeSnapshot" }
         )
+        let detailsIndex = try #require(
+            ReadableLedgerExportService.csvHeaders.firstIndex(of: "detailsJSON")
+        )
         #expect(try readable.decodeSnapshotJSON(
-            Data(completeRow.fields[18].utf8)
+            Data(completeRow.fields[detailsIndex].utf8)
         ).actionPlanHistory == withPlan.actionPlanHistory)
 
         let lowRevision = try LedgerSnapshot(

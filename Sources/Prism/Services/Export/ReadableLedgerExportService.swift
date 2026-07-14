@@ -60,10 +60,10 @@ struct ReadableLedgerExportService: Sendable {
         "recordType", "id", "parentId", "name", "subtype", "market",
         "currency", "amount", "quantity", "costBasis", "asOf", "source",
         "method", "liquidity", "annualInterestRate", "monthlyPayment",
-        "dueDate", "isArchived", "detailsJSON", "institutionId", "accountId",
-        "purpose", "accessibility", "targetCashCeiling", "sourceAccountId",
+        "dueDate", "isArchived", "institutionId", "accountId", "purpose",
+        "accessibility", "targetCashCeiling", "sourceAccountId",
         "destinationAccountId", "sentCurrency", "sentAmount", "receivedCurrency",
-        "receivedAmount", "isVoided"
+        "receivedAmount", "isVoided", "detailsJSON"
     ]
 
     func json(snapshot: LedgerSnapshot, exportedAt: Date) throws -> Data {

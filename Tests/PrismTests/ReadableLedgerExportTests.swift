@@ -46,7 +46,10 @@ struct ReadableLedgerExportTests {
         #expect(records[2].fields[7] == "100.00")
         #expect(records[3].fields[7] == "125.50")
         #expect(records[4].fields[3] == "信用卡")
-        let details = Data(records[5].fields[18].utf8)
+        let detailsIndex = try #require(
+            records.first?.fields.firstIndex(of: "detailsJSON")
+        )
+        let details = Data(records[5].fields[detailsIndex].utf8)
         let decodedSnapshot = try ReadableLedgerExportService().decodeSnapshotJSON(details)
         #expect(decodedSnapshot == snapshot)
         let exportedValuation = try #require(decodedSnapshot.portfolio.valuations.first)
