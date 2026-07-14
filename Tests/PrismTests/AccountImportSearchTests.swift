@@ -78,6 +78,25 @@ struct AccountImportSearchTests {
         )
     }
 
+    @Test("Legacy standard mapping does not require an accountName column")
+    func legacyStandardMappingRemainsCompatible() {
+        let legacyCSV = """
+        name,category,market,currency,liquidity,currentValue,valuationDate,costBasis,quantity,externalId
+        Cash,cash,notApplicable,CNY,high,18,2026-07-09T00:00:00Z,,,cash-1
+        """
+
+        let preview = AssetImportService().preview(
+            csv: legacyCSV,
+            source: source,
+            mapping: .standard
+        )
+
+        #expect(preview.globalErrors.isEmpty)
+        #expect(preview.validRows.count == 1)
+        #expect(preview.validRows.first?.asset.accountID == nil)
+        #expect(preview.mapping.assignments[.accountName] == nil)
+    }
+
     @Test("Search finds active Accounts, Institutions, and related Assets")
     func searchesAccountRelationships() throws {
         let institution = try Institution(name: "某证券")
@@ -117,12 +136,17 @@ struct AccountImportSearchTests {
         #expect(WorkspaceSearch.matches(query: "某证券", institution: institution))
         #expect(WorkspaceSearch.matches(query: "长期 投资账户", asset: asset, in: snapshot))
         #expect(WorkspaceSearch.matches(query: "某证券", asset: asset, in: snapshot))
+
+        let results = WorkspaceSearch.results(query: "某证券", in: snapshot)
+        #expect(results.assets.map(\.id) == [asset.id])
+        #expect(results.accounts.map(\.id) == [account.id])
+        #expect(results.institutions.map(\.id) == [institution.id])
     }
 
-    @Test("Archived Accounts and Institutions are excluded from active search results")
-    func searchExcludesArchivedContainers() throws {
-        let institution = try Institution(name: "归档机构", isArchived: true)
-        let account = try makeAccount(name: "归档账户", isArchived: true)
+    @Test("Global results include empty Accounts and standalone Institutions")
+    func globalResultsIncludeEveryContainerKind() throws {
+        let institution = try Institution(name: "Only Institution")
+        let account = try makeAccount(name: "Only Account")
         let snapshot = try LedgerSnapshot(
             portfolio: Portfolio(),
             exchangeRateBook: ExchangeRateBook(rates: [], snapshotDate: Date()),
@@ -133,8 +157,53 @@ struct AccountImportSearchTests {
             updatedAt: Date()
         )
 
-        #expect(!WorkspaceSearch.matches(query: "归档账户", account: account, in: snapshot))
+        let accountResults = WorkspaceSearch.results(query: "Only Account", in: snapshot)
+        #expect(accountResults.assets.isEmpty)
+        #expect(accountResults.accounts.map(\.id) == [account.id])
+
+        let institutionResults = WorkspaceSearch.results(
+            query: "Only Institution",
+            in: snapshot
+        )
+        #expect(institutionResults.assets.isEmpty)
+        #expect(institutionResults.institutions.map(\.id) == [institution.id])
+    }
+
+    @Test("Archived Accounts and Institutions are excluded from active search results")
+    func searchExcludesArchivedContainers() throws {
+        let institution = try Institution(name: "归档机构", isArchived: true)
+        let account = try makeAccount(
+            name: "活跃账户",
+            institutionID: institution.id
+        )
+        let archivedAccount = try makeAccount(name: "归档账户", isArchived: true)
+        let asset = try Asset(
+            name: "活跃资产",
+            category: .cash,
+            market: .notApplicable,
+            currency: .cny,
+            liquidity: .high,
+            accountID: account.id
+        )
+        let snapshot = try LedgerSnapshot(
+            portfolio: Portfolio(assets: [asset]),
+            exchangeRateBook: ExchangeRateBook(rates: [], snapshotDate: Date()),
+            reportingCurrency: .cny,
+            institutions: [institution],
+            accounts: [account, archivedAccount],
+            revision: 0,
+            updatedAt: Date()
+        )
+
+        #expect(!WorkspaceSearch.matches(
+            query: "归档账户",
+            account: archivedAccount,
+            in: snapshot
+        ))
         #expect(!WorkspaceSearch.matches(query: "归档机构", institution: institution))
+        #expect(!WorkspaceSearch.matches(query: "归档机构", account: account, in: snapshot))
+        #expect(!WorkspaceSearch.matches(query: "归档机构", asset: asset, in: snapshot))
+        #expect(WorkspaceSearch.results(query: "归档机构", in: snapshot).isEmpty)
     }
 
     private func makeAccount(

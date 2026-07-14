@@ -1,6 +1,16 @@
 import Foundation
 
 enum WorkspaceSearch {
+    struct Results {
+        let assets: [Asset]
+        let accounts: [Account]
+        let institutions: [Institution]
+
+        var isEmpty: Bool {
+            assets.isEmpty && accounts.isEmpty && institutions.isEmpty
+        }
+    }
+
     static func matches(query: String, fields: [String]) -> Bool {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return true }
@@ -45,6 +55,20 @@ enum WorkspaceSearch {
         return matches(query: normalizedLedgerName(query), fields: fields)
     }
 
+    static func results(query: String, in snapshot: LedgerSnapshot) -> Results {
+        Results(
+            assets: snapshot.portfolio.activeAssets.filter {
+                matches(query: query, asset: $0, in: snapshot)
+            },
+            accounts: snapshot.accounts.filter {
+                matches(query: query, account: $0, in: snapshot)
+            },
+            institutions: snapshot.institutions.filter {
+                matches(query: query, institution: $0)
+            }
+        )
+    }
+
     private static func accountFields(
         _ account: Account,
         in snapshot: LedgerSnapshot
@@ -58,7 +82,7 @@ enum WorkspaceSearch {
         ]
         if let institutionID = account.institutionID,
            let institution = snapshot.institutions.first(where: {
-               $0.id == institutionID
+               $0.id == institutionID && !$0.isArchived
            }) {
             fields.append(institution.name)
         }

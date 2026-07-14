@@ -42,7 +42,10 @@ public struct AssetImportMapping: Codable, Equatable, Hashable, Sendable {
     public static let currentVersion = 1
     public static let maximumSourceColumnCount = 64
     public static let standard = AssetImportMapping(uncheckedAssignments: Dictionary(
-        uniqueKeysWithValues: AssetImportColumn.allCases.enumerated().map { ($1, $0) }
+        uniqueKeysWithValues: AssetImportColumn.allCases
+            .filter { $0 != .accountName }
+            .enumerated()
+            .map { ($1, $0) }
     ))
 
     public let assignments: [AssetImportColumn: Int]

@@ -30,6 +30,10 @@ struct AssetsView: View {
     private var liabilities: [Liability] {
         snapshot?.portfolio.activeLiabilities.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.kind.displayName.localizedCaseInsensitiveContains(query) } ?? []
     }
+    private var globalSearchResults: WorkspaceSearch.Results? {
+        guard let snapshot, !normalizedLedgerName(query).isEmpty else { return nil }
+        return WorkspaceSearch.results(query: query, in: snapshot)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -70,6 +74,13 @@ struct AssetsView: View {
             }
             .padding()
             Divider()
+            if kind != .accounts,
+               let globalSearchResults,
+               !globalSearchResults.accounts.isEmpty
+                    || !globalSearchResults.institutions.isEmpty {
+                containerSearchResults(globalSearchResults)
+                Divider()
+            }
             if kind == .accounts, let snapshot {
                 AccountsWorkspaceView(store: store, snapshot: snapshot, query: query)
             } else if kind == .assets {
@@ -153,7 +164,11 @@ struct AssetsView: View {
         Group {
             if assets.isEmpty {
                 VStack(spacing: 12) {
-                    ContentUnavailableView(query.isEmpty ? "还没有资产" : "没有匹配的资产", systemImage: "building.columns", description: Text(query.isEmpty ? "添加第一项资产及估值，开始建立净资产视图。" : "尝试更短的名称、类别或清空搜索。"))
+                    ContentUnavailableView(
+                        query.isEmpty ? "还没有资产" : "没有匹配的资产",
+                        systemImage: "building.columns",
+                        description: Text(assetEmptyDescription)
+                    )
                     HStack {
                         Button("添加资产") { editorDraft = AssetEditorDraft() }
                         Button("导入 CSV…") { onImport() }
@@ -189,6 +204,55 @@ struct AssetsView: View {
                 }
             }
         }
+    }
+
+    private var assetEmptyDescription: String {
+        if query.isEmpty {
+            return "添加第一项资产及估值，开始建立净资产视图。"
+        }
+        if let globalSearchResults,
+           !globalSearchResults.accounts.isEmpty
+                || !globalSearchResults.institutions.isEmpty {
+            return "匹配的账户或机构显示在上方；也可尝试更短的名称、类别或清空搜索。"
+        }
+        return "尝试更短的名称、类别、账户、机构或清空搜索。"
+    }
+
+    private func containerSearchResults(_ results: WorkspaceSearch.Results) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("全局匹配")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(results.accounts) { account in
+                        Button {
+                            kind = .accounts
+                        } label: {
+                            Label(
+                                "账户 · \(account.name)",
+                                systemImage: "rectangle.stack"
+                            )
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    ForEach(results.institutions) { institution in
+                        Button {
+                            kind = .accounts
+                        } label: {
+                            Label(
+                                "机构 · \(institution.name)",
+                                systemImage: "building.2"
+                            )
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 8)
     }
 
     @ViewBuilder private var assetInspector: some View {
