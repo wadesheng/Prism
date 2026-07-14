@@ -166,7 +166,9 @@ public final class AppStore {
                     at: restoredRevision
                 ),
                 institutions: imported.institutions,
-                accounts: imported.accounts
+                accounts: imported.accounts,
+                referencedInstitutionIDs: imported.referencedInstitutionIDs,
+                referencedAccountIDs: imported.referencedAccountIDs
             )
         }
     }
@@ -335,6 +337,9 @@ public final class AppStore {
     @discardableResult
     public func addInstitution(_ institution: Institution) async -> Bool {
         await mutate { current in
+            guard !institution.isArchived else {
+                throw AppStoreError.institutionLifecycleRequiresDedicatedAction(institution.id)
+            }
             guard current.institutions.count < LedgerSnapshot.maximumInstitutionCount else {
                 throw AppStoreError.institutionLimitReached
             }
@@ -403,7 +408,7 @@ public final class AppStore {
             guard current.institutions.contains(where: { $0.id == id }) else {
                 throw AppStoreError.missingInstitution(id)
             }
-            guard !current.accounts.contains(where: { $0.institutionID == id }) else {
+            guard !current.referencedInstitutionIDs.contains(id) else {
                 throw AppStoreError.institutionHasAccountHistory(id)
             }
             return try self.replacingSnapshot(
@@ -416,6 +421,9 @@ public final class AppStore {
     @discardableResult
     public func addAccount(_ account: Account) async -> Bool {
         await mutate { current in
+            guard !account.isArchived else {
+                throw AppStoreError.accountLifecycleRequiresDedicatedAction(account.id)
+            }
             guard current.accounts.count < LedgerSnapshot.maximumAccountCount else {
                 throw AppStoreError.accountLimitReached
             }
@@ -514,7 +522,7 @@ public final class AppStore {
             guard current.accounts.contains(where: { $0.id == id }) else {
                 throw AppStoreError.missingAccount(id)
             }
-            guard !current.portfolio.assets.contains(where: { $0.accountID == id }) else {
+            guard !current.referencedAccountIDs.contains(id) else {
                 throw AppStoreError.accountHasAssetHistory(id)
             }
             return try self.replacingSnapshot(
@@ -1371,7 +1379,9 @@ public final class AppStore {
                  .duplicateActiveInstitutionName, .duplicateActiveAccountName,
                  .institutionLimitExceeded, .accountLimitExceeded,
                  .missingInstitutionForAccount,
-                 .missingAccountForAsset, .inactiveAccountForActiveAsset:
+                 .missingAccountForAsset, .inactiveAccountForActiveAsset,
+                 .missingInstitutionForReferenceHistory,
+                 .missingAccountForReferenceHistory:
                 fail(.invalidSnapshot)
             }
         } catch is AnalysisInputStateError {
@@ -1425,7 +1435,9 @@ public final class AppStore {
         reportHistory: PeriodicReportHistory? = nil,
         actionPlanHistory: ActionPlanHistory? = nil,
         institutions: [Institution]? = nil,
-        accounts: [Account]? = nil
+        accounts: [Account]? = nil,
+        referencedInstitutionIDs: [UUID]? = nil,
+        referencedAccountIDs: [UUID]? = nil
     ) throws -> LedgerSnapshot {
         let (nextRevision, overflow) = current.revision.addingReportingOverflow(1)
         guard !overflow else {
@@ -1441,6 +1453,9 @@ public final class AppStore {
             actionPlanHistory: actionPlanHistory ?? current.actionPlanHistory,
             institutions: institutions ?? current.institutions,
             accounts: accounts ?? current.accounts,
+            referencedInstitutionIDs:
+                referencedInstitutionIDs ?? current.referencedInstitutionIDs,
+            referencedAccountIDs: referencedAccountIDs ?? current.referencedAccountIDs,
             revision: nextRevision,
             updatedAt: max(clock.now(), current.updatedAt)
         )

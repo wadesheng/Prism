@@ -51,11 +51,40 @@ private actor LifecycleRepository: LedgerRepository {
 struct AccountLifecycleStoreTests {
     private let referenceDate = Date(timeIntervalSinceReferenceDate: 100)
 
+    @Test("Existing snapshots infer lifecycle history on first decode")
+    func existingSnapshotsInferReferenceHistory() throws {
+        let institution = try Institution(name: "既有机构")
+        let account = try makeAccount(
+            name: "既有账户",
+            institutionID: institution.id
+        )
+        let asset = try makeAsset(name: "既有资产", accountID: account.id)
+        let snapshot = try makeSnapshot(
+            assets: [asset],
+            institutions: [institution],
+            accounts: [account]
+        )
+        var object = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot))
+                as? [String: Any]
+        )
+        object.removeValue(forKey: "referencedInstitutionIDs")
+        object.removeValue(forKey: "referencedAccountIDs")
+
+        let decoded = try JSONDecoder().decode(
+            LedgerSnapshot.self,
+            from: JSONSerialization.data(withJSONObject: object)
+        )
+
+        #expect(decoded.referencedInstitutionIDs == [institution.id])
+        #expect(decoded.referencedAccountIDs == [account.id])
+    }
+
     @Test("Unused empty Account and Institution can be permanently deleted")
     @MainActor
     func deletesUnusedEntities() async throws {
         let institution = try Institution(name: "误建机构")
-        let account = try makeAccount(name: "误建账户", institutionID: institution.id)
+        let account = try makeAccount(name: "误建账户")
         let original = try makeSnapshot(
             institutions: [institution],
             accounts: [account]
@@ -105,6 +134,51 @@ struct AccountLifecycleStoreTests {
         #expect(await store.archiveInstitution(id: institution.id))
         #expect(store.snapshot?.institutions.first?.isArchived == true)
         #expect(store.snapshot?.accounts.first?.institutionID == institution.id)
+    }
+
+    @Test("Past references still require archival after ownership changes")
+    @MainActor
+    func pastReferencesRemainProtected() async throws {
+        let institution = try Institution(name: "原机构")
+        let account = try makeAccount(name: "原账户", institutionID: institution.id)
+        let asset = try makeAsset(name: "现金", accountID: account.id)
+        let original = try makeSnapshot(
+            assets: [asset],
+            institutions: [institution],
+            accounts: [account]
+        )
+        let repository = LifecycleRepository(original)
+        let store = AppStore(repository: repository)
+        await store.load()
+        let unassignedAsset = try Asset(
+            id: asset.id,
+            name: asset.name,
+            category: asset.category,
+            market: asset.market,
+            currency: asset.currency,
+            liquidity: asset.liquidity,
+            accountID: nil
+        )
+        await store.updateAsset(unassignedAsset)
+        let detachedAccount = try Account(
+            id: account.id,
+            name: account.name,
+            institutionID: nil,
+            type: account.type,
+            baseCurrency: account.baseCurrency,
+            purpose: account.purpose,
+            accessibility: account.accessibility
+        )
+        #expect(await store.updateAccount(detachedAccount))
+
+        let accountDeleted = await store.deleteAccount(id: account.id)
+        #expect(!accountDeleted)
+        #expect(store.lastError == .accountHasAssetHistory(account.id))
+        let institutionDeleted = await store.deleteInstitution(id: institution.id)
+        #expect(!institutionDeleted)
+        #expect(store.lastError == .institutionHasAccountHistory(institution.id))
+        #expect(store.snapshot?.referencedAccountIDs == [account.id])
+        #expect(store.snapshot?.referencedInstitutionIDs == [institution.id])
     }
 
     @Test("An Account with active Assets cannot be archived")
@@ -237,6 +311,25 @@ struct AccountLifecycleStoreTests {
         let repository = LifecycleRepository(original)
         let store = AppStore(repository: repository)
         await store.load()
+
+        let newArchivedInstitution = try Institution(
+            name: "直接归档的新机构",
+            isArchived: true
+        )
+        let archivedInstitutionAdded = await store.addInstitution(newArchivedInstitution)
+        #expect(!archivedInstitutionAdded)
+        #expect(store.lastError == .institutionLifecycleRequiresDedicatedAction(
+            newArchivedInstitution.id
+        ))
+        let newArchivedAccount = try makeAccount(
+            name: "直接归档的新账户",
+            isArchived: true
+        )
+        let archivedAccountAdded = await store.addAccount(newArchivedAccount)
+        #expect(!archivedAccountAdded)
+        #expect(store.lastError == .accountLifecycleRequiresDedicatedAction(
+            newArchivedAccount.id
+        ))
 
         let directInstitutionArchive = try Institution(
             id: activeInstitution.id,

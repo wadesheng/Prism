@@ -22,6 +22,8 @@ public enum LedgerSnapshotError: Error, Equatable, Sendable {
     case missingInstitutionForAccount(accountID: UUID, institutionID: UUID)
     case missingAccountForAsset(assetID: UUID, accountID: UUID)
     case inactiveAccountForActiveAsset(assetID: UUID, accountID: UUID)
+    case missingInstitutionForReferenceHistory(UUID)
+    case missingAccountForReferenceHistory(UUID)
 }
 
 public struct LedgerSnapshot: Codable, Equatable, Sendable {
@@ -37,6 +39,8 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
     public let actionPlanHistory: ActionPlanHistory
     public let institutions: [Institution]
     public let accounts: [Account]
+    public let referencedInstitutionIDs: [UUID]
+    public let referencedAccountIDs: [UUID]
     public let revision: Int
     public let updatedAt: Date
     public let updatedAtMillisecondsSince1970: Int64
@@ -51,6 +55,8 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         actionPlanHistory: ActionPlanHistory = .empty,
         institutions: [Institution] = [],
         accounts: [Account] = [],
+        referencedInstitutionIDs: [UUID] = [],
+        referencedAccountIDs: [UUID] = [],
         revision: Int,
         updatedAt: Date
     ) throws {
@@ -100,6 +106,12 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
                 }
             }
         }
+        let referencedInstitutions = Set(referencedInstitutionIDs).union(
+            accounts.compactMap(\.institutionID)
+        )
+        for institutionID in referencedInstitutions where institutionsByID[institutionID] == nil {
+            throw LedgerSnapshotError.missingInstitutionForReferenceHistory(institutionID)
+        }
         let assetsByID = Dictionary(
             uniqueKeysWithValues: portfolio.assets.map { ($0.id, $0) }
         )
@@ -117,6 +129,12 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
                     accountID: accountID
                 )
             }
+        }
+        let referencedAccounts = Set(referencedAccountIDs).union(
+            portfolio.assets.compactMap(\.accountID)
+        )
+        for accountID in referencedAccounts where accountsByID[accountID] == nil {
+            throw LedgerSnapshotError.missingAccountForReferenceHistory(accountID)
         }
         for transaction in analysisInputState.transactions {
             guard let asset = assetsByID[transaction.assetID] else {
@@ -191,6 +209,12 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         self.actionPlanHistory = actionPlanHistory
         self.institutions = institutions
         self.accounts = accounts
+        self.referencedInstitutionIDs = referencedInstitutions.sorted {
+            $0.uuidString < $1.uuidString
+        }
+        self.referencedAccountIDs = referencedAccounts.sorted {
+            $0.uuidString < $1.uuidString
+        }
         self.revision = revision
         self.updatedAt = canonicalUpdatedAt
         updatedAtMillisecondsSince1970 = canonicalMilliseconds
@@ -206,6 +230,8 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         case actionPlanHistory
         case institutions
         case accounts
+        case referencedInstitutionIDs
+        case referencedAccountIDs
         case revision
         case updatedAt
     }
@@ -263,6 +289,24 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
                 description: "Account collection exceeds its limit."
             )
             : []
+        let referencedInstitutionIDs = try container.contains(.referencedInstitutionIDs)
+            ? prismDecodeBoundedArray(
+                UUID.self,
+                from: container,
+                forKey: .referencedInstitutionIDs,
+                maximumCount: Self.maximumInstitutionCount,
+                description: "Institution reference history exceeds its limit."
+            )
+            : []
+        let referencedAccountIDs = try container.contains(.referencedAccountIDs)
+            ? prismDecodeBoundedArray(
+                UUID.self,
+                from: container,
+                forKey: .referencedAccountIDs,
+                maximumCount: Self.maximumAccountCount,
+                description: "Account reference history exceeds its limit."
+            )
+            : []
         try self.init(
             portfolio: container.decode(Portfolio.self, forKey: .portfolio),
             exchangeRateBook: container.decode(ExchangeRateBook.self, forKey: .exchangeRateBook),
@@ -273,6 +317,8 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
             actionPlanHistory: actionPlanHistory,
             institutions: institutions,
             accounts: accounts,
+            referencedInstitutionIDs: referencedInstitutionIDs,
+            referencedAccountIDs: referencedAccountIDs,
             revision: container.decode(Int.self, forKey: .revision),
             updatedAt: container.decode(Date.self, forKey: .updatedAt)
         )

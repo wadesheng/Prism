@@ -440,7 +440,7 @@ struct AccountsWorkspaceView: View {
     }
 
     @ViewBuilder private func accountLifecycleButton(_ account: Account) -> some View {
-        if accountAssetHistoryCount(for: account.id) == 0 {
+        if !snapshot.referencedAccountIDs.contains(account.id) {
             Button("永久删除账户…", role: .destructive) {
                 lifecycleConfirmation = .deleteAccount(account)
             }
@@ -458,7 +458,7 @@ struct AccountsWorkspaceView: View {
     @ViewBuilder private func institutionLifecycleButton(
         _ institution: Institution
     ) -> some View {
-        if institutionAccountHistoryCount(for: institution.id) == 0 {
+        if !snapshot.referencedInstitutionIDs.contains(institution.id) {
             Button("永久删除…", role: .destructive) {
                 lifecycleConfirmation = .deleteInstitution(institution)
             }
@@ -471,16 +471,8 @@ struct AccountsWorkspaceView: View {
         }
     }
 
-    private func accountAssetHistoryCount(for accountID: UUID) -> Int {
-        snapshot.portfolio.assets.count { $0.accountID == accountID }
-    }
-
     private func activeAssetCount(for accountID: UUID) -> Int {
         snapshot.portfolio.activeAssets.count { $0.accountID == accountID }
-    }
-
-    private func institutionAccountHistoryCount(for institutionID: UUID) -> Int {
-        snapshot.accounts.count { $0.institutionID == institutionID }
     }
 
     private func perform(_ confirmation: AccountLifecycleConfirmation) {
