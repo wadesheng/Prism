@@ -57,6 +57,9 @@ public protocol AdvisorAnalysisServicing: Sendable {
         limit: Int
     ) async throws -> AdvisorReportHistoryPage
     func historyRecord(id: String) async throws -> AdvisorReportHistoryRecord?
+    func enumerateHistoryExportRecords(
+        _ visit: @escaping @Sendable (AdvisorReportHistoryRecord) throws -> Void
+    ) async throws
     func deleteHistory(ids: [String]) async throws
 }
 
@@ -79,6 +82,11 @@ public extension AdvisorAnalysisServicing {
     }
 
     func historyRecord(id: String) async throws -> AdvisorReportHistoryRecord? { nil }
+    func enumerateHistoryExportRecords(
+        _ visit: @escaping @Sendable (AdvisorReportHistoryRecord) throws -> Void
+    ) async throws {
+        throw AdvisorAnalysisServiceError.storageFailure
+    }
     func deleteHistory(ids: [String]) async throws {
         throw AdvisorAnalysisServiceError.storageFailure
     }
@@ -398,6 +406,17 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
         guard !isShutdown else { throw AdvisorAnalysisServiceError.cancelled }
         guard let historyRepository else { return nil }
         do { return try await historyRepository.load(id: id) }
+        catch { throw Self.map(error) }
+    }
+
+    public func enumerateHistoryExportRecords(
+        _ visit: @escaping @Sendable (AdvisorReportHistoryRecord) throws -> Void
+    ) async throws {
+        guard !isShutdown else { throw AdvisorAnalysisServiceError.cancelled }
+        guard let historyRepository else {
+            throw AdvisorAnalysisServiceError.storageFailure
+        }
+        do { try await historyRepository.enumerateExportRecords(visit) }
         catch { throw Self.map(error) }
     }
 

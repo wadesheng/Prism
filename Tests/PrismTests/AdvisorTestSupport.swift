@@ -1,6 +1,19 @@
 import Foundation
 @testable import Prism
 
+final class AdvisorHistoryExportCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [AdvisorReportHistoryRecord] = []
+
+    func append(_ record: AdvisorReportHistoryRecord) {
+        lock.withLock { values.append(record) }
+    }
+
+    var records: [AdvisorReportHistoryRecord] {
+        lock.withLock { values }
+    }
+}
+
 enum AdvisorTestSupport {
     static let newsA = String(repeating: "a", count: 64)
     static let newsB = String(repeating: "b", count: 64)

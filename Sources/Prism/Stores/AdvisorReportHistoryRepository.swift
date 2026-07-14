@@ -9,6 +9,9 @@ protocol AdvisorReportHistoryRepository: Sendable {
         limit: Int
     ) async throws -> AdvisorReportHistoryPage
     func load(id: String) async throws -> AdvisorReportHistoryRecord?
+    func enumerateExportRecords(
+        _ visit: @escaping @Sendable (AdvisorReportHistoryRecord) throws -> Void
+    ) async throws
     func latest() async throws -> AdvisorReportHistoryRecord?
     func count() async throws -> Int
     func ensureCapacity() async throws
@@ -18,6 +21,42 @@ protocol AdvisorReportHistoryRepository: Sendable {
 extension AdvisorReportHistoryRepository {
     func remove(id: String) async throws {
         try await remove(ids: [id])
+    }
+
+    func enumerateExportRecords(
+        _ visit: @escaping @Sendable (AdvisorReportHistoryRecord) throws -> Void
+    ) async throws {
+        var offset = 0
+        var expectedGeneration: Int?
+        var expectedTotal: Int?
+        var visitedCount = 0
+        repeat {
+            let page = try await page(offset: offset, limit: 100)
+            if let expectedGeneration, expectedGeneration != page.snapshotGeneration {
+                throw AdvisorReportHistoryRepositoryError.uncertainState
+            }
+            if let expectedTotal, expectedTotal != page.totalCount {
+                throw AdvisorReportHistoryRepositoryError.uncertainState
+            }
+            expectedGeneration = page.snapshotGeneration
+            expectedTotal = page.totalCount
+            for summary in page.reports {
+                guard let record = try await load(id: summary.id) else {
+                    throw AdvisorReportHistoryRepositoryError.notFound
+                }
+                try visit(record)
+                visitedCount += 1
+            }
+            guard visitedCount <= EncryptedAdvisorReportHistoryRepository.maximumReports else {
+                throw AdvisorReportHistoryRepositoryError.corruptState
+            }
+            guard let next = page.nextOffset else { break }
+            guard next > offset else { throw AdvisorReportHistoryRepositoryError.corruptState }
+            offset = next
+        } while true
+        guard visitedCount == expectedTotal ?? 0 else {
+            throw AdvisorReportHistoryRepositoryError.uncertainState
+        }
     }
 }
 

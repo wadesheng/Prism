@@ -142,6 +142,32 @@ struct EncryptedAdvisorReportHistoryRepositoryTests {
         #expect(filtered.reports.map(\.id) == [newest.id, oldest.id])
     }
 
+    @Test("Export snapshot returns every validated record in generated-time order")
+    func exportSnapshot() async throws {
+        let root = temporaryRoot("advisor-history-export-snapshot")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: root.appending(path: "advisor-history.enc"),
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: InMemoryAdvisorReportEpochAnchor()
+        )
+        let newest = try record(
+            date: Date(timeIntervalSince1970: 1_900_000_200),
+            id: UUID()
+        )
+        let oldest = try record(
+            date: Date(timeIntervalSince1970: 1_900_000_000),
+            id: UUID()
+        )
+        try await repository.append(newest)
+        try await repository.append(oldest)
+
+        let collector = AdvisorHistoryExportCollector()
+        try await repository.enumerateExportRecords { collector.append($0) }
+
+        #expect(collector.records == [newest, oldest])
+    }
+
     @Test("Local body search includes origin and the Beijing list date")
     func originAndBeijingDateSearch() async throws {
         let root = temporaryRoot("advisor-history-visible-metadata-search")

@@ -115,6 +115,43 @@ struct CloudAdvisorUISourceShapeTests {
         #expect(!analysis.contains("advisorController?.generate()"))
     }
 
+    @Test("Advisor history exposes independent warned exports while CSV remains report-free")
+    func advisorExportSurface() throws {
+        let controls = try source(
+            "Sources/Prism/Features/Analysis/AdvisorReportExportControls.swift"
+        )
+        let history = try source(
+            "Sources/Prism/Features/Analysis/AdvisorReportHistoryView.swift"
+        )
+        let backup = try source("Sources/Prism/Features/Backup/BackupSettingsView.swift")
+        let readable = try source(
+            "Sources/Prism/Services/Export/ReadableLedgerExportService.swift"
+        )
+
+        for required in [
+            "导出单份 Markdown…", "导出单份离线 HTML…", "导出完整历史 JSON…",
+            "文件未加密", "Account/Institution 名称", "敏感财务信息",
+            ".fileExporter(", "AdvisorReportMarkdownDocument",
+            "AdvisorReportHTMLDocument", "writeHistoryJSON(",
+            "ExportSavePanel.destination(",
+        ] {
+            #expect(controls.contains(required))
+        }
+        #expect(history.contains("AdvisorReportExportControls("))
+        #expect(backup.contains("ReadableLedgerExportService().writeJSON("))
+        #expect(backup.contains("enumerateHistoryExportRecords(visit)"))
+        #expect(backup.contains("JSON/CSV 均未加密"))
+        #expect(backup.contains("JSON 还包含资讯引用"))
+        #expect(readable.contains("advisorReportHistory: [AdvisorReportHistoryRecord],"))
+        #expect(!readable.contains("advisorReportHistory: [AdvisorReportHistoryRecord] = []"))
+        #expect(controls.contains("preparedMarkdownFilename"))
+        #expect(controls.contains("preparedHTMLFilename"))
+        #expect(!controls.contains("AdvisorReportHistoryJSONDocument"))
+        #expect(readable.contains("func csv(snapshot: LedgerSnapshot)"))
+        #expect(!controls.contains("PDF"))
+        #expect(!controls.contains(".commaSeparatedText"))
+    }
+
     private func source(_ path: String) throws -> String {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

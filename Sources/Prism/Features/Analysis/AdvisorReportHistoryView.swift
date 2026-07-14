@@ -19,6 +19,10 @@ struct AdvisorReportHistoryView: View {
         DisclosureGroup(isExpanded: $isExpanded) {
             filters
                 .padding(.top, 8)
+            AdvisorReportExportControls(
+                controller: controller,
+                selectedRecord: controller.selectedHistoryRecord
+            )
             if let filterError {
                 Label(filterError, systemImage: "exclamationmark.triangle")
                     .font(.caption)

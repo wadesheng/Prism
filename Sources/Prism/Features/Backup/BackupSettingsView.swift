@@ -10,9 +10,7 @@ struct BackupSettingsView: View {
     @State private var exportDocument: PrismBackupDocument?
     @State private var showExporter = false
 
-    @State private var readableJSONDocument: ReadableLedgerJSONDocument?
     @State private var readableCSVDocument: ReadableLedgerCSVDocument?
-    @State private var showReadableJSONExporter = false
     @State private var showReadableCSVExporter = false
 
     @State private var showImporter = false
@@ -67,10 +65,10 @@ struct BackupSettingsView: View {
             }
 
             Section("可读数据导出") {
-                Text("JSON 和 CSV 均包含完整账本；CSV 另提供便于电子表格查看的资产、全部估值和负债行。")
+                Text("JSON 和 CSV 均包含完整账本；JSON 另包含完整 Advisor Report History，CSV 不承载顾问报告。")
                     .font(.callout)
                 Label(
-                    "导出的 JSON/CSV 不加密，可能包含敏感财务信息。请只保存到可信位置。",
+                    "JSON/CSV 均未加密，可能包含 Account/Institution 名称和敏感财务信息；JSON 还包含资讯引用。请只保存到可信位置。",
                     systemImage: "lock.open.trianglebadge.exclamationmark"
                 )
                 .font(.caption)
@@ -95,7 +93,7 @@ struct BackupSettingsView: View {
                     systemImage: "exclamationmark.triangle.fill"
                 )
                 .foregroundStyle(.red)
-                Text("你已导出到其他位置的 .prismbackup、JSON 或 CSV 文件不受 Prism 管理，不会被删除。")
+                Text("你已导出到其他位置的 .prismbackup、Markdown、HTML、JSON 或 CSV 文件不受 Prism 管理，不会被删除。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Button("彻底删除本地数据…", role: .destructive) {
@@ -222,15 +220,6 @@ struct BackupSettingsView: View {
             handleImportSelection(result)
         }
         .fileExporter(
-            isPresented: $showReadableJSONExporter,
-            document: readableJSONDocument,
-            contentType: .json,
-            defaultFilename: Self.defaultReadableFilename(extension: "json")
-        ) { result in
-            readableJSONDocument = nil
-            handleReadableExportResult(result, format: "JSON")
-        }
-        .fileExporter(
             isPresented: $showReadableCSVExporter,
             document: readableCSVDocument,
             contentType: .commaSeparatedText,
@@ -316,25 +305,45 @@ struct BackupSettingsView: View {
             errorMessage = "账本尚未载入，无法导出。"
             return
         }
+        let jsonDestination: URL?
+        switch kind {
+        case .json:
+            guard let destination = ExportSavePanel.destination(
+                defaultFilename: Self.defaultReadableFilename(extension: "json"),
+                contentType: .json
+            ) else { return }
+            jsonDestination = destination
+        case .csv:
+            jsonDestination = nil
+        }
         resetMessages()
         isWorking = true
         Task { @MainActor in
             defer { isWorking = false }
             do {
-                let data = try await Task.detached(priority: .userInitiated) {
-                    let service = ReadableLedgerExportService()
-                    switch kind {
-                    case .json:
-                        return try service.json(snapshot: snapshot, exportedAt: Date())
-                    case .csv:
-                        return try service.csv(snapshot: snapshot)
-                    }
-                }.value
                 switch kind {
                 case .json:
-                    readableJSONDocument = ReadableLedgerJSONDocument(data: data)
-                    showReadableJSONExporter = true
+                    if context.advisorController == nil {
+                        await context.prepareAdvisor()
+                    }
+                    guard let advisorController = context.advisorController else {
+                        throw AdvisorAnalysisServiceError.storageFailure
+                    }
+                    guard let jsonDestination else {
+                        throw AdvisorReportExportError.invalidHistory
+                    }
+                    try await ReadableLedgerExportService().writeJSON(
+                        snapshot: snapshot,
+                        to: jsonDestination,
+                        exportedAt: Date()
+                    ) { visit in
+                        try await advisorController.enumerateHistoryExportRecords(visit)
+                    }
+                    statusMessage = "JSON 数据已导出。"
                 case .csv:
+                    let data = try await Task.detached(priority: .userInitiated) {
+                        try ReadableLedgerExportService().csv(snapshot: snapshot)
+                    }.value
                     readableCSVDocument = ReadableLedgerCSVDocument(data: data)
                     showReadableCSVExporter = true
                 }

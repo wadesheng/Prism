@@ -31,6 +31,7 @@ struct AccountDataOwnershipCapacityTests {
         let exportService = ReadableLedgerExportService()
         let json = try exportService.json(
             snapshot: opened,
+            advisorReportHistory: [],
             exportedAt: Date(timeIntervalSince1970: 1_800_000_200)
         )
         #expect(try exportService.decodeJSON(json).snapshot == snapshot)

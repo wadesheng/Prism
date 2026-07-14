@@ -65,6 +65,7 @@ struct AccountTransferBenchmarkTests {
         let exportService = ReadableLedgerExportService()
         let json = try exportService.json(
             snapshot: ledger,
+            advisorReportHistory: [],
             exportedAt: Date(timeIntervalSince1970: 1_768_176_100)
         )
         let csv = try exportService.csv(snapshot: ledger)

@@ -119,6 +119,7 @@ struct ActionPlanStoreTests {
         let readable = ReadableLedgerExportService()
         #expect(try readable.decodeJSON(readable.json(
             snapshot: withPlan,
+            advisorReportHistory: [],
             exportedAt: referenceDate
         )).snapshot.actionPlanHistory == withPlan.actionPlanHistory)
         let csvText = try #require(String(

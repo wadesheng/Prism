@@ -296,6 +296,15 @@ final class AdvisorAnalysisController {
         }
     }
 
+    func enumerateHistoryExportRecords(
+        _ visit: @escaping @Sendable (AdvisorReportHistoryRecord) throws -> Void
+    ) async throws {
+        guard !isShutdown, !isDeletingKey, !isDeletingHistory else {
+            throw AdvisorAnalysisServiceError.cancelled
+        }
+        try await service.enumerateHistoryExportRecords(visit)
+    }
+
     func loadMoreHistory() async {
         guard !isShutdown, !isDeletingKey, !isLoadingHistoryPage,
               let offset = historyPage.nextOffset else { return }

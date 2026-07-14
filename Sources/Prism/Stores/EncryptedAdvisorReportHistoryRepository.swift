@@ -344,6 +344,90 @@ actor EncryptedAdvisorReportHistoryRepository: AdvisorReportHistoryRepository {
         }
     }
 
+    func enumerateExportRecords(
+        _ visit: @escaping @Sendable (AdvisorReportHistoryRecord) throws -> Void
+    ) async throws {
+        try Task.checkCancellation()
+        try withReadTransaction {
+            let summaryStatement = try connection.prepare(
+                """
+                SELECT sequence, report_id, summary_ciphertext, summary_digest
+                FROM advisor_reports
+                """,
+                operation: "prepare history export order"
+            )
+            var orderedIDs: [(sequence: Int, id: String, generatedAt: Date)] = []
+            while try summaryStatement.step(operation: "read history export order") == SQLITE_ROW {
+                try Task.checkCancellation()
+                guard orderedIDs.count < reportLimit,
+                      let sequence = Int(exactly: summaryStatement.int64(at: 0)) else {
+                    throw AdvisorReportHistoryRepositoryError.corruptState
+                }
+                let storageID = try Self.validatedStorageID(summaryStatement, at: 1)
+                let ciphertext = try summaryStatement.data(
+                    at: 2,
+                    maximumBytes: Self.maximumSummaryCiphertextBytes
+                )
+                guard Self.digest(ciphertext) == (try summaryStatement.data(
+                    at: 3,
+                    maximumBytes: Self.authenticatedDigestBytes
+                )) else {
+                    throw AdvisorReportHistoryRepositoryError.corruptState
+                }
+                let summary = try historyDecoder().decode(
+                    AdvisorReportHistorySummary.self,
+                    from: open(ciphertext, kind: "summary", id: storageID)
+                )
+                guard Self.storageID(summary.id) == storageID else {
+                    throw AdvisorReportHistoryRepositoryError.corruptState
+                }
+                orderedIDs.append((sequence, storageID, summary.generatedAt))
+            }
+            orderedIDs.sort {
+                if $0.generatedAt != $1.generatedAt {
+                    return $0.generatedAt > $1.generatedAt
+                }
+                return $0.sequence > $1.sequence
+            }
+            let recordStatement = try connection.prepare(
+                "SELECT record_ciphertext, record_digest FROM advisor_reports WHERE report_id = ?",
+                operation: "prepare streamed history export record"
+            )
+            for ordered in orderedIDs {
+                try Task.checkCancellation()
+                try recordStatement.reset(operation: "reset streamed history export record")
+                try recordStatement.bind(
+                    ordered.id,
+                    at: 1,
+                    operation: "bind streamed history export record"
+                )
+                guard try recordStatement.step(
+                    operation: "read streamed history export record"
+                ) == SQLITE_ROW else {
+                    throw AdvisorReportHistoryRepositoryError.uncertainState
+                }
+                let ciphertext = try recordStatement.data(
+                    at: 0,
+                    maximumBytes: maximumRecordBytes + 64
+                )
+                guard Self.digest(ciphertext) == (try recordStatement.data(
+                    at: 1,
+                    maximumBytes: Self.authenticatedDigestBytes
+                )) else {
+                    throw AdvisorReportHistoryRepositoryError.corruptState
+                }
+                let record = try historyDecoder().decode(
+                    AdvisorReportHistoryRecord.self,
+                    from: open(ciphertext, kind: "record", id: ordered.id)
+                )
+                guard Self.storageID(record.id) == ordered.id else {
+                    throw AdvisorReportHistoryRepositoryError.corruptState
+                }
+                try visit(record)
+            }
+        }
+    }
+
     func latest() async throws -> AdvisorReportHistoryRecord? {
         try withReadTransaction {
             let statement = try connection.prepare(

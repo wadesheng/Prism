@@ -109,6 +109,7 @@ struct LocalDiagnosticsIntegrationTests {
         let json = String(
             decoding: try ReadableLedgerExportService().json(
                 snapshot: snapshot,
+                advisorReportHistory: [],
                 exportedAt: snapshot.updatedAt
             ),
             as: UTF8.self

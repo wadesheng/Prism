@@ -10,13 +10,21 @@ struct ReadableLedgerExportTests {
         let exportedAt = Date(timeIntervalSince1970: 1_800_000_000.123)
         let service = ReadableLedgerExportService()
 
-        let first = try service.json(snapshot: snapshot, exportedAt: exportedAt)
-        let second = try service.json(snapshot: snapshot, exportedAt: exportedAt)
+        let first = try service.json(
+            snapshot: snapshot,
+            advisorReportHistory: [],
+            exportedAt: exportedAt
+        )
+        let second = try service.json(
+            snapshot: snapshot,
+            advisorReportHistory: [],
+            exportedAt: exportedAt
+        )
         let envelope = try service.decodeJSON(first)
 
         #expect(first == second)
         #expect(envelope.format == ReadableLedgerExportEnvelope.formatIdentifier)
-        #expect(envelope.formatVersion == 1)
+        #expect(envelope.formatVersion == 2)
         #expect(envelope.exportedAt == exportedAt)
         #expect(envelope.snapshot == snapshot)
         let exportedValuation = try #require(envelope.snapshot.portfolio.valuations.first)
@@ -29,6 +37,63 @@ struct ReadableLedgerExportTests {
         #expect(text.contains("估值备注：折价情景已复核"))
         #expect(!text.localizedCaseInsensitiveContains("apiKey"))
         #expect(!text.contains("/Users/"))
+    }
+
+    @Test("Readable ledger JSON includes the same versioned Advisor Report History export")
+    func jsonIncludesAdvisorHistory() throws {
+        let generatedAt = Date(timeIntervalSince1970: 1_783_987_200)
+        let advisorFixture = try latestAdvisorFixture(generatedAt: generatedAt)
+        let record = try AdvisorReportHistoryRecord(
+            id: UUID(uuidString: "d3000000-0000-0000-0000-000000000001")!,
+            origin: .manual,
+            report: advisorFixture.1,
+            input: advisorFixture.0
+        )
+        let exportedAt = Date(timeIntervalSince1970: 1_800_000_000.123)
+
+        let data = try ReadableLedgerExportService().json(
+            snapshot: try fixture(),
+            advisorReportHistory: [record],
+            exportedAt: exportedAt
+        )
+        let envelope = try ReadableLedgerExportService().decodeJSON(data)
+
+        #expect(envelope.formatVersion == 2)
+        #expect(envelope.advisorReportHistory.formatVersion == 1)
+        #expect(envelope.advisorReportHistory.exportedAt == exportedAt)
+        #expect(envelope.advisorReportHistory.reports.map(\.id) == [record.id])
+        let text = try #require(String(data: data, encoding: .utf8))
+        #expect(text.contains("Prism Advisor Report History Export"))
+        #expect(!text.contains("reportData"))
+    }
+
+    @Test("Readable ledger JSON streams the complete Advisor history")
+    func streamedJSONIncludesAdvisorHistory() async throws {
+        let generatedAt = Date(timeIntervalSince1970: 1_783_987_200)
+        let advisorFixture = try latestAdvisorFixture(generatedAt: generatedAt)
+        let record = try AdvisorReportHistoryRecord(
+            id: UUID(uuidString: "d3000000-0000-0000-0000-000000000002")!,
+            origin: .manual,
+            report: advisorFixture.1,
+            input: advisorFixture.0
+        )
+        let destination = FileManager.default.temporaryDirectory.appending(
+            path: "prism-ledger-stream-\(UUID().uuidString).json"
+        )
+        defer { try? FileManager.default.removeItem(at: destination) }
+
+        try await ReadableLedgerExportService().writeJSON(
+            snapshot: try fixture(),
+            to: destination,
+            exportedAt: Date(timeIntervalSince1970: 1_800_000_000.123)
+        ) { visit in
+            try visit(record)
+        }
+        let envelope = try ReadableLedgerExportService().decodeJSON(
+            Data(contentsOf: destination)
+        )
+
+        #expect(envelope.advisorReportHistory.reports.map(\.id) == [record.id])
     }
 
     @Test("CSV includes assets, all valuations and liabilities with RFC 4180 escaping")
@@ -164,6 +229,7 @@ struct ReadableLedgerExportTests {
         let service = ReadableLedgerExportService()
         let data = try service.json(
             snapshot: fixture(),
+            advisorReportHistory: [],
             exportedAt: Date(timeIntervalSince1970: 1_800_000_000)
         )
         var object = try #require(
@@ -178,6 +244,7 @@ struct ReadableLedgerExportTests {
         #expect(throws: ReadableLedgerExportError.invalidExportDate) {
             try service.json(
                 snapshot: fixture(),
+                advisorReportHistory: [],
                 exportedAt: Date(timeIntervalSinceReferenceDate: .infinity)
             )
         }

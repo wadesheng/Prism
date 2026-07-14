@@ -5,26 +5,36 @@ enum ReadableLedgerExportError: Error, Equatable, Sendable {
     case unsupportedVersion(Int)
     case invalidExportDate
     case invalidUTF8
+    case exportTooLarge(maximumBytes: Int)
 }
 
 struct ReadableLedgerExportEnvelope: Codable, Equatable, Sendable {
     static let formatIdentifier = "Prism Readable Ledger Export"
-    static let currentVersion = 1
+    static let currentVersion = 2
 
     let format: String
     let formatVersion: Int
     let exportedAt: Date
     let snapshot: LedgerSnapshot
+    let advisorReportHistory: AdvisorReportHistoryExportEnvelope
 
-    init(snapshot: LedgerSnapshot, exportedAt: Date) throws {
+    init(
+        snapshot: LedgerSnapshot,
+        advisorReportHistory: [AdvisorReportHistoryRecord],
+        exportedAt: Date
+    ) throws {
         self.format = Self.formatIdentifier
         self.formatVersion = Self.currentVersion
         self.exportedAt = try Self.canonicalDate(exportedAt)
         self.snapshot = snapshot
+        self.advisorReportHistory = try AdvisorReportHistoryExportEnvelope(
+            records: advisorReportHistory,
+            exportedAt: exportedAt
+        )
     }
 
     private enum CodingKeys: String, CodingKey {
-        case format, formatVersion, exportedAt, snapshot
+        case format, formatVersion, exportedAt, snapshot, advisorReportHistory
     }
 
     init(from decoder: Decoder) throws {
@@ -43,6 +53,13 @@ struct ReadableLedgerExportEnvelope: Codable, Equatable, Sendable {
             container.decode(Date.self, forKey: .exportedAt)
         )
         self.snapshot = try container.decode(LedgerSnapshot.self, forKey: .snapshot)
+        self.advisorReportHistory = try container.decode(
+            AdvisorReportHistoryExportEnvelope.self,
+            forKey: .advisorReportHistory
+        )
+        guard advisorReportHistory.exportedAt == exportedAt else {
+            throw ReadableLedgerExportError.invalidExportDate
+        }
     }
 
     private static func canonicalDate(_ date: Date) throws -> Date {
@@ -66,12 +83,26 @@ struct ReadableLedgerExportService: Sendable {
         "receivedAmount", "isVoided", "detailsJSON"
     ]
 
-    func json(snapshot: LedgerSnapshot, exportedAt: Date) throws -> Data {
+    func json(
+        snapshot: LedgerSnapshot,
+        advisorReportHistory: [AdvisorReportHistoryRecord],
+        exportedAt: Date
+    ) throws -> Data {
         let encoder = Self.jsonEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return try encoder.encode(
-            ReadableLedgerExportEnvelope(snapshot: snapshot, exportedAt: exportedAt)
+        let data = try encoder.encode(
+            ReadableLedgerExportEnvelope(
+                snapshot: snapshot,
+                advisorReportHistory: advisorReportHistory,
+                exportedAt: exportedAt
+            )
         )
+        guard data.count <= AdvisorReportExportService.maximumHistoryBytes else {
+            throw ReadableLedgerExportError.exportTooLarge(
+                maximumBytes: AdvisorReportExportService.maximumHistoryBytes
+            )
+        }
+        return data
     }
 
     func decodeJSON(_ data: Data) throws -> ReadableLedgerExportEnvelope {
@@ -180,7 +211,7 @@ struct ReadableLedgerExportService: Sendable {
         return data
     }
 
-    private static func jsonEncoder() -> JSONEncoder {
+    static func jsonEncoder() -> JSONEncoder {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .custom { date, encoder in
             var container = encoder.singleValueContainer()

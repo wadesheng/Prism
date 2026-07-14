@@ -632,10 +632,13 @@ struct AdvisorAnalysisServiceTests {
         let query = try AdvisorReportHistoryQuery(text: "整体财务结构")
 
         let before = try await service.historyPage(query: query, offset: 0, limit: 50)
+        let collector = AdvisorHistoryExportCollector()
+        try await service.enumerateHistoryExportRecords { collector.append($0) }
         try await service.deleteHistory(ids: [before.reports[0].id])
         let after = try await service.historyPage(query: query, offset: 0, limit: 50)
 
         #expect(before.totalCount == 2)
+        #expect(collector.records.map(\.id) == before.reports.map(\.id))
         #expect(after.totalCount == 1)
         #expect(after.reports[0].id == before.reports[1].id)
         #expect(await provider.callCount == 2)

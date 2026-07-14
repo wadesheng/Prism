@@ -499,7 +499,11 @@ struct PeriodicReportTests {
         )
 
         let readable = ReadableLedgerExportService()
-        let json = try readable.json(snapshot: archived, exportedAt: generatedAt)
+        let json = try readable.json(
+            snapshot: archived,
+            advisorReportHistory: [],
+            exportedAt: generatedAt
+        )
         #expect(try readable.decodeJSON(json).snapshot.reportHistory == history)
         let csv = try readable.csv(snapshot: archived)
         let records = try CSVParser().parse(try #require(String(data: csv, encoding: .utf8)))
