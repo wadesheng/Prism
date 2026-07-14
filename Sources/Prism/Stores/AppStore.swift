@@ -78,6 +78,8 @@ enum AppStoreOperation: Equatable, Sendable {
     case none
     case loading
     case mutating
+    case backingUp
+    case closed
 }
 
 public enum FinancialGoalSaveMode: Sendable {
@@ -118,6 +120,33 @@ public final class AppStore {
         } catch {
             fail(mapRepositoryError(error, fallback: .loadFailed))
         }
+    }
+
+    func withBackupSnapshot<T: Sendable>(
+        _ capture: @MainActor (LedgerSnapshot) async throws -> T
+    ) async throws -> T {
+        guard operation == .none else {
+            recordBusy()
+            throw AppStoreError.busy
+        }
+        guard let snapshot else {
+            fail(.noSnapshot)
+            throw AppStoreError.noSnapshot
+        }
+        operation = .backingUp
+        defer { operation = .none }
+        return try await capture(snapshot)
+    }
+
+    func close() async {
+        guard operation != .closed else { return }
+        while operation != .none {
+            await Task.yield()
+        }
+        operation = .closed
+        await repository.close()
+        snapshot = nil
+        loadState = .idle
     }
 
     @discardableResult

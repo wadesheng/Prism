@@ -707,7 +707,8 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
             case .database: return .storageFailure
             case .invalidPage, .invalidDeletion, .duplicateRecord, .unsupportedSchema, .decryptionFailed,
                     .encryptionFailed, .corruptState, .recordTooLarge,
-                    .ciphertextTooLarge, .insecurePermissions, .uncertainState, .notFound:
+                    .ciphertextTooLarge, .insecurePermissions, .uncertainState,
+                    .committedStateUncertain, .notFound:
                 return .corruptStorage
             }
         }

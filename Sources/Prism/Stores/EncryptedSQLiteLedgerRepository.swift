@@ -174,6 +174,10 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
         return try decrypt(state)
     }
 
+    public func close() async {
+        connection.invalidate()
+    }
+
     func triggerDuplicateMetadataForTesting() throws {
         let statement = try connection.prepare(
             "INSERT INTO ledger_metadata (id, schema_version) VALUES (1, 2)",

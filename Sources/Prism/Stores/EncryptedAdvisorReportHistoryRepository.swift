@@ -221,6 +221,10 @@ actor EncryptedAdvisorReportHistoryRepository: AdvisorReportHistoryRepository {
         }
     }
 
+    func close() async {
+        connection.invalidate()
+    }
+
     func page(offset: Int, limit: Int) async throws -> AdvisorReportHistoryPage {
         try await page(query: .all, offset: offset, limit: limit)
     }
@@ -466,6 +470,154 @@ actor EncryptedAdvisorReportHistoryRepository: AdvisorReportHistoryRepository {
             throw AdvisorReportHistoryRepositoryError.capacityReached(
                 maximumReports: reportLimit
             )
+        }
+    }
+
+    func replaceAll(with records: [AdvisorReportHistoryRecord]) async throws {
+        guard records.count <= reportLimit,
+              Set(records.map(\.id)).count == records.count else {
+            throw AdvisorReportHistoryRepositoryError.corruptState
+        }
+        struct PreparedRecord {
+            let sequence: Int
+            let id: String
+            let summary: Data
+            let record: Data
+            let search: Data
+        }
+        let prepared: [PreparedRecord] = try records.enumerated().map { index, record in
+            _ = try record.storedReport.restoreArchived()
+            let encodedRecord = try canonicalData(record)
+            let encodedSummary = try canonicalData(record.summary)
+            guard encodedRecord.count <= maximumRecordBytes else {
+                throw AdvisorReportHistoryRepositoryError.recordTooLarge(
+                    maximumBytes: maximumRecordBytes
+                )
+            }
+            let id = Self.storageID(record.id)
+            return try PreparedRecord(
+                sequence: index + 1,
+                id: id,
+                summary: seal(encodedSummary, kind: "summary", id: id),
+                record: seal(encodedRecord, kind: "record", id: id),
+                search: seal(try searchData(record), kind: "search", id: id)
+            )
+        }
+        var hasher = SHA256()
+        for record in prepared {
+            Self.updateManifest(
+                &hasher,
+                sequence: record.sequence,
+                id: record.id,
+                summary: record.summary,
+                record: record.record
+            )
+        }
+        let digest = prepared.isEmpty ? Self.zeroDigest : Data(hasher.finalize())
+
+        try withSecureStoreLock {
+        try connection.execute("BEGIN IMMEDIATE", operation: "begin whole history restore")
+        var prior: AdvisorReportEpochToken?
+        var committed = false
+        var pendingAnchorStored = false
+        do {
+            prior = try reconcileAnchor()
+            let pending = try AdvisorReportEpochToken(
+                generation: (prior?.generation ?? 0) + 1,
+                ciphertextDigest: digest
+            )
+            pendingAnchorStored = true
+            try epochAnchor.store(try AdvisorReportEpochState(
+                current: prior,
+                previous: nil,
+                commitPhase: .pending,
+                pending: pending
+            ))
+            try connection.execute(
+                "DELETE FROM advisor_report_search",
+                operation: "clear restored history search"
+            )
+            try connection.execute(
+                "DELETE FROM advisor_reports",
+                operation: "clear restored history records"
+            )
+            let recordInsert = try connection.prepare(
+                """
+                INSERT INTO advisor_reports
+                    (sequence, report_id, summary_ciphertext, summary_digest,
+                     record_ciphertext, record_digest)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                operation: "prepare restored history record"
+            )
+            let searchInsert = try connection.prepare(
+                "INSERT INTO advisor_report_search (report_id, search_ciphertext) VALUES (?, ?)",
+                operation: "prepare restored history search"
+            )
+            for record in prepared {
+                try recordInsert.bind(
+                    Int64(record.sequence), at: 1,
+                    operation: "bind restored history sequence"
+                )
+                try recordInsert.bind(record.id, at: 2, operation: "bind restored history id")
+                try recordInsert.bind(
+                    record.summary, at: 3,
+                    operation: "bind restored history summary"
+                )
+                try recordInsert.bind(
+                    Self.digest(record.summary), at: 4,
+                    operation: "bind restored history summary digest"
+                )
+                try recordInsert.bind(
+                    record.record, at: 5,
+                    operation: "bind restored history record"
+                )
+                try recordInsert.bind(
+                    Self.digest(record.record), at: 6,
+                    operation: "bind restored history record digest"
+                )
+                try recordInsert.requireDone(operation: "insert restored history record")
+                try recordInsert.reset(operation: "reset restored history record")
+                try searchInsert.bind(record.id, at: 1, operation: "bind restored search id")
+                try searchInsert.bind(
+                    record.search, at: 2,
+                    operation: "bind restored search content"
+                )
+                try searchInsert.requireDone(operation: "insert restored history search")
+                try searchInsert.reset(operation: "reset restored history search")
+            }
+            let update = try connection.prepare(
+                "UPDATE history_metadata SET generation = ?, chain_digest = ? WHERE id = 1",
+                operation: "prepare whole history restore metadata"
+            )
+            try update.bind(
+                Int64(pending.generation), at: 1,
+                operation: "bind whole history restore generation"
+            )
+            try update.bind(digest, at: 2, operation: "bind whole history restore digest")
+            try update.requireDone(operation: "update whole history restore metadata")
+            try connection.execute("COMMIT", operation: "commit whole history restore")
+            committed = true
+            do {
+                try epochAnchor.store(try AdvisorReportEpochState(
+                    current: pending,
+                    previous: prior,
+                    commitPhase: .stable,
+                    pending: nil
+                ))
+            } catch {
+                throw AdvisorReportHistoryRepositoryError.committedStateUncertain
+            }
+        } catch {
+            if !committed {
+                try recoverFailedMutation(
+                    prior: prior,
+                    pendingAnchorStored: pendingAnchorStored,
+                    operation: "whole history restore"
+                )
+            }
+            throw error
+        }
         }
     }
 

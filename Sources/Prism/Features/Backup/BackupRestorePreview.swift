@@ -26,6 +26,9 @@ struct BackupRestorePreview: Equatable, Sendable {
     let valuationCount: Int
     let transactionCount: Int
     let goalCount: Int
+    let advisorReportCount: Int
+    let earliestAdvisorReportAt: Date?
+    let latestAdvisorReportAt: Date?
 
     init(payload: PrismBackupPayload) {
         let snapshot = payload.snapshot
@@ -48,6 +51,11 @@ struct BackupRestorePreview: Equatable, Sendable {
         valuationCount = snapshot.portfolio.valuations.count
         transactionCount = snapshot.analysisInputState.transactions.count
         goalCount = snapshot.analysisInputState.goals.count
+        advisorReportCount = payload.advisorReportHistory.count
+        earliestAdvisorReportAt = payload.advisorReportHistory
+            .map(\.summary.generatedAt).min()
+        latestAdvisorReportAt = payload.advisorReportHistory
+            .map(\.summary.generatedAt).max()
     }
 
     var rows: [BackupRestoreSummaryRow] {
@@ -104,8 +112,34 @@ struct BackupRestorePreview: Equatable, Sendable {
             countRow(id: "valuations", label: "估值记录", value: valuationCount),
             countRow(id: "transactions", label: "交易记录", value: transactionCount),
             countRow(id: "goals", label: "财务目标", value: goalCount),
+            countRow(
+                id: "advisor-reports",
+                label: "顾问报告",
+                value: advisorReportCount
+            ),
+            BackupRestoreSummaryRow(
+                id: "advisor-report-range",
+                label: "顾问报告日期范围",
+                value: advisorReportDateRange
+            ),
         ]
     }
+
+    private var advisorReportDateRange: String {
+        guard let earliestAdvisorReportAt, let latestAdvisorReportAt else {
+            return "无"
+        }
+        return "\(Self.beijingDateFormatter.string(from: earliestAdvisorReportAt)) – "
+            + Self.beijingDateFormatter.string(from: latestAdvisorReportAt)
+    }
+
+    private static let beijingDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter
+    }()
 
     private func countRow(
         id: String,

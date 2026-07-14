@@ -381,6 +381,11 @@ public enum LedgerRepositoryError: Error, Equatable, Sendable {
 public protocol LedgerRepository: Sendable {
     func load() async throws -> LedgerSnapshot
     func save(_ snapshot: LedgerSnapshot, expectedRevision: Int) async throws
+    func close() async
+}
+
+public extension LedgerRepository {
+    func close() async {}
 }
 
 public protocol AppClock: Sendable {

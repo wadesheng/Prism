@@ -17,15 +17,45 @@ struct PrismBackupPayload: Codable, Equatable, Sendable {
     let version: Int
     let exportedAt: Date
     let snapshot: LedgerSnapshot
+    let advisorReportHistory: [AdvisorReportHistoryRecord]
+
+    init(
+        version: Int,
+        exportedAt: Date,
+        snapshot: LedgerSnapshot,
+        advisorReportHistory: [AdvisorReportHistoryRecord] = []
+    ) {
+        self.version = version
+        self.exportedAt = exportedAt
+        self.snapshot = snapshot
+        self.advisorReportHistory = advisorReportHistory
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case version, exportedAt, snapshot, advisorReportHistory
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        version = try values.decode(Int.self, forKey: .version)
+        exportedAt = try values.decode(Date.self, forKey: .exportedAt)
+        snapshot = try values.decode(LedgerSnapshot.self, forKey: .snapshot)
+        advisorReportHistory = try values.decodeIfPresent(
+            [AdvisorReportHistoryRecord].self,
+            forKey: .advisorReportHistory
+        ) ?? []
+    }
 }
 
 struct PrismBackupService: Sendable {
     static let defaultIterations = 600_000
-    static let maximumSupportedBytes = 64 * 1_024 * 1_024
+    // Covers 5,000 maximum-size history records, the 64 MiB ledger state,
+    // authenticated encryption overhead, and the envelope's Base64 expansion.
+    static let maximumSupportedBytes = 3 * 1_024 * 1_024 * 1_024
 
     private static let magic = "PRISM-BACKUP"
     private static let envelopeVersion = 1
-    private static let payloadVersion = 1
+    static let payloadVersion = 2
     private static let kdf = "PBKDF2-HMAC-SHA256"
     private static let minimumIterations = 100_000
     private static let maximumIterations = 2_000_000
@@ -51,6 +81,37 @@ struct PrismBackupService: Sendable {
         passphrase: String,
         exportedAt: Date = Date()
     ) throws -> Data {
+        try seal(
+            snapshot: snapshot,
+            advisorReportHistory: [],
+            passphrase: passphrase,
+            exportedAt: exportedAt,
+            payloadVersion: 1
+        )
+    }
+
+    func seal(
+        snapshot: LedgerSnapshot,
+        advisorReportHistory: [AdvisorReportHistoryRecord],
+        passphrase: String,
+        exportedAt: Date = Date()
+    ) throws -> Data {
+        try seal(
+            snapshot: snapshot,
+            advisorReportHistory: advisorReportHistory,
+            passphrase: passphrase,
+            exportedAt: exportedAt,
+            payloadVersion: Self.payloadVersion
+        )
+    }
+
+    private func seal(
+        snapshot: LedgerSnapshot,
+        advisorReportHistory: [AdvisorReportHistoryRecord],
+        passphrase: String,
+        exportedAt: Date,
+        payloadVersion: Int
+    ) throws -> Data {
         var password = try normalizedPassphrase(passphrase)
         defer { password.resetBytes(in: password.startIndex..<password.endIndex) }
         guard Self.validIterations(iterations), maximumBackupBytes > 0 else {
@@ -67,10 +128,12 @@ struct PrismBackupService: Sendable {
             iterations: iterations,
             salt: salt
         )
+        try Self.validateHistory(advisorReportHistory)
         let payload = PrismBackupPayload(
-            version: Self.payloadVersion,
+            version: payloadVersion,
             exportedAt: exportedAt,
-            snapshot: snapshot
+            snapshot: snapshot,
+            advisorReportHistory: advisorReportHistory
         )
         var plaintext: Data
         do {
@@ -158,10 +221,30 @@ struct PrismBackupService: Sendable {
         } catch {
             throw PrismBackupError.invalidEnvelope
         }
-        guard payload.version == Self.payloadVersion else {
+        try Self.validate(payload)
+        return payload
+    }
+
+    static func validate(_ payload: PrismBackupPayload) throws {
+        guard (1...payloadVersion).contains(payload.version),
+              payload.version > 1 || payload.advisorReportHistory.isEmpty else {
             throw PrismBackupError.unsupportedFormat
         }
-        return payload
+        try validateHistory(payload.advisorReportHistory)
+    }
+
+    private static func validateHistory(
+        _ records: [AdvisorReportHistoryRecord]
+    ) throws {
+        guard records.count <= EncryptedAdvisorReportHistoryRepository.maximumReports,
+              Set(records.map(\.id)).count == records.count else {
+            throw PrismBackupError.invalidEnvelope
+        }
+        do {
+            for record in records { _ = try record.storedReport.restoreArchived() }
+        } catch {
+            throw PrismBackupError.invalidEnvelope
+        }
     }
 
     private func normalizedPassphrase(_ passphrase: String) throws -> Data {

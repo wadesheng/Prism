@@ -723,6 +723,7 @@ final class SharedAppContext {
     @ObservationIgnored private var advisorPreparation: AdvisorPreparation?
     @ObservationIgnored private var isShuttingDown = false
     @ObservationIgnored private var shutdownTask: Task<Void, Never>?
+    @ObservationIgnored private var backupRestoreTask: Task<Bool, Never>?
     @ObservationIgnored private var localDataDeletionTask: Task<Bool, Never>?
     @ObservationIgnored private var localDataDeletionGeneration: UInt64 = 0
     @ObservationIgnored private var filePreparationGeneration: UInt64 = 0
@@ -731,6 +732,7 @@ final class SharedAppContext {
     @ObservationIgnored private var intelligencePreparations: [UUID: Task<AppBootstrap.IntelligenceRuntime, Error>] = [:]
     @ObservationIgnored private var diagnosticsPreparation: DiagnosticsPreparation?
     @ObservationIgnored private var hasRecordedAppLaunch = false
+    @ObservationIgnored private var isRestoringBackup = false
 
     init(
         makeStore: @escaping @MainActor () async throws -> AppStore = {
@@ -766,7 +768,7 @@ final class SharedAppContext {
     }
 
     func retry() async {
-        guard !isShuttingDown else { return }
+        guard !isShuttingDown, !isRestoringBackup else { return }
         guard localDataDeletionState == .idle else { return }
         guard !isLoading else { return }
         isLoading = true
@@ -829,7 +831,8 @@ final class SharedAppContext {
 
     func deleteAllLocalData(using service: CompleteLocalDataDeletionService) async -> Bool {
         if let localDataDeletionTask { return await localDataDeletionTask.value }
-        guard !isShuttingDown, localDataDeletionState != .deleting,
+        guard !isShuttingDown, !isRestoringBackup,
+              localDataDeletionState != .deleting,
               localDataDeletionState != .completed else { return false }
         localDataDeletionGeneration &+= 1
         let id = localDataDeletionGeneration
@@ -862,6 +865,8 @@ final class SharedAppContext {
         await intelligenceController?.stopScheduling()
         await cancelAdvisorPreparation()
         await advisorController?.shutdown()
+        await advisorRuntime?.historyRepository?.close()
+        await store?.close()
         marketDataController = nil
         intelligenceController = nil
         marketDataRuntime = nil
@@ -936,7 +941,8 @@ final class SharedAppContext {
     }
 
     func prepareAdvisor() async {
-        guard !isShuttingDown, localDataDeletionState == .idle else { return }
+        guard !isShuttingDown, !isRestoringBackup,
+              localDataDeletionState == .idle else { return }
         guard let store, store.snapshot != nil else { return }
         if advisorController != nil || advisorPreparation != nil { return }
         advisorPreparationGeneration &+= 1
@@ -991,6 +997,129 @@ final class SharedAppContext {
         }
     }
 
+    func makeCoordinatedBackupPayload(
+        exportedAt: Date = Date()
+    ) async throws -> PrismBackupPayload {
+        guard !isShuttingDown, !isRestoringBackup,
+              localDataDeletionState == .idle,
+              let store else {
+            throw BackupWorkflowValidationError.ledgerUnavailable
+        }
+        if advisorController == nil {
+            await prepareAdvisor()
+        }
+        guard let controller = advisorController,
+              let historyRepository = advisorRuntime?.historyRepository else {
+            throw AdvisorAnalysisServiceError.storageFailure
+        }
+        return try await controller.withGenerationPausedForBackup {
+            try await store.withBackupSnapshot { snapshot in
+                let collector = AdvisorBackupHistoryCollector()
+                try await historyRepository.enumerateExportRecords { record in
+                    collector.append(record)
+                }
+                return PrismBackupPayload(
+                    version: PrismBackupService.payloadVersion,
+                    exportedAt: exportedAt,
+                    snapshot: snapshot,
+                    advisorReportHistory: Array(collector.records.reversed())
+                )
+            }
+        }
+    }
+
+    func restoreCoordinatedBackup(_ payload: PrismBackupPayload) async -> Bool {
+        if let backupRestoreTask { return await backupRestoreTask.value }
+        let task = Task { @MainActor [weak self] in
+            await self?.performCoordinatedBackupRestore(payload) ?? false
+        }
+        backupRestoreTask = task
+        let result = await task.value
+        backupRestoreTask = nil
+        return result
+    }
+
+    private func performCoordinatedBackupRestore(
+        _ payload: PrismBackupPayload
+    ) async -> Bool {
+        guard !isShuttingDown, !isRestoringBackup,
+              localDataDeletionState == .idle else {
+            return false
+        }
+        if advisorRuntime?.historyRepository == nil {
+            await prepareAdvisor()
+        }
+        guard let originalStore = store,
+              let originalSnapshot = originalStore.snapshot,
+              let originalHistory = advisorRuntime?.historyRepository else {
+            return false
+        }
+        do {
+            try PrismBackupService.validate(payload)
+        } catch {
+            return false
+        }
+
+        isRestoringBackup = true
+        defer { isRestoringBackup = false }
+        marketDataPreparationGeneration &+= 1
+        intelligencePreparationGeneration &+= 1
+        advisorPreparationGeneration &+= 1
+        isPreparingMarketData = false
+        isPreparingIntelligence = false
+        isPreparingAdvisor = false
+        await cancelFilePreparations()
+        await marketDataController?.stopScheduling()
+        await intelligenceController?.stopScheduling()
+        await cancelAdvisorPreparation()
+        await advisorController?.shutdown()
+        await originalHistory.close()
+        await originalStore.close()
+        marketDataController = nil
+        intelligenceController = nil
+        marketDataRuntime = nil
+        intelligenceRuntime = nil
+        advisorController = nil
+        advisorRuntime = nil
+        store = nil
+
+        do {
+            let replacementStore = try await makeStore()
+            await replacementStore.load()
+            guard replacementStore.snapshot != nil else { return false }
+            let replacementRuntime = try await makeAdvisorRuntime(replacementStore)
+            let restoredLedger = await replacementStore.restoreLedger(
+                from: payload.snapshot
+            )
+            var succeeded = restoredLedger
+            if restoredLedger {
+                do {
+                    guard let history = replacementRuntime.historyRepository else {
+                        throw AdvisorAnalysisServiceError.storageFailure
+                    }
+                    try await history.replaceAll(with: payload.advisorReportHistory)
+                } catch AdvisorReportHistoryRepositoryError.committedStateUncertain {
+                    // Both imported stores are committed. Keep them paired, but do not
+                    // claim success until the epoch anchor can reconcile on a later read.
+                    succeeded = false
+                } catch {
+                    succeeded = false
+                    _ = await replacementStore.restoreLedger(from: originalSnapshot)
+                }
+            }
+            store = replacementStore
+            advisorRuntime = replacementRuntime
+            advisorController = replacementRuntime.controller
+            advisorFailureMessage = nil
+            await replacementRuntime.controller.refreshKeyStatus()
+            await replacementRuntime.controller.restoreLatest()
+            return succeeded
+        } catch {
+            failure = AppBootstrap.classify(error)
+            return false
+        }
+    }
+
     func shutdown() async {
         if let shutdownTask {
             await shutdownTask.value
@@ -1006,6 +1135,8 @@ final class SharedAppContext {
     }
 
     private func performShutdown() async {
+        _ = await backupRestoreTask?.value
+        backupRestoreTask = nil
         marketDataPreparationGeneration &+= 1
         intelligencePreparationGeneration &+= 1
         advisorPreparationGeneration &+= 1
@@ -1015,6 +1146,9 @@ final class SharedAppContext {
         await cancelFilePreparations()
         await cancelAdvisorPreparation()
         await advisorController?.shutdown()
+        await advisorRuntime?.historyRepository?.close()
+        await store?.close()
+        store = nil
         advisorController = nil
         advisorRuntime = nil
         await marketDataController?.stopScheduling()
@@ -1140,7 +1274,8 @@ final class SharedAppContext {
         keyStore: any ProviderAPIKeyManaging = KeychainProviderAPIKeyStore(),
         httpClient: any HTTPClient = URLSessionHTTPClient()
     ) async {
-        guard !isShuttingDown, localDataDeletionState == .idle else { return }
+        guard !isShuttingDown, !isRestoringBackup,
+              localDataDeletionState == .idle else { return }
         guard let store else { return }
         marketDataPreparationGeneration &+= 1
         let generation = marketDataPreparationGeneration
@@ -1218,7 +1353,8 @@ final class SharedAppContext {
         retentionPolicy: IntelligenceRetentionPolicy = .standard,
         httpClient: any HTTPClient = URLSessionHTTPClient()
     ) async {
-        guard !isShuttingDown, localDataDeletionState == .idle else { return }
+        guard !isShuttingDown, !isRestoringBackup,
+              localDataDeletionState == .idle else { return }
         guard let store else { return }
         intelligencePreparationGeneration &+= 1
         let generation = intelligencePreparationGeneration
@@ -1300,6 +1436,19 @@ final class SharedAppContext {
                 failure: failure
             )
         }
+    }
+}
+
+private final class AdvisorBackupHistoryCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [AdvisorReportHistoryRecord] = []
+
+    var records: [AdvisorReportHistoryRecord] {
+        lock.withLock { storage }
+    }
+
+    func append(_ record: AdvisorReportHistoryRecord) {
+        lock.withLock { storage.append(record) }
     }
 }
 

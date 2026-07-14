@@ -93,6 +93,33 @@ private actor ControllableRepository: LedgerRepository {
     }
 }
 
+private actor StoreBackupGate {
+    private var entered = false
+    private var entryWaiters: [CheckedContinuation<Void, Never>] = []
+    private var released = false
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func enterAndWait() async {
+        entered = true
+        entryWaiters.forEach { $0.resume() }
+        entryWaiters.removeAll()
+        if !released {
+            await withCheckedContinuation { releaseWaiters.append($0) }
+        }
+    }
+
+    func waitUntilEntered() async {
+        if entered { return }
+        await withCheckedContinuation { entryWaiters.append($0) }
+    }
+
+    func release() {
+        released = true
+        releaseWaiters.forEach { $0.resume() }
+        releaseWaiters.removeAll()
+    }
+}
+
 @Suite("AppStoreTests")
 struct AppStoreTests {
     private let initialDate = Date(timeIntervalSinceReferenceDate: 100)
@@ -923,6 +950,35 @@ struct AppStoreTests {
         #expect(await first.value)
         #expect(store.snapshot?.portfolio == firstImported.portfolio)
         #expect(store.snapshot?.revision == 3)
+    }
+
+    @Test("Backup snapshot lease blocks ledger mutations until history capture finishes")
+    @MainActor
+    func backupSnapshotLeaseBlocksMutations() async throws {
+        let current = try makeSnapshot(revision: 2)
+        let imported = try makeSnapshot(
+            assets: [makeAsset(name: "Must stay outside backup")],
+            revision: 20
+        )
+        let repository = ControllableRepository(loadBehavior: .succeed(current))
+        let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
+        await store.load()
+        let gate = StoreBackupGate()
+
+        let capture = Task { @MainActor in
+            try await store.withBackupSnapshot { snapshot in
+                await gate.enterAndWait()
+                return snapshot
+            }
+        }
+        await gate.waitUntilEntered()
+
+        #expect(await store.restoreLedger(from: imported) == false)
+        #expect(store.lastError == .busy)
+        #expect(store.snapshot == current)
+
+        await gate.release()
+        #expect(try await capture.value == current)
     }
 
     @Test("Onboarding currency and five-dimension risk profile save in one revision")

@@ -147,6 +147,202 @@ struct AdvisorRuntimeLifecycleTests {
         #expect(!FileManager.default.fileExists(atPath: storageRoot.path))
     }
 
+    @Test("Coordinated restore replaces ledger and report history without merging")
+    func coordinatedRestoreReplacesBothStores() async throws {
+        let originalStore = try makeStore()
+        await originalStore.load()
+        let originalSnapshot = try #require(originalStore.snapshot)
+        let ledgerRepository = InMemoryLedgerRepository(snapshot: originalSnapshot)
+        let history = RuntimeHistoryRepository(records: [
+            try historyRecord(id: "d5000000-0000-0000-0000-000000000001")
+        ])
+        let context = SharedAppContext(
+            makeStore: { AppStore(repository: ledgerRepository) },
+            makeAdvisorRuntime: { _ in Self.makeHistoryRuntime(history: history) }
+        )
+        await context.retry()
+        await context.store?.load()
+        await context.prepareAdvisor()
+
+        let importedSnapshot = try replacingReportingCurrency(
+            in: originalSnapshot,
+            with: .usd,
+            revision: 90
+        )
+        let importedRecord = try historyRecord(
+            id: "d5000000-0000-0000-0000-000000000002"
+        )
+        let payload = PrismBackupPayload(
+            version: PrismBackupService.payloadVersion,
+            exportedAt: Date(timeIntervalSince1970: 1_800_000_000),
+            snapshot: importedSnapshot,
+            advisorReportHistory: [importedRecord]
+        )
+
+        #expect(await context.restoreCoordinatedBackup(payload))
+        #expect(context.store?.snapshot?.reportingCurrency == .usd)
+        #expect(await history.allRecords() == [importedRecord])
+    }
+
+    @Test("Coordinated backup waits for the validated in-flight report")
+    func coordinatedBackupWaitsForHistoryCommit() async throws {
+        let store = try makeStore()
+        let record = try historyRecord(
+            id: "d5000000-0000-0000-0000-000000000021"
+        )
+        let report = try record.storedReport.restoreArchived()
+        let history = RuntimeHistoryRepository(records: [])
+        let service = BackupWritingRuntimeService(
+            report: report,
+            record: record,
+            history: history
+        )
+        let credentials = RuntimeCredentialStore()
+        let provider = RuntimeAdvisorProvider()
+        let controller = AdvisorAnalysisController(
+            credentials: credentials,
+            provider: provider,
+            service: service
+        )
+        let runtime = AppBootstrap.AdvisorRuntime(
+            credentials: credentials,
+            provider: provider,
+            historyRepository: history,
+            service: service,
+            controller: controller
+        )
+        let context = SharedAppContext(
+            makeStore: { store },
+            makeAdvisorRuntime: { _ in runtime }
+        )
+        await context.retry()
+        await store.load()
+        await context.prepareAdvisor()
+
+        let generation = Task { await controller.generate() }
+        await service.waitUntilGenerationStarted()
+        let completion = RuntimeCompletionCounter()
+        let backup = Task { @MainActor in
+            let payload = try await context.makeCoordinatedBackupPayload()
+            await completion.record()
+            return payload
+        }
+        for _ in 0..<10 { await Task.yield() }
+        #expect(await completion.value == 0)
+        #expect(await history.allRecords().isEmpty)
+
+        await service.finishGeneration()
+        let payload = try await backup.value
+        await generation.value
+        #expect(payload.advisorReportHistory == [record])
+        #expect(await completion.value == 1)
+    }
+
+    @Test("History replacement failure rolls ledger back and never reports success")
+    func coordinatedRestoreRollsBackLedger() async throws {
+        let originalStore = try makeStore()
+        await originalStore.load()
+        let originalSnapshot = try #require(originalStore.snapshot)
+        let ledgerRepository = InMemoryLedgerRepository(snapshot: originalSnapshot)
+        let originalRecord = try historyRecord(
+            id: "d5000000-0000-0000-0000-000000000011"
+        )
+        let history = RuntimeHistoryRepository(
+            records: [originalRecord],
+            failReplacement: true
+        )
+        let context = SharedAppContext(
+            makeStore: { AppStore(repository: ledgerRepository) },
+            makeAdvisorRuntime: { _ in Self.makeHistoryRuntime(history: history) }
+        )
+        await context.retry()
+        await context.store?.load()
+        await context.prepareAdvisor()
+        let payload = PrismBackupPayload(
+            version: PrismBackupService.payloadVersion,
+            exportedAt: Date(timeIntervalSince1970: 1_800_000_000),
+            snapshot: try replacingReportingCurrency(
+                in: originalSnapshot,
+                with: .usd,
+                revision: 91
+            ),
+            advisorReportHistory: [try historyRecord(
+                id: "d5000000-0000-0000-0000-000000000012"
+            )]
+        )
+
+        #expect(!(await context.restoreCoordinatedBackup(payload)))
+        #expect(context.store?.snapshot?.reportingCurrency == originalSnapshot.reportingCurrency)
+        #expect(await history.allRecords() == [originalRecord])
+    }
+
+    @Test("Post-commit anchor failure keeps imported stores paired without reporting success")
+    func coordinatedRestoreKeepsCommittedPair() async throws {
+        let originalStore = try makeStore()
+        await originalStore.load()
+        let originalSnapshot = try #require(originalStore.snapshot)
+        let ledgerRepository = InMemoryLedgerRepository(snapshot: originalSnapshot)
+        let history = RuntimeHistoryRepository(
+            records: [],
+            failAfterReplacementCommit: true
+        )
+        let context = SharedAppContext(
+            makeStore: { AppStore(repository: ledgerRepository) },
+            makeAdvisorRuntime: { _ in Self.makeHistoryRuntime(history: history) }
+        )
+        await context.retry(); await context.store?.load(); await context.prepareAdvisor()
+        let importedRecord = try historyRecord(
+            id: "d5000000-0000-0000-0000-000000000031"
+        )
+        let payload = PrismBackupPayload(
+            version: PrismBackupService.payloadVersion,
+            exportedAt: Date(),
+            snapshot: try replacingReportingCurrency(
+                in: originalSnapshot, with: .usd, revision: 92
+            ),
+            advisorReportHistory: [importedRecord]
+        )
+
+        #expect(!(await context.restoreCoordinatedBackup(payload)))
+        #expect(context.store?.snapshot?.reportingCurrency == .usd)
+        #expect(await history.allRecords() == [importedRecord])
+    }
+
+    @Test("Application shutdown waits for coordinated restore and closes its published stores")
+    func shutdownJoinsCoordinatedRestore() async throws {
+        let originalStore = try makeStore()
+        await originalStore.load()
+        let originalSnapshot = try #require(originalStore.snapshot)
+        let ledgerRepository = InMemoryLedgerRepository(snapshot: originalSnapshot)
+        let history = RuntimeHistoryRepository(records: [], blockReplacement: true)
+        let context = SharedAppContext(
+            makeStore: { AppStore(repository: ledgerRepository) },
+            makeAdvisorRuntime: { _ in Self.makeHistoryRuntime(history: history) }
+        )
+        await context.retry(); await context.store?.load(); await context.prepareAdvisor()
+        let payload = PrismBackupPayload(
+            version: PrismBackupService.payloadVersion,
+            exportedAt: Date(),
+            snapshot: try replacingReportingCurrency(
+                in: originalSnapshot, with: .usd, revision: 93
+            ),
+            advisorReportHistory: []
+        )
+        let restore = Task { await context.restoreCoordinatedBackup(payload) }
+        await history.waitUntilReplacementStarted()
+        let completion = RuntimeCompletionCounter()
+        let shutdown = Task { await context.shutdown(); await completion.record() }
+        for _ in 0..<10 { await Task.yield() }
+        #expect(await completion.value == 0)
+
+        await history.releaseReplacement()
+        #expect(await restore.value)
+        await shutdown.value
+        #expect(await completion.value == 1)
+        #expect(context.store == nil)
+        #expect(context.advisorController == nil)
+    }
+
     @Test("Complete deletion also awaits an in-flight runtime factory")
     func deletionAwaitsRuntimeFactory() async throws {
         let base = FileManager.default.temporaryDirectory
@@ -326,6 +522,61 @@ struct AdvisorRuntimeLifecycleTests {
             controller: controller
         )
     }
+
+    private static func makeHistoryRuntime(
+        history: any AdvisorReportHistoryRepository
+    ) -> AppBootstrap.AdvisorRuntime {
+        let credentials = RuntimeCredentialStore()
+        let provider = RuntimeAdvisorProvider()
+        let service = RuntimeAdvisorService()
+        let controller = AdvisorAnalysisController(
+            credentials: credentials,
+            provider: provider,
+            service: service
+        )
+        return AppBootstrap.AdvisorRuntime(
+            credentials: credentials,
+            provider: provider,
+            historyRepository: history,
+            service: service,
+            controller: controller
+        )
+    }
+
+    private func historyRecord(id: String) throws -> AdvisorReportHistoryRecord {
+        let fixture = try latestAdvisorFixture(
+            generatedAt: Date(timeIntervalSince1970: 1_783_987_200)
+        )
+        return try AdvisorReportHistoryRecord(
+            id: UUID(uuidString: id)!,
+            origin: .manual,
+            report: fixture.1,
+            input: fixture.0
+        )
+    }
+
+    private func replacingReportingCurrency(
+        in snapshot: LedgerSnapshot,
+        with currency: Currency,
+        revision: Int
+    ) throws -> LedgerSnapshot {
+        try LedgerSnapshot(
+            portfolio: snapshot.portfolio,
+            exchangeRateBook: snapshot.exchangeRateBook,
+            reportingCurrency: currency,
+            analysisInputState: snapshot.analysisInputState,
+            importHistory: snapshot.importHistory,
+            reportHistory: snapshot.reportHistory,
+            actionPlanHistory: snapshot.actionPlanHistory,
+            institutions: snapshot.institutions,
+            accounts: snapshot.accounts,
+            transfers: snapshot.transfers,
+            referencedInstitutionIDs: snapshot.referencedInstitutionIDs,
+            referencedAccountIDs: snapshot.referencedAccountIDs,
+            revision: revision,
+            updatedAt: snapshot.updatedAt
+        )
+    }
 }
 
 @MainActor
@@ -454,6 +705,126 @@ private actor RuntimeAdvisorRepository: LatestAdvisorReportRepository {
     func save(_ stored: StoredLatestAdvisorReport, expected anchor: AdvisorReportReadAnchor) async throws -> AdvisorReportWriteReceipt { fatalError() }
     func rollback(expected receipt: AdvisorReportWriteReceipt, restoring previous: StoredLatestAdvisorReport?) async throws {}
     func clear() async throws {}
+}
+
+private actor RuntimeHistoryRepository: AdvisorReportHistoryRepository {
+    private var records: [AdvisorReportHistoryRecord]
+    private let failReplacement: Bool
+    private let failAfterReplacementCommit: Bool
+    private let blockReplacement: Bool
+    private var replacementStarted = false
+    private var replacementStartWaiters: [CheckedContinuation<Void, Never>] = []
+    private var replacementReleased = false
+    private var replacementReleaseWaiters: [CheckedContinuation<Void, Never>] = []
+
+    init(
+        records: [AdvisorReportHistoryRecord],
+        failReplacement: Bool = false,
+        failAfterReplacementCommit: Bool = false,
+        blockReplacement: Bool = false
+    ) {
+        self.records = records
+        self.failReplacement = failReplacement
+        self.failAfterReplacementCommit = failAfterReplacementCommit
+        self.blockReplacement = blockReplacement
+    }
+
+    func append(_ record: AdvisorReportHistoryRecord) async throws {
+        records.append(record)
+    }
+    func page(offset: Int, limit: Int) async throws -> AdvisorReportHistoryPage {
+        let newest = Array(records.reversed())
+        let values = Array(newest.dropFirst(offset).prefix(limit))
+        let consumed = offset + values.count
+        return AdvisorReportHistoryPage(
+            reports: values.map(\.summary),
+            nextOffset: consumed < newest.count ? consumed : nil,
+            totalCount: newest.count
+        )
+    }
+    func page(
+        query: AdvisorReportHistoryQuery,
+        offset: Int,
+        limit: Int
+    ) async throws -> AdvisorReportHistoryPage {
+        try await page(offset: offset, limit: limit)
+    }
+    func load(id: String) async throws -> AdvisorReportHistoryRecord? {
+        records.first { $0.id == id }
+    }
+    func latest() async throws -> AdvisorReportHistoryRecord? { records.last }
+    func count() async throws -> Int { records.count }
+    func ensureCapacity() async throws {}
+    func replaceAll(with records: [AdvisorReportHistoryRecord]) async throws {
+        replacementStarted = true
+        replacementStartWaiters.forEach { $0.resume() }
+        replacementStartWaiters.removeAll()
+        if blockReplacement && !replacementReleased {
+            await withCheckedContinuation { replacementReleaseWaiters.append($0) }
+        }
+        if failReplacement { throw AdvisorReportHistoryRepositoryError.uncertainState }
+        self.records = records
+        if failAfterReplacementCommit {
+            throw AdvisorReportHistoryRepositoryError.committedStateUncertain
+        }
+    }
+    func remove(ids: [String]) async throws {
+        records.removeAll { ids.contains($0.id) }
+    }
+    func allRecords() -> [AdvisorReportHistoryRecord] { records }
+    func waitUntilReplacementStarted() async {
+        if replacementStarted { return }
+        await withCheckedContinuation { replacementStartWaiters.append($0) }
+    }
+    func releaseReplacement() {
+        replacementReleased = true
+        replacementReleaseWaiters.forEach { $0.resume() }
+        replacementReleaseWaiters.removeAll()
+    }
+}
+
+private actor BackupWritingRuntimeService: AdvisorAnalysisServicing {
+    private let report: AdvisorReport
+    private let record: AdvisorReportHistoryRecord
+    private let history: RuntimeHistoryRepository
+    private var started = false
+    private var startWaiters: [CheckedContinuation<Void, Never>] = []
+    private var finished = false
+    private var finishWaiters: [CheckedContinuation<Void, Never>] = []
+
+    init(
+        report: AdvisorReport,
+        record: AdvisorReportHistoryRecord,
+        history: RuntimeHistoryRepository
+    ) {
+        self.report = report
+        self.record = record
+        self.history = history
+    }
+
+    func generate() async throws -> AdvisorReport {
+        started = true
+        startWaiters.forEach { $0.resume() }
+        startWaiters.removeAll()
+        if !finished {
+            await withCheckedContinuation { finishWaiters.append($0) }
+        }
+        try await history.append(record)
+        return report
+    }
+    func restoreLatest() async throws -> AdvisorRestoreResult { .none }
+    func cancel() async {}
+    func shutdown() async {}
+    func clearLatest() async throws {}
+    func waitUntilGenerationStarted() async {
+        if started { return }
+        await withCheckedContinuation { startWaiters.append($0) }
+    }
+    func finishGeneration() {
+        finished = true
+        finishWaiters.forEach { $0.resume() }
+        finishWaiters.removeAll()
+    }
 }
 
 private actor RuntimeAdvisorFactory {

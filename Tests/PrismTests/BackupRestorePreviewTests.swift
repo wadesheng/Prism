@@ -77,12 +77,21 @@ struct BackupRestorePreviewTests {
             updatedAt: Date(timeIntervalSince1970: 1_700_000_000)
         )
         let exportedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let firstReport = try advisorReport(
+            generatedAt: Date(timeIntervalSince1970: 1_783_987_200),
+            id: UUID(uuidString: "d5000000-0000-0000-0000-000000000001")!
+        )
+        let secondReport = try advisorReport(
+            generatedAt: Date(timeIntervalSince1970: 1_784_073_600),
+            id: UUID(uuidString: "d5000000-0000-0000-0000-000000000002")!
+        )
 
         let preview = BackupRestorePreview(
             payload: PrismBackupPayload(
-                version: 1,
+                version: 2,
                 exportedAt: exportedAt,
-                snapshot: snapshot
+                snapshot: snapshot,
+                advisorReportHistory: [secondReport, firstReport]
             )
         )
 
@@ -104,12 +113,17 @@ struct BackupRestorePreviewTests {
         #expect(preview.unassignedAssetCount == 1)
         #expect(preview.effectiveTransferCount == 1)
         #expect(preview.voidedTransferCount == 1)
+        #expect(preview.advisorReportCount == 2)
+        #expect(preview.earliestAdvisorReportAt == firstReport.summary.generatedAt)
+        #expect(preview.latestAdvisorReportAt == secondReport.summary.generatedAt)
         #expect(preview.rows.map(\.label) == [
             "报告币种", "使用中资产", "已归档资产", "使用中负债",
             "已归档负债", "使用中机构", "已归档机构", "使用中账户",
             "已归档账户", "已归属资产", "未归属资产", "有效转账",
-            "已作废转账", "估值记录", "交易记录", "财务目标",
+            "已作废转账", "估值记录", "交易记录", "财务目标", "顾问报告",
+            "顾问报告日期范围",
         ])
+        #expect(preview.rows.last?.value == "2026-07-14 08:00 – 2026-07-15 08:00")
     }
 
     private func asset(
@@ -166,6 +180,19 @@ struct BackupRestorePreviewTests {
             balance: Money(100, currency: .cny),
             annualInterestRate: 0,
             isArchived: archived
+        )
+    }
+
+    private func advisorReport(
+        generatedAt: Date,
+        id: UUID
+    ) throws -> AdvisorReportHistoryRecord {
+        let fixture = try latestAdvisorFixture(generatedAt: generatedAt)
+        return try AdvisorReportHistoryRecord(
+            id: id,
+            origin: .manual,
+            report: fixture.1,
+            input: fixture.0
         )
     }
 }

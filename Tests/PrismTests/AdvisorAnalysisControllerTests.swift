@@ -126,6 +126,37 @@ struct AdvisorAnalysisControllerTests {
         #expect(controller.generationStatus == .idle)
     }
 
+    @Test("Backup lease waits for the current report and rejects new generation")
+    func backupLeaseWaitsAndPausesGeneration() async throws {
+        let report = try Self.report()
+        let service = BackupLeaseControllerAdvisorService(report: report)
+        let gate = ControllerAsyncGate()
+        let controller = AdvisorAnalysisController(
+            credentials: ControllerCredentialStore(),
+            provider: ControllerProvider(),
+            service: service
+        )
+
+        let generation = Task { await controller.generate() }
+        await service.waitUntilGenerationStarted()
+        let backup = Task { @MainActor in
+            try await controller.withGenerationPausedForBackup {
+                await gate.enterAndWait()
+                return "snapshot"
+            }
+        }
+
+        await service.finishGeneration()
+        await gate.waitUntilEntered()
+        await controller.generate()
+        #expect(await service.generateCount == 1)
+
+        await gate.release()
+        #expect(try await backup.value == "snapshot")
+        await generation.value
+        #expect(controller.generationStatus == .idle)
+    }
+
     @Test("Stable error mapping does not expose provider or storage descriptions")
     func stableErrorMapping() {
         #expect(AdvisorAnalysisController.userError(for: AdvisorProviderError.missingKey) == .missingKey)
@@ -1315,5 +1346,70 @@ private actor ControllerAdvisorService: AdvisorAnalysisServicing {
         order?.append("cancel-finished")
         cancellationWaiters.forEach { $0.resume() }
         cancellationWaiters.removeAll()
+    }
+}
+
+private actor BackupLeaseControllerAdvisorService: AdvisorAnalysisServicing {
+    private let report: AdvisorReport
+    private var generationStarted = false
+    private var generationWaiters: [CheckedContinuation<Void, Never>] = []
+    private var generationFinished = false
+    private var finishWaiters: [CheckedContinuation<Void, Never>] = []
+    private(set) var generateCount = 0
+
+    init(report: AdvisorReport) { self.report = report }
+
+    func generate() async throws -> AdvisorReport {
+        generateCount += 1
+        generationStarted = true
+        generationWaiters.forEach { $0.resume() }
+        generationWaiters.removeAll()
+        if !generationFinished {
+            await withCheckedContinuation { finishWaiters.append($0) }
+        }
+        return report
+    }
+
+    func restoreLatest() async throws -> AdvisorRestoreResult { .none }
+    func cancel() async {}
+    func shutdown() async {}
+    func clearLatest() async throws {}
+
+    func waitUntilGenerationStarted() async {
+        if generationStarted { return }
+        await withCheckedContinuation { generationWaiters.append($0) }
+    }
+
+    func finishGeneration() {
+        generationFinished = true
+        finishWaiters.forEach { $0.resume() }
+        finishWaiters.removeAll()
+    }
+}
+
+private actor ControllerAsyncGate {
+    private var entered = false
+    private var entryWaiters: [CheckedContinuation<Void, Never>] = []
+    private var released = false
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func enterAndWait() async {
+        entered = true
+        entryWaiters.forEach { $0.resume() }
+        entryWaiters.removeAll()
+        if !released {
+            await withCheckedContinuation { releaseWaiters.append($0) }
+        }
+    }
+
+    func waitUntilEntered() async {
+        if entered { return }
+        await withCheckedContinuation { entryWaiters.append($0) }
+    }
+
+    func release() {
+        released = true
+        releaseWaiters.forEach { $0.resume() }
+        releaseWaiters.removeAll()
     }
 }

@@ -168,6 +168,59 @@ struct EncryptedAdvisorReportHistoryRepositoryTests {
         #expect(collector.records == [newest, oldest])
     }
 
+    @Test("Whole-history restore replaces every report without merging")
+    func replaceAllHistory() async throws {
+        let root = temporaryRoot("advisor-history-whole-restore")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: root.appending(path: "advisor-history.enc"),
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: InMemoryAdvisorReportEpochAnchor()
+        )
+        let previous = try record(
+            date: Date(timeIntervalSince1970: 1_900_000_000),
+            id: UUID()
+        )
+        let restored = try record(
+            date: Date(timeIntervalSince1970: 1_800_000_000),
+            id: UUID()
+        )
+        let restoredLatest = try record(
+            date: Date(timeIntervalSince1970: 1_850_000_000),
+            id: UUID()
+        )
+        try await repository.append(previous)
+
+        try await repository.replaceAll(with: [restored, restoredLatest])
+
+        #expect(try await repository.count() == 2)
+        #expect(try await repository.load(id: previous.id) == nil)
+        #expect(try await repository.load(id: restored.id) == restored)
+        #expect(try await repository.latest() == restoredLatest)
+    }
+
+    @Test("Whole-history restore identifies a post-commit anchor failure")
+    func replaceAllPostCommitFailure() async throws {
+        let root = temporaryRoot("advisor-history-whole-restore-anchor")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let anchor = FailNextStableHistoryAnchor()
+        let repository = try await EncryptedAdvisorReportHistoryRepository.open(
+            databaseURL: root.appending(path: "advisor-history.enc"),
+            keyProvider: FixedAdvisorReportKeyProvider(key: key),
+            epochAnchor: anchor
+        )
+        let restored = try record(
+            date: Date(timeIntervalSince1970: 1_850_000_000),
+            id: UUID()
+        )
+        anchor.failNextStableStore()
+
+        await #expect(throws: AdvisorReportHistoryRepositoryError.committedStateUncertain) {
+            try await repository.replaceAll(with: [restored])
+        }
+        #expect(try await repository.load(id: restored.id) == restored)
+    }
+
     @Test("Local body search includes origin and the Beijing list date")
     func originAndBeijingDateSearch() async throws {
         let root = temporaryRoot("advisor-history-visible-metadata-search")
@@ -838,6 +891,29 @@ private final class BlockingPendingHistoryAnchor: AdvisorReportEpochAnchor, @unc
     }
 
     func releasePendingStore() { release.signal() }
+}
+
+private final class FailNextStableHistoryAnchor: AdvisorReportEpochAnchor,
+    @unchecked Sendable {
+    private let lock = NSLock()
+    private var state: AdvisorReportEpochState?
+    private var shouldFailStable = false
+
+    func load() throws -> AdvisorReportEpochState? { lock.withLock { state } }
+
+    func store(_ state: AdvisorReportEpochState) throws {
+        try lock.withLock {
+            if state.commitPhase == .stable, shouldFailStable {
+                shouldFailStable = false
+                throw AdvisorReportEpochAnchorError.keychainLocked
+            }
+            self.state = state
+        }
+    }
+
+    func failNextStableStore() {
+        lock.withLock { shouldFailStable = true }
+    }
 }
 
 private actor HistoryReadProbe {

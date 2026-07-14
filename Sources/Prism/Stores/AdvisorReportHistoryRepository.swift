@@ -15,10 +15,18 @@ protocol AdvisorReportHistoryRepository: Sendable {
     func latest() async throws -> AdvisorReportHistoryRecord?
     func count() async throws -> Int
     func ensureCapacity() async throws
+    func replaceAll(with records: [AdvisorReportHistoryRecord]) async throws
     func remove(ids: [String]) async throws
+    func close() async
 }
 
 extension AdvisorReportHistoryRepository {
+    func replaceAll(with records: [AdvisorReportHistoryRecord]) async throws {
+        throw AdvisorReportHistoryRepositoryError.uncertainState
+    }
+
+    func close() async {}
+
     func remove(id: String) async throws {
         try await remove(ids: [id])
     }
@@ -75,5 +83,6 @@ enum AdvisorReportHistoryRepositoryError: Error, Equatable, Sendable {
     case insecurePermissions
     case replayDetected
     case uncertainState
+    case committedStateUncertain
     case database(operation: String, code: Int32)
 }

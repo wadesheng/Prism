@@ -6,6 +6,35 @@ import Testing
 struct PrismBackupServiceTests {
     private let passphrase = "correct horse battery staple"
 
+    @Test("Round-trips complete Advisor Report History without credentials or scheduler state")
+    func advisorHistoryRoundTrip() throws {
+        let generatedAt = Date(timeIntervalSince1970: 1_783_987_200)
+        let fixture = try latestAdvisorFixture(generatedAt: generatedAt)
+        let report = try AdvisorReportHistoryRecord(
+            id: UUID(uuidString: "d4000000-0000-0000-0000-000000000001")!,
+            origin: .automatic,
+            report: fixture.1,
+            input: fixture.0
+        )
+        let service = PrismBackupService(iterations: 100_000)
+
+        let data = try service.seal(
+            snapshot: makeSnapshot(),
+            advisorReportHistory: [report],
+            passphrase: passphrase,
+            exportedAt: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+        let payload = try service.open(data, passphrase: passphrase)
+
+        #expect(payload.version == 2)
+        #expect(payload.advisorReportHistory == [report])
+        let encryptedText = String(decoding: data, as: UTF8.self)
+        #expect(!encryptedText.localizedCaseInsensitiveContains("apiKey"))
+        #expect(!encryptedText.contains("automaticAnalysisAuthorization"))
+        #expect(!encryptedText.contains("dailyExecution"))
+        #expect(!encryptedText.contains(report.id))
+    }
+
     @Test("Round-trips a complete validated ledger snapshot")
     @MainActor
     func roundTrip() async throws {
@@ -154,6 +183,18 @@ struct PrismBackupServiceTests {
         #expect(throws: PrismBackupError.payloadTooLarge) {
             try service.seal(snapshot: snapshot, passphrase: passphrase)
         }
+    }
+
+    @Test("Production envelope bound covers every legal history record")
+    func completeHistoryCapacityBound() {
+        let legalPlaintextBytes =
+            EncryptedAdvisorReportHistoryRepository.maximumReports
+            * EncryptedAdvisorReportHistoryRepository.defaultMaximumRecordBytes
+            + EncryptedSQLiteLedgerRepository.defaultMaximumCiphertextBytes
+        let base64EnvelopeBytes = legalPlaintextBytes * 4 / 3
+            + 16 * 1_024 * 1_024
+
+        #expect(PrismBackupService.maximumSupportedBytes > base64EnvelopeBytes)
     }
 
     @Test("Production key derivation stays responsive on the reference Mac", .timeLimit(.minutes(1)))

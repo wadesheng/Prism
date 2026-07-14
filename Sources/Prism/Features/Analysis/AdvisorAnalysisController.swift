@@ -71,6 +71,7 @@ final class AdvisorAnalysisController {
     @ObservationIgnored private var isLoadingHistoryPage = false
     @ObservationIgnored private var isShutdown = false
     @ObservationIgnored private var isDeletingKey = false
+    @ObservationIgnored private var isCreatingBackup = false
     @ObservationIgnored private var shutdownTask: Task<Void, Never>?
 
     init(
@@ -208,7 +209,8 @@ final class AdvisorAnalysisController {
     }
 
     func generate() async {
-        guard !isShutdown, !isDeletingKey, !isDeletingHistory else { return }
+        guard !isShutdown, !isDeletingKey, !isDeletingHistory,
+              !isCreatingBackup else { return }
         let operation: Generation
         if let generation {
             operation = generation
@@ -305,6 +307,25 @@ final class AdvisorAnalysisController {
         try await service.enumerateHistoryExportRecords(visit)
     }
 
+    func withGenerationPausedForBackup<T: Sendable>(
+        _ operation: @MainActor () async throws -> T
+    ) async throws -> T {
+        guard !isShutdown, !isDeletingKey, !isDeletingHistory,
+              !isCreatingBackup else {
+            throw AdvisorAnalysisServiceError.cancelled
+        }
+        isCreatingBackup = true
+        defer { isCreatingBackup = false }
+        if let active = generation {
+            _ = await active.task.result
+            while generation?.id == active.id {
+                await Task.yield()
+            }
+        }
+        try Task.checkCancellation()
+        return try await operation()
+    }
+
     func loadMoreHistory() async {
         guard !isShutdown, !isDeletingKey, !isLoadingHistoryPage,
               let offset = historyPage.nextOffset else { return }
@@ -338,7 +359,7 @@ final class AdvisorAnalysisController {
 
     func deleteHistory(ids: [String]) async {
         guard !isShutdown, !isDeletingKey, !isDeletingHistory, generation == nil,
-              !ids.isEmpty else { return }
+              !isCreatingBackup, !ids.isEmpty else { return }
         isDeletingHistory = true
         defer { isDeletingHistory = false }
         historySelectionPublicationID = makeOperationID()

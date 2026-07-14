@@ -263,7 +263,7 @@ struct BackupSettingsView: View {
             passphrase: exportPassphrase,
             confirmation: exportConfirmation
         )
-        guard validation == nil, let snapshot = context.store?.snapshot else {
+        guard validation == nil else {
             errorMessage = BackupWorkflowCopy.message(
                 for: validation ?? BackupWorkflowValidationError.ledgerUnavailable
             )
@@ -276,11 +276,15 @@ struct BackupSettingsView: View {
         Task { @MainActor in
             defer { isWorking = false }
             do {
+                let payload = try await context.makeCoordinatedBackupPayload(
+                    exportedAt: Date()
+                )
                 let data = try await Task.detached(priority: .userInitiated) {
                     try PrismBackupService().seal(
-                        snapshot: snapshot,
+                        snapshot: payload.snapshot,
+                        advisorReportHistory: payload.advisorReportHistory,
                         passphrase: passphrase,
-                        exportedAt: Date()
+                        exportedAt: payload.exportedAt
                     )
                 }.value
                 clearExportPassphrases()
@@ -428,7 +432,7 @@ struct BackupSettingsView: View {
     }
 
     private func restorePendingBackup() {
-        guard var pendingRestore, let store = context.store else {
+        guard var pendingRestore, context.store != nil else {
             errorMessage = BackupWorkflowCopy.message(
                 for: BackupWorkflowValidationError.ledgerUnavailable
             )
@@ -436,7 +440,7 @@ struct BackupSettingsView: View {
         }
         pendingRestore.confirm()
         self.pendingRestore = pendingRestore
-        guard let snapshot = pendingRestore.confirmedSnapshot else { return }
+        guard pendingRestore.confirmedSnapshot != nil else { return }
 
         isWorking = true
         errorMessage = nil
@@ -446,7 +450,7 @@ struct BackupSettingsView: View {
                 event: .backupRestored,
                 failure: .validationFailed
             ) {
-                await store.restoreLedger(from: snapshot)
+                await context.restoreCoordinatedBackup(pendingRestore.payload)
             }
             if restored {
                 let sourceRevision = pendingRestore.payload.snapshot.revision
@@ -456,8 +460,8 @@ struct BackupSettingsView: View {
                 await context.marketDataController?.reloadLedgerAndRefresh()
                 await context.intelligenceController?.refresh()
             } else {
-                errorMessage = store.lastError?.userFacingDescription
-                    ?? "恢复失败，现有账本未被更改。"
+                errorMessage = context.store?.lastError?.userFacingDescription
+                    ?? "恢复失败，未报告成功。请保留备份文件并重试。"
             }
         }
     }
