@@ -27,7 +27,7 @@ struct AdvisorAccountEvidenceTests {
         #expect(metrics["account.purpose.investment.share"]?.value == "0.2")
         #expect(metrics["account.cashAboveTarget.count"]?.value == "1")
         #expect(metrics["account.cashAboveTarget.amount"]?.value == "200")
-        #expect(metrics["account.possibleDuplicatePair.count"]?.value == "0")
+        #expect(metrics["account.gap.cashAboveTargetEvaluation.count"]?.value == "0")
         #expect(metrics["account.coverage.valuation.share"]?.value == "1")
         #expect(metrics["account.coverage.exchangeRate.share"]?.value == "1")
         #expect(metrics["account.gap.missingValuation.count"]?.value == "0")
@@ -159,6 +159,25 @@ struct AdvisorAccountEvidenceTests {
             against: input,
             audit: audit
         ) == report)
+        var tampered = try #require(
+            JSONSerialization.jsonObject(with: encodedReport) as? [String: Any]
+        )
+        var tamperedSnapshot = try #require(
+            tampered["labelSnapshot"] as? [String: Any]
+        )
+        var tamperedEntries = try #require(
+            tamperedSnapshot["entries"] as? [[String: Any]]
+        )
+        tamperedEntries.removeLast()
+        tamperedSnapshot["entries"] = tamperedEntries
+        tampered["labelSnapshot"] = tamperedSnapshot
+        #expect(throws: AdvisorReportError.self) {
+            try AdvisorReport.decode(
+                from: JSONSerialization.data(withJSONObject: tampered, options: [.sortedKeys]),
+                against: input,
+                audit: audit
+            )
+        }
         let restored = try StoredLatestAdvisorReport(report: report).restore(against: input)
         #expect(restored == report)
         #expect(restored.labelSnapshot.entries.map(\.accountName).contains("工资私密账户"))
@@ -220,6 +239,29 @@ struct AdvisorAccountEvidenceTests {
         #expect(incompleteReport.labelSnapshot.availability == .insufficientCoverage)
         #expect(incomplete.accountEvidenceText.contains("估值或汇率覆盖不足"))
         #expect(incomplete.accountEvidenceText.contains("不推断完整账户集中度"))
+    }
+
+    @Test("Cash Above Target is omitted without policy or complete cash evidence")
+    func cashTargetRequiresPolicyAndEvidence() throws {
+        let withoutPolicy = try DefaultAdvisorAnalysisInputBuilder().build(
+            ledger: accountLedger(targetConfigured: false).ledger,
+            generatedAt: generatedAt,
+            timeZone: TimeZone(identifier: "Asia/Shanghai")!
+        )
+        #expect(!withoutPolicy.metrics.contains {
+            $0.id.hasPrefix("account.cashAboveTarget.")
+                || $0.id.hasPrefix("account.gap.cashAboveTarget")
+        })
+
+        let incomplete = try DefaultAdvisorAnalysisInputBuilder().build(
+            ledger: accountLedger(missingPrimaryCashValuation: true).ledger,
+            generatedAt: generatedAt,
+            timeZone: TimeZone(identifier: "Asia/Shanghai")!
+        )
+        let metrics = Dictionary(uniqueKeysWithValues: incomplete.metrics.map { ($0.id, $0) })
+        #expect(metrics["account.gap.cashAboveTargetEvaluation.count"]?.value == "1")
+        #expect(metrics["account.cashAboveTarget.count"] == nil)
+        #expect(metrics["account.cashAboveTarget.amount"] == nil)
     }
 
     private func finalizedReport(ledger: LedgerSnapshot) throws -> AdvisorReport {
@@ -313,7 +355,9 @@ struct AdvisorAccountEvidenceTests {
     }
 
     private func accountLedger(
-        missingSecondaryValuation: Bool = false
+        missingSecondaryValuation: Bool = false,
+        targetConfigured: Bool = true,
+        missingPrimaryCashValuation: Bool = false
     ) throws -> (
         ledger: LedgerSnapshot,
         primaryAccountID: UUID,
@@ -333,7 +377,7 @@ struct AdvisorAccountEvidenceTests {
             baseCurrency: .cny,
             purpose: .dailySpending,
             accessibility: .immediatelyAvailable,
-            targetCashCeiling: try Money(500, currency: .cny)
+            targetCashCeiling: targetConfigured ? try Money(500, currency: .cny) : nil
         )
         let secondary = try Account(
             id: secondaryAccountID,
@@ -374,6 +418,9 @@ struct AdvisorAccountEvidenceTests {
         ]
         if missingSecondaryValuation {
             valuations.removeAll { $0.assetID == secondaryFund.id }
+        }
+        if missingPrimaryCashValuation {
+            valuations.removeAll { $0.assetID == primaryCash.id }
         }
         let transfer = try Transfer(
             id: transferID,

@@ -461,9 +461,10 @@ enum AdvisorAnalysisInputDisclosure {
         "quality.kind.orphanValuation.count",
         "account.active.count", "institution.active.count", "account.empty.count",
         "account.unassignedAsset.share", "account.cashAboveTarget.count",
-        "account.cashAboveTarget.amount", "account.possibleDuplicatePair.count",
+        "account.cashAboveTarget.amount",
         "account.coverage.valuation.share", "account.coverage.exchangeRate.share",
         "account.gap.missingValuation.count", "account.gap.missingExchangeRate.count",
+        "account.gap.cashAboveTargetEvaluation.count",
         "account.gap.cashAboveTargetExchangeRate.count",
     ]).union(AccountType.allCases.map { "account.type.\($0.rawValue).share" })
       .union(AccountPurpose.allCases.map { "account.purpose.\($0.rawValue).share" })

@@ -36,19 +36,6 @@ extension AdvisorReportLabelSnapshot {
     }
 }
 
-private extension AdvisorReportCandidate {
-    var citedMetricIDs: Set<String> {
-        let statements = [conclusion]
-            + support + counterevidence + advantages + risks + dataGaps
-            + triggers + reviewConditions
-        return Set(
-            statements.flatMap(\.metricIDs)
-                + scenarios.flatMap(\.metricIDs)
-                + plans.flatMap(\.metricIDs)
-        )
-    }
-}
-
 struct AdvisorAccountEvidenceBundle: Equatable, Sendable {
     let metrics: [AdvisorMetric]
     let availability: AdvisorAccountEvidenceAvailability
@@ -121,11 +108,6 @@ struct AdvisorAccountEvidenceBuilder: Sendable {
             ledger: ledger,
             to: &metrics
         )
-        try metrics.append(count(
-            "account.possibleDuplicatePair.count",
-            possibleDuplicatePairCount(in: activeAccounts)
-        ))
-
         let availability: AdvisorAccountEvidenceAvailability
         if activeAccounts.isEmpty {
             availability = .noAccountData
@@ -183,7 +165,19 @@ struct AdvisorAccountEvidenceBuilder: Sendable {
         ledger: LedgerSnapshot,
         to metrics: inout [AdvisorMetric]
     ) throws {
-        let amounts = positions.compactMap { position -> Money? in
+        let configured = positions.filter { $0.targetCashCeiling != nil }
+        guard !configured.isEmpty else { return }
+        let evaluationGapCount = configured.count { position in
+            if case .insufficientData = position.assessment { return true }
+            return false
+        }
+        try metrics.append(count(
+            "account.gap.cashAboveTargetEvaluation.count",
+            evaluationGapCount
+        ))
+        guard evaluationGapCount == 0 else { return }
+
+        let amounts = configured.compactMap { position -> Money? in
             guard case .aboveTarget(let amount) = position.assessment else { return nil }
             return amount
         }
@@ -209,24 +203,6 @@ struct AdvisorAccountEvidenceBuilder: Sendable {
             try $0.adding($1)
         }
         try metrics.append(money("account.cashAboveTarget.amount", total))
-    }
-
-    private func possibleDuplicatePairCount(in accounts: [Account]) -> Int {
-        var count = 0
-        for leftIndex in accounts.indices {
-            for rightIndex in accounts.indices where rightIndex > leftIndex {
-                let left = accounts[leftIndex]
-                let right = accounts[rightIndex]
-                if left.institutionID == right.institutionID,
-                   left.type == right.type,
-                   left.baseCurrency == right.baseCurrency,
-                   left.purpose == right.purpose,
-                   ledgerNameComparisonKey(left.name) == ledgerNameComparisonKey(right.name) {
-                    count += 1
-                }
-            }
-        }
-        return count
     }
 
     private func opaqueID(

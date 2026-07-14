@@ -44,11 +44,14 @@ public struct AdvisorReportLabelSnapshotEntry: Codable, Equatable, Sendable, Ide
         }
         switch kind {
         case .account:
-            guard accountName != nil else {
+            guard evidenceID.hasPrefix("account.maximum.evidence:"),
+                  accountName != nil else {
                 throw AdvisorReportError.invalidField("labelSnapshot.accountName")
             }
         case .institution:
-            guard accountName == nil, institutionName != nil else {
+            guard evidenceID.hasPrefix("institution.maximum.evidence:"),
+                  accountName == nil,
+                  institutionName != nil else {
                 throw AdvisorReportError.invalidField("labelSnapshot.institutionName")
             }
         }
@@ -138,4 +141,28 @@ public struct AdvisorReportLabelSnapshot: Codable, Equatable, Sendable {
     func entry(for evidenceID: String) -> AdvisorReportLabelSnapshotEntry? {
         entries.first { $0.evidenceID == evidenceID }
     }
+
+    func validate(against candidate: AdvisorReportCandidate) throws {
+        let citedEvidenceIDs = candidate.citedMetricIDs.filter(
+            AdvisorAnalysisInputDisclosure.isOpaqueAccountEvidenceID
+        )
+        let snapshotEvidenceIDs = Set(entries.map(\.evidenceID))
+        guard snapshotEvidenceIDs == citedEvidenceIDs else {
+            throw AdvisorReportError.invalidCollection("labelSnapshot.citations")
+        }
+    }
+}
+
+extension AdvisorReportCandidate {
+    var citedMetricIDs: Set<String> {
+        let statements = [conclusion]
+            + support + counterevidence + advantages + risks + dataGaps
+            + triggers + reviewConditions
+        return Set(
+            statements.flatMap(\.metricIDs)
+                + scenarios.flatMap(\.metricIDs)
+                + plans.flatMap(\.metricIDs)
+        )
+    }
+
 }

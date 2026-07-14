@@ -6,21 +6,34 @@ struct AdvisorRenderedComponentAuthorization: Sendable {
 }
 
 public enum AdvisorTemplateRenderer {
-    public static let currentVersion = 1
-    public static let supportedVersions = [1]
+    public static let currentVersion = 2
+    public static let supportedVersions = [1, 2]
 
-    public static let versionOneLiteralCatalog = VersionOneRegistry.orderedLiterals
+    public static let versionOneLiteralCatalog = RendererRegistry.versionOneOrderedLiterals
+    public static let versionTwoLiteralCatalog = RendererRegistry.versionTwoOrderedLiterals
 
     static func versionOneLiteral(for id: AdvisorStatementTemplateID) -> String {
-        VersionOneRegistry.literal(for: id)
+        RendererRegistry.literal(for: id)
     }
 
     static func versionOneLiteral(for id: AdvisorScenarioTemplateID) -> String {
-        VersionOneRegistry.literal(for: id)
+        RendererRegistry.literal(for: id)
     }
 
     static func versionOneLiteral(for id: AdvisorPlanTemplateID) -> String {
-        VersionOneRegistry.literal(for: id)
+        RendererRegistry.literal(for: id)
+    }
+
+    static func versionTwoLiteral(for id: AdvisorStatementTemplateID) -> String {
+        RendererRegistry.literal(for: id)
+    }
+
+    static func versionTwoLiteral(for id: AdvisorScenarioTemplateID) -> String {
+        RendererRegistry.literal(for: id)
+    }
+
+    static func versionTwoLiteral(for id: AdvisorPlanTemplateID) -> String {
+        RendererRegistry.literal(for: id)
     }
 
     static func render(candidate: AdvisorReportCandidate, input: AdvisorAnalysisInput) throws -> AdvisorRenderedReport {
@@ -32,9 +45,20 @@ public enum AdvisorTemplateRenderer {
                        labelSnapshot: AdvisorReportLabelSnapshot = .notRecorded) throws -> AdvisorRenderedReport {
         switch version {
         case 1:
-            try VersionOneRegistry.render(
+            guard !candidate.usesAccountTemplates else {
+                throw AdvisorReportError.invalidField("rendererVersion.accountTemplate")
+            }
+            return try RendererRegistry.render(
                 candidate: candidate,
                 input: input,
+                rendererVersion: 1,
+                labelSnapshot: .notRecorded
+            )
+        case 2:
+            return try RendererRegistry.render(
+                candidate: candidate,
+                input: input,
+                rendererVersion: 2,
                 labelSnapshot: labelSnapshot
             )
         default:
@@ -42,9 +66,10 @@ public enum AdvisorTemplateRenderer {
         }
     }
 
-    private enum VersionOneRegistry {
+    private enum RendererRegistry {
         static func render(candidate: AdvisorReportCandidate,
                            input: AdvisorAnalysisInput,
+                           rendererVersion: Int,
                            labelSnapshot: AdvisorReportLabelSnapshot) throws -> AdvisorRenderedReport {
             let authorization = AdvisorRenderedComponentAuthorization()
             func statement(_ value: AdvisorStatementCandidate,
@@ -52,8 +77,12 @@ public enum AdvisorTemplateRenderer {
                 try validate(value, input: input)
                 return try AdvisorCitedStatement(
                     authorization: authorization,
-                    id: componentID(section: section.rawValue, tuple: value.canonicalTuple),
-                    templateID: value.templateID, rendererVersion: 1,
+                    id: componentID(
+                        section: section.rawValue,
+                        tuple: value.canonicalTuple,
+                        rendererVersion: rendererVersion
+                    ),
+                    templateID: value.templateID, rendererVersion: rendererVersion,
                     text: renderText(literal: literal(for: value.templateID), metrics: value.metricIDs,
                                      allocations: value.allocationIDs, goals: value.goalIDs, input: input,
                                      labelSnapshot: labelSnapshot),
@@ -72,8 +101,12 @@ public enum AdvisorTemplateRenderer {
                 }
                 return try AdvisorScenarioInterpretation(
                     authorization: authorization,
-                    id: componentID(section: "scenarios", tuple: value.canonicalTuple),
-                    templateID: value.templateID, rendererVersion: 1,
+                    id: componentID(
+                        section: "scenarios",
+                        tuple: value.canonicalTuple,
+                        rendererVersion: rendererVersion
+                    ),
+                    templateID: value.templateID, rendererVersion: rendererVersion,
                     scenarioID: "stress:configured",
                     text: renderText(literal: literal(for: value.templateID), metrics: value.metricIDs,
                                      allocations: [], goals: [], input: input,
@@ -89,8 +122,12 @@ public enum AdvisorTemplateRenderer {
                 }
                 return try AdvisorPlanInterpretation(
                     authorization: authorization,
-                    id: componentID(section: "plans", tuple: value.canonicalTuple),
-                    templateID: value.templateID, rendererVersion: 1,
+                    id: componentID(
+                        section: "plans",
+                        tuple: value.canonicalTuple,
+                        rendererVersion: rendererVersion
+                    ),
+                    templateID: value.templateID, rendererVersion: rendererVersion,
                     text: renderText(literal: literal(for: value.templateID), metrics: [],
                                      allocations: value.allocationIDs, goals: [], input: input,
                                      labelSnapshot: labelSnapshot),
@@ -348,13 +385,26 @@ public enum AdvisorTemplateRenderer {
             case "missingFundingPlan": "缺少资金计划"; default: "暂不可评估"
             }
         }
-        private static func componentID(section: String, tuple: String) -> String {
-            let digest = SHA256.hash(data: Data("advisor-renderer-v1|\(section)|\(tuple)".utf8))
+        private static func componentID(
+            section: String,
+            tuple: String,
+            rendererVersion: Int
+        ) -> String {
+            let digest = SHA256.hash(data: Data(
+                "advisor-renderer-v\(rendererVersion)|\(section)|\(tuple)".utf8
+            ))
                 .map { String(format: "%02x", $0) }.joined()
             return "advisor-item:\(digest)"
         }
 
-        static let orderedLiterals =
+        static let versionOneOrderedLiterals =
+            AdvisorStatementTemplateID.allCases.filter {
+                $0 != .accountFact && $0 != .accountDataGap
+            }.map(literal)
+            + AdvisorScenarioTemplateID.allCases.map(literal)
+            + AdvisorPlanTemplateID.allCases.map(literal)
+
+        static let versionTwoOrderedLiterals =
             AdvisorStatementTemplateID.allCases.map(literal)
             + AdvisorScenarioTemplateID.allCases.map(literal)
             + AdvisorPlanTemplateID.allCases.map(literal)
@@ -408,4 +458,11 @@ struct AdvisorRenderedReport: Equatable, Sendable {
     let plans: [AdvisorPlanInterpretation]
     let triggers, reviewConditions: [AdvisorCitedStatement]
     var allComponentIDs: [String] { support.map(\.id) + counterevidence.map(\.id) + advantages.map(\.id) + risks.map(\.id) + dataGaps.map(\.id) + scenarios.map(\.id) + plans.map(\.id) + triggers.map(\.id) + reviewConditions.map(\.id) }
+}
+
+private extension AdvisorReportCandidate {
+    var usesAccountTemplates: Bool {
+        support.contains { $0.templateID == .accountFact }
+            || dataGaps.contains { $0.templateID == .accountDataGap }
+    }
 }

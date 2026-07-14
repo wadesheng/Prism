@@ -57,7 +57,7 @@ struct AdvisorReportDomainTests {
         let report = try AdvisorReport.finalize(guarded: guarded, audit: audit)
         #expect(!(AdvisorReport.self is any Decodable.Type))
         #expect(report.id == "advisor:\(input.canonicalDigest)")
-        #expect(report.rendererVersion == 1)
+        #expect(report.rendererVersion == 2)
         #expect(report.conclusion.officialNewsItemIDs.isEmpty)
         #expect(report.support.allSatisfy { $0.officialNewsItemIDs.isEmpty })
         #expect(try AdvisorReport.decode(from: JSONEncoder().encode(report), against: input, audit: audit) == report)

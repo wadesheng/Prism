@@ -29,8 +29,23 @@ public struct AdvisorInputBuilder: Sendable {
         report: DeterministicAnalysisReport,
         proposal: ActionPlanProposal?,
         officialNewsItemIDs: [String],
+        generatedAt: Date
+    ) throws -> AdvisorAnalysisInput {
+        try build(
+            report: report,
+            proposal: proposal,
+            officialNewsItemIDs: officialNewsItemIDs,
+            generatedAt: generatedAt,
+            accountMetrics: []
+        )
+    }
+
+    func build(
+        report: DeterministicAnalysisReport,
+        proposal: ActionPlanProposal?,
+        officialNewsItemIDs: [String],
         generatedAt: Date,
-        accountMetrics: [AdvisorMetric] = []
+        accountMetrics: [AdvisorMetric]
     ) throws -> AdvisorAnalysisInput {
         let proposalReference: AdvisorProposalReference? = try proposal.map {
             try makeProposalReference($0, for: report)

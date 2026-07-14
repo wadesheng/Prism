@@ -67,10 +67,22 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
 
     public static func finalize(
         guarded: GuardedAdvisorCandidate,
+        audit: AdvisorAuditMetadata
+    ) throws -> AdvisorReport {
+        try finalize(
+            guarded: guarded,
+            audit: audit,
+            labelSnapshot: .notRecorded
+        )
+    }
+
+    static func finalize(
+        guarded: GuardedAdvisorCandidate,
         audit: AdvisorAuditMetadata,
-        labelSnapshot: AdvisorReportLabelSnapshot = .notRecorded
+        labelSnapshot: AdvisorReportLabelSnapshot
     ) throws -> AdvisorReport {
         guard audit.inputDigest == guarded.input.canonicalDigest else { throw AdvisorReportError.derivedFieldMismatch("audit.inputDigest") }
+        try labelSnapshot.validate(against: guarded.candidate)
         let rendered = try AdvisorTemplateRenderer.render(
             candidate: guarded.candidate,
             input: guarded.input,
