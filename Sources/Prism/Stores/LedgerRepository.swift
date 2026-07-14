@@ -15,20 +15,24 @@ public enum LedgerSnapshotError: Error, Equatable, Sendable {
     case invalidActionPlanHistory
     case duplicateInstitution(UUID)
     case duplicateAccount(UUID)
+    case duplicateTransfer(UUID)
     case duplicateActiveInstitutionName(String)
     case duplicateActiveAccountName(String)
     case institutionLimitExceeded
     case accountLimitExceeded
+    case transferLimitExceeded
     case missingInstitutionForAccount(accountID: UUID, institutionID: UUID)
     case missingAccountForAsset(assetID: UUID, accountID: UUID)
     case inactiveAccountForActiveAsset(assetID: UUID, accountID: UUID)
     case missingInstitutionForReferenceHistory(UUID)
     case missingAccountForReferenceHistory(UUID)
+    case missingAccountForTransfer(transferID: UUID, accountID: UUID)
 }
 
 public struct LedgerSnapshot: Codable, Equatable, Sendable {
     public static let maximumInstitutionCount = 100
     public static let maximumAccountCount = 500
+    public static let maximumTransferCount = 10_000
 
     public let portfolio: Portfolio
     public let exchangeRateBook: ExchangeRateBook
@@ -39,6 +43,7 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
     public let actionPlanHistory: ActionPlanHistory
     public let institutions: [Institution]
     public let accounts: [Account]
+    public let transfers: [Transfer]
     public let referencedInstitutionIDs: [UUID]
     public let referencedAccountIDs: [UUID]
     public let revision: Int
@@ -55,6 +60,7 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         actionPlanHistory: ActionPlanHistory = .empty,
         institutions: [Institution] = [],
         accounts: [Account] = [],
+        transfers: [Transfer] = [],
         referencedInstitutionIDs: [UUID] = [],
         referencedAccountIDs: [UUID] = [],
         revision: Int,
@@ -71,6 +77,9 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         }
         guard accounts.count <= Self.maximumAccountCount else {
             throw LedgerSnapshotError.accountLimitExceeded
+        }
+        guard transfers.count <= Self.maximumTransferCount else {
+            throw LedgerSnapshotError.transferLimitExceeded
         }
         var institutionsByID: [UUID: Institution] = [:]
         var institutionNames: Set<String> = []
@@ -130,9 +139,26 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
                 )
             }
         }
+        var transferIDs: Set<UUID> = []
+        for transfer in transfers {
+            guard transferIDs.insert(transfer.id).inserted else {
+                throw LedgerSnapshotError.duplicateTransfer(transfer.id)
+            }
+            for accountID in [
+                transfer.sourceAccountID,
+                transfer.destinationAccountID
+            ] where accountsByID[accountID] == nil {
+                throw LedgerSnapshotError.missingAccountForTransfer(
+                    transferID: transfer.id,
+                    accountID: accountID
+                )
+            }
+        }
         let referencedAccounts = Set(referencedAccountIDs).union(
             portfolio.assets.compactMap(\.accountID)
-        )
+        ).union(transfers.flatMap {
+            [$0.sourceAccountID, $0.destinationAccountID]
+        })
         for accountID in referencedAccounts where accountsByID[accountID] == nil {
             throw LedgerSnapshotError.missingAccountForReferenceHistory(accountID)
         }
@@ -209,6 +235,7 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         self.actionPlanHistory = actionPlanHistory
         self.institutions = institutions
         self.accounts = accounts
+        self.transfers = transfers
         self.referencedInstitutionIDs = referencedInstitutions.sorted {
             $0.uuidString < $1.uuidString
         }
@@ -230,6 +257,7 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         case actionPlanHistory
         case institutions
         case accounts
+        case transfers
         case referencedInstitutionIDs
         case referencedAccountIDs
         case revision
@@ -289,6 +317,15 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
                 description: "Account collection exceeds its limit."
             )
             : []
+        let transfers = try container.contains(.transfers)
+            ? prismDecodeBoundedArray(
+                Transfer.self,
+                from: container,
+                forKey: .transfers,
+                maximumCount: Self.maximumTransferCount,
+                description: "Transfer collection exceeds its limit."
+            )
+            : []
         let referencedInstitutionIDs = try container.contains(.referencedInstitutionIDs)
             ? prismDecodeBoundedArray(
                 UUID.self,
@@ -317,6 +354,7 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
             actionPlanHistory: actionPlanHistory,
             institutions: institutions,
             accounts: accounts,
+            transfers: transfers,
             referencedInstitutionIDs: referencedInstitutionIDs,
             referencedAccountIDs: referencedAccountIDs,
             revision: container.decode(Int.self, forKey: .revision),

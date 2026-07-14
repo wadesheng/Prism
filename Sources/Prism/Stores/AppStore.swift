@@ -20,9 +20,15 @@ public enum AppStoreError: Error, Equatable, Sendable {
     case accountLifecycleRequiresDedicatedAction(UUID)
     case archivedAccountImmutable(UUID)
     case accountHasAssetHistory(UUID)
+    case accountHasTransferHistory(UUID)
     case accountHasActiveAssets(accountID: UUID, count: Int)
     case institutionLimitReached
     case accountLimitReached
+    case duplicateTransfer(UUID)
+    case missingTransfer(UUID)
+    case voidedTransfer(UUID)
+    case futureTransferDate
+    case transferLimitReached
     case duplicateLiability(UUID)
     case missingLiability(UUID)
     case invalidPortfolio
@@ -167,6 +173,7 @@ public final class AppStore {
                 ),
                 institutions: imported.institutions,
                 accounts: imported.accounts,
+                transfers: imported.transfers,
                 referencedInstitutionIDs: imported.referencedInstitutionIDs,
                 referencedAccountIDs: imported.referencedAccountIDs
             )
@@ -522,6 +529,11 @@ public final class AppStore {
             guard current.accounts.contains(where: { $0.id == id }) else {
                 throw AppStoreError.missingAccount(id)
             }
+            guard !current.transfers.contains(where: {
+                $0.sourceAccountID == id || $0.destinationAccountID == id
+            }) else {
+                throw AppStoreError.accountHasTransferHistory(id)
+            }
             guard !current.referencedAccountIDs.contains(id) else {
                 throw AppStoreError.accountHasAssetHistory(id)
             }
@@ -529,6 +541,56 @@ public final class AppStore {
                 in: current,
                 accounts: current.accounts.filter { $0.id != id }
             )
+        }
+    }
+
+    @discardableResult
+    public func addTransfer(_ transfer: Transfer) async -> Bool {
+        await mutate { current in
+            guard !transfer.isVoided else {
+                throw AppStoreError.voidedTransfer(transfer.id)
+            }
+            guard current.transfers.count < LedgerSnapshot.maximumTransferCount else {
+                throw AppStoreError.transferLimitReached
+            }
+            guard !current.transfers.contains(where: { $0.id == transfer.id }) else {
+                throw AppStoreError.duplicateTransfer(transfer.id)
+            }
+            for accountID in [
+                transfer.sourceAccountID,
+                transfer.destinationAccountID
+            ] {
+                guard let account = current.accounts.first(where: {
+                    $0.id == accountID
+                }) else {
+                    throw AppStoreError.missingAccount(accountID)
+                }
+                guard !account.isArchived else {
+                    throw AppStoreError.inactiveAccount(accountID)
+                }
+            }
+            guard try self.isTransferDateAllowed(transfer.date) else {
+                throw AppStoreError.futureTransferDate
+            }
+            return try self.replacingSnapshot(
+                in: current,
+                transfers: current.transfers + [transfer]
+            )
+        }
+    }
+
+    @discardableResult
+    public func voidTransfer(id: UUID) async -> Bool {
+        await mutate { current in
+            guard let index = current.transfers.firstIndex(where: { $0.id == id }) else {
+                throw AppStoreError.missingTransfer(id)
+            }
+            guard !current.transfers[index].isVoided else {
+                throw AppStoreError.voidedTransfer(id)
+            }
+            var transfers = current.transfers
+            transfers[index] = try transfers[index].voiding()
+            return try self.replacingSnapshot(in: current, transfers: transfers)
         }
     }
 
@@ -1375,13 +1437,15 @@ public final class AppStore {
                  .missingValuationForImportBatch:
                 fail(.invalidAnalysisInput)
             case .invalidRevision, .invalidUpdatedAt, .invalidActionPlanHistory,
-                 .duplicateInstitution, .duplicateAccount,
+                 .duplicateInstitution, .duplicateAccount, .duplicateTransfer,
                  .duplicateActiveInstitutionName, .duplicateActiveAccountName,
                  .institutionLimitExceeded, .accountLimitExceeded,
+                 .transferLimitExceeded,
                  .missingInstitutionForAccount,
                  .missingAccountForAsset, .inactiveAccountForActiveAsset,
                  .missingInstitutionForReferenceHistory,
-                 .missingAccountForReferenceHistory:
+                 .missingAccountForReferenceHistory,
+                 .missingAccountForTransfer:
                 fail(.invalidSnapshot)
             }
         } catch is AnalysisInputStateError {
@@ -1425,6 +1489,23 @@ public final class AppStore {
         }
     }
 
+    private func isTransferDateAllowed(_ date: FinancialDate) throws -> Bool {
+        guard let timeZone = TimeZone(identifier: "Asia/Shanghai") else {
+            throw AppStoreError.invalidSnapshot
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        guard let today = BusinessDateValidator.supportedComponents(
+            for: clock.now(),
+            calendar: calendar
+        ) else {
+            throw AppStoreError.invalidSnapshot
+        }
+        let transferKey = date.year * 10_000 + date.month * 100 + date.day
+        let todayKey = today.year * 10_000 + today.month * 100 + today.day
+        return transferKey <= todayKey
+    }
+
     private func replacingSnapshot(
         in current: LedgerSnapshot,
         portfolio: Portfolio? = nil,
@@ -1436,6 +1517,7 @@ public final class AppStore {
         actionPlanHistory: ActionPlanHistory? = nil,
         institutions: [Institution]? = nil,
         accounts: [Account]? = nil,
+        transfers: [Transfer]? = nil,
         referencedInstitutionIDs: [UUID]? = nil,
         referencedAccountIDs: [UUID]? = nil
     ) throws -> LedgerSnapshot {
@@ -1453,6 +1535,7 @@ public final class AppStore {
             actionPlanHistory: actionPlanHistory ?? current.actionPlanHistory,
             institutions: institutions ?? current.institutions,
             accounts: accounts ?? current.accounts,
+            transfers: transfers ?? current.transfers,
             referencedInstitutionIDs:
                 referencedInstitutionIDs ?? current.referencedInstitutionIDs,
             referencedAccountIDs: referencedAccountIDs ?? current.referencedAccountIDs,

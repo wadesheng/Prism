@@ -28,19 +28,31 @@ extension AppStoreError {
         case .missingAccount:
             "找不到要更新的账户，请刷新后重试。"
         case .inactiveAccount:
-            "已归档账户不能承接新资产。"
+            "已归档账户不能承接新资产或新转账。"
         case .accountLifecycleRequiresDedicatedAction:
             "请使用专用归档操作更改账户状态。"
         case .archivedAccountImmutable:
             "已归档账户保留历史身份，不能再编辑。"
         case .accountHasAssetHistory:
             "该账户已有资产历史，只能归档，不能永久删除。"
+        case .accountHasTransferHistory:
+            "该账户已有转账历史，只能归档，不能永久删除。"
         case .accountHasActiveAssets(_, let count):
             "该账户仍有 \(count) 项活跃资产，请先将这些资产移出或归档。"
         case .institutionLimitReached:
             "个人版最多保存 100 个机构，请先整理现有机构。"
         case .accountLimitReached:
             "个人版最多保存 500 个账户，请先整理现有账户。"
+        case .duplicateTransfer:
+            "同一转账记录不能重复保存。"
+        case .missingTransfer:
+            "找不到这条转账记录，请刷新后重试。"
+        case .voidedTransfer:
+            "这条转账已经作废，不能再次更改。"
+        case .futureTransferDate:
+            "转账只能记录北京时间今天或更早的已发生事实。"
+        case .transferLimitReached:
+            "个人版最多保存 10,000 条转账；作废记录也会保留并计入上限。"
         case .valuationAssetMismatch:
             "估值与资产或币种不匹配，请检查输入。"
         case .valuationDateConflict:

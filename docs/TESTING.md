@@ -223,6 +223,23 @@ swift test --filter 'CSVImportTests|ImportBatchTests|AssetImportStoreTests|Asset
 swift test --filter AccountInsightsEngineTests
 ```
 
+## 不可变现金转账门禁
+
+| 类别 | 要求 |
+| --- | --- |
+| Domain | Transfer 只保存稳定 ID、Financial Date、来源/目标 Account ID、Sent/Received Money 与作废状态；来源目标不同、两端金额为正，同币种金额相等，跨币种不推算 |
+| Beijing date | 新增 Transfer 只接受固定 `Asia/Shanghai` 的今天或更早日期；系统时区不得改变是否可保存 |
+| Atomicity | 新增与作废各使用一次账本 CAS；保存失败、未来日期、归档账户、重复 ID 和容量超限均保持原账本不变 |
+| Immutability | 已保存 Transfer 不提供编辑或物理删除；更正只作废原记录并新建，作废记录保留稳定 ID 和全部原始金额事实 |
+| Neutrality | Transfer 不绑定 Asset，不修改 Valuation；有效记录只进入账户间流向，作废记录完全排除，二者都不进入收入、支出、外部现金流、收益或净资产归因 |
+| History | Transfer History 按日期、来源与目标筛选；归档 Account 仍可解析旧记录；作废记录计入 10,000 条容量且绝不自动淘汰 |
+
+专项命令：
+
+```bash
+swift test --filter 'TransferTests|TransferStoreTests|AccountLifecycleStoreTests'
+```
+
 ## 首次启动门禁
 
 | 类别 | 要求 |
@@ -474,5 +491,6 @@ Phase C 基准同样使用已缓存的 Release 测试包。刷新路径覆盖 Pr
 14. 建立类别越界配置，在“分析”确认行动计划；检查计划侧栏选择、任务状态、复盘、策略变更重新确认、归档与空状态。确认复盘明确显示不能归因。
 15. 从“财务”菜单和键盘逐项验证 `⌘1`…`⌘8` 与侧栏的总览、资产、分析、情报、计划、报告、提醒、数据质量一致；随后继续 Tab/Shift-Tab 焦点顺序、列表选择和工具栏操作验收。VoiceOver 不属于验收范围。
 16. 在资产工作区打开“账户洞察”，切换机构、账户类型、用途和账户维度；确认空账户、未归属资产、无活跃机构账户及估值/汇率缺口如实显示。分别验证未设置现金目标、资料不足、未超过目标和超出目标四种本地事实状态，且界面不出现统一风险线或账户数量判断。
+17. 在账户工作区记录同币种和跨币种现金转账，确认跨币种分别填写实际转出/转入金额且保存后资产估值不变；按日期、来源和目标筛选历史，作废一条后确认原始金额仍只读保留、有效流向排除该记录，并确认归档账户名称仍能解析。
 
 若机器锁屏或自动化无法读取窗口，只能记录“构建/启动进程验证通过”，不得把视觉和交互步骤标记完成。

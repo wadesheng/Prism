@@ -167,6 +167,8 @@ struct AccountsWorkspaceView: View {
     @State private var isPerformingLifecycleAction = false
     @State private var showsArchivedHistory = false
     @State private var showsAccountInsights = false
+    @State private var transferDraft: TransferEditorDraft?
+    @State private var showsTransferHistory = false
     private let formatter = MoneyFormatter()
 
     private var accounts: [Account] {
@@ -208,6 +210,17 @@ struct AccountsWorkspaceView: View {
                     showsAccountInsights = true
                 } label: {
                     Label("账户洞察", systemImage: "chart.pie")
+                }
+                Menu {
+                    Button("记录现金转账…", systemImage: "arrow.left.arrow.right") {
+                        transferDraft = TransferEditorDraft(accounts: activeAccounts)
+                    }
+                    .disabled(activeAccounts.count < 2)
+                    Button("转账历史…", systemImage: "clock.arrow.circlepath") {
+                        showsTransferHistory = true
+                    }
+                } label: {
+                    Label("转账", systemImage: "arrow.left.arrow.right")
                 }
                 Menu {
                     Button("添加机构…", systemImage: "building.2") {
@@ -315,6 +328,16 @@ struct AccountsWorkspaceView: View {
         .sheet(isPresented: $showsAccountInsights) {
             AccountInsightsView(snapshot: snapshot)
         }
+        .sheet(item: $transferDraft) { draft in
+            TransferEditorView(draft: draft, accounts: activeAccounts) { transfer in
+                await store.addTransfer(transfer)
+                    ? nil
+                    : store.lastError?.userFacingDescription
+            }
+        }
+        .sheet(isPresented: $showsTransferHistory) {
+            TransferHistoryView(store: store)
+        }
         .sheet(item: $institutionDraft) { draft in
             InstitutionEditor(draft: draft) { institution in
                 let exists = snapshot.institutions.contains { $0.id == institution.id }
@@ -383,6 +406,14 @@ struct AccountsWorkspaceView: View {
                             )
                         }
                     }
+                }
+                Section("转账") {
+                    let transferCount = snapshot.transfers.count {
+                        $0.sourceAccountID == account.id
+                            || $0.destinationAccountID == account.id
+                    }
+                    LabeledContent("历史记录", value: "\(transferCount) 条")
+                    Button("查看转账历史…") { showsTransferHistory = true }
                 }
                 Section("账户管理") {
                     Button("编辑账户") {
@@ -511,6 +542,10 @@ struct AccountsWorkspaceView: View {
 
     private func activeAssetCount(for accountID: UUID) -> Int {
         snapshot.portfolio.activeAssets.count { $0.accountID == accountID }
+    }
+
+    private var activeAccounts: [Account] {
+        snapshot.accounts.filter { !$0.isArchived }
     }
 
     private func activeAccountCount(for institutionID: UUID) -> Int {
