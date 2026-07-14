@@ -103,23 +103,18 @@ struct AdvisorAccountEvidenceBuilder: Sendable {
         }
 
         try appendCoverageMetrics(concentration.coverage, to: &metrics)
-        try appendCashAboveTargetMetrics(
+        let cashTargetCoverageIsComplete = try appendCashAboveTargetMetrics(
             positions: cashPositions,
             ledger: ledger,
             to: &metrics
         )
         let availability: AdvisorAccountEvidenceAvailability
-        let hasCashTargetEvaluationGap = cashPositions.contains { position in
-            guard position.targetCashCeiling != nil else { return false }
-            if case .insufficientData = position.assessment { return true }
-            return false
-        }
         if activeAccounts.isEmpty {
             availability = .noAccountData
         } else if concentration.coverage.activeAssetCount == 0
                     || concentration.coverage.coveredValue.amount <= .zero
                     || !concentration.coverage.isComplete
-                    || hasCashTargetEvaluationGap {
+                    || !cashTargetCoverageIsComplete {
             availability = .insufficientCoverage
         } else {
             availability = .available
@@ -170,9 +165,9 @@ struct AdvisorAccountEvidenceBuilder: Sendable {
         positions: [AccountCashPosition],
         ledger: LedgerSnapshot,
         to metrics: inout [AdvisorMetric]
-    ) throws {
+    ) throws -> Bool {
         let configured = positions.filter { $0.targetCashCeiling != nil }
-        guard !configured.isEmpty else { return }
+        guard !configured.isEmpty else { return true }
         let evaluationGapCount = configured.count { position in
             if case .insufficientData = position.assessment { return true }
             return false
@@ -181,7 +176,7 @@ struct AdvisorAccountEvidenceBuilder: Sendable {
             "account.gap.cashAboveTargetEvaluation.count",
             evaluationGapCount
         ))
-        guard evaluationGapCount == 0 else { return }
+        guard evaluationGapCount == 0 else { return false }
 
         let amounts = configured.compactMap { position -> Money? in
             guard case .aboveTarget(let amount) = position.assessment else { return nil }
@@ -204,11 +199,12 @@ struct AdvisorAccountEvidenceBuilder: Sendable {
             "account.gap.cashAboveTargetExchangeRate.count",
             missingRateCount
         ))
-        guard missingRateCount == 0 else { return }
+        guard missingRateCount == 0 else { return false }
         let total = try converted.reduce(Money.zero(currency: ledger.reportingCurrency)) {
             try $0.adding($1)
         }
         try metrics.append(money("account.cashAboveTarget.amount", total))
+        return true
     }
 
     private func opaqueID(

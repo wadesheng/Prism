@@ -279,6 +279,25 @@ struct AdvisorAccountEvidenceTests {
             AdvisorReportPresentation(report: currencyGapReport)
                 .accountEvidenceText.contains("估值或汇率覆盖不足")
         )
+
+        let aggregateGapLedger = try cashTargetAggregateCurrencyGapLedger()
+        let aggregateGapInput = try DefaultAdvisorAnalysisInputBuilder().build(
+            ledger: aggregateGapLedger,
+            generatedAt: generatedAt,
+            timeZone: TimeZone(identifier: "Asia/Shanghai")!
+        )
+        #expect(aggregateGapInput.metrics.contains {
+            $0.id == "account.gap.cashAboveTargetExchangeRate.count" && $0.value == "1"
+        })
+        #expect(!aggregateGapInput.metrics.contains {
+            $0.id == "account.cashAboveTarget.amount"
+        })
+        let aggregateGapReport = try finalizedReport(ledger: aggregateGapLedger)
+        #expect(aggregateGapReport.labelSnapshot.availability == .insufficientCoverage)
+        #expect(
+            AdvisorReportPresentation(report: aggregateGapReport)
+                .accountEvidenceText.contains("估值或汇率覆盖不足")
+        )
     }
 
     private func finalizedReport(ledger: LedgerSnapshot) throws -> AdvisorReport {
@@ -543,6 +562,59 @@ struct AdvisorAccountEvidenceTests {
             reportingCurrency: .cny,
             accounts: [account],
             revision: 14,
+            updatedAt: asOf
+        )
+    }
+
+    private func cashTargetAggregateCurrencyGapLedger() throws -> LedgerSnapshot {
+        let asOf = Date(timeIntervalSince1970: 1_768_348_800)
+        let account = try Account(
+            name: "美元聚合换汇缺口账户",
+            type: .bank,
+            baseCurrency: .usd,
+            purpose: .emergencyReserve,
+            accessibility: .immediatelyAvailable,
+            targetCashCeiling: Money(50, currency: .usd)
+        )
+        let cash = try Asset(
+            name: "港币现金",
+            category: .cash,
+            market: .notApplicable,
+            currency: .hkd,
+            liquidity: .high,
+            accountID: account.id
+        )
+        let valuation = try Valuation(
+            assetID: cash.id,
+            value: Money(1_000, currency: .hkd),
+            asOf: asOf,
+            source: "manual",
+            method: .manual
+        )
+        let hkdToUSD = try #require(Decimal(string: "0.13"))
+        let hkdToCNY = try #require(Decimal(string: "0.9"))
+        let rates = try [
+            ExchangeRate(
+                base: .hkd,
+                quote: .usd,
+                rate: hkdToUSD,
+                asOf: asOf,
+                source: "manual"
+            ),
+            ExchangeRate(
+                base: .hkd,
+                quote: .cny,
+                rate: hkdToCNY,
+                asOf: asOf,
+                source: "manual"
+            ),
+        ]
+        return try LedgerSnapshot(
+            portfolio: Portfolio(assets: [cash], valuations: [valuation]),
+            exchangeRateBook: ExchangeRateBook(rates: rates, snapshotDate: asOf),
+            reportingCurrency: .cny,
+            accounts: [account],
+            revision: 15,
             updatedAt: asOf
         )
     }
