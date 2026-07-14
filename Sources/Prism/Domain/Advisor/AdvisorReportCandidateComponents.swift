@@ -3,9 +3,10 @@ import Foundation
 public enum AdvisorStatementTemplateID: String, Codable, CaseIterable, Sendable {
     case overallBalance, overallResilience, overallAttention, overallDataLimitation
     case liquiditySupport, cashFlowSupport, debtSupport, diversificationSupport, goalSupport, dataQualitySupport
+    case accountFact
     case liquidityCounterevidence, cashFlowCounterevidence, debtCounterevidence
     case diversificationCounterevidence, goalCounterevidence, dataQualityCounterevidence
-    case portfolioAdvantage, portfolioRisk, dataGap, reviewTrigger, reviewCondition
+    case portfolioAdvantage, portfolioRisk, dataGap, accountDataGap, reviewTrigger, reviewCondition
 }
 
 public enum AdvisorScenarioTemplateID: String, Codable, CaseIterable, Sendable {
@@ -59,14 +60,14 @@ public struct AdvisorStatementCandidate: Decodable, Equatable, Sendable {
             return [.overallBalance, .overallResilience, .overallAttention, .overallDataLimitation].contains(templateID)
         case .support:
             return [.liquiditySupport, .cashFlowSupport, .debtSupport, .diversificationSupport,
-                    .goalSupport, .dataQualitySupport].contains(templateID)
+                    .goalSupport, .dataQualitySupport, .accountFact].contains(templateID)
         case .counterevidence:
             return [.liquidityCounterevidence, .cashFlowCounterevidence, .debtCounterevidence,
                     .diversificationCounterevidence, .goalCounterevidence,
                     .dataQualityCounterevidence].contains(templateID)
         case .advantages: return templateID == .portfolioAdvantage
         case .risks: return templateID == .portfolioRisk
-        case .dataGaps: return templateID == .dataGap
+        case .dataGaps: return [.dataGap, .accountDataGap].contains(templateID)
         case .triggers: return templateID == .reviewTrigger
         case .reviewConditions: return templateID == .reviewCondition
         default: return false

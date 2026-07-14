@@ -3,8 +3,8 @@ import Foundation
 struct OpenAIAdvisorRequestFactory: Sendable {
     static let maximumInputBytes = 65_536
     static let maximumRequestBytes = 65_536
-    static let promptVersion = 1
-    static let instructions = "Prism advisor candidate v1. Select only schema-provided template and evidence identifiers. Never produce prose, amounts, names, symbols, transactions, accounts, notes, paths, news, tools, or external references."
+    static let promptVersion = 2
+    static let instructions = "Prism advisor candidate v2. Select only schema-provided templates and evidence identifiers. Account evidence is anonymous and aggregated. Never produce prose, asset or account names, institution names, financial identifiers, internal UUIDs, transfer details, notes, paths, news, tools, or external references."
 
     func make(input: AdvisorAnalysisInput, apiKey: String) throws -> URLRequest {
         guard input.officialNewsItemIDs.isEmpty else { throw AdvisorProviderError.invalidCandidate }
@@ -29,7 +29,7 @@ struct OpenAIAdvisorRequestFactory: Sendable {
             "background":false, "tools":[], "max_output_tokens":4096,
             "instructions":Self.instructions,
             "input":[["role":"user", "content":[["type":"input_text", "text":inputText]]]],
-            "text":["format":["type":"json_schema", "name":"prism_advisor_candidate_v1", "strict":true, "schema":schema]]
+            "text":["format":["type":"json_schema", "name":"prism_advisor_candidate_v2", "strict":true, "schema":schema]]
         ]
         let body: Data
         do { body = try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys, .withoutEscapingSlashes]) }

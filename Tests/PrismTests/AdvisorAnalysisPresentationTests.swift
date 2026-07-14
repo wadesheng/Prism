@@ -112,12 +112,22 @@ struct AdvisorAnalysisPresentationTests {
         #expect(scope.groups.flatMap(\.fieldPaths).contains("allocations[].adjustmentToTarget"))
         #expect(scope.groups.flatMap(\.fieldPaths).contains("goals[].fundingGap"))
         #expect(scope.groups.flatMap(\.fieldPaths).contains("proposal.fingerprint"))
+        let accountGroup = scope.groups.first { $0.title == "匿名 Account 洞察" }
+        #expect(accountGroup?.approvedIdentifiers.contains("account.active.count") == true)
+        #expect(accountGroup?.approvedIdentifiers.contains(
+            "account.maximum.evidence:<opaque-sha256>"
+        ) == true)
         #expect(scope.valueDisclosure.contains("数值"))
         #expect(scope.valueDisclosure.contains("枚举"))
+        #expect(scope.valueDisclosure.contains("匿名 Account"))
+        #expect(scope.valueDisclosure.contains("不透明证据 ID"))
         #expect(scope.releaseBoundaryDisclosure.contains("固定为空"))
         #expect(scope.releaseBoundaryDisclosure.contains("不联合资讯"))
         #expect(scope.privacyText.contains("0 个资产名称"))
-        for banned in ["证券代码", "交易明细", "账户信息", "备注", "路径"] {
+        for banned in [
+            "证券代码", "Account/Institution 名称", "逐 Account 余额",
+            "Transfer 明细", "金融账号", "内部 UUID", "备注", "路径",
+        ] {
             #expect(scope.privacyText.contains(banned))
         }
     }
@@ -160,8 +170,9 @@ struct AdvisorAnalysisPresentationTests {
     func privacyCopy() {
         let privacy = AdvisorAnalysisPresentation.privacyDisclosure
         for required in [
-            "脱敏结构化指标", "资产名称", "证券代码", "交易明细", "账户信息",
-            "备注", "路径", "store:false", "OpenAI",
+            "匿名 Account 聚合证据", "资产名称", "证券代码", "交易明细",
+            "Account/Institution 名称", "逐 Account 余额", "Transfer 明细",
+            "金融账号", "内部 UUID", "备注", "路径", "store:false", "OpenAI",
         ] {
             #expect(privacy.contains(required))
         }

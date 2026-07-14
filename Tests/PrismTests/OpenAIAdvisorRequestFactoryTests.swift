@@ -20,6 +20,17 @@ struct OpenAIAdvisorRequestFactoryTests {
         #expect(root["stream"] as? Bool == false)
         #expect((root["tools"] as? [Any])?.isEmpty == true)
         #expect((root["reasoning"] as? [String: String]) == ["effort": "medium"])
+        let instructions = try #require(root["instructions"] as? String)
+        #expect(instructions.contains("candidate v2"))
+        for required in [
+            "anonymous and aggregated", "account names", "institution names",
+            "financial identifiers", "internal UUIDs", "transfer details",
+        ] {
+            #expect(instructions.contains(required))
+        }
+        let text = try #require(root["text"] as? [String: Any])
+        let format = try #require(text["format"] as? [String: Any])
+        #expect(format["name"] as? String == "prism_advisor_candidate_v2")
         #expect(!String(decoding: body, as: UTF8.self).contains("top-secret-key"))
         #expect(body.count <= 65_536)
         let inputItems = try #require(root["input"] as? [[String: Any]])

@@ -125,8 +125,8 @@ struct AdvisorTemplateRendererTests {
         let catalog = AdvisorTemplateRenderer.versionOneLiteralCatalog
         let data = Data(catalog.joined(separator: "\u{1e}").utf8)
         let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        #expect(catalog.count == 23)
-        #expect(digest == "934d48b5f5b904300eaaa12e603db7b9d172a46cc2a15e96f6cb020143eff4f6")
+        #expect(catalog.count == 25)
+        #expect(digest == "bb61e28bb6a13dbe094041ef6af8604439963410c8f432fb3abe6e7e5760cf11")
     }
 
     @Test("version one complete rendered components and identifiers have an exact golden snapshot")
@@ -134,9 +134,18 @@ struct AdvisorTemplateRendererTests {
         let normal = try AdvisorTestSupport.completeInput()
         let adverse = try AdvisorTestSupport.completeInput(adverse: true)
         let within = try AdvisorTestSupport.completeInput(allocationWithinRange: true)
+        let account = try accountTemplateInput(gapCount: 0)
+        let accountGap = try accountTemplateInput(gapCount: 1)
         var encoded: [String] = []
         for templateID in AdvisorStatementTemplateID.allCases {
-            let input = inputForTemplate(templateID, normal: normal, adverse: adverse, within: within)
+            let input = inputForTemplate(
+                templateID,
+                normal: normal,
+                adverse: adverse,
+                within: within,
+                account: account,
+                accountGap: accountGap
+            )
             let report = try finalizedReportForStatement(templateID, input: input)
             encoded.append(try canonicalJSON(#require(allStatements(in: report).first { $0.templateID == templateID })))
             #expect(try restored(report, input: input) == report)
@@ -157,8 +166,8 @@ struct AdvisorTemplateRendererTests {
         #expect(try restored(planReport, input: normal) == planReport)
         let digest = SHA256.hash(data: Data(encoded.joined(separator: "\u{1e}").utf8))
             .map { String(format: "%02x", $0) }.joined()
-        #expect(encoded.count == 23)
-        #expect(digest == "4ee1d47ff7e92453d22ef42d8081e578ba05b4a7fd3d98ac7c0eb3ec4cc53793")
+        #expect(encoded.count == 25)
+        #expect(digest == "2e56429502d3c2e8af43a07a6bb293b793bd7ea6d68a26308f3cb2d252104065")
     }
 
     @Test("rendered display components are encodable-only sealed values")
@@ -190,9 +199,18 @@ struct AdvisorTemplateRendererTests {
         let input = try AdvisorTestSupport.completeInput()
         let adverse = try AdvisorTestSupport.completeInput(adverse: true)
         let within = try AdvisorTestSupport.completeInput(allocationWithinRange: true)
+        let account = try accountTemplateInput(gapCount: 0)
+        let accountGap = try accountTemplateInput(gapCount: 1)
 
         for templateID in AdvisorStatementTemplateID.allCases {
-            let selectedInput = inputForTemplate(templateID, normal: input, adverse: adverse, within: within)
+            let selectedInput = inputForTemplate(
+                templateID,
+                normal: input,
+                adverse: adverse,
+                within: within,
+                account: account,
+                accountGap: accountGap
+            )
             let section = legalSection(for: templateID)
             let component = statementObject(templateID, input: selectedInput)
             var object = baseCandidate(for: selectedInput)
@@ -293,12 +311,12 @@ struct AdvisorTemplateRendererTests {
         switch templateID {
         case .overallBalance, .overallResilience, .overallAttention, .overallDataLimitation: "conclusion"
         case .liquiditySupport, .cashFlowSupport, .debtSupport, .diversificationSupport,
-             .goalSupport, .dataQualitySupport: "support"
+             .goalSupport, .dataQualitySupport, .accountFact: "support"
         case .liquidityCounterevidence, .cashFlowCounterevidence, .debtCounterevidence,
              .diversificationCounterevidence, .goalCounterevidence, .dataQualityCounterevidence: "counterevidence"
         case .portfolioAdvantage: "advantages"
         case .portfolioRisk: "risks"
-        case .dataGap: "dataGaps"
+        case .dataGap, .accountDataGap: "dataGaps"
         case .reviewTrigger: "triggers"
         case .reviewCondition: "reviewConditions"
         }
@@ -308,15 +326,19 @@ struct AdvisorTemplateRendererTests {
         switch id {
         case .liquidityCounterevidence, .cashFlowCounterevidence, .debtCounterevidence,
              .diversificationCounterevidence, .goalCounterevidence, .dataQualityCounterevidence,
-             .overallAttention, .overallDataLimitation, .portfolioRisk, .dataGap: true
+             .overallAttention, .overallDataLimitation, .portfolioRisk, .dataGap,
+             .accountDataGap: true
         default: false
         }
     }
 
     private func inputForTemplate(_ id: AdvisorStatementTemplateID, normal: AdvisorAnalysisInput,
-                                  adverse: AdvisorAnalysisInput,
-                                  within: AdvisorAnalysisInput) -> AdvisorAnalysisInput {
-        id == .diversificationSupport ? within : isCounterTemplate(id) ? adverse : normal
+                                  adverse: AdvisorAnalysisInput, within: AdvisorAnalysisInput,
+                                  account: AdvisorAnalysisInput? = nil,
+                                  accountGap: AdvisorAnalysisInput? = nil) -> AdvisorAnalysisInput {
+        if id == .accountFact, let account { return account }
+        if id == .accountDataGap, let accountGap { return accountGap }
+        return id == .diversificationSupport ? within : isCounterTemplate(id) ? adverse : normal
     }
 
     private func statementObject(_ templateID: AdvisorStatementTemplateID, input: AdvisorAnalysisInput) -> [String: Any] {
@@ -333,11 +355,26 @@ struct AdvisorTemplateRendererTests {
             (["quality.severity.warning.count"], [], [])
         case .dataQualityCounterevidence, .dataGap, .overallDataLimitation:
             (["quality.kind.staleValuation.count"], [], [])
+        case .accountFact:
+            (["account.active.count"], [], [])
+        case .accountDataGap:
+            (["account.gap.missingValuation.count"], [], [])
         default:
             (["balance.netWorth"], [], [])
         }
         return ["templateID": templateID.rawValue, "metricIDs": facts.metrics,
                 "allocationIDs": facts.allocations, "goalIDs": facts.goals]
+    }
+
+    private func accountTemplateInput(gapCount: Int) throws -> AdvisorAnalysisInput {
+        try AdvisorTestSupport.completeInput(accountMetrics: [
+            AdvisorMetric(id: "account.active.count", value: "1", unit: .count),
+            AdvisorMetric(
+                id: "account.gap.missingValuation.count",
+                value: String(gapCount),
+                unit: .count
+            ),
+        ])
     }
 
     private func baseCandidate() -> [String: Any] {

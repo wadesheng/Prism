@@ -12,7 +12,7 @@ struct OpenAIResponsesAdvisorProviderTests {
         let result = try await provider.generateCandidate(for: input)
         #expect(result.requestModelID == "gpt-5.6-terra")
         #expect(result.responseModelID == "gpt-5.6-terra")
-        #expect(result.promptVersion == 1)
+        #expect(result.promptVersion == 2)
         let requests = await client.requests
         #expect(requests.count == 1)
         #expect(requests[0].timeout == 90)

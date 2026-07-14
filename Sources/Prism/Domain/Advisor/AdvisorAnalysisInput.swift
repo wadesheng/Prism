@@ -419,11 +419,11 @@ struct AdvisorAnalysisInputDisclosureGroup: Equatable, Sendable, Identifiable {
 
 enum AdvisorAnalysisInputDisclosure {
     static let valueDisclosure =
-        "发送这些字段对应的脱敏数值、日期、布尔值和枚举状态；不是只发送项目数量。"
+        "发送这些字段对应的脱敏数值、日期、布尔值和枚举状态，包括匿名 Account 数量、聚合占比、聚合金额、覆盖度与不透明证据 ID；不是只发送项目数量。"
     static let releaseBoundaryDisclosure =
         "首版 officialNewsItemIDs 固定为空，不联合资讯生成分析。"
 
-    static let metricIDs: Set<String> = [
+    static let metricIDs: Set<String> = Set([
         "balance.totalAssets", "balance.totalLiabilities", "balance.netWorth",
         "cashFlow.stableMonthlyIncome", "cashFlow.variableMonthlyIncome",
         "cashFlow.totalIncome", "cashFlow.necessaryExpenses",
@@ -459,7 +459,42 @@ enum AdvisorAnalysisInputDisclosure {
         "quality.kind.missingCost.count", "quality.kind.missingValuation.count",
         "quality.kind.staleValuation.count", "quality.kind.missingExchangeRate.count",
         "quality.kind.orphanValuation.count",
+        "account.active.count", "institution.active.count", "account.empty.count",
+        "account.unassignedAsset.share", "account.cashAboveTarget.count",
+        "account.cashAboveTarget.amount", "account.possibleDuplicatePair.count",
+        "account.coverage.valuation.share", "account.coverage.exchangeRate.share",
+        "account.gap.missingValuation.count", "account.gap.missingExchangeRate.count",
+        "account.gap.cashAboveTargetExchangeRate.count",
+    ]).union(AccountType.allCases.map { "account.type.\($0.rawValue).share" })
+      .union(AccountPurpose.allCases.map { "account.purpose.\($0.rawValue).share" })
+
+    static let opaqueAccountEvidencePatterns = [
+        "account.maximum.evidence:<opaque-sha256>",
+        "institution.maximum.evidence:<opaque-sha256>",
     ]
+
+    static let accountMetricIdentifiers = metricIDs.filter {
+        $0.hasPrefix("account.") || $0.hasPrefix("institution.")
+    }.sorted() + opaqueAccountEvidencePatterns
+
+    static func isOpaqueAccountEvidenceID(_ value: String) -> Bool {
+        let prefixes = ["account.maximum.evidence:", "institution.maximum.evidence:"]
+        guard let prefix = prefixes.first(where: value.hasPrefix) else { return false }
+        let digest = value.dropFirst(prefix.count)
+        return digest.utf8.count == 64 && digest.utf8.allSatisfy {
+            (48...57).contains($0) || (97...102).contains($0)
+        }
+    }
+
+    static func isAccountMetricID(_ value: String) -> Bool {
+        isOpaqueAccountEvidenceID(value)
+            || (metricIDs.contains(value)
+                && (value.hasPrefix("account.") || value.hasPrefix("institution.")))
+    }
+
+    static func isAccountGapMetricID(_ value: String) -> Bool {
+        value.hasPrefix("account.gap.") && metricIDs.contains(value)
+    }
 
     static let groups: [AdvisorAnalysisInputDisclosureGroup] = [
         AdvisorAnalysisInputDisclosureGroup(
@@ -475,7 +510,16 @@ enum AdvisorAnalysisInputDisclosure {
             fieldPaths: [
                 "metrics", "metrics[]", "metrics[].id", "metrics[].value", "metrics[].unit",
             ],
-            approvedIdentifiers: metricIDs.sorted()
+            approvedIdentifiers: metricIDs.filter {
+                !$0.hasPrefix("account.") && !$0.hasPrefix("institution.")
+            }.sorted()
+        ),
+        AdvisorAnalysisInputDisclosureGroup(
+            title: "匿名 Account 洞察",
+            fieldPaths: [
+                "metrics", "metrics[]", "metrics[].id", "metrics[].value", "metrics[].unit",
+            ],
+            approvedIdentifiers: accountMetricIdentifiers
         ),
         AdvisorAnalysisInputDisclosureGroup(
             title: "类别配置",

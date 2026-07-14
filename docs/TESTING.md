@@ -72,17 +72,17 @@ Release 的 metadata 阶段先检查版本、tag 与既有 Release。重复 vers
 
 ## OpenAI BYOK 云端顾问 MVP 门禁
 
-当前 Beta 已实现 OpenAI Responses API-only 的手动财务顾问：独立 Keychain API Key、固定 `gpt-5.6-terra`、严格 Structured Outputs Candidate、本地确定性模板渲染、容量 1 的当前 Mac 加密报告、基础错误状态、设置页与分析页。没有 Ollama、本地模型、每日自动顾问生成或资讯联合分析。
+当前 Beta 已实现 OpenAI Responses API-only 的手动财务顾问：独立 Keychain API Key、固定 `gpt-5.6-terra`、严格 Structured Outputs Candidate、本地确定性模板渲染、匿名 Account 聚合证据、生成时本地 Account/Institution 名称快照、容量 1 的当前 Mac 加密报告、基础错误状态、设置页与分析页。没有 Ollama、本地模型、每日自动顾问生成或资讯联合分析。
 
 | 类别 | 要求 |
 | --- | --- |
-| Privacy projection | `AdvisorInputBuilder` 只能投影稳定聚合事实。完整夹具的固定白名单为 66 个 metric ID，其中 25 个是 `stress.baseline`、`stress.stressed` 与 `stress.impact` 指标；缺失可选证据时保持缺失并记录 data gap，不伪造指标、提案或资讯引用 |
-| Complete disclosure | UI 必须披露完整字段路径、字段值类型和允许的匿名 metric ID，并明确请求会发送这些字段对应的脱敏数值、日期、布尔值与枚举状态，而不只是项目数量。UI 不承诺、也不展示本次请求的当前 exact 数值预览。覆盖范围包括根版本/修订/公式/币种/日期/摘要/字段清单，匿名指标的 ID/value/unit，类别配置字段，匿名目标字段，确定性提案引用字段，以及数据缺口、空资讯数组和置信上限。字段路径、66 个指标 ID、Builder allowlist 与 UI 列表必须来自同一个 `AdvisorAnalysisInputDisclosure` 注册表，禁止维护会漂移的第二份 UI 清单 |
-| Forbidden fields | 规范 JSON 的负面测试必须排除资产、负债和目标名称，证券标识，估值来源/备注，汇率来源，资产/负债/目标/估值/配置策略/交易 UUID，账户信息，交易明细及原始/归一化金额，本地路径、API Key、Authorization header，以及 `portfolioInput`、`canonicalInput`、`entityID`、`instrumentIdentifier`、`orderedTransactions`、`allocationPolicyID`、`snapshot`、`portfolioAnalysis` 等内部结构名 |
+| Privacy projection | `AdvisorInputBuilder` 只能投影稳定聚合事实。Account 只允许活跃/机构/空账户计数、未归属占比、Type/Purpose 聚合占比、最大 Account/Institution 占比及不透明证据 ID、Cash Above Target 聚合、重复候选对计数和估值/汇率覆盖；缺失可选证据时保持缺失并记录 data gap，不伪造指标、提案、Account 洞察或资讯引用 |
+| Complete disclosure | UI 必须披露完整字段路径、字段值类型和允许的匿名 metric ID，并明确请求会发送这些字段对应的脱敏数值、日期、布尔值和枚举状态，而不只是项目数量。UI 不承诺、也不展示本次请求的当前 exact 数值预览。覆盖范围包括根版本/修订/公式/币种/日期/摘要/字段清单，66 个基础财务指标、Account 静态指标与不透明证据 ID 模式、类别配置字段、匿名目标字段、确定性提案引用字段，以及数据缺口、空资讯数组和置信上限。字段路径、指标 ID、Builder allowlist 与 UI 列表必须来自同一个 `AdvisorAnalysisInputDisclosure` 注册表，禁止维护会漂移的第二份 UI 清单 |
+| Forbidden fields | 规范输入和最终 HTTP 请求体的负面测试必须排除资产、负债、目标、Account 与 Institution 名称，金融账号，证券标识，估值来源/备注，汇率来源，内部 UUID，逐 Account 余额，Transfer 明细及原始/归一化金额，本地路径、API Key、Authorization header，以及 `portfolioInput`、`canonicalInput`、`entityID`、`instrumentIdentifier`、`orderedTransactions`、`allocationPolicyID`、`snapshot`、`portfolioAnalysis` 等内部结构名 |
 | Trust boundary | 根 `AdvisorAnalysisInput` 只有受信 `AdvisorInputBuilder` 持有内部构造授权，类型仅 `Encodable` 且不实现 `Decodable`，外部 JSON 因而不能构造或恢复受信根。Provider JSON 只能先严格解码为 `AdvisorReportCandidate`；候选的结构有效性不授予引用权限。只有以创建候选时的精确受信输入建立证据目录，并校验 revision、formula、input digest、metric/news/proposal 引用、置信度和独立请求/响应模型审计后，才能得到验证后的 `AdvisorReport`。从持久化解码时也必须重新对相同受信输入授权，候选或自洽伪造目录不能成为信任根 |
 | Provider request | 固定 `https://api.openai.com/v1/responses`、`openai.responses` / `gpt-5.6-terra`；请求必须含 `store:false`、`background:false`、`stream:false`、空 `tools`、medium reasoning 和 strict JSON Schema，且拒绝全部重定向、资讯 ID 非空和超过 64 KiB 输入/请求 |
 | Provider response | 最多 128 KiB；重复键、未知 envelope、非 JSON、非 completed、refusal/incomplete、多 message、非空工具/previous response、模型不匹配或 Candidate 不合法全部 fail closed；日志和 UI 不暴露原始正文、response ID 或密钥 |
-| Local publication | Candidate 只能选择闭集模板和受信 ID；所有中文显示文本与数值在本地确定性渲染。生成前后重检同一账本修订和输入摘要，只有验证后报告可发布 |
+| Local publication | Candidate 只能选择闭集模板和当前输入中的受信 ID；所有中文显示文本与数值在本地确定性渲染。Account/Institution 名称仅在本地按不透明证据 ID 解析，并随最终报告保存生成时不可变快照；后续改名不得回写旧报告。无 Account 或覆盖不足时必须显式降级，不得编造账户洞察。生成前后重检同一账本修订和输入摘要，只有验证后报告可发布 |
 | Encrypted latest | `advisor-latest.enc` 只保存最近一份最终报告与恢复元数据，独立 ChaChaPoly 密钥；不保存 Candidate、输入、请求/响应正文，不进入账本、备份或 JSON/CSV 导出。恢复必须按当前账本重建精确输入再授权；损坏、旧输入和未知版本 fail closed |
 | Manual lifecycle | 只允许用户手动生成；同一运行时 single-flight。Key 删除取消在途生成但保留最近报告；彻底删除取消并等待任务后删除报告文件、报告密钥和 OpenAI Key，且不得被晚到任务重建 |
 | Data controls truth | `store:false` 必须在请求和 UI/文档披露中一致；不得声称 OpenAI 的所有数据保留都被关闭，OpenAI 滥用监控和组织策略仍可能适用 |
@@ -92,6 +92,7 @@ Release 的 metadata 阶段先检查版本、tag 与既有 Release。重复 vers
 
 ```bash
 swift test --filter AdvisorAnalysisInputTests
+swift test --filter AdvisorAccountEvidenceTests
 swift test --filter AdvisorReportDomainTests
 swift test --filter AdvisorInputBuilderTests
 swift test --filter OpenAIAdvisorCredentialStoreTests
@@ -116,7 +117,7 @@ swift test --filter AdvisorAnalysisPresentationTests
 - [x] 最终独立隐私与安全审查 READY：202 项测试、23 个套件，零 Critical / Important。
 - [x] 最终独立代码质量审查 READY：60 项测试、5 个套件，零 Critical / Important。
 
-本批没有更新截图证据。用户已同意个人 Beta 先按日志和自动化验证、后续发现 UI 问题再反馈；浅色/深色/提高对比度截图以及完整键盘交互仍是开放的商业发布门禁。VoiceOver 明确不在范围内。三路 READY 只代表本批产品范围、隐私安全和代码质量审查没有 Critical / Important，不代表法律或商业发布验收。当前实现是可日常使用的个人 Beta MVP，不是商业发布完成声明；完整历史/导出、每日自动生成、资讯联合分析、Account 模型、高级负债预测、法律定稿、Developer ID、公证与商业发布验收继续延后。
+本批没有更新截图证据。用户已同意个人 Beta 先按日志和自动化验证、后续发现 UI 问题再反馈；浅色/深色/提高对比度截图以及完整键盘交互仍是开放的商业发布门禁。VoiceOver 明确不在范围内。三路 READY 只代表本批产品范围、隐私安全和代码质量审查没有 Critical / Important，不代表法律或商业发布验收。当前实现是可日常使用的个人 Beta MVP，不是商业发布完成声明；完整历史/导出、每日自动生成、资讯联合分析、高级负债预测、法律定稿、Developer ID、公证与商业发布验收继续延后。
 
 ## 工作区工具栏搜索门禁
 
@@ -221,6 +222,8 @@ swift test --filter 'CSVImportTests|ImportBatchTests|AssetImportStoreTests|Asset
 
 ```bash
 swift test --filter AccountInsightsEngineTests
+swift test --filter AdvisorAccountEvidenceTests
+PRISM_RUN_PERFORMANCE_ASSERTIONS=1 swift test -c release --filter AccountTransferBenchmarkTests
 ```
 
 ## 不可变现金转账门禁

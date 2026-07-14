@@ -63,19 +63,40 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
     public let triggers, reviewConditions: [AdvisorCitedStatement]
     public let confidence: Double
     public let audit: AdvisorAuditMetadata
+    public let labelSnapshot: AdvisorReportLabelSnapshot
 
-    public static func finalize(guarded: GuardedAdvisorCandidate, audit: AdvisorAuditMetadata) throws -> AdvisorReport {
+    public static func finalize(
+        guarded: GuardedAdvisorCandidate,
+        audit: AdvisorAuditMetadata,
+        labelSnapshot: AdvisorReportLabelSnapshot = .notRecorded
+    ) throws -> AdvisorReport {
         guard audit.inputDigest == guarded.input.canonicalDigest else { throw AdvisorReportError.derivedFieldMismatch("audit.inputDigest") }
-        return AdvisorReport(guarded: guarded, audit: audit)
+        let rendered = try AdvisorTemplateRenderer.render(
+            candidate: guarded.candidate,
+            input: guarded.input,
+            version: guarded.rendererVersion,
+            labelSnapshot: labelSnapshot
+        )
+        return AdvisorReport(
+            guarded: guarded,
+            rendered: rendered,
+            audit: audit,
+            labelSnapshot: labelSnapshot
+        )
     }
-    private init(guarded: GuardedAdvisorCandidate, audit: AdvisorAuditMetadata) {
-        let r = guarded.rendered
+    private init(
+        guarded: GuardedAdvisorCandidate,
+        rendered r: AdvisorRenderedReport,
+        audit: AdvisorAuditMetadata,
+        labelSnapshot: AdvisorReportLabelSnapshot
+    ) {
         schemaVersion = Self.currentSchemaVersion; rendererVersion = guarded.rendererVersion
         id = "advisor:\(guarded.input.canonicalDigest)"; sourceLedgerRevision = guarded.input.sourceLedgerRevision
         catalog = guarded.catalog; conclusion = r.conclusion; support = r.support
         counterevidence = r.counterevidence; advantages = r.advantages; risks = r.risks
         dataGaps = r.dataGaps; scenarios = r.scenarios; plans = r.plans; triggers = r.triggers
         reviewConditions = r.reviewConditions; confidence = guarded.candidate.confidence; self.audit = audit
+        self.labelSnapshot = labelSnapshot
     }
     public func validate(against input: AdvisorAnalysisInput) throws {
         guard catalog == (try AdvisorEvidenceCatalog(input: input)), id == "advisor:\(input.canonicalDigest)",
@@ -89,7 +110,11 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
             authorization: AdvisorPersistedRendererAuthorization(), candidate: candidate,
             against: input, rendererVersion: envelope.rendererVersion
         )
-        let report = try finalize(guarded: guarded, audit: audit)
+        let report = try finalize(
+            guarded: guarded,
+            audit: audit,
+            labelSnapshot: envelope.labelSnapshot
+        )
         guard envelope.matches(report), envelope.audit == audit else { throw AdvisorReportError.derivedFieldMismatch("persistedReport.renderedContent") }
         return report
     }
@@ -126,12 +151,20 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
         let support, counterevidence, advantages, risks, dataGaps: [PersistedStatement]
         let scenarios: [PersistedScenario]; let plans: [PersistedPlan]
         let triggers, reviewConditions: [PersistedStatement]; let confidence: Double; let audit: AdvisorAuditMetadata
+        let labelSnapshot: AdvisorReportLabelSnapshot
         private enum CodingKeys: String, CodingKey, CaseIterable {
             case schemaVersion, rendererVersion, sourceLedgerRevision, id, catalog, conclusion, support
             case counterevidence, advantages, risks, dataGaps, scenarios, plans, triggers, reviewConditions, confidence, audit
+            case labelSnapshot
         }
         init(from decoder: Decoder) throws {
-            try AdvisorReportValidation.requireKnownKeys(decoder, keys: CodingKeys.allCases.map(\.rawValue), field: "persistedReport")
+            let rawKeys = try decoder.container(keyedBy: AdvisorReportDynamicCodingKey.self)
+            let actualKeys = Set(rawKeys.allKeys.map(\.stringValue))
+            let currentKeys = Set(CodingKeys.allCases.map(\.rawValue))
+            let legacyKeys = currentKeys.subtracting([CodingKeys.labelSnapshot.rawValue])
+            guard actualKeys == currentKeys || actualKeys == legacyKeys else {
+                throw AdvisorReportError.invalidField("persistedReport.codingKeys")
+            }
             let c = try decoder.container(keyedBy: CodingKeys.self)
             schemaVersion = try c.decode(Int.self, forKey: .schemaVersion); rendererVersion = try c.decode(Int.self, forKey: .rendererVersion)
             sourceLedgerRevision = try c.decode(Int.self, forKey: .sourceLedgerRevision); id = try c.decode(String.self, forKey: .id)
@@ -146,6 +179,10 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
             triggers = try AdvisorReportValidation.decodeBoundedArray(from: c, forKey: .triggers, limit: 20, field: "triggers")
             reviewConditions = try AdvisorReportValidation.decodeBoundedArray(from: c, forKey: .reviewConditions, limit: 20, field: "reviewConditions")
             confidence = try c.decode(Double.self, forKey: .confidence); audit = try c.decode(AdvisorAuditMetadata.self, forKey: .audit)
+            labelSnapshot = try c.decodeIfPresent(
+                AdvisorReportLabelSnapshot.self,
+                forKey: .labelSnapshot
+            ) ?? .notRecorded
         }
         func makeCandidate() throws -> AdvisorReportCandidate {
             let object: [String: Any] = ["schemaVersion": schemaVersion, "conclusion": conclusion.candidateObject,
@@ -164,6 +201,7 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
                 && Self.matches(dataGaps, r.dataGaps) && Self.matches(scenarios, r.scenarios)
                 && Self.matches(plans, r.plans) && Self.matches(triggers, r.triggers)
                 && Self.matches(reviewConditions, r.reviewConditions) && confidence == r.confidence
+                && labelSnapshot == r.labelSnapshot
         }
         private static func matches(_ stored: [PersistedStatement], _ rendered: [AdvisorCitedStatement]) -> Bool {
             stored.count == rendered.count && zip(stored, rendered).allSatisfy { $0.matches($1) }

@@ -45,12 +45,15 @@ struct CloudAdvisorUISourceShapeTests {
         #expect(tabs.contains("Label(\"云分析\""))
         for required in [
             "OpenAI Responses API", "OpenAIAdvisorConfiguration.requestModelID",
-            "脱敏结构化聚合", "store:false", "当前 Mac", "加密保存",
+            "匿名 Account 聚合证据", "Account/Institution 名称", "Transfer 明细",
+            "内部 UUID", "store:false", "当前 Mac", "加密保存",
             "OpenAI 数据控制", "https://developers.openai.com/api/docs/guides/your-data",
         ] {
             #expect(settings.contains(required))
         }
-        #expect(analysis.contains("脱敏结构化聚合"))
+        #expect(analysis.contains("匿名 Account 聚合证据"))
+        #expect(analysis.contains("逐 Account 余额"))
+        #expect(analysis.contains("Transfer 明细"))
         #expect(analysis.contains("store:false"))
         #expect(analysis.contains("请求已接收仍可能产生 API 用量"))
         #expect(!settings.contains("OpenAI 完全不保留"))

@@ -13,6 +13,11 @@ struct AdvisorInputBuildAuthorization: Sendable {
 
 enum AdvisorInputAllowlist {
     static let metricIDs = AdvisorAnalysisInputDisclosure.metricIDs
+
+    static func contains(metricID: String) -> Bool {
+        metricIDs.contains(metricID)
+            || AdvisorAnalysisInputDisclosure.isOpaqueAccountEvidenceID(metricID)
+    }
 }
 
 public struct AdvisorInputBuilder: Sendable {
@@ -24,7 +29,8 @@ public struct AdvisorInputBuilder: Sendable {
         report: DeterministicAnalysisReport,
         proposal: ActionPlanProposal?,
         officialNewsItemIDs: [String],
-        generatedAt: Date
+        generatedAt: Date,
+        accountMetrics: [AdvisorMetric] = []
     ) throws -> AdvisorAnalysisInput {
         let proposalReference: AdvisorProposalReference? = try proposal.map {
             try makeProposalReference($0, for: report)
@@ -38,9 +44,10 @@ public struct AdvisorInputBuilder: Sendable {
         try appendConcentrationMetrics(from: report, to: &metrics)
         try appendStressMetrics(from: report, to: &metrics)
         try appendQualityMetrics(from: report, to: &metrics)
-        let unexpectedMetricIDs = Set(metrics.map(\.id)).subtracting(
-            AdvisorInputAllowlist.metricIDs
-        )
+        metrics.append(contentsOf: accountMetrics)
+        let unexpectedMetricIDs = Set(metrics.map(\.id)).filter {
+            !AdvisorInputAllowlist.contains(metricID: $0)
+        }
         guard unexpectedMetricIDs.isEmpty else {
             throw AdvisorInputBuilderError.unexpectedMetricSet(unexpectedMetricIDs)
         }

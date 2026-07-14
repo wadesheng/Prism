@@ -13,6 +13,12 @@ struct AdvisorReportView: View {
             }
             .reportSurface(emphasis: true)
 
+            Label(report.accountEvidenceText, systemImage: "building.columns")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .reportSurface()
+
             LazyVGrid(
                 columns: [GridItem(.adaptive(minimum: 300), spacing: 12)],
                 alignment: .leading,

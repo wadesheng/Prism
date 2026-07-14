@@ -395,14 +395,16 @@ private struct AdvisorBuilderFixture {
 extension AdvisorTestSupport {
     static func completeInput(adverse: Bool = false,
                               omitGoalPlan: Bool = false,
-                              allocationWithinRange: Bool = false) throws -> AdvisorAnalysisInput {
+                              allocationWithinRange: Bool = false,
+                              accountMetrics: [AdvisorMetric] = []) throws -> AdvisorAnalysisInput {
         let fixture = try AdvisorBuilderFixture(
             staleValuation: adverse, adverse: adverse, omitGoalPlan: omitGoalPlan,
             allocationWithinRange: allocationWithinRange
         )
         return try AdvisorInputBuilder().build(
             report: fixture.report(), proposal: allocationWithinRange ? nil : fixture.proposal(),
-            officialNewsItemIDs: [], generatedAt: advisorReferenceDate
+            officialNewsItemIDs: [], generatedAt: advisorReferenceDate,
+            accountMetrics: accountMetrics
         )
     }
 }
@@ -487,7 +489,15 @@ struct AdvisorInputBuilderTests {
         #expect(advisorStressMetricIDs.count == 25)
         #expect(input.metrics.count == 66)
         #expect(Set(input.metrics.map(\.id)) == advisorCompleteMetricIDs)
-        #expect(AdvisorInputAllowlist.metricIDs == advisorCompleteMetricIDs)
+        let staticAccountMetricIDs = Set(
+            AdvisorAnalysisInputDisclosure.accountMetricIdentifiers.filter {
+                !$0.contains("<opaque-sha256>")
+            }
+        )
+        #expect(
+            AdvisorInputAllowlist.metricIDs
+                == advisorCompleteMetricIDs.union(staticAccountMetricIDs)
+        )
         #expect(Set(input.metrics.map(\.id).filter { $0.hasPrefix("stress.") }) == advisorStressMetricIDs)
         #expect(input.dataGapIDs.isEmpty)
         #expect(input.officialNewsItemIDs == [

@@ -21,11 +21,11 @@ enum OpenAIAdvisorCandidateSchema {
             "goalIDs": idArray(goalIDs, maximum: 20),
             "proposalTaskID": proposalIDs.isEmpty ? ["type":"string", "maxLength":0] : stringEnum(proposalIDs),
             "conclusion": statement(templates: [.overallBalance, .overallResilience, .overallAttention, .overallDataLimitation]),
-            "support": statement(templates: [.liquiditySupport, .cashFlowSupport, .debtSupport, .diversificationSupport, .goalSupport, .dataQualitySupport]),
+            "support": statement(templates: [.liquiditySupport, .cashFlowSupport, .debtSupport, .diversificationSupport, .goalSupport, .dataQualitySupport, .accountFact]),
             "counterevidence": statement(templates: [.liquidityCounterevidence, .cashFlowCounterevidence, .debtCounterevidence, .diversificationCounterevidence, .goalCounterevidence, .dataQualityCounterevidence]),
             "advantage": statement(templates: [.portfolioAdvantage]),
             "risk": statement(templates: [.portfolioRisk]),
-            "dataGap": statement(templates: [.dataGap]),
+            "dataGap": statement(templates: [.dataGap, .accountDataGap]),
             "trigger": statement(templates: [.reviewTrigger]),
             "reviewCondition": statement(templates: [.reviewCondition]),
             "scenario": object([

@@ -63,11 +63,13 @@ public struct DefaultAdvisorAnalysisInputBuilder: AdvisorAnalysisInputBuilding, 
             ledger: ledger,
             referenceDate: generatedAt
         )
+        let accountEvidence = try AdvisorAccountEvidenceBuilder().build(ledger: ledger)
         return try AdvisorInputBuilder().build(
             report: report,
             proposal: proposal,
             officialNewsItemIDs: [],
-            generatedAt: generatedAt
+            generatedAt: generatedAt,
+            accountMetrics: accountEvidence.metrics
         )
     }
 }
@@ -303,7 +305,14 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
                 validationStatus: .validated,
                 inputDigest: input.canonicalDigest
             )
-            report = try AdvisorReport.finalize(guarded: guarded, audit: audit)
+            report = try AdvisorReport.finalize(
+                guarded: guarded,
+                audit: audit,
+                labelSnapshot: AdvisorReportLabelSnapshot(
+                    ledger: ledger,
+                    candidate: result.candidate
+                )
+            )
             storedReport = try StoredLatestAdvisorReport(report: report)
         } catch {
             throw AdvisorAnalysisServiceError.invalidCandidate

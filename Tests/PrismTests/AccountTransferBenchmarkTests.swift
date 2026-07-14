@@ -49,6 +49,16 @@ struct AccountTransferBenchmarkTests {
             revision: 1,
             updatedAt: Date(timeIntervalSince1970: 1_768_176_000)
         )
+        let advisorInput = try DefaultAdvisorAnalysisInputBuilder().build(
+            ledger: ledger,
+            generatedAt: Date(timeIntervalSince1970: 1_768_176_050),
+            timeZone: TimeZone(identifier: "Asia/Shanghai")!
+        )
+        let advisorRequest = try OpenAIAdvisorRequestFactory().make(
+            input: advisorInput,
+            apiKey: "benchmark-key"
+        )
+        let advisorRequestBody = try #require(advisorRequest.httpBody)
         let history = ledger.transferHistory(matching: TransferHistoryFilter(
             sourceAccountID: accounts[0].id
         ))
@@ -73,6 +83,10 @@ struct AccountTransferBenchmarkTests {
         #expect(ledger.institutions.count == LedgerSnapshot.maximumInstitutionCount)
         #expect(ledger.accounts.count == LedgerSnapshot.maximumAccountCount)
         #expect(ledger.transfers.count == LedgerSnapshot.maximumTransferCount)
+        #expect(advisorInput.metrics.contains {
+            $0.id == "account.active.count" && $0.value == "500"
+        })
+        #expect(advisorRequestBody.count <= OpenAIAdvisorRequestFactory.maximumRequestBytes)
         #expect(history.count == LedgerSnapshot.maximumTransferCount / accounts.count)
         #expect(try exportService.decodeJSON(json).snapshot == ledger)
         #expect(reopened == ledger)
@@ -81,7 +95,7 @@ struct AccountTransferBenchmarkTests {
             "ACCOUNT_TRANSFER_BENCHMARK institutions=100 accounts=500 transfers=10000 "
                 + "ownership_chain_ms=\(formattedMilliseconds) "
                 + "json_bytes=\(json.count) csv_bytes=\(csv.count) "
-                + "backup_bytes=\(backup.count)"
+                + "backup_bytes=\(backup.count) advisor_request_bytes=\(advisorRequestBody.count)"
         )
         if PerformanceAssertionGate.isEnabled {
             #expect(milliseconds < 5_000)

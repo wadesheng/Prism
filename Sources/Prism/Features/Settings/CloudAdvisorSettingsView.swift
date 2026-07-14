@@ -78,7 +78,7 @@ struct CloudAdvisorSettingsView: View {
             Section("隐私边界") {
                 Label(AdvisorAnalysisPresentation.privacyDisclosure, systemImage: "hand.raised.fill")
                     .fixedSize(horizontal: false, vertical: true)
-                Text("只发送脱敏结构化聚合财务指标；请求明确设置 store:false，但不保证 OpenAI 的所有数据保留均关闭。")
+                Text("只发送脱敏结构化财务指标与匿名 Account 聚合证据；Account/Institution 名称、逐 Account 余额、Transfer 明细和内部 UUID 均留在本地。请求明确设置 store:false，但不保证 OpenAI 的所有数据保留均关闭。")
                     .font(.callout)
                 Text(AdvisorAnalysisPresentation.billingDisclosure)
                     .font(.callout)

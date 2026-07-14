@@ -12,11 +12,11 @@ enum AdvisorAnalysisPhase: Equatable, Sendable {
 
 struct AdvisorAnalysisPresentation: Equatable, Sendable {
     static let privacyDisclosure =
-        "Prism 只向 OpenAI 发送脱敏结构化指标；这些指标仅包含脱敏结构化聚合结果，不发送资产名称、证券代码、交易明细、账户信息、备注或本地路径。请求明确设置 store:false；这不保证 OpenAI 的所有保留均关闭，OpenAI 仍可能依据其数据控制、滥用监测与组织策略处理或保留部分数据。"
+        "Prism 只向 OpenAI 发送脱敏结构化财务指标与匿名 Account 聚合证据；不发送资产名称、证券代码、交易明细、Account/Institution 名称、逐 Account 余额、Transfer 明细、金融账号、内部 UUID、备注或本地路径。请求明确设置 store:false；这不保证 OpenAI 的所有保留均关闭，OpenAI 仍可能依据其数据控制、滥用监测与组织策略处理或保留部分数据。"
     static let billingDisclosure =
         "这是 BYOK 功能：API 使用费用由你的 OpenAI 账户承担，Prism 不代收 API 费用。"
     static let analysisDisclosure =
-        "发送脱敏结构化聚合指标；请求设置 store:false；用量计入你的 OpenAI 账户。"
+        "发送脱敏结构化财务指标与匿名 Account 聚合证据；请求设置 store:false；用量计入你的 OpenAI 账户。"
     static let cancellationDisclosure =
         "取消仅停止本地等待，请求已接收仍可能产生 API 用量。"
 
@@ -218,6 +218,7 @@ struct AdvisorReportPresentation: Equatable, Sendable {
     let generatedAtText: String
     let ledgerRevisionText: String
     let modelText: String
+    let accountEvidenceText: String
 
     init(
         report: AdvisorReport,
@@ -279,6 +280,16 @@ struct AdvisorReportPresentation: Equatable, Sendable {
         generatedAtText = "生成于 \(Self.dateFormatter.string(from: report.audit.generatedAt))"
         ledgerRevisionText = "账本修订 \(report.sourceLedgerRevision)"
         modelText = "模型 \(report.audit.responseModelID)"
+        accountEvidenceText = switch report.labelSnapshot.availability {
+        case .available:
+            "Account 匿名聚合证据覆盖完整；可读账户与机构名称只在本地恢复，并已保存为生成时名称快照。"
+        case .insufficientCoverage:
+            "Account 估值或汇率覆盖不足；报告只呈现已覆盖的匿名聚合事实，不推断完整账户集中度。"
+        case .noAccountData:
+            "当前账本没有活跃账户；报告未解析账户身份，也未生成账户集中度洞察。"
+        case .notRecorded:
+            "此报告生成时未记录 Account 名称快照；不会从当前账本补写历史名称。"
+        }
     }
 
     private static let dateFormatter: DateFormatter = {
@@ -307,7 +318,7 @@ struct AdvisorInputDisclosurePresentation: Equatable, Sendable {
     let groups = AdvisorAnalysisInputDisclosure.groups
     let valueDisclosure = AdvisorAnalysisInputDisclosure.valueDisclosure
     let releaseBoundaryDisclosure = AdvisorAnalysisInputDisclosure.releaseBoundaryDisclosure
-    let privacyText = "0 个资产名称、证券代码、交易明细、账户信息、备注或路径。"
+    let privacyText = "0 个资产名称、证券代码、Account/Institution 名称、逐 Account 余额、Transfer 明细、金融账号、内部 UUID、备注或路径。"
 }
 
 struct AdvisorReportSectionPresentation: Equatable, Sendable, Identifiable {

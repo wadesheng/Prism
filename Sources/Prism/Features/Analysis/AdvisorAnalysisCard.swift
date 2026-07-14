@@ -150,7 +150,7 @@ struct AdvisorAnalysisCard: View {
                 }
                 Spacer()
             }
-            Text("发送脱敏结构化聚合指标；请求设置 store:false；用量计入你的 OpenAI 账户。")
+            Text(AdvisorAnalysisPresentation.analysisDisclosure)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             if presentation.canCancel {

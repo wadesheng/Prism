@@ -34,6 +34,30 @@ struct AdvisorAnalysisServiceTests {
         #expect(try await repository.load()?.metadata.inputDigest == inputs[0].canonicalDigest)
     }
 
+    @Test("Manual generation snapshots locally resolved Account labels")
+    @MainActor
+    func accountLabelSnapshot() async throws {
+        let sourceLedger = try accountEvidenceLedger()
+        let provider = RecordingAdvisorProvider(candidateMode: .accountEvidence)
+        let repository = AdvisorServiceRepository()
+        let service = AdvisorAnalysisService(
+            provider: provider,
+            repository: repository,
+            currentLedger: { sourceLedger },
+            clock: AdvisorServiceClock(generatedAt),
+            timeZone: .gmt
+        )
+
+        let report = try await service.generate()
+
+        #expect(report.labelSnapshot.availability == .available)
+        #expect(report.labelSnapshot.entries.map(\.accountName) == ["本地账户名称"])
+        #expect(report.labelSnapshot.entries.map(\.institutionName) == ["本地机构名称"])
+        #expect(report.support.first?.text.contains("本地账户名称") == true)
+        #expect(report.support.first?.text.contains("本地机构名称") == true)
+        #expect(try await service.restoreLatest() == .current(report))
+    }
+
     @Test("Concurrent requests share one retained task and one provider call")
     @MainActor
     func singleFlight() async throws {
@@ -331,7 +355,7 @@ struct AdvisorAnalysisServiceTests {
         let ledger = try PreviewData.sampleSnapshot()
         for provider in [
             RecordingAdvisorProvider(requestModelID: "other", responseModelID: "other"),
-            RecordingAdvisorProvider(promptVersion: 2)
+            RecordingAdvisorProvider(promptVersion: 1)
         ] {
             let repository = AdvisorServiceRepository()
             let service = makeService(
@@ -481,6 +505,43 @@ struct AdvisorAnalysisServiceTests {
             updatedAt: source.updatedAt
         )
     }
+
+    private func accountEvidenceLedger() throws -> LedgerSnapshot {
+        let asOf = Date(timeIntervalSince1970: 1_768_348_800)
+        let institution = try Institution(name: "本地机构名称")
+        let account = try Account(
+            name: "本地账户名称",
+            institutionID: institution.id,
+            type: .bank,
+            baseCurrency: .cny,
+            purpose: .dailySpending,
+            accessibility: .immediatelyAvailable
+        )
+        let asset = try Asset(
+            name: "绝不发送的资产名称",
+            category: .cash,
+            market: .notApplicable,
+            currency: .cny,
+            liquidity: .high,
+            accountID: account.id
+        )
+        let valuation = try Valuation(
+            assetID: asset.id,
+            value: Money(100, currency: .cny),
+            asOf: asOf,
+            source: "manual",
+            method: .manual
+        )
+        return try LedgerSnapshot(
+            portfolio: Portfolio(assets: [asset], valuations: [valuation]),
+            exchangeRateBook: ExchangeRateBook(rates: [], snapshotDate: asOf),
+            reportingCurrency: .cny,
+            institutions: [institution],
+            accounts: [account],
+            revision: 13,
+            updatedAt: asOf
+        )
+    }
 }
 
 private struct AdvisorServiceClock: AppClock {
@@ -542,7 +603,7 @@ private final class AdvisorSuspendingLedgerReader {
 }
 
 private actor RecordingAdvisorProvider: AdvisorCandidateProviding {
-    enum CandidateMode { case valid, unknownReference }
+    enum CandidateMode { case valid, unknownReference, accountEvidence }
     private(set) var inputs: [AdvisorAnalysisInput] = []
     private var continuation: CheckedContinuation<Void, Never>?
     private let suspended: Bool
@@ -583,11 +644,24 @@ private actor RecordingAdvisorProvider: AdvisorCandidateProviding {
                 }
             }
         }
-        let metricID = candidateMode == .valid ? "balance.netWorth" : "private.asset.name"
+        let metricID: String
+        switch candidateMode {
+        case .valid:
+            metricID = "balance.netWorth"
+        case .unknownReference:
+            metricID = "private.asset.name"
+        case .accountEvidence:
+            metricID = input.metrics.first {
+                $0.id.hasPrefix("account.maximum.evidence:")
+            }?.id ?? "missing.account.evidence"
+        }
+        let support: [[String: Any]] = candidateMode == .accountEvidence
+            ? [["templateID": "accountFact", "metricIDs": [metricID], "allocationIDs": [], "goalIDs": []]]
+            : []
         let object: [String: Any] = [
             "schemaVersion": 1,
-            "conclusion": ["templateID": "overallBalance", "metricIDs": [metricID], "allocationIDs": [], "goalIDs": []],
-            "support": [], "counterevidence": [], "advantages": [], "risks": [], "dataGaps": [],
+            "conclusion": ["templateID": "overallBalance", "metricIDs": [candidateMode == .accountEvidence ? "balance.netWorth" : metricID], "allocationIDs": [], "goalIDs": []],
+            "support": support, "counterevidence": [], "advantages": [], "risks": [], "dataGaps": [],
             "scenarios": [], "plans": [], "triggers": [], "reviewConditions": [], "confidence": 0.1
         ]
         let candidate = try JSONDecoder().decode(

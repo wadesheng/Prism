@@ -28,10 +28,15 @@ public enum AdvisorTemplateRenderer {
     }
 
     static func render(candidate: AdvisorReportCandidate, input: AdvisorAnalysisInput,
-                       version: Int) throws -> AdvisorRenderedReport {
+                       version: Int,
+                       labelSnapshot: AdvisorReportLabelSnapshot = .notRecorded) throws -> AdvisorRenderedReport {
         switch version {
         case 1:
-            try VersionOneRegistry.render(candidate: candidate, input: input)
+            try VersionOneRegistry.render(
+                candidate: candidate,
+                input: input,
+                labelSnapshot: labelSnapshot
+            )
         default:
             throw AdvisorReportError.invalidField("rendererVersion")
         }
@@ -39,7 +44,8 @@ public enum AdvisorTemplateRenderer {
 
     private enum VersionOneRegistry {
         static func render(candidate: AdvisorReportCandidate,
-                           input: AdvisorAnalysisInput) throws -> AdvisorRenderedReport {
+                           input: AdvisorAnalysisInput,
+                           labelSnapshot: AdvisorReportLabelSnapshot) throws -> AdvisorRenderedReport {
             let authorization = AdvisorRenderedComponentAuthorization()
             func statement(_ value: AdvisorStatementCandidate,
                            section: AdvisorCandidateSection) throws -> AdvisorCitedStatement {
@@ -49,7 +55,8 @@ public enum AdvisorTemplateRenderer {
                     id: componentID(section: section.rawValue, tuple: value.canonicalTuple),
                     templateID: value.templateID, rendererVersion: 1,
                     text: renderText(literal: literal(for: value.templateID), metrics: value.metricIDs,
-                                     allocations: value.allocationIDs, goals: value.goalIDs, input: input),
+                                     allocations: value.allocationIDs, goals: value.goalIDs, input: input,
+                                     labelSnapshot: labelSnapshot),
                     metricIDs: value.metricIDs, allocationIDs: value.allocationIDs, goalIDs: value.goalIDs
                 )
             }
@@ -69,7 +76,8 @@ public enum AdvisorTemplateRenderer {
                     templateID: value.templateID, rendererVersion: 1,
                     scenarioID: "stress:configured",
                     text: renderText(literal: literal(for: value.templateID), metrics: value.metricIDs,
-                                     allocations: [], goals: [], input: input),
+                                     allocations: [], goals: [], input: input,
+                                     labelSnapshot: labelSnapshot),
                     metricIDs: value.metricIDs, allocationIDs: [], goalIDs: []
                 )
             }
@@ -84,7 +92,8 @@ public enum AdvisorTemplateRenderer {
                     id: componentID(section: "plans", tuple: value.canonicalTuple),
                     templateID: value.templateID, rendererVersion: 1,
                     text: renderText(literal: literal(for: value.templateID), metrics: [],
-                                     allocations: value.allocationIDs, goals: [], input: input),
+                                     allocations: value.allocationIDs, goals: [], input: input,
+                                     labelSnapshot: labelSnapshot),
                     proposalTaskID: value.proposalTaskID, metricIDs: [],
                     allocationIDs: value.allocationIDs, goalIDs: []
                 )
@@ -146,6 +155,14 @@ public enum AdvisorTemplateRenderer {
                         ? allQuality.contains(where: { $0 > 0 }) && cited.contains(where: { $0 > 0 })
                         : allQuality.allSatisfy { $0 == 0 } && cited.allSatisfy { $0 == 0 }
                 } ?? false
+            case .accountFact:
+                valid = onlyMetrics(AdvisorAnalysisInputDisclosure.isAccountMetricID) != nil
+                    && value.metricIDs.allSatisfy {
+                        !AdvisorAnalysisInputDisclosure.isAccountGapMetricID($0)
+                    }
+            case .accountDataGap:
+                let facts = onlyMetrics(AdvisorAnalysisInputDisclosure.isAccountGapMetricID)
+                valid = facts?.contains { decimal($0).map { $0 > 0 } ?? false } == true
             case .goalSupport, .goalCounterevidence:
                 guard value.metricIDs.isEmpty, value.allocationIDs.isEmpty, !value.goalIDs.isEmpty else {
                     throw AdvisorReportError.invalidCollection("template.goalEvidence")
@@ -189,13 +206,18 @@ public enum AdvisorTemplateRenderer {
         }
 
         private static func renderText(literal: String, metrics: [String], allocations: [String],
-                                       goals: [String], input: AdvisorAnalysisInput) throws -> String {
+                                       goals: [String], input: AdvisorAnalysisInput,
+                                       labelSnapshot: AdvisorReportLabelSnapshot) throws -> String {
             let metricMap = Dictionary(uniqueKeysWithValues: input.metrics.map { ($0.id, $0) })
             let allocationMap = Dictionary(uniqueKeysWithValues: input.allocations.map { ($0.id, $0) })
             let goalMap = Dictionary(uniqueKeysWithValues: input.goals.map { ($0.id, $0) })
             let facts = try metrics.map { id -> String in
                 guard let fact = metricMap[id] else { throw AdvisorReportError.unknownReference("metricIDs") }
-                return try metricText(fact, currency: input.reportingCurrency)
+                return try metricText(
+                    fact,
+                    currency: input.reportingCurrency,
+                    label: labelSnapshot.entry(for: id)
+                )
             } + allocations.map { id -> String in
                 guard let fact = allocationMap[id] else { throw AdvisorReportError.unknownReference("allocationIDs") }
                 return try allocationText(fact)
@@ -208,15 +230,28 @@ public enum AdvisorTemplateRenderer {
             )
         }
 
-        private static func metricText(_ fact: AdvisorMetric, currency: Currency) throws -> String {
-            let label: String = switch fact.id {
+        private static func metricText(
+            _ fact: AdvisorMetric,
+            currency: Currency,
+            label localLabel: AdvisorReportLabelSnapshotEntry?
+        ) throws -> String {
+            let label: String
+            if let localLabel {
+                label = try localLabelText(localLabel)
+            } else {
+                label = switch fact.id {
             case "balance.netWorth": "净资产"
             case "cashFlow.netCashFlow": "月度净现金流"
             case "health.debtRatio": "负债率"
             case "health.debtServicePressure": "偿债压力"
             case _ where fact.id.hasPrefix("quality."): "数据问题数量"
+            case _ where fact.id.hasPrefix("account.maximum.evidence:"): "最大单一账户占比（匿名证据）"
+            case _ where fact.id.hasPrefix("institution.maximum.evidence:"): "最大单一机构占比（匿名证据）"
+            case _ where fact.id.hasPrefix("account.") || fact.id.hasPrefix("institution."):
+                "匿名账户事实"
             case _ where fact.id.hasPrefix("stress."): "压力情景指标"
             default: "财务指标"
+            }
             }
             let value: String
             switch fact.unit {
@@ -228,6 +263,26 @@ public enum AdvisorTemplateRenderer {
             case .text: value = fact.value == "true" ? "是" : fact.value == "false" ? "否" : fact.value
             }
             return "\(label)：\(value)"
+        }
+
+        private static func localLabelText(
+            _ label: AdvisorReportLabelSnapshotEntry
+        ) throws -> String {
+            switch label.kind {
+            case .account:
+                guard let accountName = label.accountName else {
+                    throw AdvisorReportError.invalidField("labelSnapshot.accountName")
+                }
+                if let institutionName = label.institutionName {
+                    return "账户「\(accountName)」（机构「\(institutionName)」）的最大单一账户占比（按已覆盖资产）"
+                }
+                return "账户「\(accountName)」的最大单一账户占比（按已覆盖资产）"
+            case .institution:
+                guard let institutionName = label.institutionName else {
+                    throw AdvisorReportError.invalidField("labelSnapshot.institutionName")
+                }
+                return "机构「\(institutionName)」的最大单一机构占比（按已覆盖资产）"
+            }
         }
 
         private static func allocationText(_ fact: AdvisorAllocationFact) throws -> String {
@@ -316,6 +371,7 @@ public enum AdvisorTemplateRenderer {
             case .diversificationSupport: "类别分布对分散风险形成支持。"
             case .goalSupport: "目标进度与当前资金安排保持一致。"
             case .dataQualitySupport: "数据质量足以支持本项判断。"
+            case .accountFact: "匿名账户聚合证据提供了可复核的结构事实。"
             case .liquidityCounterevidence: "流动性证据削弱了整体判断。"
             case .cashFlowCounterevidence: "现金流证据构成反向约束。"
             case .debtCounterevidence: "负债指标构成反向约束。"
@@ -325,6 +381,7 @@ public enum AdvisorTemplateRenderer {
             case .portfolioAdvantage: "该证据体现当前财务结构的一项优势。"
             case .portfolioRisk: "该证据体现当前财务结构的一项风险。"
             case .dataGap: "该证据提示需要补充或更新数据。"
+            case .accountDataGap: "账户洞察存在估值或汇率覆盖缺口。"
             case .reviewTrigger: "当该证据发生变化时应重新分析。"
             case .reviewCondition: "应按该证据设定后续复核条件。"
             }
