@@ -23,6 +23,12 @@ struct PrismBackupServiceTests {
         #expect(payload.version == 1)
         #expect(payload.exportedAt == exportedAt)
         #expect(payload.snapshot == snapshot)
+        #expect(payload.snapshot.institutions.first?.name == "招商银行")
+        #expect(payload.snapshot.accounts.count == 2)
+        #expect(payload.snapshot.portfolio.assets.first?.accountID
+            == payload.snapshot.accounts.first?.id)
+        #expect(payload.snapshot.transfers.count == 2)
+        #expect(payload.snapshot.transfers.count { $0.isVoided } == 1)
         let openedValuation = try #require(payload.snapshot.portfolio.valuations.first)
         #expect(openedValuation.method == .appraisal)
         #expect(openedValuation.source == "独立评估机构")
@@ -36,11 +42,18 @@ struct PrismBackupServiceTests {
         #expect(restoredValuation.method == .appraisal)
         #expect(restoredValuation.source == "独立评估机构")
         #expect(restoredValuation.note == "现场复核：保守采用快速变现口径")
+        #expect(store.snapshot?.institutions == snapshot.institutions)
+        #expect(store.snapshot?.accounts == snapshot.accounts)
+        #expect(store.snapshot?.transfers == snapshot.transfers)
+        #expect(store.snapshot?.portfolio.assets.first?.accountID
+            == snapshot.portfolio.assets.first?.accountID)
         #expect(!data.contains(Data("现场复核：保守采用快速变现口径".utf8)))
         #expect(!data.contains(Data("应急储备".utf8)))
         #expect(!data.contains(Data("房屋贷款".utf8)))
         #expect(!data.contains(Data("应急金目标".utf8)))
         #expect(!data.contains(Data("800000".utf8)))
+        #expect(!data.contains(Data("招商银行".utf8)))
+        #expect(!data.contains(Data("应急储备账户".utf8)))
         #expect(!data.contains(Data("\"portfolio\"".utf8)))
         #expect(!data.contains(Data(passphrase.utf8)))
     }
@@ -208,6 +221,29 @@ struct PrismBackupServiceTests {
     }
 
     private func makeSnapshot() throws -> LedgerSnapshot {
+        let institution = try Institution(
+            id: UUID(uuidString: "50000000-0000-0000-0000-000000000001")!,
+            name: "招商银行"
+        )
+        let sourceAccount = try Account(
+            id: UUID(uuidString: "50000000-0000-0000-0000-000000000002")!,
+            name: "应急储备账户",
+            institutionID: institution.id,
+            type: .bank,
+            baseCurrency: .cny,
+            purpose: .emergencyReserve,
+            accessibility: .immediatelyAvailable,
+            targetCashCeiling: Money(60_000, currency: .cny)
+        )
+        let destinationAccount = try Account(
+            id: UUID(uuidString: "50000000-0000-0000-0000-000000000003")!,
+            name: "投资账户",
+            institutionID: institution.id,
+            type: .securities,
+            baseCurrency: .usd,
+            purpose: .investment,
+            accessibility: .conditional
+        )
         let assetID = UUID(uuidString: "10000000-0000-0000-0000-000000000001")!
         let asset = try Asset(
             id: assetID,
@@ -216,7 +252,8 @@ struct PrismBackupServiceTests {
             market: .notApplicable,
             currency: .cny,
             liquidity: .high,
-            costBasis: Money(20_000, currency: .cny)
+            costBasis: Money(20_000, currency: .cny),
+            accountID: sourceAccount.id
         )
         let valuation = try Valuation(
             assetID: assetID,
@@ -256,6 +293,25 @@ struct PrismBackupServiceTests {
             completeTransactionHistoryAssetIDs: [assetID],
             goals: [goal]
         )
+        let transfers = [
+            try Transfer(
+                id: UUID(uuidString: "50000000-0000-0000-0000-000000000004")!,
+                date: FinancialDate(year: 2026, month: 7, day: 14),
+                sourceAccountID: sourceAccount.id,
+                destinationAccountID: destinationAccount.id,
+                sentAmount: Money(700, currency: .cny),
+                receivedAmount: Money(100, currency: .usd)
+            ),
+            try Transfer(
+                id: UUID(uuidString: "50000000-0000-0000-0000-000000000005")!,
+                date: FinancialDate(year: 2026, month: 7, day: 13),
+                sourceAccountID: destinationAccount.id,
+                destinationAccountID: sourceAccount.id,
+                sentAmount: Money(10, currency: .usd),
+                receivedAmount: Money(70, currency: .cny),
+                isVoided: true
+            ),
+        ]
         return try LedgerSnapshot(
             portfolio: Portfolio(
                 assets: [asset],
@@ -268,6 +324,9 @@ struct PrismBackupServiceTests {
             ),
             reportingCurrency: .cny,
             analysisInputState: analysisInputState,
+            institutions: [institution],
+            accounts: [sourceAccount, destinationAccount],
+            transfers: transfers,
             revision: 7,
             updatedAt: Date(timeIntervalSince1970: 1_700_000_000)
         )

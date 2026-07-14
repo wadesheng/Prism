@@ -54,8 +54,23 @@ struct CompleteLocalDataDeletionTests {
         let sibling = root.appendingPathComponent("Do Not Delete", isDirectory: true)
         try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: sibling, withIntermediateDirectories: true)
-        try Data("ledger".utf8).write(to: target.appendingPathComponent("prism.sqlite3"))
-        try Data("safe".utf8).write(to: sibling.appendingPathComponent("keep.txt"))
+        for managedFile in [
+            "prism.sqlite3", "advisor-latest.enc", "advisor-history.enc",
+            "daily-analysis-journal.enc",
+        ] {
+            try Data("managed Account data".utf8).write(
+                to: target.appendingPathComponent(managedFile)
+            )
+        }
+        let userExports = [
+            "Account-Ledger.prismbackup", "Account-Ledger.json", "Account-Ledger.csv",
+            "Advisor-Report.md", "Advisor-Report.html",
+        ]
+        for exportedFile in userExports {
+            try Data("user-owned export".utf8).write(
+                to: sibling.appendingPathComponent(exportedFile)
+            )
+        }
         defer { try? FileManager.default.removeItem(at: root) }
 
         let purger = PrismStoragePurger(applicationSupportURL: root)
@@ -63,12 +78,20 @@ struct CompleteLocalDataDeletionTests {
         try await purger.delete()
 
         #expect(!FileManager.default.fileExists(atPath: target.path))
-        #expect(FileManager.default.fileExists(atPath: sibling.appendingPathComponent("keep.txt").path))
+        for exportedFile in userExports {
+            #expect(FileManager.default.fileExists(
+                atPath: sibling.appendingPathComponent(exportedFile).path
+            ))
+        }
 
         try FileManager.default.createSymbolicLink(at: target, withDestinationURL: sibling)
         try await purger.delete()
         #expect(!FileManager.default.fileExists(atPath: target.path))
-        #expect(FileManager.default.fileExists(atPath: sibling.appendingPathComponent("keep.txt").path))
+        for exportedFile in userExports {
+            #expect(FileManager.default.fileExists(
+                atPath: sibling.appendingPathComponent(exportedFile).path
+            ))
+        }
     }
 
     @Test("Preference deletion removes only the configured persistent domain")

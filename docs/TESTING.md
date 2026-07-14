@@ -233,12 +233,29 @@ swift test --filter AccountInsightsEngineTests
 | Immutability | 已保存 Transfer 不提供编辑或物理删除；更正只作废原记录并新建，作废记录保留稳定 ID 和全部原始金额事实 |
 | Neutrality | Transfer 不绑定 Asset，不修改 Valuation；有效记录只进入账户间流向，作废记录完全排除，二者都不进入收入、支出、外部现金流、收益或净资产归因 |
 | History | Transfer History 按日期、来源与目标筛选；归档 Account 仍可解析旧记录；作废记录计入 10,000 条容量且绝不自动淘汰 |
-| Performance | 正式 Release 门以 500 个 Account、10,000 条 Transfer 构造账本并筛选历史，要求在 5 秒内完成 |
+| Performance | 正式 Release 门以 100 个 Institution、500 个 Account、10,000 条 Transfer 验证账本、历史筛选、JSON/CSV 导出与加密备份往返，要求在 5 秒内完成 |
 
 专项命令：
 
 ```bash
 swift test --filter 'TransferTests|TransferStoreTests|AccountLifecycleStoreTests'
+```
+
+## Account 数据所有权链路门禁
+
+| 类别 | 要求 |
+| --- | --- |
+| Ledger | Institution、Account 全属性、Asset 归属、Account 洞察策略及有效/作废 Transfer 必须由 `LedgerSnapshot` 精确保留，并随加密 SQLite 账本持久化 |
+| Backup / restore | `.prismbackup` 加密往返必须保留全部 Account 领域数据；恢复预览分别显示活跃/归档机构与账户、已归属/未归属资产、有效/作废 Transfer；确认后以现有单次 CAS 整体替换，不自动合并 |
+| Readable JSON | 版本化完整 JSON 必须解码回完全相等的 `LedgerSnapshot`，不得遗漏 Account 策略、归属或作废历史 |
+| Readable CSV | CSV 必须提供独立 Institution、Account、Asset 和 Transfer 行；Account 暴露主币种、用途、可访问性与 Target Cash Ceiling，Asset 暴露 Account ID，Transfer 分别暴露双端币种/金额与作废状态，同时保留 `completeSnapshot` |
+| Complete deletion | 彻底删除清除 Prism 管理存储目录及 Account 领域数据；目录外由用户主动保存的备份、JSON、CSV、Markdown 与 HTML 文件不得删除 |
+| Capacity | 100 Institution、500 Account、10,000 Transfer 在新增、解码、备份恢复与导出入口保持同一硬上限；满额拒绝且不淘汰，合法最大账本完整通过 |
+
+专项命令：
+
+```bash
+swift test --filter 'AccountDataOwnershipCapacityTests|BackupRestorePreviewTests|PrismBackupServiceTests.roundTrip|ReadableLedgerExportTests|CompleteLocalDataDeletionTests.exactStorageScope'
 ```
 
 ## 首次启动门禁
@@ -468,7 +485,7 @@ Phase B 固定负载：
 | 2026-07-13 | M4 / 48 GB, arm64 macOS, Swift 6.3.3 | 云端顾问 MVP Tasks 1–8 收口时历史树；10k CSV 资产行解析、指纹、提案与单次内存 CAS 应用，Release | 预览 2,225.373 ms；应用 12.386 ms | 独立测试进程 | `./script/run_performance_gates.sh` |
 | 2026-07-13 | M4 / 48 GB, arm64 macOS, Swift 6.3.3 | 云端顾问 MVP Tasks 1–8 收口时历史树；10k 资讯、50k 关系、365 份简报、500 条 RSS 与五次独立加密缓存往返，Release | 关系中位 1,723.100 ms、最慢 1,737.490 ms；简报中位 77.840 ms、最慢 79.903 ms；加密中位 310.041 ms、最慢 316.330 ms；保存中位 298.071 ms、最慢 303.781 ms；加载中位 11.967 ms、最慢 14.231 ms；冷加载 1,935.607 ms；RSS 中位 114.837 ms、最慢 116.089 ms | 独立进程 max RSS 469,254,144 bytes | `./script/run_performance_gates.sh` |
 
-| 2026-07-14 | M4 / 48 GB, arm64 macOS, Swift 6.3.3 | 500 个 Account + 10,000 条 Transfer，构造完整账本并按来源筛选历史，Release | 7.266 ms | 独立测试进程；本门不设内存阈值 | `PRISM_ASSERT_PERFORMANCE=1 swift test -c release --scratch-path .build-performance-tests --filter AccountTransferBenchmarkTests` |
+| 2026-07-14 | M4 / 48 GB, arm64 macOS, Swift 6.3.3 | 100 个 Institution + 500 个 Account + 10,000 条 Transfer；构造账本、筛选历史、完整 JSON/CSV 导出、100k PBKDF2 加密备份往返，Release | 748.077 ms；JSON 5,426,353 bytes；CSV 6,196,675 bytes；备份 4,368,096 bytes | 独立测试进程；本门不设内存阈值 | `PRISM_ASSERT_PERFORMANCE=1 swift test -c release --scratch-path .build-performance-tests --filter AccountTransferBenchmarkTests` |
 
 内存数据来自已缓存 Release 构建的第二次运行，避免把 Swift 编译器的峰值计入应用基准。首次含编译运行的引擎中位延迟为 22.172 ms，与缓存运行一致。
 
@@ -486,9 +503,9 @@ Phase C 基准同样使用已缓存的 Release 测试包。刷新路径覆盖 Pr
 6. 退出并重新打开，确认所有输入仍在本地账本中且没有明文财务数据。
 7. 在设置中验证 API Key 仅进入 Keychain，未确认/过期许可显示未授权；持仓情报逐项显示来源、市场时间、获取时间、延迟和许可。
 8. 切换前后台、连续 Cmd-R、保存及撤销 Provider 配置，确认旧请求不会覆盖新配置，行情不可用时所有分析入口显示历史估值提示。
-9. 在“设置 → 数据”创建 `.prismbackup`，用错误口令确认失败后以正确口令打开；核对摘要，再确认恢复只增加一个本地 revision。取消、错误口令和保存失败均不得改变现有账本。
+9. 在“设置 → 数据”创建 `.prismbackup`，用错误口令确认失败后以正确口令打开；核对活跃/归档机构与账户、资产归属及有效/作废转账摘要，再确认恢复只增加一个本地 revision 且完整保留 Account 领域数据。取消、错误口令和保存失败均不得改变现有账本。
 10. 在资产工作区以标准列与重命名列各导入一个 CSV；分别验证空 `accountName` 保持未归属、唯一活跃账户能归属、未知/歧义/归档账户逐行报错且不会自动创建容器；确认错误行可导出、可能重复默认不选、重复文件被阻止，且无后续依赖的批次可从“导入历史”整批撤销。再按账户名、账户类型、账户用途与机构名搜索，确认 Account、Institution 和关联 Asset 均可发现且归档项不出现。
-11. 在“设置 → 数据”分别导出 JSON 与 CSV；确认系统保存面板默认扩展名正确、取消不显示错误、界面明确提示文件未加密，并用文本编辑器或电子表格检查内容。
+11. 在“设置 → 数据”分别导出 JSON 与 CSV；确认系统保存面板默认扩展名正确、取消不显示错误、界面明确提示文件未加密，并用文本编辑器或电子表格检查 Institution、Account、Asset 归属、Target Cash Ceiling、Transfer 双端金额与作废状态。彻底删除后确认这些用户主动保存的文件仍存在。
 12. 为理财和保险资产录入到期/续期日，建立临近目标、低应急金、越界配置与过期估值；确认提醒中心数量、分组、证据文案和侧边栏徽标同步，短期价格变化不生成交易提示。
 13. 在“设置 → 提醒”显式启用通知，确认系统权限只请求一次、通知正文不含名称和金额；修改提醒时间后只保留下一次摘要。再在“设置 → 常规”启用/关闭登录项并核对系统状态。彻底删除应同时清除通知与登录项。
 14. 建立类别越界配置，在“分析”确认行动计划；检查计划侧栏选择、任务状态、复盘、策略变更重新确认、归档与空状态。确认复盘明确显示不能归因。

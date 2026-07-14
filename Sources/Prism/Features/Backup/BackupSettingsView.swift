@@ -596,19 +596,21 @@ private struct BackupRestorePreviewView: View {
             Text("确认恢复内容").font(.title2.weight(.semibold))
             Text("备份创建于 \(pending.preview.exportedAt.formatted(date: .abbreviated, time: .shortened))，来源修订 \(pending.preview.sourceRevision)。")
                 .foregroundStyle(.secondary)
-            Grid(alignment: .leading, horizontalSpacing: 28, verticalSpacing: 8) {
-                ForEach(pending.preview.rows) { row in
-                    GridRow {
-                        Text(row.label).foregroundStyle(.secondary)
-                        Text(row.value).monospacedDigit()
+            ScrollView {
+                Grid(alignment: .leading, horizontalSpacing: 28, verticalSpacing: 8) {
+                    ForEach(pending.preview.rows) { row in
+                        GridRow {
+                            Text(row.label).foregroundStyle(.secondary)
+                            Text(row.value).monospacedDigit()
+                        }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let errorMessage {
                 Label(errorMessage, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.red)
             }
-            Spacer()
             HStack {
                 Spacer()
                 if isWorking { ProgressView().controlSize(.small) }

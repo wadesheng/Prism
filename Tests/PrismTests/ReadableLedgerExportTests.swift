@@ -57,6 +57,105 @@ struct ReadableLedgerExportTests {
         #expect(text.contains("\r\n"))
     }
 
+    @Test("CSV exposes Institution, Account ownership, and immutable Transfer facts")
+    func csvAccountDomainCoverage() throws {
+        let institution = try Institution(
+            id: UUID(uuidString: "92000000-0000-0000-0000-000000000001")!,
+            name: "招商银行"
+        )
+        let source = try Account(
+            id: UUID(uuidString: "92000000-0000-0000-0000-000000000002")!,
+            name: "应急储备账户",
+            institutionID: institution.id,
+            type: .bank,
+            baseCurrency: .cny,
+            purpose: .emergencyReserve,
+            accessibility: .conditional,
+            targetCashCeiling: Money(50_000, currency: .cny)
+        )
+        let destination = try Account(
+            id: UUID(uuidString: "92000000-0000-0000-0000-000000000003")!,
+            name: "历史证券账户",
+            institutionID: institution.id,
+            type: .securities,
+            baseCurrency: .usd,
+            purpose: .investment,
+            accessibility: .restricted,
+            isArchived: true
+        )
+        let asset = try Asset(
+            id: UUID(uuidString: "92000000-0000-0000-0000-000000000004")!,
+            name: "账户现金",
+            category: .cash,
+            market: .notApplicable,
+            currency: .cny,
+            liquidity: .high,
+            accountID: source.id
+        )
+        let effective = try Transfer(
+            id: UUID(uuidString: "92000000-0000-0000-0000-000000000005")!,
+            date: FinancialDate(year: 2026, month: 7, day: 14),
+            sourceAccountID: source.id,
+            destinationAccountID: destination.id,
+            sentAmount: Money(700, currency: .cny),
+            receivedAmount: Money(100, currency: .usd)
+        )
+        let voided = try Transfer(
+            id: UUID(uuidString: "92000000-0000-0000-0000-000000000006")!,
+            date: FinancialDate(year: 2026, month: 7, day: 13),
+            sourceAccountID: destination.id,
+            destinationAccountID: source.id,
+            sentAmount: Money(10, currency: .usd),
+            receivedAmount: Money(70, currency: .cny),
+            isVoided: true
+        )
+        let snapshot = try LedgerSnapshot(
+            portfolio: Portfolio(assets: [asset]),
+            exchangeRateBook: ExchangeRateBook(
+                rates: [],
+                snapshotDate: Date(timeIntervalSince1970: 1_800_000_000)
+            ),
+            reportingCurrency: .cny,
+            institutions: [institution],
+            accounts: [source, destination],
+            transfers: [effective, voided],
+            revision: 7,
+            updatedAt: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+
+        let data = try ReadableLedgerExportService().csv(snapshot: snapshot)
+        let records = try CSVParser().parse(try #require(String(data: data, encoding: .utf8)))
+        let headers = try #require(records.first?.fields)
+
+        #expect(records.dropFirst().map { $0.fields[0] } == [
+            "institution", "account", "account", "asset", "transfer", "transfer",
+            "completeSnapshot",
+        ])
+        let institutionRow = records[1].fields
+        #expect(try field("name", in: institutionRow, headers: headers) == institution.name)
+        let sourceRow = records[2].fields
+        #expect(try field("institutionId", in: sourceRow, headers: headers) == institution.id.uuidString)
+        #expect(try field("subtype", in: sourceRow, headers: headers) == AccountType.bank.rawValue)
+        #expect(try field("currency", in: sourceRow, headers: headers) == Currency.cny.rawValue)
+        #expect(try field("purpose", in: sourceRow, headers: headers) == AccountPurpose.emergencyReserve.rawValue)
+        #expect(try field("accessibility", in: sourceRow, headers: headers) == AccountAccessibility.conditional.rawValue)
+        #expect(try field("targetCashCeiling", in: sourceRow, headers: headers) == "50000.00")
+        let assetRow = records[4].fields
+        #expect(try field("accountId", in: assetRow, headers: headers) == source.id.uuidString)
+        let effectiveRow = records[5].fields
+        #expect(try field("asOf", in: effectiveRow, headers: headers) == "2026-07-14")
+        #expect(try field("sourceAccountId", in: effectiveRow, headers: headers) == source.id.uuidString)
+        #expect(try field("destinationAccountId", in: effectiveRow, headers: headers) == destination.id.uuidString)
+        #expect(try field("sentCurrency", in: effectiveRow, headers: headers) == "CNY")
+        #expect(try field("sentAmount", in: effectiveRow, headers: headers) == "700.00")
+        #expect(try field("receivedCurrency", in: effectiveRow, headers: headers) == "USD")
+        #expect(try field("receivedAmount", in: effectiveRow, headers: headers) == "100.00")
+        #expect(try field("isVoided", in: effectiveRow, headers: headers) == "false")
+        #expect(try field("isVoided", in: records[6].fields, headers: headers) == "true")
+        let details = Data(try field("detailsJSON", in: records[7].fields, headers: headers).utf8)
+        #expect(try ReadableLedgerExportService().decodeSnapshotJSON(details) == snapshot)
+    }
+
     @Test("JSON rejects unknown format versions and invalid export dates")
     func jsonValidation() throws {
         let service = ReadableLedgerExportService()
@@ -169,5 +268,14 @@ struct ReadableLedgerExportTests {
             revision: 7,
             updatedAt: Date(timeIntervalSince1970: 1_800_000_000.789)
         )
+    }
+
+    private func field(
+        _ name: String,
+        in row: [String],
+        headers: [String]
+    ) throws -> String {
+        let index = try #require(headers.firstIndex(of: name))
+        return row[index]
     }
 }

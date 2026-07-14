@@ -4,9 +4,23 @@ import Testing
 
 @Suite("Backup restore preview")
 struct BackupRestorePreviewTests {
-    @Test("Summarizes active, archived, valuation and analysis input counts")
+    @Test("Summarizes bounded ledger and Account-domain counts")
     func summary() throws {
-        let activeAsset = try asset(name: "Active")
+        let activeInstitution = try Institution(name: "Active institution")
+        let archivedInstitution = try Institution(
+            name: "Archived institution",
+            isArchived: true
+        )
+        let activeAccount = try account(
+            name: "Active account",
+            institutionID: activeInstitution.id
+        )
+        let archivedAccount = try account(
+            name: "Archived account",
+            institutionID: archivedInstitution.id,
+            archived: true
+        )
+        let activeAsset = try asset(name: "Active", accountID: activeAccount.id)
         let archivedAsset = try asset(name: "Archived", archived: true)
         let activeLiability = try liability(name: "Active debt")
         let archivedLiability = try liability(name: "Archived debt", archived: true)
@@ -32,6 +46,15 @@ struct BackupRestorePreviewTests {
             priority: .high,
             acceptableDelayDays: 0
         )
+        let effectiveTransfer = try transfer(
+            source: activeAccount.id,
+            destination: archivedAccount.id
+        )
+        let voidedTransfer = try transfer(
+            source: archivedAccount.id,
+            destination: activeAccount.id,
+            voided: true
+        )
         let snapshot = try LedgerSnapshot(
             portfolio: Portfolio(
                 assets: [activeAsset, archivedAsset],
@@ -47,6 +70,9 @@ struct BackupRestorePreviewTests {
                 transactions: [transaction],
                 goals: [goal]
             ),
+            institutions: [activeInstitution, archivedInstitution],
+            accounts: [activeAccount, archivedAccount],
+            transfers: [effectiveTransfer, voidedTransfer],
             revision: 12,
             updatedAt: Date(timeIntervalSince1970: 1_700_000_000)
         )
@@ -70,20 +96,66 @@ struct BackupRestorePreviewTests {
         #expect(preview.valuationCount == 1)
         #expect(preview.transactionCount == 1)
         #expect(preview.goalCount == 1)
+        #expect(preview.activeInstitutionCount == 1)
+        #expect(preview.archivedInstitutionCount == 1)
+        #expect(preview.activeAccountCount == 1)
+        #expect(preview.archivedAccountCount == 1)
+        #expect(preview.assignedAssetCount == 1)
+        #expect(preview.unassignedAssetCount == 1)
+        #expect(preview.effectiveTransferCount == 1)
+        #expect(preview.voidedTransferCount == 1)
         #expect(preview.rows.map(\.label) == [
             "报告币种", "使用中资产", "已归档资产", "使用中负债",
-            "已归档负债", "估值记录", "交易记录", "财务目标",
+            "已归档负债", "使用中机构", "已归档机构", "使用中账户",
+            "已归档账户", "已归属资产", "未归属资产", "有效转账",
+            "已作废转账", "估值记录", "交易记录", "财务目标",
         ])
     }
 
-    private func asset(name: String, archived: Bool = false) throws -> Asset {
+    private func asset(
+        name: String,
+        accountID: UUID? = nil,
+        archived: Bool = false
+    ) throws -> Asset {
         try Asset(
             name: name,
             category: .cash,
             market: .notApplicable,
             currency: .cny,
             liquidity: .high,
+            accountID: accountID,
             isArchived: archived
+        )
+    }
+
+    private func account(
+        name: String,
+        institutionID: UUID?,
+        archived: Bool = false
+    ) throws -> Account {
+        try Account(
+            name: name,
+            institutionID: institutionID,
+            type: .bank,
+            baseCurrency: .cny,
+            purpose: .dailySpending,
+            accessibility: .immediatelyAvailable,
+            isArchived: archived
+        )
+    }
+
+    private func transfer(
+        source: UUID,
+        destination: UUID,
+        voided: Bool = false
+    ) throws -> Transfer {
+        try Transfer(
+            date: FinancialDate(year: 2026, month: 7, day: 14),
+            sourceAccountID: source,
+            destinationAccountID: destination,
+            sentAmount: Money(100, currency: .cny),
+            receivedAmount: Money(100, currency: .cny),
+            isVoided: voided
         )
     }
 

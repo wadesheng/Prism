@@ -62,6 +62,8 @@ struct BackupWorkflowTests {
         #expect(BackupWorkflowCopy.scope.contains("账本"))
         #expect(BackupWorkflowCopy.scope.contains("周期报告历史"))
         #expect(BackupWorkflowCopy.scope.contains("行动计划历史"))
+        #expect(BackupWorkflowCopy.scope.contains("账户与机构"))
+        #expect(BackupWorkflowCopy.scope.contains("转账历史"))
         #expect(BackupWorkflowCopy.scope.contains("不含缓存"))
         #expect(BackupWorkflowCopy.scope.contains("API Key"))
         #expect(BackupWorkflowCopy.passphraseWarning.contains("无法找回"))

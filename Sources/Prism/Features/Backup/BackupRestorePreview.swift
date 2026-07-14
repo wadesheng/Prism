@@ -15,6 +15,14 @@ struct BackupRestorePreview: Equatable, Sendable {
     let archivedAssetCount: Int
     let activeLiabilityCount: Int
     let archivedLiabilityCount: Int
+    let activeInstitutionCount: Int
+    let archivedInstitutionCount: Int
+    let activeAccountCount: Int
+    let archivedAccountCount: Int
+    let assignedAssetCount: Int
+    let unassignedAssetCount: Int
+    let effectiveTransferCount: Int
+    let voidedTransferCount: Int
     let valuationCount: Int
     let transactionCount: Int
     let goalCount: Int
@@ -29,6 +37,14 @@ struct BackupRestorePreview: Equatable, Sendable {
         archivedAssetCount = snapshot.portfolio.assets.count { $0.isArchived }
         activeLiabilityCount = snapshot.portfolio.liabilities.count { !$0.isArchived }
         archivedLiabilityCount = snapshot.portfolio.liabilities.count { $0.isArchived }
+        activeInstitutionCount = snapshot.institutions.count { !$0.isArchived }
+        archivedInstitutionCount = snapshot.institutions.count { $0.isArchived }
+        activeAccountCount = snapshot.accounts.count { !$0.isArchived }
+        archivedAccountCount = snapshot.accounts.count { $0.isArchived }
+        assignedAssetCount = snapshot.portfolio.assets.count { $0.accountID != nil }
+        unassignedAssetCount = snapshot.portfolio.assets.count { $0.accountID == nil }
+        effectiveTransferCount = snapshot.transfers.count { !$0.isVoided }
+        voidedTransferCount = snapshot.transfers.count { $0.isVoided }
         valuationCount = snapshot.portfolio.valuations.count
         transactionCount = snapshot.analysisInputState.transactions.count
         goalCount = snapshot.analysisInputState.goals.count
@@ -52,6 +68,38 @@ struct BackupRestorePreview: Equatable, Sendable {
                 id: "archived-liabilities",
                 label: "已归档负债",
                 value: archivedLiabilityCount
+            ),
+            countRow(
+                id: "active-institutions",
+                label: "使用中机构",
+                value: activeInstitutionCount
+            ),
+            countRow(
+                id: "archived-institutions",
+                label: "已归档机构",
+                value: archivedInstitutionCount
+            ),
+            countRow(id: "active-accounts", label: "使用中账户", value: activeAccountCount),
+            countRow(
+                id: "archived-accounts",
+                label: "已归档账户",
+                value: archivedAccountCount
+            ),
+            countRow(id: "assigned-assets", label: "已归属资产", value: assignedAssetCount),
+            countRow(
+                id: "unassigned-assets",
+                label: "未归属资产",
+                value: unassignedAssetCount
+            ),
+            countRow(
+                id: "effective-transfers",
+                label: "有效转账",
+                value: effectiveTransferCount
+            ),
+            countRow(
+                id: "voided-transfers",
+                label: "已作废转账",
+                value: voidedTransferCount
             ),
             countRow(id: "valuations", label: "估值记录", value: valuationCount),
             countRow(id: "transactions", label: "交易记录", value: transactionCount),

@@ -243,6 +243,37 @@ struct AccountStoreTests {
         #expect(await repository.saved.isEmpty)
     }
 
+    @Test("Account capacity rejects additions without automatic eviction")
+    @MainActor
+    func accountCapacity() async throws {
+        let accounts = try (0..<LedgerSnapshot.maximumAccountCount).map { index in
+            try Account(
+                name: "账户 \(index)",
+                type: .bank,
+                baseCurrency: .cny,
+                purpose: .dailySpending,
+                accessibility: .immediatelyAvailable
+            )
+        }
+        let original = try makeSnapshot(accounts: accounts)
+        let repository = AccountRepository(original)
+        let store = AppStore(repository: repository)
+        await store.load()
+
+        let succeeded = await store.addAccount(try Account(
+            name: "超额账户",
+            type: .cash,
+            baseCurrency: .cny,
+            purpose: .other,
+            accessibility: .immediatelyAvailable
+        ))
+
+        #expect(!succeeded)
+        #expect(store.lastError == .accountLimitReached)
+        #expect(store.snapshot?.accounts == accounts)
+        #expect(await repository.saved.isEmpty)
+    }
+
     @Test("Archived institutions keep existing account references")
     func archivedInstitutionReference() throws {
         let institution = try Institution(name: "历史机构", isArchived: true)

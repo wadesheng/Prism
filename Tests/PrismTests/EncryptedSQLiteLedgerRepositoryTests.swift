@@ -71,6 +71,87 @@ struct EncryptedSQLiteLedgerRepositoryTests {
         reopened = nil
     }
 
+    @Test("Complete Account domain persists across encrypted reopen without plaintext leakage")
+    func accountDomainPersistsAcrossReopen() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let institution = try Institution(name: "Confidential Institution")
+        let source = try Account(
+            name: "Confidential Source Account",
+            institutionID: institution.id,
+            type: .bank,
+            baseCurrency: .cny,
+            purpose: .emergencyReserve,
+            accessibility: .conditional,
+            targetCashCeiling: Money(50_000, currency: .cny)
+        )
+        let destination = try Account(
+            name: "Confidential Destination Account",
+            institutionID: institution.id,
+            type: .securities,
+            baseCurrency: .usd,
+            purpose: .investment,
+            accessibility: .restricted
+        )
+        let asset = try Asset(
+            name: "Confidential Account Asset",
+            category: .cash,
+            market: .notApplicable,
+            currency: .cny,
+            liquidity: .high,
+            accountID: source.id
+        )
+        let transfers = [
+            try Transfer(
+                date: FinancialDate(year: 2026, month: 7, day: 14),
+                sourceAccountID: source.id,
+                destinationAccountID: destination.id,
+                sentAmount: Money(700, currency: .cny),
+                receivedAmount: Money(100, currency: .usd)
+            ),
+            try Transfer(
+                date: FinancialDate(year: 2026, month: 7, day: 13),
+                sourceAccountID: destination.id,
+                destinationAccountID: source.id,
+                sentAmount: Money(10, currency: .usd),
+                receivedAmount: Money(70, currency: .cny),
+                isVoided: true
+            ),
+        ]
+        let snapshot = try LedgerSnapshot(
+            portfolio: Portfolio(assets: [asset]),
+            exchangeRateBook: ExchangeRateBook(
+                rates: [],
+                snapshotDate: Date(timeIntervalSince1970: 1_800_000_000)
+            ),
+            reportingCurrency: .cny,
+            institutions: [institution],
+            accounts: [source, destination],
+            transfers: transfers,
+            revision: 0,
+            updatedAt: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+        var repository: EncryptedSQLiteLedgerRepository? = try await fixture.open(
+            initialSnapshot: snapshot
+        )
+        #expect(try await repository?.load() == snapshot)
+        repository = nil
+
+        let reopened = try await fixture.open(initialSnapshot: snapshot)
+
+        #expect(try await reopened.load() == snapshot)
+        for url in [
+            fixture.databaseURL,
+            URL(filePath: fixture.databaseURL.path + "-wal"),
+            URL(filePath: fixture.databaseURL.path + "-shm"),
+        ] where FileManager.default.fileExists(atPath: url.path) {
+            let bytes = try Data(contentsOf: url)
+            #expect(!bytes.contains(Data(institution.name.utf8)))
+            #expect(!bytes.contains(Data(source.name.utf8)))
+            #expect(!bytes.contains(Data(destination.name.utf8)))
+        }
+    }
+
     @Test("Complete analysis inputs persist across encrypted reopen without plaintext leakage")
     func analysisInputsPersistAcrossReopen() async throws {
         let fixture = try Fixture()
