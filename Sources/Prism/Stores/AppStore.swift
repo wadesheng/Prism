@@ -10,9 +10,17 @@ public enum AppStoreError: Error, Equatable, Sendable {
     case duplicateInstitutionName
     case missingInstitution(UUID)
     case inactiveInstitution(UUID)
+    case institutionLifecycleRequiresDedicatedAction(UUID)
+    case archivedInstitutionImmutable(UUID)
+    case institutionHasAccountHistory(UUID)
     case duplicateAccount(UUID)
     case duplicateAccountName
     case missingAccount(UUID)
+    case inactiveAccount(UUID)
+    case accountLifecycleRequiresDedicatedAction(UUID)
+    case archivedAccountImmutable(UUID)
+    case accountHasAssetHistory(UUID)
+    case accountHasActiveAssets(accountID: UUID, count: Int)
     case institutionLimitReached
     case accountLimitReached
     case duplicateLiability(UUID)
@@ -313,6 +321,7 @@ public final class AppStore {
 
     public func addAsset(_ asset: Asset) async {
         await mutate { current in
+            try self.requireAssignableAccount(for: asset, in: current)
             guard !current.portfolio.assets.contains(where: { $0.id == asset.id }) else {
                 throw AppStoreError.duplicateAsset(asset.id)
             }
@@ -354,6 +363,13 @@ public final class AppStore {
             }) else {
                 throw AppStoreError.missingInstitution(institution.id)
             }
+            let original = current.institutions[index]
+            guard !original.isArchived else {
+                throw AppStoreError.archivedInstitutionImmutable(institution.id)
+            }
+            guard institution.isArchived == original.isArchived else {
+                throw AppStoreError.institutionLifecycleRequiresDedicatedAction(institution.id)
+            }
             var institutions = current.institutions
             guard institution.isArchived || !institutions.contains(where: {
                 $0.id != institution.id
@@ -365,6 +381,35 @@ public final class AppStore {
             }
             institutions[index] = institution
             return try self.replacingSnapshot(in: current, institutions: institutions)
+        }
+    }
+
+    @discardableResult
+    public func archiveInstitution(id: UUID) async -> Bool {
+        await mutate { current in
+            guard let index = current.institutions.firstIndex(where: { $0.id == id }) else {
+                throw AppStoreError.missingInstitution(id)
+            }
+            guard !current.institutions[index].isArchived else { return current }
+            var institutions = current.institutions
+            institutions[index] = try institutions[index].archiving()
+            return try self.replacingSnapshot(in: current, institutions: institutions)
+        }
+    }
+
+    @discardableResult
+    public func deleteInstitution(id: UUID) async -> Bool {
+        await mutate { current in
+            guard current.institutions.contains(where: { $0.id == id }) else {
+                throw AppStoreError.missingInstitution(id)
+            }
+            guard !current.accounts.contains(where: { $0.institutionID == id }) else {
+                throw AppStoreError.institutionHasAccountHistory(id)
+            }
+            return try self.replacingSnapshot(
+                in: current,
+                institutions: current.institutions.filter { $0.id != id }
+            )
         }
     }
 
@@ -410,6 +455,12 @@ public final class AppStore {
                 throw AppStoreError.missingAccount(account.id)
             }
             let original = current.accounts[index]
+            guard !original.isArchived else {
+                throw AppStoreError.archivedAccountImmutable(account.id)
+            }
+            guard account.isArchived == original.isArchived else {
+                throw AppStoreError.accountLifecycleRequiresDedicatedAction(account.id)
+            }
             if account.institutionID != original.institutionID,
                let institutionID = account.institutionID {
                 guard let institution = current.institutions.first(where: {
@@ -435,8 +486,47 @@ public final class AppStore {
         }
     }
 
+    @discardableResult
+    public func archiveAccount(id: UUID) async -> Bool {
+        await mutate { current in
+            guard let index = current.accounts.firstIndex(where: { $0.id == id }) else {
+                throw AppStoreError.missingAccount(id)
+            }
+            guard !current.accounts[index].isArchived else { return current }
+            let activeAssetCount = current.portfolio.activeAssets.count {
+                $0.accountID == id
+            }
+            guard activeAssetCount == 0 else {
+                throw AppStoreError.accountHasActiveAssets(
+                    accountID: id,
+                    count: activeAssetCount
+                )
+            }
+            var accounts = current.accounts
+            accounts[index] = try accounts[index].archiving()
+            return try self.replacingSnapshot(in: current, accounts: accounts)
+        }
+    }
+
+    @discardableResult
+    public func deleteAccount(id: UUID) async -> Bool {
+        await mutate { current in
+            guard current.accounts.contains(where: { $0.id == id }) else {
+                throw AppStoreError.missingAccount(id)
+            }
+            guard !current.portfolio.assets.contains(where: { $0.accountID == id }) else {
+                throw AppStoreError.accountHasAssetHistory(id)
+            }
+            return try self.replacingSnapshot(
+                in: current,
+                accounts: current.accounts.filter { $0.id != id }
+            )
+        }
+    }
+
     public func addAsset(_ asset: Asset, initialValuation: Valuation) async {
         await mutate { current in
+            try self.requireAssignableAccount(for: asset, in: current)
             guard initialValuation.assetID == asset.id,
                   initialValuation.value.currency == asset.currency else {
                 throw AppStoreError.valuationAssetMismatch
@@ -470,6 +560,7 @@ public final class AppStore {
                 .flatMap(\.acceptedRows)
                 .compactMap(\.identityFingerprint))
             for row in batch.acceptedRows {
+                try self.requireAssignableAccount(for: row.asset, in: current)
                 guard !current.portfolio.assets.contains(where: { $0.id == row.asset.id }),
                       !current.portfolio.valuations.contains(where: {
                           $0.id == row.valuation.id
@@ -566,6 +657,11 @@ public final class AppStore {
                 throw AppStoreError.missingAsset(asset.id)
             }
             let original = current.portfolio.assets[index]
+            try self.requireAssignableAccount(
+                for: asset,
+                preserving: original.accountID,
+                in: current
+            )
             if original.currency != asset.currency,
                current.portfolio.valuations.contains(where: { $0.assetID == asset.id })
                 || current.analysisInputState.transactions.contains(where: {
@@ -594,6 +690,11 @@ public final class AppStore {
                 throw AppStoreError.valuationAssetMismatch
             }
             let original = current.portfolio.assets[index]
+            try self.requireAssignableAccount(
+                for: asset,
+                preserving: original.accountID,
+                in: current
+            )
             if original.currency != asset.currency,
                current.portfolio.valuations.contains(where: { $0.assetID == asset.id })
                 || current.analysisInputState.transactions.contains(where: {
@@ -1297,6 +1398,21 @@ public final class AppStore {
             valuations: valuations ?? current.portfolio.valuations
         )
         return try replacingSnapshot(in: current, portfolio: portfolio)
+    }
+
+    private func requireAssignableAccount(
+        for asset: Asset,
+        preserving originalAccountID: UUID? = nil,
+        in current: LedgerSnapshot
+    ) throws {
+        guard let accountID = asset.accountID,
+              accountID != originalAccountID else { return }
+        guard let account = current.accounts.first(where: { $0.id == accountID }) else {
+            throw AppStoreError.missingAccount(accountID)
+        }
+        guard !account.isArchived else {
+            throw AppStoreError.inactiveAccount(accountID)
+        }
     }
 
     private func replacingSnapshot(

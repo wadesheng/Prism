@@ -99,6 +99,20 @@ public struct Account: Codable, Hashable, Identifiable, Sendable {
             isArchived: container.decode(Bool.self, forKey: .isArchived)
         )
     }
+
+    func archiving() throws -> Account {
+        try Account(
+            id: id,
+            name: name,
+            institutionID: institutionID,
+            type: type,
+            baseCurrency: baseCurrency,
+            purpose: purpose,
+            accessibility: accessibility,
+            targetCashCeiling: targetCashCeiling,
+            isArchived: true
+        )
+    }
 }
 
 public struct AccountTotal: Equatable, Sendable {

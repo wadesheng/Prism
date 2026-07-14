@@ -14,6 +14,57 @@ enum AccountWorkspacePresentation {
     static func partialTotalSummary(_ total: AccountTotal) -> String {
         "部分结果：缺估值 \(total.missingValuationAssetIDs.count) 项，缺汇率 \(total.missingExchangeRateAssetIDs.count) 项。"
     }
+
+    static func activeAssetArchiveBlockReason(count: Int) -> String {
+        "该账户仍有 \(count) 项活跃资产，请先将这些资产移出或归档。"
+    }
+}
+
+private enum AccountLifecycleConfirmation: Identifiable {
+    case archiveAccount(Account)
+    case deleteAccount(Account)
+    case archiveInstitution(Institution)
+    case deleteInstitution(Institution)
+
+    var id: String {
+        switch self {
+        case .archiveAccount(let account): "archive-account-\(account.id)"
+        case .deleteAccount(let account): "delete-account-\(account.id)"
+        case .archiveInstitution(let institution): "archive-institution-\(institution.id)"
+        case .deleteInstitution(let institution): "delete-institution-\(institution.id)"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .archiveAccount(let account): "归档“\(account.name)”？"
+        case .deleteAccount(let account): "永久删除“\(account.name)”？"
+        case .archiveInstitution(let institution): "归档“\(institution.name)”？"
+        case .deleteInstitution(let institution): "永久删除“\(institution.name)”？"
+        }
+    }
+
+    var actionTitle: String {
+        switch self {
+        case .archiveAccount: "归档账户"
+        case .deleteAccount: "永久删除账户"
+        case .archiveInstitution: "归档机构"
+        case .deleteInstitution: "永久删除机构"
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .archiveAccount:
+            "归档会保留账户身份及既有资产历史，但账户不能再承接新资产。"
+        case .deleteAccount:
+            "此账户从未被资产引用。永久删除后无法恢复。"
+        case .archiveInstitution:
+            "归档会保留机构身份及既有账户引用，但机构不能再用于新账户。"
+        case .deleteInstitution:
+            "此机构从未被账户引用。永久删除后无法恢复。"
+        }
+    }
 }
 
 public struct AccountEditorDraft: Identifiable, Sendable {
@@ -111,6 +162,10 @@ struct AccountsWorkspaceView: View {
     @State private var selectedAccountID: UUID?
     @State private var accountDraft: AccountEditorDraft?
     @State private var institutionDraft: InstitutionEditorDraft?
+    @State private var lifecycleConfirmation: AccountLifecycleConfirmation?
+    @State private var lifecycleError: String?
+    @State private var isPerformingLifecycleAction = false
+    @State private var showsArchivedHistory = false
     private let formatter = MoneyFormatter()
 
     private var accounts: [Account] {
@@ -128,6 +183,14 @@ struct AccountsWorkspaceView: View {
         snapshot.portfolio.activeAssets.filter { $0.accountID == nil }
     }
 
+    private var archivedAccounts: [Account] {
+        snapshot.accounts.filter(\.isArchived)
+    }
+
+    private var archivedInstitutions: [Institution] {
+        snapshot.institutions.filter(\.isArchived)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -143,12 +206,16 @@ struct AccountsWorkspaceView: View {
                         institutionDraft = InstitutionEditorDraft()
                     }
                     if !snapshot.institutions.filter({ !$0.isArchived }).isEmpty {
-                        Menu("编辑机构") {
+                        Menu("管理机构") {
                             ForEach(snapshot.institutions.filter { !$0.isArchived }) { institution in
-                                Button(institution.name) {
-                                    institutionDraft = InstitutionEditorDraft(
-                                        institution: institution
-                                    )
+                                Menu(institution.name) {
+                                    Button("编辑") {
+                                        institutionDraft = InstitutionEditorDraft(
+                                            institution: institution
+                                        )
+                                    }
+                                    Divider()
+                                    institutionLifecycleButton(institution)
                                 }
                             }
                         }
@@ -191,12 +258,15 @@ struct AccountsWorkspaceView: View {
                             Button("编辑") {
                                 accountDraft = AccountEditorDraft(account: account)
                             }
+                            Divider()
+                            accountLifecycleButton(account)
                         }
                     }
                     accountInspector
                         .frame(minWidth: 240, idealWidth: 300, maxWidth: 360)
                 }
             }
+            archivedHistory
             if !unassignedAssets.isEmpty {
                 Divider()
                 Label(
@@ -210,6 +280,15 @@ struct AccountsWorkspaceView: View {
                 .padding(.horizontal)
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let lifecycleError {
+                Divider()
+                Label(lifecycleError, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .sheet(item: $accountDraft) { draft in
@@ -231,6 +310,26 @@ struct AccountsWorkspaceView: View {
                     ? await store.updateInstitution(institution)
                     : await store.addInstitution(institution)
                 return saved ? nil : store.lastError?.userFacingDescription
+            }
+        }
+        .confirmationDialog(
+            lifecycleConfirmation?.title ?? "确认账户操作？",
+            isPresented: Binding(
+                get: { lifecycleConfirmation != nil },
+                set: { if !$0 { lifecycleConfirmation = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let lifecycleConfirmation {
+                Button(lifecycleConfirmation.actionTitle, role: .destructive) {
+                    perform(lifecycleConfirmation)
+                }
+                .disabled(isPerformingLifecycleAction)
+            }
+            Button("取消", role: .cancel) { lifecycleConfirmation = nil }
+        } message: {
+            if let lifecycleConfirmation {
+                Text(lifecycleConfirmation.message)
             }
         }
     }
@@ -273,8 +372,25 @@ struct AccountsWorkspaceView: View {
                         }
                     }
                 }
-                Button("编辑账户") {
-                    accountDraft = AccountEditorDraft(account: account)
+                Section("账户管理") {
+                    Button("编辑账户") {
+                        accountDraft = AccountEditorDraft(account: account)
+                    }
+                    let activeAssetCount = activeAssetCount(for: account.id)
+                    if activeAssetCount > 0 {
+                        Label(
+                            AccountWorkspacePresentation.activeAssetArchiveBlockReason(
+                                count: activeAssetCount
+                            ),
+                            systemImage: "exclamationmark.triangle.fill"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        Button("归档账户…", role: .destructive) {}
+                            .disabled(true)
+                    } else {
+                        accountLifecycleButton(account)
+                    }
                 }
             }
             .formStyle(.grouped)
@@ -284,6 +400,117 @@ struct AccountsWorkspaceView: View {
                 systemImage: "sidebar.right",
                 description: Text("账户属性、总额和下属资产会显示在这里。")
             )
+        }
+    }
+
+    @ViewBuilder private var archivedHistory: some View {
+        if !archivedAccounts.isEmpty || !archivedInstitutions.isEmpty {
+            Divider()
+            DisclosureGroup(isExpanded: $showsArchivedHistory) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(archivedAccounts) { account in
+                            Label {
+                                Text("\(account.name) · \(institutionName(for: account))")
+                            } icon: {
+                                Image(systemName: "archivebox")
+                            }
+                        }
+                        ForEach(archivedInstitutions) { institution in
+                            Label(institution.name, systemImage: "building.2.crop.circle")
+                        }
+                    }
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 8)
+                }
+                .frame(maxHeight: 120)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("已归档历史（账户 \(archivedAccounts.count) · 机构 \(archivedInstitutions.count)）")
+                    Text("只读保留，继续用于既有历史引用。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+        }
+    }
+
+    @ViewBuilder private func accountLifecycleButton(_ account: Account) -> some View {
+        if accountAssetHistoryCount(for: account.id) == 0 {
+            Button("永久删除账户…", role: .destructive) {
+                lifecycleConfirmation = .deleteAccount(account)
+            }
+            .disabled(isPerformingLifecycleAction)
+        } else {
+            Button("归档账户…", role: .destructive) {
+                lifecycleConfirmation = .archiveAccount(account)
+            }
+            .disabled(
+                isPerformingLifecycleAction || activeAssetCount(for: account.id) > 0
+            )
+        }
+    }
+
+    @ViewBuilder private func institutionLifecycleButton(
+        _ institution: Institution
+    ) -> some View {
+        if institutionAccountHistoryCount(for: institution.id) == 0 {
+            Button("永久删除…", role: .destructive) {
+                lifecycleConfirmation = .deleteInstitution(institution)
+            }
+            .disabled(isPerformingLifecycleAction)
+        } else {
+            Button("归档…", role: .destructive) {
+                lifecycleConfirmation = .archiveInstitution(institution)
+            }
+            .disabled(isPerformingLifecycleAction)
+        }
+    }
+
+    private func accountAssetHistoryCount(for accountID: UUID) -> Int {
+        snapshot.portfolio.assets.count { $0.accountID == accountID }
+    }
+
+    private func activeAssetCount(for accountID: UUID) -> Int {
+        snapshot.portfolio.activeAssets.count { $0.accountID == accountID }
+    }
+
+    private func institutionAccountHistoryCount(for institutionID: UUID) -> Int {
+        snapshot.accounts.count { $0.institutionID == institutionID }
+    }
+
+    private func perform(_ confirmation: AccountLifecycleConfirmation) {
+        lifecycleConfirmation = nil
+        lifecycleError = nil
+        isPerformingLifecycleAction = true
+        Task {
+            let saved: Bool
+            switch confirmation {
+            case .archiveAccount(let account):
+                saved = await store.archiveAccount(id: account.id)
+            case .deleteAccount(let account):
+                saved = await store.deleteAccount(id: account.id)
+            case .archiveInstitution(let institution):
+                saved = await store.archiveInstitution(id: institution.id)
+            case .deleteInstitution(let institution):
+                saved = await store.deleteInstitution(id: institution.id)
+            }
+            if saved {
+                switch confirmation {
+                case .archiveAccount(let account), .deleteAccount(let account):
+                    if selectedAccountID == account.id { selectedAccountID = nil }
+                case .archiveInstitution, .deleteInstitution:
+                    break
+                }
+            } else {
+                lifecycleError = store.lastError?.userFacingDescription
+                    ?? "操作未完成，现有账本没有变化。"
+            }
+            isPerformingLifecycleAction = false
         }
     }
 

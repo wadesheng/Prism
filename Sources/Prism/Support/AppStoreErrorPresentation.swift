@@ -15,12 +15,28 @@ extension AppStoreError {
             "找不到要更新的机构，请刷新后重试。"
         case .inactiveInstitution:
             "已归档机构不能用于新建或改绑账户。"
+        case .institutionLifecycleRequiresDedicatedAction:
+            "请使用专用归档操作更改机构状态。"
+        case .archivedInstitutionImmutable:
+            "已归档机构保留历史身份，不能再编辑。"
+        case .institutionHasAccountHistory:
+            "该机构已有账户引用，只能归档，不能永久删除。"
         case .duplicateAccount:
             "同一账户不能重复添加。"
         case .duplicateAccountName:
             "已有同名的活跃账户，请使用其他名称。"
         case .missingAccount:
             "找不到要更新的账户，请刷新后重试。"
+        case .inactiveAccount:
+            "已归档账户不能承接新资产。"
+        case .accountLifecycleRequiresDedicatedAction:
+            "请使用专用归档操作更改账户状态。"
+        case .archivedAccountImmutable:
+            "已归档账户保留历史身份，不能再编辑。"
+        case .accountHasAssetHistory:
+            "该账户已有资产历史，只能归档，不能永久删除。"
+        case .accountHasActiveAssets(_, let count):
+            "该账户仍有 \(count) 项活跃资产，请先将这些资产移出或归档。"
         case .institutionLimitReached:
             "个人版最多保存 100 个机构，请先整理现有机构。"
         case .accountLimitReached:

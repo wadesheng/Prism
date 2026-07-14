@@ -33,4 +33,8 @@ public struct Institution: Codable, Hashable, Identifiable, Sendable {
             isArchived: container.decode(Bool.self, forKey: .isArchived)
         )
     }
+
+    func archiving() throws -> Institution {
+        try Institution(id: id, name: name, isArchived: true)
+    }
 }
