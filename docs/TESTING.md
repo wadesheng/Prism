@@ -203,7 +203,7 @@ swift test --filter 'LocalDiagnosticsControllerTests|LocalDiagnosticsPresentatio
 专项命令：
 
 ```bash
-swift test --filter 'CSVImportTests|ImportBatchTests|AssetImportStoreTests|AssetImportWorkflowTests'
+swift test --filter 'CSVImportTests|ImportBatchTests|AssetImportStoreTests|AssetImportWorkflowTests|AccountImportSearchTests'
 ./script/run_performance_gates.sh
 ```
 
