@@ -57,7 +57,7 @@ struct AdvisorReportDomainTests {
         let report = try AdvisorReport.finalize(guarded: guarded, audit: audit)
         #expect(!(AdvisorReport.self is any Decodable.Type))
         #expect(report.id == "advisor:\(input.canonicalDigest)")
-        #expect(report.rendererVersion == 2)
+        #expect(report.rendererVersion == 3)
         #expect(report.conclusion.officialNewsItemIDs.isEmpty)
         #expect(report.support.allSatisfy { $0.officialNewsItemIDs.isEmpty })
         #expect(try AdvisorReport.decode(from: JSONEncoder().encode(report), against: input, audit: audit) == report)
@@ -80,7 +80,10 @@ struct AdvisorReportDomainTests {
         }
         var news = try candidateObject(); var conclusion = news["conclusion"] as! [String: Any]
         conclusion["officialNewsItemIDs"] = [AdvisorTestSupport.newsA]; news["conclusion"] = conclusion
-        #expect(throws: (any Error).self) { try decodeCandidate(news) }
+        let newsCandidate = try decodeCandidate(news)
+        #expect(throws: AdvisorReportError.self) {
+            try AdvisorCandidateValidator().validate(candidate: newsCandidate, against: input)
+        }
     }
 
     @Test("candidate bounds citations and canonical tuple ordering")

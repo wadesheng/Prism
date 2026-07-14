@@ -32,17 +32,55 @@ public enum AdvisorRestoreResult: Equatable, Sendable {
     case stale(AdvisorReportMetadata)
 }
 
+public struct AdvisorAnalysisPreview: Equatable, Sendable {
+    public let newsItemCount: Int
+    public let newsCoverage: AdvisorNewsCoverage
+
+    public init(newsItemCount: Int, newsCoverage: AdvisorNewsCoverage) {
+        self.newsItemCount = newsItemCount
+        self.newsCoverage = newsCoverage
+    }
+}
+
 public protocol AdvisorAnalysisServicing: Sendable {
     func generate() async throws -> AdvisorReport
     func restoreLatest() async throws -> AdvisorRestoreResult
     func cancel() async
     func shutdown() async
     func clearLatest() async throws
+    func preview() async throws -> AdvisorAnalysisPreview
+}
+
+public extension AdvisorAnalysisServicing {
+    func preview() async throws -> AdvisorAnalysisPreview {
+        AdvisorAnalysisPreview(newsItemCount: 0, newsCoverage: .noBrief)
+    }
 }
 
 public protocol AdvisorAnalysisInputBuilding: Sendable {
     func build(ledger: LedgerSnapshot, generatedAt: Date, timeZone: TimeZone) throws
         -> AdvisorAnalysisInput
+    func build(
+        ledger: LedgerSnapshot,
+        generatedAt: Date,
+        timeZone: TimeZone,
+        officialNewsFacts: [AdvisorOfficialNewsFact]
+    ) throws -> AdvisorAnalysisInput
+}
+
+
+public extension AdvisorAnalysisInputBuilding {
+    func build(
+        ledger: LedgerSnapshot,
+        generatedAt: Date,
+        timeZone: TimeZone,
+        officialNewsFacts: [AdvisorOfficialNewsFact]
+    ) throws -> AdvisorAnalysisInput {
+        guard officialNewsFacts.isEmpty else {
+            throw AdvisorInputError.invalidCollection("officialNewsFacts")
+        }
+        return try build(ledger: ledger, generatedAt: generatedAt, timeZone: timeZone)
+    }
 }
 
 public struct DefaultAdvisorAnalysisInputBuilder: AdvisorAnalysisInputBuilding, Sendable {
@@ -52,6 +90,20 @@ public struct DefaultAdvisorAnalysisInputBuilder: AdvisorAnalysisInputBuilding, 
         ledger: LedgerSnapshot,
         generatedAt: Date,
         timeZone: TimeZone
+    ) throws -> AdvisorAnalysisInput {
+        try build(
+            ledger: ledger,
+            generatedAt: generatedAt,
+            timeZone: timeZone,
+            officialNewsFacts: []
+        )
+    }
+
+    public func build(
+        ledger: LedgerSnapshot,
+        generatedAt: Date,
+        timeZone: TimeZone,
+        officialNewsFacts: [AdvisorOfficialNewsFact]
     ) throws -> AdvisorAnalysisInput {
         let report = try AnalysisPipeline().run(
             ledger: ledger,
@@ -68,6 +120,7 @@ public struct DefaultAdvisorAnalysisInputBuilder: AdvisorAnalysisInputBuilding, 
             report: report,
             proposal: proposal,
             officialNewsItemIDs: [],
+            officialNewsFacts: officialNewsFacts,
             generatedAt: generatedAt,
             accountMetrics: accountEvidence.metrics
         )
@@ -88,6 +141,7 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
     private let inputBuilder: any AdvisorAnalysisInputBuilding
     private let clock: any AppClock
     private let timeZone: TimeZone
+    private let newsEvidenceLoader: any AdvisorNewsEvidenceLoading
     private var activeGeneration: Generation?
     private var isShutdown = false
 
@@ -96,6 +150,7 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
         repository: any LatestAdvisorReportRepository,
         currentLedger: @escaping CurrentLedger,
         inputBuilder: any AdvisorAnalysisInputBuilding = DefaultAdvisorAnalysisInputBuilder(),
+        newsEvidenceLoader: any AdvisorNewsEvidenceLoading = FinanceOnlyAdvisorNewsEvidenceLoader(),
         clock: any AppClock,
         timeZone: TimeZone
     ) {
@@ -103,6 +158,7 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
         self.repository = repository
         self.currentLedger = currentLedger
         self.inputBuilder = inputBuilder
+        self.newsEvidenceLoader = newsEvidenceLoader
         self.clock = clock
         self.timeZone = timeZone
     }
@@ -120,12 +176,14 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
             let inputBuilder = inputBuilder
             let generatedAt = clock.now()
             let timeZone = timeZone
+            let newsEvidenceLoader = newsEvidenceLoader
             let task = Task<AdvisorReport, Error> {
                 try await Self.performGeneration(
                     provider: provider,
                     repository: repository,
                     currentLedger: currentLedger,
                     inputBuilder: inputBuilder,
+                    newsEvidenceLoader: newsEvidenceLoader,
                     generatedAt: generatedAt,
                     timeZone: timeZone
                 )
@@ -175,9 +233,6 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
         } catch {
             return .stale(stored.metadata)
         }
-        guard input.officialNewsItemIDs.isEmpty else {
-            throw AdvisorAnalysisServiceError.invalidInput
-        }
         do {
             return .current(try stored.restore(against: input))
         } catch StoredLatestAdvisorReportError.stale {
@@ -209,6 +264,23 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
         }
     }
 
+    public func preview() async throws -> AdvisorAnalysisPreview {
+        guard !isShutdown else { throw AdvisorAnalysisServiceError.cancelled }
+        guard let ledger = await currentLedger() else {
+            throw AdvisorAnalysisServiceError.ledgerUnavailable
+        }
+        let selection = await Self.loadNewsSelection(
+            newsEvidenceLoader,
+            ledger: ledger,
+            generatedAt: clock.now(),
+            timeZone: timeZone
+        )
+        return AdvisorAnalysisPreview(
+            newsItemCount: selection.cloudFacts.count,
+            newsCoverage: selection.coverage
+        )
+    }
+
     private func clearGeneration(if id: UUID) {
         guard activeGeneration?.id == id else { return }
         activeGeneration = nil
@@ -223,6 +295,7 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
         repository: any LatestAdvisorReportRepository,
         currentLedger: CurrentLedger,
         inputBuilder: any AdvisorAnalysisInputBuilding,
+        newsEvidenceLoader: any AdvisorNewsEvidenceLoading,
         generatedAt: Date,
         timeZone: TimeZone
     ) async throws -> AdvisorReport {
@@ -233,16 +306,20 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
             throw AdvisorAnalysisServiceError.ledgerUnavailable
         }
         let input: AdvisorAnalysisInput
+        let newsSelection = await loadNewsSelection(
+            newsEvidenceLoader,
+            ledger: ledger,
+            generatedAt: generatedAt,
+            timeZone: timeZone
+        )
         do {
             input = try inputBuilder.build(
                 ledger: ledger,
                 generatedAt: generatedAt,
-                timeZone: timeZone
+                timeZone: timeZone,
+                officialNewsFacts: newsSelection.cloudFacts
             )
         } catch {
-            throw AdvisorAnalysisServiceError.invalidInput
-        }
-        guard input.officialNewsItemIDs.isEmpty else {
             throw AdvisorAnalysisServiceError.invalidInput
         }
 
@@ -267,7 +344,8 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
             currentInput = try inputBuilder.build(
                 ledger: current,
                 generatedAt: generatedAt,
-                timeZone: timeZone
+                timeZone: timeZone,
+                officialNewsFacts: newsSelection.cloudFacts
             )
         } catch {
             throw AdvisorAnalysisServiceError.staleInput
@@ -311,7 +389,9 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
                 labelSnapshot: AdvisorReportLabelSnapshot(
                     ledger: ledger,
                     candidate: result.candidate
-                )
+                ),
+                availableNewsEvidence: newsSelection.localEvidence,
+                newsCoverage: newsSelection.coverage
             )
             storedReport = try StoredLatestAdvisorReport(report: report)
         } catch {
@@ -338,7 +418,8 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
             let persistedInput = try inputBuilder.build(
                 ledger: persistedLedger,
                 generatedAt: generatedAt,
-                timeZone: timeZone
+                timeZone: timeZone,
+                officialNewsFacts: newsSelection.cloudFacts
             )
             guard persistedInput == input else {
                 throw AdvisorAnalysisServiceError.staleInput
@@ -358,6 +439,23 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
             throw AdvisorAnalysisServiceError.staleInput
         }
         return report
+    }
+
+    private static func loadNewsSelection(
+        _ loader: any AdvisorNewsEvidenceLoading,
+        ledger: LedgerSnapshot,
+        generatedAt: Date,
+        timeZone: TimeZone
+    ) async -> AdvisorNewsSelection {
+        do {
+            return try await loader.selection(
+                for: ledger,
+                generatedAt: generatedAt,
+                timeZone: timeZone
+            )
+        } catch {
+            return .unavailable
+        }
     }
 
     private static func rollback(

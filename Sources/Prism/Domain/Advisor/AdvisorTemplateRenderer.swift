@@ -6,11 +6,12 @@ struct AdvisorRenderedComponentAuthorization: Sendable {
 }
 
 public enum AdvisorTemplateRenderer {
-    public static let currentVersion = 2
-    public static let supportedVersions = [1, 2]
+    public static let currentVersion = 3
+    public static let supportedVersions = [1, 2, 3]
 
     public static let versionOneLiteralCatalog = RendererRegistry.versionOneOrderedLiterals
     public static let versionTwoLiteralCatalog = RendererRegistry.versionTwoOrderedLiterals
+    public static let versionThreeLiteralCatalog = RendererRegistry.versionThreeOrderedLiterals
 
     static func versionOneLiteral(for id: AdvisorStatementTemplateID) -> String {
         RendererRegistry.literal(for: id)
@@ -36,6 +37,10 @@ public enum AdvisorTemplateRenderer {
         RendererRegistry.literal(for: id)
     }
 
+    static func versionThreeLiteral(for id: AdvisorStatementTemplateID) -> String {
+        RendererRegistry.literal(for: id)
+    }
+
     static func render(candidate: AdvisorReportCandidate, input: AdvisorAnalysisInput) throws -> AdvisorRenderedReport {
         try render(candidate: candidate, input: input, version: currentVersion)
     }
@@ -45,7 +50,7 @@ public enum AdvisorTemplateRenderer {
                        labelSnapshot: AdvisorReportLabelSnapshot = .notRecorded) throws -> AdvisorRenderedReport {
         switch version {
         case 1:
-            guard !candidate.usesAccountTemplates else {
+            guard !candidate.usesAccountTemplates, !candidate.usesNewsTemplates else {
                 throw AdvisorReportError.invalidField("rendererVersion.accountTemplate")
             }
             return try RendererRegistry.render(
@@ -55,10 +60,20 @@ public enum AdvisorTemplateRenderer {
                 labelSnapshot: .notRecorded
             )
         case 2:
+            guard !candidate.usesNewsTemplates else {
+                throw AdvisorReportError.invalidField("rendererVersion.newsTemplate")
+            }
             return try RendererRegistry.render(
                 candidate: candidate,
                 input: input,
                 rendererVersion: 2,
+                labelSnapshot: labelSnapshot
+            )
+        case 3:
+            return try RendererRegistry.render(
+                candidate: candidate,
+                input: input,
+                rendererVersion: 3,
                 labelSnapshot: labelSnapshot
             )
         default:
@@ -83,10 +98,13 @@ public enum AdvisorTemplateRenderer {
                         rendererVersion: rendererVersion
                     ),
                     templateID: value.templateID, rendererVersion: rendererVersion,
-                    text: renderText(literal: literal(for: value.templateID), metrics: value.metricIDs,
-                                     allocations: value.allocationIDs, goals: value.goalIDs, input: input,
+                    text: renderText(templateID: value.templateID,
+                                     literal: literal(for: value.templateID), metrics: value.metricIDs,
+                                     allocations: value.allocationIDs, goals: value.goalIDs,
+                                     news: value.officialNewsItemIDs, input: input,
                                      labelSnapshot: labelSnapshot),
-                    metricIDs: value.metricIDs, allocationIDs: value.allocationIDs, goalIDs: value.goalIDs
+                    metricIDs: value.metricIDs, allocationIDs: value.allocationIDs,
+                    goalIDs: value.goalIDs, officialNewsItemIDs: value.officialNewsItemIDs
                 )
             }
             func statements(_ values: [AdvisorStatementCandidate],
@@ -109,7 +127,7 @@ public enum AdvisorTemplateRenderer {
                     templateID: value.templateID, rendererVersion: rendererVersion,
                     scenarioID: "stress:configured",
                     text: renderText(literal: literal(for: value.templateID), metrics: value.metricIDs,
-                                     allocations: [], goals: [], input: input,
+                                     allocations: [], goals: [], news: [], input: input,
                                      labelSnapshot: labelSnapshot),
                     metricIDs: value.metricIDs, allocationIDs: [], goalIDs: []
                 )
@@ -129,7 +147,7 @@ public enum AdvisorTemplateRenderer {
                     ),
                     templateID: value.templateID, rendererVersion: rendererVersion,
                     text: renderText(literal: literal(for: value.templateID), metrics: [],
-                                     allocations: value.allocationIDs, goals: [], input: input,
+                                     allocations: value.allocationIDs, goals: [], news: [], input: input,
                                      labelSnapshot: labelSnapshot),
                     proposalTaskID: value.proposalTaskID, metricIDs: [],
                     allocationIDs: value.allocationIDs, goalIDs: []
@@ -238,16 +256,49 @@ public enum AdvisorTemplateRenderer {
                 valid = facts?.allSatisfy { decimal($0).map { $0 >= 0 } ?? false } == true
             case .reviewTrigger, .reviewCondition:
                 valid = !value.metricIDs.isEmpty || !value.allocationIDs.isEmpty || !value.goalIDs.isEmpty
+            case .newsSourceFact:
+                valid = value.metricIDs.isEmpty && value.allocationIDs.isEmpty
+                    && value.goalIDs.isEmpty && value.officialNewsItemIDs.count == 1
+            case .newsAssetRelationship:
+                let facts = Dictionary(uniqueKeysWithValues: input.officialNewsFacts.map {
+                    ($0.newsItemID, $0)
+                })
+                valid = value.metricIDs.isEmpty && value.allocationIDs.isEmpty
+                    && value.goalIDs.isEmpty && value.officialNewsItemIDs.count == 1
+                    && value.officialNewsItemIDs.allSatisfy {
+                        facts[$0]?.relationships.isEmpty == false
+                    }
+            case .newsScenarioInference:
+                valid = value.officialNewsItemIDs.count == 1
+                    && (!value.metricIDs.isEmpty || !value.allocationIDs.isEmpty
+                        || !value.goalIDs.isEmpty)
             }
             guard valid else { throw AdvisorReportError.invalidCollection("template.semanticEvidence") }
         }
 
-        private static func renderText(literal: String, metrics: [String], allocations: [String],
-                                       goals: [String], input: AdvisorAnalysisInput,
+        private static func renderText(templateID: AdvisorStatementTemplateID? = nil,
+                                       literal: String, metrics: [String], allocations: [String],
+                                       goals: [String], news: [String], input: AdvisorAnalysisInput,
                                        labelSnapshot: AdvisorReportLabelSnapshot) throws -> String {
             let metricMap = Dictionary(uniqueKeysWithValues: input.metrics.map { ($0.id, $0) })
             let allocationMap = Dictionary(uniqueKeysWithValues: input.allocations.map { ($0.id, $0) })
             let goalMap = Dictionary(uniqueKeysWithValues: input.goals.map { ($0.id, $0) })
+            let newsMap = Dictionary(uniqueKeysWithValues: input.officialNewsFacts.map {
+                ($0.newsItemID, $0)
+            })
+            if templateID == .newsScenarioInference {
+                let newsFacts = try news.map { id -> String in
+                    guard let fact = newsMap[id] else {
+                        throw AdvisorReportError.unknownReference("officialNewsItemIDs")
+                    }
+                    return newsText(fact, templateID: templateID)
+                }
+                let financialSummary = "财务证据包含指标 \(metrics.count) 项、配置 \(allocations.count) 项、目标 \(goals.count) 项"
+                return try AdvisorReportValidation.displayText(
+                    "\(literal) 依据：\((newsFacts + [financialSummary]).joined(separator: "；"))。",
+                    field: "rendered.text"
+                )
+            }
             let facts = try metrics.map { id -> String in
                 guard let fact = metricMap[id] else { throw AdvisorReportError.unknownReference("metricIDs") }
                 return try metricText(
@@ -261,10 +312,63 @@ public enum AdvisorTemplateRenderer {
             } + goals.map { id -> String in
                 guard let fact = goalMap[id] else { throw AdvisorReportError.unknownReference("goalIDs") }
                 return try goalText(fact, currency: input.reportingCurrency)
+            } + news.map { id -> String in
+                guard let fact = newsMap[id] else {
+                    throw AdvisorReportError.unknownReference("officialNewsItemIDs")
+                }
+                return newsText(fact, templateID: templateID)
             }
             return try AdvisorReportValidation.displayText(
                 "\(literal) 依据：\(facts.joined(separator: "；"))。", field: "rendered.text"
             )
+        }
+
+        private static func newsText(
+            _ fact: AdvisorOfficialNewsFact,
+            templateID: AdvisorStatementTemplateID?
+        ) -> String {
+            let title = newsDisplayText(fact.title)
+            let sourceFact = fact.excerpt.map {
+                "来源事实「\(title)」：\(newsDisplayText($0))"
+            } ?? "来源事实「\(title)」"
+            let relationshipGroups = Dictionary(grouping: fact.relationships, by: \.kind)
+            let relationship = NewsRelationshipKind.allCases.compactMap { kind in
+                relationshipGroups[kind].map { "\(relationshipName(kind)) \($0.count) 项" }
+            }.joined(separator: "、")
+            switch templateID {
+            case .newsSourceFact:
+                return sourceFact
+            case .newsAssetRelationship:
+                return "资讯「\(title)」的资产关系：\(relationship)"
+            case .newsScenarioInference:
+                return "来源事实「\(title)」；相关资产关系：\(relationship)"
+            default:
+                return sourceFact
+            }
+        }
+
+        private static func newsDisplayText(_ value: String) -> String {
+            value.unicodeScalars.map { scalar -> String in
+                CharacterSet.whitespacesAndNewlines.contains(scalar)
+                    || CharacterSet.controlCharacters.contains(scalar) ? " " : String(scalar)
+            }.joined().split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        }
+
+        private static func relationshipName(_ value: NewsRelationshipKind) -> String {
+            switch value {
+            case .directHolding: "直接持仓"
+            case .assetCategory: "资产类别"
+            case .currency: "币种"
+            case .macroTopic: "宏观主题"
+            }
+        }
+
+        private static func strengthName(_ value: NewsRelationshipStrength) -> String {
+            switch value {
+            case .contextual: "背景关联"
+            case .moderate: "中等关联"
+            case .strong: "强关联"
+            }
         }
 
         private static func metricText(
@@ -400,11 +504,19 @@ public enum AdvisorTemplateRenderer {
         static let versionOneOrderedLiterals =
             AdvisorStatementTemplateID.allCases.filter {
                 $0 != .accountFact && $0 != .accountDataGap
+                    && ![.newsSourceFact, .newsAssetRelationship, .newsScenarioInference].contains($0)
             }.map(literal)
             + AdvisorScenarioTemplateID.allCases.map(literal)
             + AdvisorPlanTemplateID.allCases.map(literal)
 
         static let versionTwoOrderedLiterals =
+            AdvisorStatementTemplateID.allCases.filter {
+                ![.newsSourceFact, .newsAssetRelationship, .newsScenarioInference].contains($0)
+            }.map(literal)
+            + AdvisorScenarioTemplateID.allCases.map(literal)
+            + AdvisorPlanTemplateID.allCases.map(literal)
+
+        static let versionThreeOrderedLiterals =
             AdvisorStatementTemplateID.allCases.map(literal)
             + AdvisorScenarioTemplateID.allCases.map(literal)
             + AdvisorPlanTemplateID.allCases.map(literal)
@@ -422,6 +534,9 @@ public enum AdvisorTemplateRenderer {
             case .goalSupport: "目标进度与当前资金安排保持一致。"
             case .dataQualitySupport: "数据质量足以支持本项判断。"
             case .accountFact: "匿名账户聚合证据提供了可复核的结构事实。"
+            case .newsSourceFact: "来源事实由本次输入内的官方资讯标题或摘要直接支持。"
+            case .newsAssetRelationship: "资产关系由 Prism 本地规则与匿名敞口确定。"
+            case .newsScenarioInference: "情景推断只表示一种可能性，不表示该影响已经发生。"
             case .liquidityCounterevidence: "流动性证据削弱了整体判断。"
             case .cashFlowCounterevidence: "现金流证据构成反向约束。"
             case .debtCounterevidence: "负债指标构成反向约束。"
@@ -464,5 +579,14 @@ private extension AdvisorReportCandidate {
     var usesAccountTemplates: Bool {
         support.contains { $0.templateID == .accountFact }
             || dataGaps.contains { $0.templateID == .accountDataGap }
+    }
+
+    var usesNewsTemplates: Bool {
+        let statements = [conclusion] + support + counterevidence + advantages + risks
+            + dataGaps + triggers + reviewConditions
+        return statements.contains {
+            [.newsSourceFact, .newsAssetRelationship, .newsScenarioInference]
+                .contains($0.templateID)
+        }
     }
 }

@@ -2,12 +2,16 @@ import Foundation
 
 enum OpenAIAdvisorCandidateSchema {
     static func make(for input: AdvisorAnalysisInput) throws -> [String: Any] {
-        guard input.officialNewsItemIDs.isEmpty else { throw AdvisorProviderError.invalidCandidate }
+        guard input.officialNewsItemIDs.isEmpty || !input.officialNewsFacts.isEmpty else {
+            throw AdvisorProviderError.invalidCandidate
+        }
         let metricIDs = input.metrics.map(\.id)
         let allocationIDs = input.allocations.map(\.id)
         let goalIDs = input.goals.map(\.id)
         let proposalIDs = input.proposal?.tasks.map(\.id) ?? []
+        let newsIDs = input.officialNewsItemIDs
         let totalValues = metricIDs.count + allocationIDs.count + goalIDs.count + proposalIDs.count
+            + newsIDs.count
             + AdvisorStatementTemplateID.allCases.count + AdvisorScenarioTemplateID.allCases.count
             + AdvisorPlanTemplateID.allCases.count + AdvisorScenarioKind.allCases.count
         guard totalValues < 1_000,
@@ -19,24 +23,28 @@ enum OpenAIAdvisorCandidateSchema {
             "metricIDs": idArray(metricIDs, maximum: 20),
             "allocationIDs": idArray(allocationIDs, maximum: 10),
             "goalIDs": idArray(goalIDs, maximum: 20),
+            "officialNewsItemIDs": idArray(newsIDs, maximum: 1),
+            "emptyOfficialNewsItemIDs": idArray([], maximum: 0),
             "proposalTaskID": proposalIDs.isEmpty ? ["type":"string", "maxLength":0] : stringEnum(proposalIDs),
-            "conclusion": statement(templates: [.overallBalance, .overallResilience, .overallAttention, .overallDataLimitation]),
-            "support": statement(templates: [.liquiditySupport, .cashFlowSupport, .debtSupport, .diversificationSupport, .goalSupport, .dataQualitySupport, .accountFact]),
-            "counterevidence": statement(templates: [.liquidityCounterevidence, .cashFlowCounterevidence, .debtCounterevidence, .diversificationCounterevidence, .goalCounterevidence, .dataQualityCounterevidence]),
-            "advantage": statement(templates: [.portfolioAdvantage]),
-            "risk": statement(templates: [.portfolioRisk]),
+            "conclusion": statement(templates: [.overallBalance, .overallResilience, .overallAttention, .overallDataLimitation], newsReference: "emptyOfficialNewsItemIDs"),
+            "support": statement(templates: [.liquiditySupport, .cashFlowSupport, .debtSupport, .diversificationSupport, .goalSupport, .dataQualitySupport, .accountFact] + (newsIDs.isEmpty ? [] : [.newsSourceFact, .newsAssetRelationship]), newsReference: newsIDs.isEmpty ? "emptyOfficialNewsItemIDs" : "officialNewsItemIDs"),
+            "counterevidence": statement(templates: [.liquidityCounterevidence, .cashFlowCounterevidence, .debtCounterevidence, .diversificationCounterevidence, .goalCounterevidence, .dataQualityCounterevidence] + (newsIDs.isEmpty ? [] : [.newsSourceFact, .newsAssetRelationship]), newsReference: newsIDs.isEmpty ? "emptyOfficialNewsItemIDs" : "officialNewsItemIDs"),
+            "advantage": statement(templates: [.portfolioAdvantage] + (newsIDs.isEmpty ? [] : [.newsScenarioInference]), newsReference: newsIDs.isEmpty ? "emptyOfficialNewsItemIDs" : "officialNewsItemIDs"),
+            "risk": statement(templates: [.portfolioRisk] + (newsIDs.isEmpty ? [] : [.newsScenarioInference]), newsReference: newsIDs.isEmpty ? "emptyOfficialNewsItemIDs" : "officialNewsItemIDs"),
             "dataGap": statement(templates: [.dataGap, .accountDataGap]),
             "trigger": statement(templates: [.reviewTrigger]),
             "reviewCondition": statement(templates: [.reviewCondition]),
             "scenario": object([
                 "templateID": stringEnum(AdvisorScenarioTemplateID.allCases.map(\.rawValue)),
                 "scenarioKind": stringEnum(AdvisorScenarioKind.allCases.map(\.rawValue)),
-                "metricIDs": ref("metricIDs"), "allocationIDs": ref("allocationIDs"), "goalIDs": ref("goalIDs")
+                "metricIDs": ref("metricIDs"), "allocationIDs": ref("allocationIDs"), "goalIDs": ref("goalIDs"),
+                "officialNewsItemIDs": ref("emptyOfficialNewsItemIDs")
             ]),
             "plan": object([
                 "templateID": stringEnum(AdvisorPlanTemplateID.allCases.map(\.rawValue)),
                 "proposalTaskID": ref("proposalTaskID"),
-                "metricIDs": ref("metricIDs"), "allocationIDs": ref("allocationIDs"), "goalIDs": ref("goalIDs")
+                "metricIDs": ref("metricIDs"), "allocationIDs": ref("allocationIDs"), "goalIDs": ref("goalIDs"),
+                "officialNewsItemIDs": ref("emptyOfficialNewsItemIDs")
             ])
         ]
         return object([
@@ -55,8 +63,17 @@ enum OpenAIAdvisorCandidateSchema {
         ], extras: ["$defs": defs])
     }
 
-    private static func statement(templates: [AdvisorStatementTemplateID]) -> [String: Any] {
-        object(["templateID":stringEnum(templates.map(\.rawValue)), "metricIDs":ref("metricIDs"), "allocationIDs":ref("allocationIDs"), "goalIDs":ref("goalIDs")])
+    private static func statement(
+        templates: [AdvisorStatementTemplateID],
+        newsReference: String = "emptyOfficialNewsItemIDs"
+    ) -> [String: Any] {
+        object([
+            "templateID": stringEnum(templates.map(\.rawValue)),
+            "metricIDs": ref("metricIDs"),
+            "allocationIDs": ref("allocationIDs"),
+            "goalIDs": ref("goalIDs"),
+            "officialNewsItemIDs": ref(newsReference),
+        ])
     }
     private static func idArray(_ values: [String], maximum: Int) -> [String: Any] {
         guard !values.isEmpty else { return array(["type":"string", "maxLength":0], maximum: 0) }

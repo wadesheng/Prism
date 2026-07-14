@@ -211,6 +211,33 @@ struct AdvisorAnalysisInputTests {
         #expect(object["proposal"] is NSNull)
     }
 
+    @Test("Cloud news uses the version-two minimal fact contract")
+    func cloudNewsWireContract() throws {
+        let fact = try AdvisorTestSupport.newsFact()
+        let input = try AdvisorTestSupport.input(
+            officialNewsItemIDs: [],
+            officialNewsFacts: [fact]
+        )
+        let object = try jsonObject(input)
+        let facts = try #require(object["officialNewsFacts"] as? [[String: Any]])
+        let encodedFact = try #require(facts.first)
+
+        #expect(input.schemaVersion == 2)
+        #expect(input.officialNewsItemIDs == [fact.newsItemID])
+        #expect(input.officialNewsFacts == [fact])
+        #expect(input.sentFieldNames == AdvisorAnalysisInput.versionTwoSentFieldNames)
+        #expect(Set(object.keys) == Set(input.sentFieldNames))
+        #expect(Set(encodedFact.keys) == [
+            "newsItemID", "title", "excerpt", "sourceID", "publishedAt", "relationships",
+        ])
+        for forbidden in [
+            "originalURL", "canonicalURL", "authors", "sourceName", "licenseID",
+            "attributionText", "termsURL", "retrievedAt", "updatedAt",
+        ] {
+            #expect(encodedFact[forbidden] == nil)
+        }
+    }
+
     @Test("Builder digest is stable and changes with approved canonical evidence")
     func digestDeterminism() throws {
         let first = try AdvisorTestSupport.input()

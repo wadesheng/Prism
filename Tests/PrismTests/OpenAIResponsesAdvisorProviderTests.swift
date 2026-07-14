@@ -12,7 +12,7 @@ struct OpenAIResponsesAdvisorProviderTests {
         let result = try await provider.generateCandidate(for: input)
         #expect(result.requestModelID == "gpt-5.6-terra")
         #expect(result.responseModelID == "gpt-5.6-terra")
-        #expect(result.promptVersion == 2)
+        #expect(result.promptVersion == 3)
         let requests = await client.requests
         #expect(requests.count == 1)
         #expect(requests[0].timeout == 90)
@@ -162,13 +162,31 @@ struct OpenAIResponsesAdvisorProviderTests {
         }
     }
 
-    @Test("news preflight performs no credential read or network")
-    func noNetworkPreflight() async throws {
+    @Test("bounded news facts reach the provider while ID-only news fails before credentials")
+    func newsInputPreflight() async throws {
+        let newsInput = try AdvisorTestSupport.input(
+            officialNewsItemIDs: [],
+            officialNewsFacts: [AdvisorTestSupport.newsFact()]
+        )
+        let successClient = RecordingAdvisorHTTPClient(response: HTTPResponse(
+            statusCode: 200,
+            headers: jsonHeaders,
+            body: responseBody(candidate: candidateJSON(newsInput))
+        ))
+        let provider = OpenAIResponsesAdvisorProvider(
+            credentials: FixedCredential("secret"),
+            httpClient: successClient
+        )
+        _ = try await provider.generateCandidate(for: newsInput)
+        #expect(await successClient.requests.count == 1)
+
         let input = try AdvisorTestSupport.input(officialNewsItemIDs: [AdvisorTestSupport.newsA])
         let credentials = CountingCredential()
         let client = RecordingAdvisorHTTPClient(response: HTTPResponse(statusCode: 500, headers: [:], body: Data()))
-        let provider = OpenAIResponsesAdvisorProvider(credentials: credentials, httpClient: client)
-        await #expect(throws: AdvisorProviderError.invalidCandidate) { try await provider.generateCandidate(for: input) }
+        let rejectingProvider = OpenAIResponsesAdvisorProvider(credentials: credentials, httpClient: client)
+        await #expect(throws: AdvisorProviderError.invalidCandidate) {
+            try await rejectingProvider.generateCandidate(for: input)
+        }
         #expect(credentials.readCount == 0)
         #expect(await client.requests.isEmpty)
     }

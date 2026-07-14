@@ -19,7 +19,8 @@ public struct AdvisorCitedStatement: Encodable, Equatable, Sendable, Identifiabl
 
     init(authorization: AdvisorRenderedComponentAuthorization, id: String,
          templateID: AdvisorStatementTemplateID, rendererVersion: Int,
-         text: String, metricIDs: [String], allocationIDs: [String], goalIDs: [String]) throws {
+         text: String, metricIDs: [String], allocationIDs: [String], goalIDs: [String],
+         officialNewsItemIDs: [String] = []) throws {
         self.id = try AdvisorReportValidation.stableID(id, field: "statement.id")
         self.templateID = templateID
         guard AdvisorTemplateRenderer.supportedVersions.contains(rendererVersion) else {
@@ -27,9 +28,12 @@ public struct AdvisorCitedStatement: Encodable, Equatable, Sendable, Identifiabl
         }
         self.rendererVersion = rendererVersion
         self.text = try AdvisorReportValidation.displayText(text, field: "statement.text")
-        try AdvisorReportValidation.validateCitations(metricIDs, allocationIDs, goalIDs, field: "statement")
+        try AdvisorReportValidation.validateCitations(
+            metricIDs, allocationIDs, goalIDs, officialNewsItemIDs,
+            field: "statement"
+        )
         self.metricIDs = metricIDs; self.allocationIDs = allocationIDs; self.goalIDs = goalIDs
-        officialNewsItemIDs = []
+        self.officialNewsItemIDs = officialNewsItemIDs
     }
 }
 
@@ -140,6 +144,17 @@ enum AdvisorReportValidation {
         let c = try decoder.container(keyedBy: AdvisorReportDynamicCodingKey.self)
         guard Set(c.allKeys.map(\.stringValue)) == Set(keys) else { throw AdvisorReportError.invalidField("\(field).codingKeys") }
     }
+    static func requireKnownKeySets(
+        _ decoder: Decoder,
+        keySets: [[String]],
+        field: String
+    ) throws {
+        let c = try decoder.container(keyedBy: AdvisorReportDynamicCodingKey.self)
+        let actual = Set(c.allKeys.map(\.stringValue))
+        guard keySets.contains(where: { Set($0) == actual }) else {
+            throw AdvisorReportError.invalidField("\(field).codingKeys")
+        }
+    }
     static func decodeBoundedArray<E: Decodable, K: CodingKey>(from c: KeyedDecodingContainer<K>, forKey key: K, limit: Int, field: String) throws -> [E] {
         var u = try c.nestedUnkeyedContainer(forKey: key); var result: [E] = []
         while !u.isAtEnd { guard result.count < limit else { throw AdvisorReportError.invalidCollection(field) }; result.append(try u.decode(E.self)) }
@@ -156,10 +171,16 @@ enum AdvisorReportValidation {
     static func isSHA256(_ v: String) -> Bool { v.utf8.count == 64 && v.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } }
     static func isProposalTaskID(_ v: String) -> Bool { let p = v.split(separator: ":", omittingEmptySubsequences: false); return isStableID(v) && p.count == 3 && p[0] == "proposal" && isSHA256(String(p[1])) && AssetCategory(rawValue: String(p[2])) != nil }
     static func isAllocationID(_ v: String) -> Bool { let p = v.split(separator: ":", omittingEmptySubsequences: false); return p.count == 2 && p[0] == "allocation" && AssetCategory(rawValue: String(p[1])) != nil }
-    static func validateCitations(_ m: [String], _ a: [String], _ g: [String], field: String) throws {
-        guard !m.isEmpty || !a.isEmpty || !g.isEmpty, m.count <= 20, a.count <= 10, g.count <= 20,
+    static func validateCitations(
+        _ m: [String], _ a: [String], _ g: [String], _ n: [String] = [],
+        field: String
+    ) throws {
+        guard !m.isEmpty || !a.isEmpty || !g.isEmpty || !n.isEmpty,
+              m.count <= 20, a.count <= 10, g.count <= 20, n.count <= 20,
               m == m.sorted(), a == a.sorted(), g == g.sorted(), Set(m).count == m.count,
-              Set(a).count == a.count, Set(g).count == g.count else { throw AdvisorReportError.invalidCollection("\(field).citations") }
+              n == n.sorted(), Set(a).count == a.count, Set(g).count == g.count,
+              Set(n).count == n.count, n.allSatisfy(isSHA256)
+        else { throw AdvisorReportError.invalidCollection("\(field).citations") }
     }
 }
 

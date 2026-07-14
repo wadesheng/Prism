@@ -58,6 +58,82 @@ struct AdvisorAnalysisServiceTests {
         #expect(try await service.restoreLatest() == .current(report))
     }
 
+    @Test("Manual preview and generation reuse eligible news while loader failure stays finance-only")
+    @MainActor
+    func jointNewsAndFinanceFallback() async throws {
+        let ledger = try PreviewData.sampleSnapshot()
+        let fact = try AdvisorTestSupport.newsFact()
+        let evidence = try AdvisorReportNewsEvidenceSnapshot(
+            cloudFact: fact,
+            sourceName: "Example Authority",
+            originalURL: URL(string: "https://example.gov/releases/1")!,
+            attributionText: "Source: Example Authority",
+            licenseID: "EXAMPLE-OFFICIAL"
+        )
+        let coverage = AdvisorNewsCoverage(
+            status: .included,
+            briefItemCount: 1,
+            selectedCount: 1,
+            permissionExcludedCount: 0,
+            byteBudgetExcludedCount: 0,
+            failedSourceCount: 0
+        )
+        let loader = AdvisorServiceNewsLoader(result: .success(AdvisorNewsSelection(
+            cloudFacts: [fact],
+            localEvidence: [evidence],
+            coverage: coverage
+        )))
+        let provider = RecordingAdvisorProvider(candidateMode: .newsCitation)
+        let repository = AdvisorServiceRepository()
+        let service = makeService(
+            ledger: { ledger },
+            provider: provider,
+            repository: repository,
+            newsEvidenceLoader: loader
+        )
+
+        #expect(try await service.preview() == AdvisorAnalysisPreview(
+            newsItemCount: 1,
+            newsCoverage: coverage
+        ))
+        let report = try await service.generate()
+        let inputs = await provider.inputs
+        #expect(inputs.count == 1)
+        #expect(inputs[0].officialNewsFacts == [fact])
+        #expect(report.newsEvidence == [evidence])
+        #expect(report.newsCoverage == coverage)
+        #expect(await repository.saveCount == 1)
+        #expect(try await service.restoreLatest() == .current(report))
+        #expect(await loader.loadCount == 2)
+
+        let uncitedRepository = AdvisorServiceRepository()
+        let uncitedService = makeService(
+            ledger: { ledger },
+            provider: RecordingAdvisorProvider(),
+            repository: uncitedRepository,
+            newsEvidenceLoader: loader
+        )
+        let uncitedReport = try await uncitedService.generate()
+        #expect(uncitedReport.catalog.officialNewsItemIDs == [fact.newsItemID])
+        #expect(uncitedReport.newsEvidence.isEmpty)
+        #expect(try await uncitedService.restoreLatest() == .current(uncitedReport))
+
+        let failing = AdvisorServiceNewsLoader(result: .failure(.unavailable))
+        let financeProvider = RecordingAdvisorProvider()
+        let financeRepository = AdvisorServiceRepository()
+        let financeService = makeService(
+            ledger: { ledger },
+            provider: financeProvider,
+            repository: financeRepository,
+            newsEvidenceLoader: failing
+        )
+        let financeReport = try await financeService.generate()
+        #expect(await financeProvider.inputs.first?.officialNewsFacts.isEmpty == true)
+        #expect(financeReport.newsEvidence.isEmpty)
+        #expect(financeReport.newsCoverage.status == .unavailable)
+        #expect(await financeRepository.saveCount == 1)
+    }
+
     @Test("Concurrent requests share one retained task and one provider call")
     @MainActor
     func singleFlight() async throws {
@@ -481,12 +557,14 @@ struct AdvisorAnalysisServiceTests {
     private func makeService(
         ledger: @escaping @MainActor @Sendable () -> LedgerSnapshot?,
         provider: RecordingAdvisorProvider,
-        repository: AdvisorServiceRepository
+        repository: AdvisorServiceRepository,
+        newsEvidenceLoader: any AdvisorNewsEvidenceLoading = FinanceOnlyAdvisorNewsEvidenceLoader()
     ) -> AdvisorAnalysisService {
         AdvisorAnalysisService(
             provider: provider,
             repository: repository,
             currentLedger: ledger,
+            newsEvidenceLoader: newsEvidenceLoader,
             clock: AdvisorServiceClock(generatedAt),
             timeZone: .gmt
         )
@@ -603,7 +681,7 @@ private final class AdvisorSuspendingLedgerReader {
 }
 
 private actor RecordingAdvisorProvider: AdvisorCandidateProviding {
-    enum CandidateMode { case valid, unknownReference, accountEvidence }
+    enum CandidateMode { case valid, unknownReference, accountEvidence, newsCitation }
     private(set) var inputs: [AdvisorAnalysisInput] = []
     private var continuation: CheckedContinuation<Void, Never>?
     private let suspended: Bool
@@ -654,13 +732,27 @@ private actor RecordingAdvisorProvider: AdvisorCandidateProviding {
             metricID = input.metrics.first {
                 $0.id.hasPrefix("account.maximum.evidence:")
             }?.id ?? "missing.account.evidence"
+        case .newsCitation:
+            metricID = "balance.netWorth"
         }
-        let support: [[String: Any]] = candidateMode == .accountEvidence
-            ? [["templateID": "accountFact", "metricIDs": [metricID], "allocationIDs": [], "goalIDs": []]]
-            : []
+        let support: [[String: Any]]
+        switch candidateMode {
+        case .accountEvidence:
+            support = [["templateID": "accountFact", "metricIDs": [metricID], "allocationIDs": [], "goalIDs": []]]
+        case .newsCitation:
+            support = [[
+                "templateID": "newsSourceFact",
+                "metricIDs": [],
+                "allocationIDs": [],
+                "goalIDs": [],
+                "officialNewsItemIDs": input.officialNewsItemIDs,
+            ]]
+        default:
+            support = []
+        }
         let object: [String: Any] = [
             "schemaVersion": 1,
-            "conclusion": ["templateID": "overallBalance", "metricIDs": [candidateMode == .accountEvidence ? "balance.netWorth" : metricID], "allocationIDs": [], "goalIDs": []],
+            "conclusion": ["templateID": "overallBalance", "metricIDs": [candidateMode == .accountEvidence ? "balance.netWorth" : metricID], "allocationIDs": [], "goalIDs": [], "officialNewsItemIDs": []],
             "support": support, "counterevidence": [], "advantages": [], "risks": [], "dataGaps": [],
             "scenarios": [], "plans": [], "triggers": [], "reviewConditions": [], "confidence": 0.1
         ]
@@ -689,6 +781,28 @@ private actor RecordingAdvisorProvider: AdvisorCandidateProviding {
     func resume() {
         continuation?.resume()
         continuation = nil
+    }
+}
+
+private actor AdvisorServiceNewsLoader: AdvisorNewsEvidenceLoading {
+    enum Failure: Error { case unavailable }
+    let result: Result<AdvisorNewsSelection, Failure>
+    private(set) var loadCount = 0
+
+    init(result: Result<AdvisorNewsSelection, Failure>) {
+        self.result = result
+    }
+
+    func selection(
+        for ledger: LedgerSnapshot,
+        generatedAt: Date,
+        timeZone: TimeZone
+    ) async throws -> AdvisorNewsSelection {
+        _ = ledger
+        _ = generatedAt
+        _ = timeZone
+        loadCount += 1
+        return try result.get()
     }
 }
 

@@ -294,8 +294,9 @@ enum AppBootstrap {
         httpClient: any HTTPClient = URLSessionHTTPClient(redirectPolicy: .rejectAll),
         keyProvider: (any AdvisorReportKeyProvider)? = nil,
         epochAnchor: (any AdvisorReportEpochAnchor)? = nil,
+        newsEvidenceLoader: (any AdvisorNewsEvidenceLoading)? = nil,
         clock: any AppClock = SystemAppClock(),
-        timeZone: TimeZone = .current
+        timeZone: TimeZone = TimeZone(identifier: "Asia/Shanghai")!
     ) async throws -> AdvisorRuntime {
         let storageRoot = storageRootURL(applicationSupportURL: applicationSupportURL)
         let reportURL = advisorReportURL(applicationSupportURL: applicationSupportURL)
@@ -315,10 +316,23 @@ enum AppBootstrap {
             credentials: credentials,
             httpClient: httpClient
         )
+        let resolvedNewsEvidenceLoader: any AdvisorNewsEvidenceLoading
+        if let newsEvidenceLoader {
+            resolvedNewsEvidenceLoader = newsEvidenceLoader
+        } else if let intelligenceRuntime = try? await makeIntelligenceRuntime(
+            applicationSupportURL: applicationSupportURL
+        ) {
+            resolvedNewsEvidenceLoader = RepositoryAdvisorNewsEvidenceLoader(
+                repository: intelligenceRuntime.repository
+            )
+        } else {
+            resolvedNewsEvidenceLoader = FinanceOnlyAdvisorNewsEvidenceLoader()
+        }
         let service = AdvisorAnalysisService(
             provider: provider,
             repository: repository,
             currentLedger: { @MainActor [weak store] in store?.snapshot },
+            newsEvidenceLoader: resolvedNewsEvidenceLoader,
             clock: clock,
             timeZone: timeZone
         )

@@ -421,7 +421,7 @@ enum AdvisorAnalysisInputDisclosure {
     static let valueDisclosure =
         "发送这些字段对应的脱敏数值、日期、布尔值和枚举状态，包括匿名 Account 数量、聚合占比、聚合金额、覆盖度与不透明证据 ID；不是只发送项目数量。"
     static let releaseBoundaryDisclosure =
-        "首版 officialNewsItemIDs 固定为空，不联合资讯生成分析。"
+        "如当天 Daily Brief 含有经过三重许可复核的官方资讯，最多发送 20 条、合计 24 KiB 的最小资讯事实；URL、作者、来源自由文本名称、许可文本和抓取元数据始终留在本地。"
 
     static let metricIDs: Set<String> = Set([
         "balance.totalAssets", "balance.totalLiabilities", "balance.netWorth",
@@ -550,10 +550,18 @@ enum AdvisorAnalysisInputDisclosure {
             ]
         ),
         AdvisorAnalysisInputDisclosureGroup(
-            title: "数据缺口、资讯空占位与置信上限",
+            title: "数据缺口、最小资讯事实与置信上限",
             fieldPaths: [
                 "dataGapIDs", "dataGapIDs[]", "officialNewsItemIDs",
-                "officialNewsItemIDs[]", "maximumAllowedConfidence",
+                "officialNewsItemIDs[]", "officialNewsFacts", "officialNewsFacts[]",
+                "officialNewsFacts[].newsItemID", "officialNewsFacts[].title",
+                "officialNewsFacts[].excerpt", "officialNewsFacts[].sourceID",
+                "officialNewsFacts[].publishedAt", "officialNewsFacts[].relationships",
+                "officialNewsFacts[].relationships[]",
+                "officialNewsFacts[].relationships[].kind",
+                "officialNewsFacts[].relationships[].strength",
+                "officialNewsFacts[].relationships[].anonymousExposureID",
+                "maximumAllowedConfidence",
             ]
         ),
     ]
@@ -562,7 +570,7 @@ enum AdvisorAnalysisInputDisclosure {
 }
 
 public struct AdvisorAnalysisInput: Encodable, Equatable, Sendable {
-    public static let currentSchemaVersion = 1
+    public static let currentSchemaVersion = 2
     public static let versionOneSentFieldNames = [
         "allocations",
         "canonicalDigest",
@@ -573,6 +581,22 @@ public struct AdvisorAnalysisInput: Encodable, Equatable, Sendable {
         "maximumAllowedConfidence",
         "metrics",
         "officialNewsItemIDs",
+        "proposal",
+        "reportingCurrency",
+        "schemaVersion",
+        "sentFieldNames",
+        "sourceLedgerRevision"
+    ]
+    public static let versionTwoSentFieldNames = [
+        "allocations",
+        "canonicalDigest",
+        "dataGapIDs",
+        "formulaVersion",
+        "generatedAt",
+        "goals",
+        "maximumAllowedConfidence",
+        "metrics",
+        "officialNewsFacts",
         "proposal",
         "reportingCurrency",
         "schemaVersion",
@@ -591,6 +615,7 @@ public struct AdvisorAnalysisInput: Encodable, Equatable, Sendable {
     public let dataGapIDs: [String]
     public let proposal: AdvisorProposalReference?
     public let officialNewsItemIDs: [String]
+    public let officialNewsFacts: [AdvisorOfficialNewsFact]
     public let maximumAllowedConfidence: Double
     public let sentFieldNames: [String]
     public let canonicalDigest: String
@@ -607,11 +632,12 @@ public struct AdvisorAnalysisInput: Encodable, Equatable, Sendable {
         dataGapIDs: [String],
         proposal: AdvisorProposalReference?,
         officialNewsItemIDs: [String],
+        officialNewsFacts: [AdvisorOfficialNewsFact],
         maximumAllowedConfidence: Double
     ) throws {
         _ = authorization
         try self.init(
-            schemaVersion: Self.currentSchemaVersion,
+            schemaVersion: officialNewsFacts.isEmpty ? 1 : Self.currentSchemaVersion,
             sourceLedgerRevision: sourceLedgerRevision,
             formulaVersion: formulaVersion,
             reportingCurrency: reportingCurrency,
@@ -622,8 +648,10 @@ public struct AdvisorAnalysisInput: Encodable, Equatable, Sendable {
             dataGapIDs: dataGapIDs,
             proposal: proposal,
             officialNewsItemIDs: officialNewsItemIDs,
+            officialNewsFacts: officialNewsFacts,
             maximumAllowedConfidence: maximumAllowedConfidence,
-            sentFieldNames: Self.versionOneSentFieldNames,
+            sentFieldNames: officialNewsFacts.isEmpty
+                ? Self.versionOneSentFieldNames : Self.versionTwoSentFieldNames,
             suppliedDigest: nil,
             requireCanonicalOrder: false
         )
@@ -641,12 +669,13 @@ public struct AdvisorAnalysisInput: Encodable, Equatable, Sendable {
         dataGapIDs: [String],
         proposal: AdvisorProposalReference?,
         officialNewsItemIDs: [String],
+        officialNewsFacts: [AdvisorOfficialNewsFact],
         maximumAllowedConfidence: Double,
         sentFieldNames: [String],
         suppliedDigest: String?,
         requireCanonicalOrder: Bool
     ) throws {
-        guard schemaVersion == Self.currentSchemaVersion else {
+        guard schemaVersion == 1 || schemaVersion == Self.currentSchemaVersion else {
             throw AdvisorInputError.unsupportedSchemaVersion(schemaVersion)
         }
         guard sourceLedgerRevision >= 0 else {
@@ -672,7 +701,7 @@ public struct AdvisorAnalysisInput: Encodable, Equatable, Sendable {
         guard dataGapIDs.count <= 100 else {
             throw AdvisorInputError.invalidCollection("dataGapIDs")
         }
-        guard officialNewsItemIDs.count <= 20 else {
+        guard officialNewsItemIDs.count <= 20, officialNewsFacts.count <= 20 else {
             throw AdvisorInputError.invalidCollection("officialNewsItemIDs")
         }
         guard dataGapIDs.allSatisfy({ AdvisorInputValidation.isStableID($0) }) else {
@@ -680,6 +709,27 @@ public struct AdvisorAnalysisInput: Encodable, Equatable, Sendable {
         }
         guard officialNewsItemIDs.allSatisfy(AdvisorInputValidation.isSHA256) else {
             throw AdvisorInputError.invalidField("officialNewsItemIDs")
+        }
+        let factIDs = officialNewsFacts.map(\.newsItemID)
+        guard Set(factIDs).count == factIDs.count else {
+            throw AdvisorInputError.invalidCollection("officialNewsFacts")
+        }
+        if schemaVersion == 1 {
+            guard officialNewsFacts.isEmpty else {
+                throw AdvisorInputError.invalidCollection("officialNewsFacts")
+            }
+        } else {
+            guard !officialNewsFacts.isEmpty,
+                  officialNewsItemIDs.isEmpty || officialNewsItemIDs == factIDs else {
+                throw AdvisorInputError.invalidCollection("officialNewsItemIDs")
+            }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            encoder.dateEncodingStrategy = .millisecondsSince1970
+            guard try encoder.encode(officialNewsFacts).count
+                    <= AdvisorNewsEvidenceBuilder.maximumCloudNewsBytes else {
+                throw AdvisorInputError.invalidCollection("officialNewsFacts")
+            }
         }
         if let proposal {
             guard proposal.sourceLedgerRevision == sourceLedgerRevision else {
@@ -689,7 +739,9 @@ public struct AdvisorAnalysisInput: Encodable, Equatable, Sendable {
                 throw AdvisorInputError.invalidField("proposal.formulaVersion")
             }
         }
-        guard sentFieldNames == Self.versionOneSentFieldNames else {
+        let expectedSentFieldNames = schemaVersion == 1
+            ? Self.versionOneSentFieldNames : Self.versionTwoSentFieldNames
+        guard sentFieldNames == expectedSentFieldNames else {
             throw AdvisorInputError.derivedFieldMismatch("sentFieldNames")
         }
 
@@ -697,7 +749,8 @@ public struct AdvisorAnalysisInput: Encodable, Equatable, Sendable {
         let canonicalAllocations = allocations.sorted { $0.category.rawValue < $1.category.rawValue }
         let canonicalGoals = goals.sorted { $0.id < $1.id }
         let canonicalDataGapIDs = dataGapIDs.sorted()
-        let canonicalOfficialNewsItemIDs = officialNewsItemIDs.sorted()
+        let canonicalOfficialNewsItemIDs = schemaVersion == 1
+            ? officialNewsItemIDs.sorted() : factIDs
         guard Set(metrics.map(\.id)).count == metrics.count else {
             throw AdvisorInputError.invalidCollection("metrics")
         }
@@ -742,8 +795,9 @@ public struct AdvisorAnalysisInput: Encodable, Equatable, Sendable {
         self.dataGapIDs = canonicalDataGapIDs
         self.proposal = proposal
         self.officialNewsItemIDs = canonicalOfficialNewsItemIDs
+        self.officialNewsFacts = officialNewsFacts
         self.maximumAllowedConfidence = maximumAllowedConfidence
-        self.sentFieldNames = Self.versionOneSentFieldNames
+        self.sentFieldNames = expectedSentFieldNames
         self.canonicalDigest = try Self.digest(CanonicalPayload(
             schemaVersion: schemaVersion,
             sourceLedgerRevision: sourceLedgerRevision,
@@ -756,8 +810,9 @@ public struct AdvisorAnalysisInput: Encodable, Equatable, Sendable {
             dataGapIDs: canonicalDataGapIDs,
             proposal: proposal,
             officialNewsItemIDs: canonicalOfficialNewsItemIDs,
+            officialNewsFacts: schemaVersion == 1 ? nil : officialNewsFacts,
             maximumAllowedConfidence: maximumAllowedConfidence,
-            sentFieldNames: Self.versionOneSentFieldNames
+            sentFieldNames: expectedSentFieldNames
         ))
         if let suppliedDigest, suppliedDigest != canonicalDigest {
             throw AdvisorInputError.derivedFieldMismatch("canonicalDigest")
@@ -776,6 +831,7 @@ public struct AdvisorAnalysisInput: Encodable, Equatable, Sendable {
         let dataGapIDs: [String]
         let proposal: AdvisorProposalReference?
         let officialNewsItemIDs: [String]
+        let officialNewsFacts: [AdvisorOfficialNewsFact]?
         let maximumAllowedConfidence: Double
         let sentFieldNames: [String]
 
@@ -791,6 +847,7 @@ public struct AdvisorAnalysisInput: Encodable, Equatable, Sendable {
             case dataGapIDs
             case proposal
             case officialNewsItemIDs
+            case officialNewsFacts
             case maximumAllowedConfidence
             case sentFieldNames
         }
@@ -807,7 +864,11 @@ public struct AdvisorAnalysisInput: Encodable, Equatable, Sendable {
             try container.encode(goals, forKey: .goals)
             try container.encode(dataGapIDs, forKey: .dataGapIDs)
             try container.encode(proposal, forKey: .proposal)
-            try container.encode(officialNewsItemIDs, forKey: .officialNewsItemIDs)
+            if let officialNewsFacts {
+                try container.encode(officialNewsFacts, forKey: .officialNewsFacts)
+            } else {
+                try container.encode(officialNewsItemIDs, forKey: .officialNewsItemIDs)
+            }
             try container.encode(maximumAllowedConfidence, forKey: .maximumAllowedConfidence)
             try container.encode(sentFieldNames, forKey: .sentFieldNames)
         }
@@ -819,6 +880,30 @@ public struct AdvisorAnalysisInput: Encodable, Equatable, Sendable {
         encoder.dateEncodingStrategy = .millisecondsSince1970
         let data = try encoder.encode(payload)
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func replacingOfficialNewsFacts(
+        _ facts: [AdvisorOfficialNewsFact]
+    ) throws -> AdvisorAnalysisInput {
+        try AdvisorAnalysisInput(
+            schemaVersion: facts.isEmpty ? 1 : Self.currentSchemaVersion,
+            sourceLedgerRevision: sourceLedgerRevision,
+            formulaVersion: formulaVersion,
+            reportingCurrency: reportingCurrency,
+            generatedAt: generatedAt,
+            metrics: metrics,
+            allocations: allocations,
+            goals: goals,
+            dataGapIDs: dataGapIDs,
+            proposal: proposal,
+            officialNewsItemIDs: [],
+            officialNewsFacts: facts,
+            maximumAllowedConfidence: maximumAllowedConfidence,
+            sentFieldNames: facts.isEmpty
+                ? Self.versionOneSentFieldNames : Self.versionTwoSentFieldNames,
+            suppliedDigest: nil,
+            requireCanonicalOrder: false
+        )
     }
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
@@ -833,6 +918,7 @@ public struct AdvisorAnalysisInput: Encodable, Equatable, Sendable {
         case dataGapIDs
         case proposal
         case officialNewsItemIDs
+        case officialNewsFacts
         case maximumAllowedConfidence
         case sentFieldNames
         case canonicalDigest
@@ -850,7 +936,11 @@ public struct AdvisorAnalysisInput: Encodable, Equatable, Sendable {
         try container.encode(goals, forKey: .goals)
         try container.encode(dataGapIDs, forKey: .dataGapIDs)
         try container.encode(proposal, forKey: .proposal)
-        try container.encode(officialNewsItemIDs, forKey: .officialNewsItemIDs)
+        if schemaVersion == 1 {
+            try container.encode(officialNewsItemIDs, forKey: .officialNewsItemIDs)
+        } else {
+            try container.encode(officialNewsFacts, forKey: .officialNewsFacts)
+        }
         try container.encode(maximumAllowedConfidence, forKey: .maximumAllowedConfidence)
         try container.encode(sentFieldNames, forKey: .sentFieldNames)
         try container.encode(canonicalDigest, forKey: .canonicalDigest)

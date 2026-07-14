@@ -40,6 +40,7 @@ struct OfficialNewsSourcesTests {
         #expect(hkma.permittedUse == .personalOnly)
         #expect(!hkma.isEnabled)
         #expect(hkma.licenseID == "HKMA-WEBSITE-CONSENT-REQUIRED")
+        #expect(OfficialNewsSources.all.allSatisfy { !$0.cloudPermissions.isEligible })
     }
 
     @Test("Reviewed machine-readable endpoints are pinned exactly")
@@ -71,7 +72,8 @@ struct OfficialNewsSourcesTests {
             try copy(reviewed, permittedUse: .personalOnly),
             try copy(reviewed, attributionText: "Changed attribution"),
             try copy(reviewed, minimumRefreshSeconds: reviewed.minimumRefreshSeconds + 1),
-            try copy(reviewed, maximumEntriesPerResponse: reviewed.maximumEntriesPerResponse - 1)
+            try copy(reviewed, maximumEntriesPerResponse: reviewed.maximumEntriesPerResponse - 1),
+            try copy(reviewed, cloudPermissions: .eligible)
         ]
 
         for mutation in mutations {
@@ -93,7 +95,8 @@ struct OfficialNewsSourcesTests {
         attributionText: String? = nil,
         minimumRefreshSeconds: Int? = nil,
         maximumEntriesPerResponse: Int? = nil,
-        isEnabled: Bool? = nil
+        isEnabled: Bool? = nil,
+        cloudPermissions: CloudNewsPermissions? = nil
     ) throws -> NewsSourceDescriptor {
         try NewsSourceDescriptor(
             sourceID: sourceID ?? source.sourceID,
@@ -108,7 +111,8 @@ struct OfficialNewsSourcesTests {
             attributionText: attributionText ?? source.attributionText,
             minimumRefreshSeconds: minimumRefreshSeconds ?? source.minimumRefreshSeconds,
             maximumEntriesPerResponse: maximumEntriesPerResponse ?? source.maximumEntriesPerResponse,
-            isEnabled: isEnabled ?? source.isEnabled
+            isEnabled: isEnabled ?? source.isEnabled,
+            cloudPermissions: cloudPermissions ?? source.cloudPermissions
         )
     }
 }

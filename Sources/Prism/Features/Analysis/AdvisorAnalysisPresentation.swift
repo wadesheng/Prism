@@ -12,11 +12,11 @@ enum AdvisorAnalysisPhase: Equatable, Sendable {
 
 struct AdvisorAnalysisPresentation: Equatable, Sendable {
     static let privacyDisclosure =
-        "Prism 只向 OpenAI 发送脱敏结构化财务指标与匿名 Account 聚合证据；不发送资产名称、证券代码、交易明细、Account/Institution 名称、逐 Account 余额、Transfer 明细、金融账号、内部 UUID、备注或本地路径。请求明确设置 store:false；这不保证 OpenAI 的所有保留均关闭，OpenAI 仍可能依据其数据控制、滥用监测与组织策略处理或保留部分数据。"
+        "Prism 只向 OpenAI 发送脱敏结构化财务指标、匿名 Account 聚合证据，以及经过三重许可复核的有界官方资讯事实；不发送资讯 URL、作者、自由文本来源名、许可文本、抓取元数据、资产名称、证券代码、交易明细、Account/Institution 名称、逐 Account 余额、Transfer 明细、金融账号、内部 UUID、备注或本地路径。请求明确设置 store:false；这不保证 OpenAI 的所有保留均关闭，OpenAI 仍可能依据其数据控制、滥用监测与组织策略处理或保留部分数据。"
     static let billingDisclosure =
         "这是 BYOK 功能：API 使用费用由你的 OpenAI 账户承担，Prism 不代收 API 费用。"
     static let analysisDisclosure =
-        "发送脱敏结构化财务指标与匿名 Account 聚合证据；请求设置 store:false；用量计入你的 OpenAI 账户。"
+        "发送脱敏结构化财务指标、匿名 Account 聚合证据与预览中列明数量的合格资讯事实；请求设置 store:false；用量计入你的 OpenAI 账户。"
     static let cancellationDisclosure =
         "取消仅停止本地等待，请求已接收仍可能产生 API 用量。"
 
@@ -219,6 +219,7 @@ struct AdvisorReportPresentation: Equatable, Sendable {
     let ledgerRevisionText: String
     let modelText: String
     let accountEvidenceText: String
+    let newsCoverageText: String
 
     init(
         report: AdvisorReport,
@@ -236,12 +237,19 @@ struct AdvisorReportPresentation: Equatable, Sendable {
             id: report.conclusion.id,
             text: report.conclusion.text
         )
+        let newsByID = Dictionary(uniqueKeysWithValues: report.newsEvidence.map { ($0.id, $0) })
+        let sourceFacts = Self.statements(in: report, template: .newsSourceFact)
+        let relationships = Self.statements(in: report, template: .newsAssetRelationship)
+        let inferences = Self.statements(in: report, template: .newsScenarioInference)
         sections = [
-            .statements(.support, "支持证据", symbol: "checkmark.seal", values: report.support),
-            .statements(.counterevidence, "反证", symbol: "arrow.triangle.branch", values: report.counterevidence),
-            .statements(.advantages, "优势", symbol: "checkmark.circle", values: report.advantages),
-            .statements(.risks, "风险", symbol: "exclamationmark.triangle", values: report.risks),
-            .statements(.dataGaps, "数据缺口", symbol: "questionmark.diamond", values: report.dataGaps),
+            .statements(.sourceFacts, "来源事实", symbol: "newspaper", values: sourceFacts, newsByID: newsByID),
+            .statements(.assetRelationships, "资产关系", symbol: "link", values: relationships, newsByID: newsByID),
+            .statements(.scenarioInferences, "情景推断（可能性）", symbol: "arrow.triangle.branch", values: inferences, newsByID: newsByID),
+            .statements(.support, "支持证据", symbol: "checkmark.seal", values: Self.financial(report.support), newsByID: newsByID),
+            .statements(.counterevidence, "反证", symbol: "arrow.triangle.branch", values: Self.financial(report.counterevidence), newsByID: newsByID),
+            .statements(.advantages, "优势", symbol: "checkmark.circle", values: Self.financial(report.advantages), newsByID: newsByID),
+            .statements(.risks, "风险", symbol: "exclamationmark.triangle", values: Self.financial(report.risks), newsByID: newsByID),
+            .statements(.dataGaps, "数据缺口", symbol: "questionmark.diamond", values: report.dataGaps, newsByID: newsByID),
             AdvisorReportSectionPresentation(
                 kind: .scenarios,
                 title: "情景",
@@ -290,6 +298,60 @@ struct AdvisorReportPresentation: Equatable, Sendable {
         case .notRecorded:
             "此报告生成时未记录 Account 名称快照；不会从当前账本补写历史名称。"
         }
+        newsCoverageText = switch report.newsCoverage.status {
+        case .included:
+            Self.includedNewsCoverageText(
+                report.newsCoverage,
+                citedCount: report.newsEvidence.count
+            )
+        case .noBrief: "生成时没有可复用的北京时间当天 Daily Brief；本报告仅使用财务证据。"
+        case .noEligibleNews:
+            "生成时许可过滤或字节预算后没有合格资讯；本报告仅使用财务证据。\(Self.newsCoverageGapText(report.newsCoverage))"
+        case .unavailable: "生成时资讯读取失败；资讯故障未阻塞财务分析，本报告仅使用财务证据。"
+        }
+    }
+
+    private static func includedNewsCoverageText(
+        _ coverage: AdvisorNewsCoverage,
+        citedCount: Int
+    ) -> String {
+        let gapText = newsCoverageGapText(coverage)
+        return "本报告发送了 \(coverage.selectedCount) 条合格资讯事实，并实际引用 \(citedCount) 条；来源名称与链接仅在本地报告中恢复。\(gapText)"
+    }
+
+    private static func newsCoverageGapText(_ coverage: AdvisorNewsCoverage) -> String {
+        var gaps: [String] = []
+        if coverage.permissionExcludedCount > 0 {
+            gaps.append("许可排除 \(coverage.permissionExcludedCount) 条")
+        }
+        if coverage.byteBudgetExcludedCount > 0 {
+            gaps.append("字节预算排除 \(coverage.byteBudgetExcludedCount) 条")
+        }
+        if coverage.truncatedItemCount > 0 {
+            gaps.append("文本截断 \(coverage.truncatedItemCount) 条")
+        }
+        if coverage.failedSourceCount > 0 {
+            gaps.append("来源失败 \(coverage.failedSourceCount) 个")
+        }
+        return gaps.isEmpty ? "" : " 覆盖缺口：\(gaps.joined(separator: "、"))。"
+    }
+
+    private static func statements(
+        in report: AdvisorReport,
+        template: AdvisorStatementTemplateID
+    ) -> [AdvisorCitedStatement] {
+        ([report.conclusion] + report.support + report.counterevidence + report.advantages
+            + report.risks + report.dataGaps + report.triggers + report.reviewConditions)
+            .filter { $0.templateID == template }
+    }
+
+    private static func financial(
+        _ values: [AdvisorCitedStatement]
+    ) -> [AdvisorCitedStatement] {
+        values.filter {
+            ![.newsSourceFact, .newsAssetRelationship, .newsScenarioInference]
+                .contains($0.templateID)
+        }
     }
 
     private static let dateFormatter: DateFormatter = {
@@ -311,6 +373,9 @@ enum AdvisorReportSectionKind: String, Equatable, Sendable {
     case categoryPlans
     case triggers
     case reviewConditions
+    case sourceFacts
+    case assetRelationships
+    case scenarioInferences
 }
 
 struct AdvisorInputDisclosurePresentation: Equatable, Sendable {
@@ -318,7 +383,7 @@ struct AdvisorInputDisclosurePresentation: Equatable, Sendable {
     let groups = AdvisorAnalysisInputDisclosure.groups
     let valueDisclosure = AdvisorAnalysisInputDisclosure.valueDisclosure
     let releaseBoundaryDisclosure = AdvisorAnalysisInputDisclosure.releaseBoundaryDisclosure
-    let privacyText = "0 个资产名称、证券代码、Account/Institution 名称、逐 Account 余额、Transfer 明细、金融账号、内部 UUID、备注或路径。"
+    let privacyText = "0 个资讯 URL、作者、自由文本来源名、许可文本、抓取元数据、资产名称、证券代码、Account/Institution 名称、逐 Account 余额、Transfer 明细、金融账号、内部 UUID、备注或路径。"
 }
 
 struct AdvisorReportSectionPresentation: Equatable, Sendable, Identifiable {
@@ -332,13 +397,20 @@ struct AdvisorReportSectionPresentation: Equatable, Sendable, Identifiable {
         _ kind: AdvisorReportSectionKind,
         _ title: String,
         symbol: String,
-        values: [AdvisorCitedStatement]
+        values: [AdvisorCitedStatement],
+        newsByID: [String: AdvisorReportNewsEvidenceSnapshot] = [:]
     ) -> AdvisorReportSectionPresentation {
         AdvisorReportSectionPresentation(
             kind: kind,
             title: title,
             symbolName: symbol,
-            items: values.map { AdvisorReportItemPresentation(id: $0.id, text: $0.text) }
+            items: values.map {
+                AdvisorReportItemPresentation(
+                    id: $0.id,
+                    text: $0.text,
+                    newsCitations: $0.officialNewsItemIDs.compactMap { newsByID[$0] }
+                )
+            }
         )
     }
 }
@@ -349,16 +421,19 @@ struct AdvisorReportItemPresentation: Equatable, Sendable, Identifiable {
     let evidence: [String]
     let proposalTaskID: String?
     let deterministicProposal: ActionPlanProposal?
+    let newsCitations: [AdvisorNewsCitationPresentation]
 
     init(
         id: String,
         text: String,
         proposalTaskID: String? = nil,
-        deterministicProposal: ActionPlanProposal? = nil
+        deterministicProposal: ActionPlanProposal? = nil,
+        newsCitations: [AdvisorReportNewsEvidenceSnapshot] = []
     ) {
         self.id = id
         self.proposalTaskID = proposalTaskID
         self.deterministicProposal = deterministicProposal
+        self.newsCitations = newsCitations.map(AdvisorNewsCitationPresentation.init)
         let marker = " 依据："
         guard let range = text.range(of: marker) else {
             summary = text
@@ -371,6 +446,32 @@ struct AdvisorReportItemPresentation: Equatable, Sendable, Identifiable {
             .split(separator: "；")
             .map(String.init)
     }
+}
+
+struct AdvisorNewsCitationPresentation: Equatable, Sendable, Identifiable {
+    let id: String
+    let title: String
+    let sourceName: String
+    let attributionText: String
+    let publishedAtText: String
+    let originalURL: URL
+
+    init(_ evidence: AdvisorReportNewsEvidenceSnapshot) {
+        id = evidence.id
+        title = evidence.cloudFact.title
+        sourceName = evidence.sourceName
+        attributionText = evidence.attributionText
+        publishedAtText = Self.dateFormatter.string(from: evidence.cloudFact.publishedAt)
+        originalURL = evidence.originalURL
+    }
+
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter
+    }()
 }
 
 private extension AdvisorGenerationStatus {

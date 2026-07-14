@@ -12,7 +12,7 @@ struct OpenAIAdvisorCandidateSchemaTests {
         let text = try #require(String(data: data, encoding: .utf8))
         #expect(text.contains("\"$defs\""))
         #expect(text.contains("\"$ref\""))
-        #expect(!text.contains("officialNewsItemIDs"))
+        #expect(text.contains("officialNewsItemIDs"))
         #expect(!text.contains("text"))
         for id in input.metrics.map(\.id) + input.allocations.map(\.id) + input.goals.map(\.id) {
             #expect(text.contains("\"​\(id)\"".replacingOccurrences(of: "​", with: "")))
@@ -29,8 +29,11 @@ struct OpenAIAdvisorCandidateSchemaTests {
             let field = try #require(properties["templateID"] as? [String: Any])
             return try #require(field["enum"] as? [String])
         }
-        #expect(Set(statementValues) == Set(AdvisorStatementTemplateID.allCases.map(\.rawValue)))
-        #expect(statementValues.count == AdvisorStatementTemplateID.allCases.count)
+        let financeOnlyTemplates = AdvisorStatementTemplateID.allCases.filter {
+            ![.newsSourceFact, .newsAssetRelationship, .newsScenarioInference].contains($0)
+        }
+        #expect(Set(statementValues) == Set(financeOnlyTemplates.map(\.rawValue)))
+        #expect(statementValues.count == financeOnlyTemplates.count)
         try assertClosedObjects(schema)
     }
 
@@ -51,12 +54,19 @@ struct OpenAIAdvisorCandidateSchemaTests {
         #expect(text.contains("\"maxItems\":0"))
     }
 
-    @Test("news input fails closed")
-    func rejectsNews() throws {
-        let input = try AdvisorTestSupport.input(officialNewsItemIDs: [AdvisorTestSupport.newsA])
-        #expect(throws: AdvisorProviderError.invalidCandidate) {
-            try OpenAIAdvisorCandidateSchema.make(for: input)
-        }
+    @Test("news citations are a closed enum of only the input News IDs")
+    func closedNewsCitations() throws {
+        let input = try AdvisorTestSupport.input(
+            officialNewsItemIDs: [],
+            officialNewsFacts: [try AdvisorTestSupport.newsFact()]
+        )
+        let schema = try OpenAIAdvisorCandidateSchema.make(for: input)
+        let definitions = try #require(schema["$defs"] as? [String: Any])
+        let newsIDs = try #require(definitions["officialNewsItemIDs"] as? [String: Any])
+        let items = try #require(newsIDs["items"] as? [String: Any])
+        #expect(items["enum"] as? [String] == [AdvisorTestSupport.newsA])
+        #expect(newsIDs["maxItems"] as? Int == 1)
+        try assertClosedObjects(schema)
     }
 
     private func assertClosedObjects(_ value: Any) throws {

@@ -19,6 +19,40 @@ public enum NewsSourceValidationError: Error, Equatable, Sendable {
     case invalidEntryLimit
 }
 
+public struct CloudNewsPermissions: Codable, Hashable, Sendable {
+    public let allowsCloudProcessing: Bool
+    public let allowsLongTermEvidenceRetention: Bool
+    public let allowsExportAttribution: Bool
+
+    public var isEligible: Bool {
+        allowsCloudProcessing
+            && allowsLongTermEvidenceRetention
+            && allowsExportAttribution
+    }
+
+    public init(
+        allowsCloudProcessing: Bool,
+        allowsLongTermEvidenceRetention: Bool,
+        allowsExportAttribution: Bool
+    ) {
+        self.allowsCloudProcessing = allowsCloudProcessing
+        self.allowsLongTermEvidenceRetention = allowsLongTermEvidenceRetention
+        self.allowsExportAttribution = allowsExportAttribution
+    }
+
+    public static let denied = CloudNewsPermissions(
+        allowsCloudProcessing: false,
+        allowsLongTermEvidenceRetention: false,
+        allowsExportAttribution: false
+    )
+
+    public static let eligible = CloudNewsPermissions(
+        allowsCloudProcessing: true,
+        allowsLongTermEvidenceRetention: true,
+        allowsExportAttribution: true
+    )
+}
+
 public struct NewsSourceDescriptor: Codable, Hashable, Sendable {
     public static let maximumSourceIDBytes = 128
     public static let maximumDisplayNameBytes = 256
@@ -41,6 +75,7 @@ public struct NewsSourceDescriptor: Codable, Hashable, Sendable {
     public let minimumRefreshSeconds: Int
     public let maximumEntriesPerResponse: Int
     public let isEnabled: Bool
+    public let cloudPermissions: CloudNewsPermissions
 
     public init(
         sourceID: String,
@@ -55,7 +90,8 @@ public struct NewsSourceDescriptor: Codable, Hashable, Sendable {
         attributionText: String,
         minimumRefreshSeconds: Int,
         maximumEntriesPerResponse: Int,
-        isEnabled: Bool
+        isEnabled: Bool,
+        cloudPermissions: CloudNewsPermissions = .denied
     ) throws {
         guard let sourceID = IntelligenceValidation.boundedText(
             sourceID, maximumBytes: Self.maximumSourceIDBytes
@@ -105,12 +141,13 @@ public struct NewsSourceDescriptor: Codable, Hashable, Sendable {
         self.minimumRefreshSeconds = minimumRefreshSeconds
         self.maximumEntriesPerResponse = maximumEntriesPerResponse
         self.isEnabled = isEnabled
+        self.cloudPermissions = cloudPermissions
     }
 
     private enum CodingKeys: String, CodingKey {
         case sourceID, displayName, feedURL, homepageURL, termsURL, sourceKind
         case languages, licenseID, permittedUse, attributionText
-        case minimumRefreshSeconds, maximumEntriesPerResponse, isEnabled
+        case minimumRefreshSeconds, maximumEntriesPerResponse, isEnabled, cloudPermissions
     }
 
     public init(from decoder: Decoder) throws {
@@ -128,8 +165,28 @@ public struct NewsSourceDescriptor: Codable, Hashable, Sendable {
             attributionText: values.decode(String.self, forKey: .attributionText),
             minimumRefreshSeconds: values.decode(Int.self, forKey: .minimumRefreshSeconds),
             maximumEntriesPerResponse: values.decode(Int.self, forKey: .maximumEntriesPerResponse),
-            isEnabled: values.decode(Bool.self, forKey: .isEnabled)
+            isEnabled: values.decode(Bool.self, forKey: .isEnabled),
+            cloudPermissions: values.decodeIfPresent(
+                CloudNewsPermissions.self,
+                forKey: .cloudPermissions
+            ) ?? .denied
         )
+    }
+
+    public func hasSameReviewedIdentity(as other: NewsSourceDescriptor) -> Bool {
+        sourceID == other.sourceID
+            && displayName == other.displayName
+            && feedURL == other.feedURL
+            && homepageURL == other.homepageURL
+            && termsURL == other.termsURL
+            && sourceKind == other.sourceKind
+            && languages == other.languages
+            && licenseID == other.licenseID
+            && permittedUse == other.permittedUse
+            && attributionText == other.attributionText
+            && minimumRefreshSeconds == other.minimumRefreshSeconds
+            && maximumEntriesPerResponse == other.maximumEntriesPerResponse
+            && cloudPermissions == other.cloudPermissions
     }
 }
 

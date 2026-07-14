@@ -9,6 +9,7 @@ enum AdvisorTestSupport {
         includeProposal: Bool = true,
         degraded: Bool = false,
         officialNewsItemIDs: [String] = [newsB, newsA],
+        officialNewsFacts: [AdvisorOfficialNewsFact] = [],
         generatedAt: Date? = nil
     ) throws -> AdvisorAnalysisInput {
         let values = try reportAndLedger(degraded: degraded)
@@ -24,7 +25,27 @@ enum AdvisorTestSupport {
             report: values.report,
             proposal: proposal,
             officialNewsItemIDs: officialNewsItemIDs,
+            officialNewsFacts: officialNewsFacts,
             generatedAt: generatedAt ?? values.report.snapshot.referenceDate
+        )
+    }
+
+    static func newsFact(
+        id: String = newsA,
+        title: String = "Official policy update",
+        excerpt: String? = "The authority published a bounded factual summary."
+    ) throws -> AdvisorOfficialNewsFact {
+        try AdvisorOfficialNewsFact(
+            newsItemID: id,
+            title: title,
+            excerpt: excerpt,
+            sourceID: "official.example.releases",
+            publishedAt: Date(timeIntervalSince1970: 1_783_737_600),
+            relationships: [try AdvisorNewsRelationshipFact(
+                kind: .currency,
+                strength: .moderate,
+                anonymousExposureID: "currency:USD"
+            )]
         )
     }
 

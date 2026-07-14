@@ -29,12 +29,14 @@ public struct AdvisorInputBuilder: Sendable {
         report: DeterministicAnalysisReport,
         proposal: ActionPlanProposal?,
         officialNewsItemIDs: [String],
+        officialNewsFacts: [AdvisorOfficialNewsFact] = [],
         generatedAt: Date
     ) throws -> AdvisorAnalysisInput {
         try build(
             report: report,
             proposal: proposal,
             officialNewsItemIDs: officialNewsItemIDs,
+            officialNewsFacts: officialNewsFacts,
             generatedAt: generatedAt,
             accountMetrics: []
         )
@@ -44,6 +46,7 @@ public struct AdvisorInputBuilder: Sendable {
         report: DeterministicAnalysisReport,
         proposal: ActionPlanProposal?,
         officialNewsItemIDs: [String],
+        officialNewsFacts: [AdvisorOfficialNewsFact] = [],
         generatedAt: Date,
         accountMetrics: [AdvisorMetric]
     ) throws -> AdvisorAnalysisInput {
@@ -79,6 +82,7 @@ public struct AdvisorInputBuilder: Sendable {
             dataGapIDs: report.dataGaps.map(Self.dataGapID),
             proposal: proposalReference,
             officialNewsItemIDs: officialNewsItemIDs,
+            officialNewsFacts: officialNewsFacts,
             maximumAllowedConfidence: Self.confidenceCeiling(for: report)
         )
     }

@@ -60,6 +60,9 @@ struct AdvisorAnalysisCard: View {
         }
         .padding(18)
         .analysisSurface()
+        .task(id: ledgerSnapshot.revision) {
+            await controller?.refreshPreview()
+        }
     }
 
     @ViewBuilder private func phaseContent(
@@ -171,6 +174,8 @@ struct AdvisorAnalysisCard: View {
                 .font(.caption.weight(.semibold))
             Text(scope.valueDisclosure)
             Text(scope.releaseBoundaryDisclosure)
+            Text(newsPreviewText)
+                .fontWeight(.semibold)
             ForEach(scope.groups) { group in
                 DisclosureGroup(group.title) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -188,6 +193,45 @@ struct AdvisorAnalysisCard: View {
         .foregroundStyle(.secondary)
         .padding(10)
         .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 9))
+    }
+
+    private var newsPreviewText: String {
+        guard let preview = controller?.analysisPreview else {
+            return "本次将发送 0 条资讯事实；资讯预览尚未就绪。"
+        }
+        let detail: String = switch preview.newsCoverage.status {
+        case .included:
+            includedNewsCoverageDetail(preview.newsCoverage)
+        case .noBrief: "没有可复用的当天 Daily Brief，将生成纯财务报告。"
+        case .noEligibleNews:
+            "许可过滤后为空，将生成纯财务报告。\(newsCoverageGapText(preview.newsCoverage))"
+        case .unavailable: "资讯读取失败，将生成纯财务报告。"
+        }
+        return "本次将发送 \(preview.newsItemCount) 条资讯事实；\(detail)"
+    }
+
+    private func includedNewsCoverageDetail(_ coverage: AdvisorNewsCoverage) -> String {
+        let gapText = newsCoverageGapText(coverage)
+        return gapText.isEmpty
+            ? "均来自北京时间当天的 Daily Brief。"
+            : "覆盖缺口：\(gapText)"
+    }
+
+    private func newsCoverageGapText(_ coverage: AdvisorNewsCoverage) -> String {
+        var gaps: [String] = []
+        if coverage.permissionExcludedCount > 0 {
+            gaps.append("许可排除 \(coverage.permissionExcludedCount) 条")
+        }
+        if coverage.byteBudgetExcludedCount > 0 {
+            gaps.append("字节预算排除 \(coverage.byteBudgetExcludedCount) 条")
+        }
+        if coverage.truncatedItemCount > 0 {
+            gaps.append("文本截断 \(coverage.truncatedItemCount) 条")
+        }
+        if coverage.failedSourceCount > 0 {
+            gaps.append("来源失败 \(coverage.failedSourceCount) 个")
+        }
+        return gaps.isEmpty ? "" : "\(gaps.joined(separator: "、"))。"
     }
 
     private var cancelButton: some View {

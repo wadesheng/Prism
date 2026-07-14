@@ -64,6 +64,8 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
     public let confidence: Double
     public let audit: AdvisorAuditMetadata
     public let labelSnapshot: AdvisorReportLabelSnapshot
+    public let newsEvidence: [AdvisorReportNewsEvidenceSnapshot]
+    public let newsCoverage: AdvisorNewsCoverage
 
     public static func finalize(
         guarded: GuardedAdvisorCandidate,
@@ -72,14 +74,18 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
         try finalize(
             guarded: guarded,
             audit: audit,
-            labelSnapshot: .notRecorded
+            labelSnapshot: .notRecorded,
+            availableNewsEvidence: [],
+            newsCoverage: .noBrief
         )
     }
 
     static func finalize(
         guarded: GuardedAdvisorCandidate,
         audit: AdvisorAuditMetadata,
-        labelSnapshot: AdvisorReportLabelSnapshot
+        labelSnapshot: AdvisorReportLabelSnapshot,
+        availableNewsEvidence: [AdvisorReportNewsEvidenceSnapshot] = [],
+        newsCoverage: AdvisorNewsCoverage = .noBrief
     ) throws -> AdvisorReport {
         guard audit.inputDigest == guarded.input.canonicalDigest else { throw AdvisorReportError.derivedFieldMismatch("audit.inputDigest") }
         try labelSnapshot.validate(against: guarded.candidate)
@@ -89,18 +95,45 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
             version: guarded.rendererVersion,
             labelSnapshot: labelSnapshot
         )
+        var citedNewsIDs = Set(rendered.conclusion.officialNewsItemIDs)
+        for values in [
+            rendered.support, rendered.counterevidence, rendered.advantages,
+            rendered.risks, rendered.dataGaps, rendered.triggers,
+            rendered.reviewConditions,
+        ] {
+            citedNewsIDs.formUnion(values.flatMap(\.officialNewsItemIDs))
+        }
+        citedNewsIDs.formUnion(rendered.scenarios.flatMap(\.officialNewsItemIDs))
+        citedNewsIDs.formUnion(rendered.plans.flatMap(\.officialNewsItemIDs))
+        let evidenceByID = Dictionary(uniqueKeysWithValues: availableNewsEvidence.map {
+            ($0.id, $0)
+        })
+        guard citedNewsIDs.isSubset(of: Set(evidenceByID.keys)) else {
+            throw AdvisorReportError.unknownReference("report.newsEvidence")
+        }
+        let newsEvidence = citedNewsIDs.sorted().compactMap { evidenceByID[$0] }
+        let inputFacts = Dictionary(uniqueKeysWithValues: guarded.input.officialNewsFacts.map {
+            ($0.newsItemID, $0)
+        })
+        guard newsEvidence.allSatisfy({ inputFacts[$0.id] == $0.cloudFact }) else {
+            throw AdvisorReportError.derivedFieldMismatch("report.newsEvidence.cloudFact")
+        }
         return AdvisorReport(
             guarded: guarded,
             rendered: rendered,
             audit: audit,
-            labelSnapshot: labelSnapshot
+            labelSnapshot: labelSnapshot,
+            newsEvidence: newsEvidence,
+            newsCoverage: newsCoverage
         )
     }
     private init(
         guarded: GuardedAdvisorCandidate,
         rendered r: AdvisorRenderedReport,
         audit: AdvisorAuditMetadata,
-        labelSnapshot: AdvisorReportLabelSnapshot
+        labelSnapshot: AdvisorReportLabelSnapshot,
+        newsEvidence: [AdvisorReportNewsEvidenceSnapshot],
+        newsCoverage: AdvisorNewsCoverage
     ) {
         schemaVersion = Self.currentSchemaVersion; rendererVersion = guarded.rendererVersion
         id = "advisor:\(guarded.input.canonicalDigest)"; sourceLedgerRevision = guarded.input.sourceLedgerRevision
@@ -109,6 +142,8 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
         dataGaps = r.dataGaps; scenarios = r.scenarios; plans = r.plans; triggers = r.triggers
         reviewConditions = r.reviewConditions; confidence = guarded.candidate.confidence; self.audit = audit
         self.labelSnapshot = labelSnapshot
+        self.newsEvidence = newsEvidence
+        self.newsCoverage = newsCoverage
     }
     public func validate(against input: AdvisorAnalysisInput) throws {
         guard catalog == (try AdvisorEvidenceCatalog(input: input)), id == "advisor:\(input.canonicalDigest)",
@@ -125,10 +160,102 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
         let report = try finalize(
             guarded: guarded,
             audit: audit,
-            labelSnapshot: envelope.labelSnapshot
+            labelSnapshot: envelope.labelSnapshot,
+            availableNewsEvidence: envelope.newsEvidence,
+            newsCoverage: envelope.newsCoverage
         )
         guard envelope.matches(report), envelope.audit == audit else { throw AdvisorReportError.derivedFieldMismatch("persistedReport.renderedContent") }
         return report
+    }
+
+    static func decodeSnapshotBacked(
+        from data: Data,
+        against financialInput: AdvisorAnalysisInput,
+        audit: AdvisorAuditMetadata
+    ) throws -> AdvisorReport {
+        let envelope = try JSONDecoder().decode(PersistedEnvelope.self, from: data)
+        let validationInput = try envelope.newsEvidence.isEmpty
+            ? financialInput
+            : financialInput.replacingOfficialNewsFacts(envelope.newsEvidence.map(\.cloudFact))
+        let candidate = try envelope.makeCandidate()
+        let guarded = try AdvisorCandidateValidator().validatePersisted(
+            authorization: AdvisorPersistedRendererAuthorization(),
+            candidate: candidate,
+            against: validationInput,
+            rendererVersion: envelope.rendererVersion
+        )
+        try envelope.labelSnapshot.validate(against: candidate)
+        let rendered = try AdvisorTemplateRenderer.render(
+            candidate: candidate,
+            input: validationInput,
+            version: envelope.rendererVersion,
+            labelSnapshot: envelope.labelSnapshot
+        )
+        let citedIDs = citedNewsIDs(in: rendered)
+        guard citedIDs == Set(envelope.newsEvidence.map(\.id)),
+              citedIDs.isSubset(of: Set(envelope.catalog.officialNewsItemIDs)),
+              envelope.catalog.sourceLedgerRevision == financialInput.sourceLedgerRevision,
+              envelope.catalog.formulaVersion == financialInput.formulaVersion,
+              envelope.catalog.allowedMetricIDs == financialInput.metrics.map(\.id).sorted(),
+              envelope.catalog.allowedAllocationIDs == financialInput.allocations.map(\.id).sorted(),
+              envelope.catalog.allowedGoalIDs == financialInput.goals.map(\.id).sorted(),
+              envelope.catalog.proposalTaskIDs
+                == (financialInput.proposal?.tasks.map(\.id) ?? []).sorted(),
+              envelope.catalog.maximumAllowedConfidence
+                == financialInput.maximumAllowedConfidence,
+              envelope.audit == audit,
+              envelope.id == "advisor:\(audit.inputDigest)"
+        else {
+            throw AdvisorReportError.derivedFieldMismatch("persistedReport.snapshotBinding")
+        }
+        let report = AdvisorReport(envelope: envelope, rendered: rendered)
+        guard envelope.matches(report) else {
+            throw AdvisorReportError.derivedFieldMismatch("persistedReport.renderedContent")
+        }
+        _ = guarded
+        return report
+    }
+
+    static func hasPersistedNewsInput(_ data: Data) throws -> Bool {
+        try !JSONDecoder().decode(PersistedEnvelope.self, from: data)
+            .catalog.officialNewsItemIDs.isEmpty
+    }
+
+    private static func citedNewsIDs(in rendered: AdvisorRenderedReport) -> Set<String> {
+        var result = Set(rendered.conclusion.officialNewsItemIDs)
+        for values in [
+            rendered.support, rendered.counterevidence, rendered.advantages,
+            rendered.risks, rendered.dataGaps, rendered.triggers,
+            rendered.reviewConditions,
+        ] {
+            result.formUnion(values.flatMap(\.officialNewsItemIDs))
+        }
+        result.formUnion(rendered.scenarios.flatMap(\.officialNewsItemIDs))
+        result.formUnion(rendered.plans.flatMap(\.officialNewsItemIDs))
+        return result
+    }
+
+    private init(envelope: PersistedEnvelope, rendered r: AdvisorRenderedReport) {
+        schemaVersion = envelope.schemaVersion
+        rendererVersion = envelope.rendererVersion
+        sourceLedgerRevision = envelope.sourceLedgerRevision
+        id = envelope.id
+        catalog = envelope.catalog
+        conclusion = r.conclusion
+        support = r.support
+        counterevidence = r.counterevidence
+        advantages = r.advantages
+        risks = r.risks
+        dataGaps = r.dataGaps
+        scenarios = r.scenarios
+        plans = r.plans
+        triggers = r.triggers
+        reviewConditions = r.reviewConditions
+        confidence = envelope.confidence
+        audit = envelope.audit
+        labelSnapshot = envelope.labelSnapshot
+        newsEvidence = envelope.newsEvidence
+        newsCoverage = envelope.newsCoverage
     }
 
     static func validatePersistenceIntegrity(
@@ -164,17 +291,25 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
         let scenarios: [PersistedScenario]; let plans: [PersistedPlan]
         let triggers, reviewConditions: [PersistedStatement]; let confidence: Double; let audit: AdvisorAuditMetadata
         let labelSnapshot: AdvisorReportLabelSnapshot
+        let newsEvidence: [AdvisorReportNewsEvidenceSnapshot]
+        let newsCoverage: AdvisorNewsCoverage
         private enum CodingKeys: String, CodingKey, CaseIterable {
             case schemaVersion, rendererVersion, sourceLedgerRevision, id, catalog, conclusion, support
             case counterevidence, advantages, risks, dataGaps, scenarios, plans, triggers, reviewConditions, confidence, audit
-            case labelSnapshot
+            case labelSnapshot, newsEvidence, newsCoverage
         }
         init(from decoder: Decoder) throws {
             let rawKeys = try decoder.container(keyedBy: AdvisorReportDynamicCodingKey.self)
             let actualKeys = Set(rawKeys.allKeys.map(\.stringValue))
             let currentKeys = Set(CodingKeys.allCases.map(\.rawValue))
-            let legacyKeys = currentKeys.subtracting([CodingKeys.labelSnapshot.rawValue])
-            guard actualKeys == currentKeys || actualKeys == legacyKeys else {
+            let preNewsKeys = currentKeys.subtracting([
+                CodingKeys.newsEvidence.rawValue,
+                CodingKeys.newsCoverage.rawValue,
+            ])
+            let preLabelKeys = currentKeys.subtracting([CodingKeys.labelSnapshot.rawValue])
+            let legacyKeys = preNewsKeys.subtracting([CodingKeys.labelSnapshot.rawValue])
+            guard actualKeys == currentKeys || actualKeys == preNewsKeys
+                    || actualKeys == preLabelKeys || actualKeys == legacyKeys else {
                 throw AdvisorReportError.invalidField("persistedReport.codingKeys")
             }
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -195,6 +330,17 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
                 AdvisorReportLabelSnapshot.self,
                 forKey: .labelSnapshot
             ) ?? .notRecorded
+            newsEvidence = try c.contains(.newsEvidence)
+                ? AdvisorReportValidation.decodeBoundedArray(
+                    from: c,
+                    forKey: .newsEvidence,
+                    limit: 20,
+                    field: "report.newsEvidence"
+                ) : []
+            newsCoverage = try c.decodeIfPresent(
+                AdvisorNewsCoverage.self,
+                forKey: .newsCoverage
+            ) ?? .noBrief
         }
         func makeCandidate() throws -> AdvisorReportCandidate {
             let object: [String: Any] = ["schemaVersion": schemaVersion, "conclusion": conclusion.candidateObject,
@@ -214,6 +360,7 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
                 && Self.matches(plans, r.plans) && Self.matches(triggers, r.triggers)
                 && Self.matches(reviewConditions, r.reviewConditions) && confidence == r.confidence
                 && labelSnapshot == r.labelSnapshot
+                && newsEvidence == r.newsEvidence && newsCoverage == r.newsCoverage
         }
         private static func matches(_ stored: [PersistedStatement], _ rendered: [AdvisorCitedStatement]) -> Bool {
             stored.count == rendered.count && zip(stored, rendered).allSatisfy { $0.matches($1) }
@@ -240,7 +387,7 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
 
     private struct PersistedStatement: Decodable {
         let id: String; let templateID: AdvisorStatementTemplateID; let rendererVersion: Int; let text: String
-        let metricIDs, allocationIDs, goalIDs: [String]
+        let metricIDs, allocationIDs, goalIDs, officialNewsItemIDs: [String]
         private enum CodingKeys: String, CodingKey, CaseIterable {
             case id, templateID, rendererVersion, text, metricIDs, allocationIDs, goalIDs, officialNewsItemIDs
         }
@@ -252,19 +399,19 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
             metricIDs = try AdvisorReportValidation.decodeBoundedArray(from: c, forKey: .metricIDs, limit: 20, field: "persistedStatement.metricIDs")
             allocationIDs = try AdvisorReportValidation.decodeBoundedArray(from: c, forKey: .allocationIDs, limit: 10, field: "persistedStatement.allocationIDs")
             goalIDs = try AdvisorReportValidation.decodeBoundedArray(from: c, forKey: .goalIDs, limit: 20, field: "persistedStatement.goalIDs")
-            let news: [String] = try AdvisorReportValidation.decodeBoundedArray(from: c, forKey: .officialNewsItemIDs, limit: 0, field: "persistedStatement.officialNewsItemIDs")
-            guard news.isEmpty, id == (try AdvisorReportValidation.stableID(id, field: "persistedStatement.id")),
+            officialNewsItemIDs = try AdvisorReportValidation.decodeBoundedArray(from: c, forKey: .officialNewsItemIDs, limit: 20, field: "persistedStatement.officialNewsItemIDs")
+            guard id == (try AdvisorReportValidation.stableID(id, field: "persistedStatement.id")),
                   AdvisorTemplateRenderer.supportedVersions.contains(rendererVersion),
                   text == (try AdvisorReportValidation.displayText(text, field: "persistedStatement.text")) else {
                 throw AdvisorReportError.invalidField("persistedStatement")
             }
-            try AdvisorReportValidation.validateCitations(metricIDs, allocationIDs, goalIDs, field: "persistedStatement")
+            try AdvisorReportValidation.validateCitations(metricIDs, allocationIDs, goalIDs, officialNewsItemIDs, field: "persistedStatement")
         }
-        var candidateObject: [String: Any] { ["templateID": templateID.rawValue, "metricIDs": metricIDs, "allocationIDs": allocationIDs, "goalIDs": goalIDs] }
+        var candidateObject: [String: Any] { ["templateID": templateID.rawValue, "metricIDs": metricIDs, "allocationIDs": allocationIDs, "goalIDs": goalIDs, "officialNewsItemIDs": officialNewsItemIDs] }
         func matches(_ value: AdvisorCitedStatement) -> Bool {
             id == value.id && templateID == value.templateID && rendererVersion == value.rendererVersion
                 && text == value.text && metricIDs == value.metricIDs && allocationIDs == value.allocationIDs
-                && goalIDs == value.goalIDs && value.officialNewsItemIDs.isEmpty
+                && goalIDs == value.goalIDs && officialNewsItemIDs == value.officialNewsItemIDs
         }
     }
 

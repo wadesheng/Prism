@@ -19,6 +19,12 @@ struct AdvisorReportView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .reportSurface()
 
+            Label(report.newsCoverageText, systemImage: "newspaper")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .reportSurface()
+
             LazyVGrid(
                 columns: [GridItem(.adaptive(minimum: 300), spacing: 12)],
                 alignment: .leading,
@@ -76,6 +82,25 @@ struct AdvisorReportView: View {
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
+                    }
+                }
+            }
+            if !item.newsCitations.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("本地资讯引用")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    ForEach(item.newsCitations) { citation in
+                        Link(destination: citation.originalURL) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(citation.title)
+                                Text("\(citation.sourceName) · \(citation.publishedAtText)")
+                                    .font(.caption2)
+                                Text(citation.attributionText)
+                                    .font(.caption2)
+                            }
+                        }
+                        .buttonStyle(.link)
                     }
                 }
             }

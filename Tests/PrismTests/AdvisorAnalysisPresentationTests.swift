@@ -121,9 +121,11 @@ struct AdvisorAnalysisPresentationTests {
         #expect(scope.valueDisclosure.contains("枚举"))
         #expect(scope.valueDisclosure.contains("匿名 Account"))
         #expect(scope.valueDisclosure.contains("不透明证据 ID"))
-        #expect(scope.releaseBoundaryDisclosure.contains("固定为空"))
-        #expect(scope.releaseBoundaryDisclosure.contains("不联合资讯"))
-        #expect(scope.privacyText.contains("0 个资产名称"))
+        #expect(scope.releaseBoundaryDisclosure.contains("Daily Brief"))
+        #expect(scope.releaseBoundaryDisclosure.contains("24 KiB"))
+        #expect(scope.releaseBoundaryDisclosure.contains("URL"))
+        #expect(scope.privacyText.contains("0 个资讯 URL"))
+        #expect(scope.privacyText.contains("资产名称"))
         for banned in [
             "证券代码", "Account/Institution 名称", "逐 Account 余额",
             "Transfer 明细", "金融账号", "内部 UUID", "备注", "路径",
@@ -203,10 +205,12 @@ struct AdvisorAnalysisPresentationTests {
         let value = AdvisorReportPresentation(report: try makeRichReport())
 
         #expect(value.sections.map(\.kind) == [
+            .sourceFacts, .assetRelationships, .scenarioInferences,
             .support, .counterevidence, .advantages, .risks, .dataGaps,
             .scenarios, .categoryPlans, .triggers, .reviewConditions,
         ])
         #expect(value.sections.map(\.title) == [
+            "来源事实", "资产关系", "情景推断（可能性）",
             "支持证据", "反证", "优势", "风险", "数据缺口",
             "情景", "类别计划", "触发条件", "复核条件",
         ])

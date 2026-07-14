@@ -16,7 +16,9 @@ struct OpenAIResponsesAdvisorProvider: AdvisorCandidateProviding, Sendable {
     }
 
     func generateCandidate(for input: AdvisorAnalysisInput) async throws -> AdvisorCandidateResult {
-        guard input.officialNewsItemIDs.isEmpty else { throw AdvisorProviderError.invalidCandidate }
+        guard input.officialNewsItemIDs.isEmpty || !input.officialNewsFacts.isEmpty else {
+            throw AdvisorProviderError.invalidCandidate
+        }
         try Self.requireActiveTask()
         let key: String
         do { key = try await OpenAIAdvisorCredentialBackgroundAccess.apiKey(in: credentials) }

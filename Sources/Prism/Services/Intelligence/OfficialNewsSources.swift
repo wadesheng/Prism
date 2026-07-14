@@ -61,20 +61,7 @@ public enum OfficialNewsSources {
     )
 
     public static func isExactReviewedSource(_ candidate: NewsSourceDescriptor) -> Bool {
-        all.contains { reviewed in
-            reviewed.sourceID == candidate.sourceID
-                && reviewed.displayName == candidate.displayName
-                && reviewed.feedURL == candidate.feedURL
-                && reviewed.homepageURL == candidate.homepageURL
-                && reviewed.termsURL == candidate.termsURL
-                && reviewed.sourceKind == candidate.sourceKind
-                && reviewed.languages == candidate.languages
-                && reviewed.licenseID == candidate.licenseID
-                && reviewed.permittedUse == candidate.permittedUse
-                && reviewed.attributionText == candidate.attributionText
-                && reviewed.minimumRefreshSeconds == candidate.minimumRefreshSeconds
-                && reviewed.maximumEntriesPerResponse == candidate.maximumEntriesPerResponse
-        }
+        all.contains { $0.hasSameReviewedIdentity(as: candidate) }
     }
 
     private static func descriptor(

@@ -151,7 +151,13 @@ public struct StoredLatestAdvisorReport: Codable, Equatable, Sendable {
         guard input.generatedAt == metadata.generatedAt else {
             throw StoredLatestAdvisorReportError.stale(.generatedAt)
         }
-        guard input.canonicalDigest == metadata.inputDigest else {
+        let hasNewsInput: Bool
+        do {
+            hasNewsInput = try AdvisorReport.hasPersistedNewsInput(reportData)
+        } catch {
+            throw StoredLatestAdvisorReportError.corruptReport
+        }
+        if !hasNewsInput, input.canonicalDigest != metadata.inputDigest {
             throw StoredLatestAdvisorReportError.stale(.inputDigest)
         }
         guard audit.generatedAt == metadata.generatedAt,
@@ -160,7 +166,15 @@ public struct StoredLatestAdvisorReport: Codable, Equatable, Sendable {
         }
         let report: AdvisorReport
         do {
-            report = try AdvisorReport.decode(from: reportData, against: input, audit: audit)
+            report = if hasNewsInput {
+                try AdvisorReport.decodeSnapshotBacked(
+                    from: reportData,
+                    against: input,
+                    audit: audit
+                )
+            } else {
+                try AdvisorReport.decode(from: reportData, against: input, audit: audit)
+            }
         } catch {
             throw StoredLatestAdvisorReportError.corruptReport
         }

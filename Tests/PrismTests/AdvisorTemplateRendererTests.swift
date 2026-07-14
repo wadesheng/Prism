@@ -146,6 +146,7 @@ struct AdvisorTemplateRendererTests {
         var encoded: [String] = []
         let versionOneTemplates = AdvisorStatementTemplateID.allCases.filter {
             $0 != .accountFact && $0 != .accountDataGap
+                && ![.newsSourceFact, .newsAssetRelationship, .newsScenarioInference].contains($0)
         }
         for templateID in versionOneTemplates {
             let input = inputForTemplate(
@@ -194,7 +195,7 @@ struct AdvisorTemplateRendererTests {
 
     @Test("closed renderer registry selects persisted versions and rejects unknown versions")
     func closedVersionRegistry() throws {
-        #expect(AdvisorTemplateRenderer.supportedVersions == [1, 2])
+        #expect(AdvisorTemplateRenderer.supportedVersions == [1, 2, 3])
         let input = try AdvisorTestSupport.completeInput()
         let candidate = try JSONDecoder().decode(
             AdvisorReportCandidate.self,
@@ -202,9 +203,9 @@ struct AdvisorTemplateRendererTests {
         )
         let rendered = try AdvisorTemplateRenderer.render(candidate: candidate, input: input, version: 1)
         #expect(rendered.conclusion.rendererVersion == 1)
-        let current = try AdvisorTemplateRenderer.render(candidate: candidate, input: input, version: 2)
-        #expect(current.conclusion.rendererVersion == 2)
-        for version in [0, 3, Int.max] {
+        let current = try AdvisorTemplateRenderer.render(candidate: candidate, input: input, version: 3)
+        #expect(current.conclusion.rendererVersion == 3)
+        for version in [0, 4, Int.max] {
             #expect(throws: AdvisorReportError.self) {
                 try AdvisorTemplateRenderer.render(candidate: candidate, input: input, version: version)
             }
@@ -252,7 +253,9 @@ struct AdvisorTemplateRendererTests {
         let account = try accountTemplateInput(gapCount: 0)
         let accountGap = try accountTemplateInput(gapCount: 1)
 
-        for templateID in AdvisorStatementTemplateID.allCases {
+        for templateID in AdvisorStatementTemplateID.allCases where ![
+            .newsSourceFact, .newsAssetRelationship, .newsScenarioInference,
+        ].contains(templateID) {
             let selectedInput = inputForTemplate(
                 templateID,
                 normal: input,
@@ -307,9 +310,9 @@ struct AdvisorTemplateRendererTests {
 
     @Test("template catalog is finite useful Chinese and safe")
     func catalogAudit() {
-        #expect(AdvisorTemplateRenderer.currentVersion == 2)
+        #expect(AdvisorTemplateRenderer.currentVersion == 3)
         #expect(!AdvisorStatementTemplateID.allCases.isEmpty)
-        let literals = AdvisorTemplateRenderer.versionTwoLiteralCatalog
+        let literals = AdvisorTemplateRenderer.versionThreeLiteralCatalog
         #expect(literals.count == AdvisorStatementTemplateID.allCases.count
             + AdvisorScenarioTemplateID.allCases.count + AdvisorPlanTemplateID.allCases.count)
         for literal in literals {
@@ -351,7 +354,7 @@ struct AdvisorTemplateRendererTests {
             try AdvisorReport.decode(from: JSONSerialization.data(withJSONObject: root), against: input, audit: audit)
         }
         root = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(report)) as? [String: Any])
-        root["rendererVersion"] = 3
+        root["rendererVersion"] = 4
         #expect(throws: AdvisorReportError.self) {
             try AdvisorReport.decode(from: JSONSerialization.data(withJSONObject: root), against: input, audit: audit)
         }
@@ -361,11 +364,12 @@ struct AdvisorTemplateRendererTests {
         switch templateID {
         case .overallBalance, .overallResilience, .overallAttention, .overallDataLimitation: "conclusion"
         case .liquiditySupport, .cashFlowSupport, .debtSupport, .diversificationSupport,
-             .goalSupport, .dataQualitySupport, .accountFact: "support"
+             .goalSupport, .dataQualitySupport, .accountFact,
+             .newsSourceFact, .newsAssetRelationship: "support"
         case .liquidityCounterevidence, .cashFlowCounterevidence, .debtCounterevidence,
              .diversificationCounterevidence, .goalCounterevidence, .dataQualityCounterevidence: "counterevidence"
         case .portfolioAdvantage: "advantages"
-        case .portfolioRisk: "risks"
+        case .portfolioRisk, .newsScenarioInference: "risks"
         case .dataGap, .accountDataGap: "dataGaps"
         case .reviewTrigger: "triggers"
         case .reviewCondition: "reviewConditions"
@@ -409,11 +413,21 @@ struct AdvisorTemplateRendererTests {
             (["account.active.count"], [], [])
         case .accountDataGap:
             (["account.gap.missingValuation.count"], [], [])
+        case .newsSourceFact, .newsAssetRelationship:
+            ([], [], [])
+        case .newsScenarioInference:
+            (["balance.netWorth"], [], [])
         default:
             (["balance.netWorth"], [], [])
         }
+        let newsIDs = switch templateID {
+        case .newsSourceFact, .newsAssetRelationship, .newsScenarioInference:
+            input.officialNewsItemIDs
+        default: []
+        }
         return ["templateID": templateID.rawValue, "metricIDs": facts.metrics,
-                "allocationIDs": facts.allocations, "goalIDs": facts.goals]
+                "allocationIDs": facts.allocations, "goalIDs": facts.goals,
+                "officialNewsItemIDs": newsIDs]
     }
 
     private func accountTemplateInput(gapCount: Int) throws -> AdvisorAnalysisInput {

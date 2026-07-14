@@ -42,6 +42,10 @@ final class AdvisorAnalysisController {
     private(set) var generationStatus: AdvisorGenerationStatus = .idle
     private(set) var latestReport: AdvisorReport?
     private(set) var staleMetadata: AdvisorReportMetadata?
+    private(set) var analysisPreview = AdvisorAnalysisPreview(
+        newsItemCount: 0,
+        newsCoverage: .noBrief
+    )
 
     @ObservationIgnored private let credentials: any OpenAIAdvisorCredentialManaging
     @ObservationIgnored private let provider: any AdvisorCandidateProviding
@@ -216,11 +220,27 @@ final class AdvisorAnalysisController {
             guard reportPublicationID == operation.id else { return }
             latestReport = report
             staleMetadata = nil
+            analysisPreview = AdvisorAnalysisPreview(
+                newsItemCount: report.newsCoverage.selectedCount,
+                newsCoverage: report.newsCoverage
+            )
         } catch {
             guard !isShutdown, generation?.id == operation.id else { return }
             generation = nil
             let mapped = Self.userError(for: error)
             generationStatus = mapped == .cancelled ? .idle : .failed(mapped)
+        }
+    }
+
+    func refreshPreview() async {
+        guard !isShutdown, !isDeletingKey, generation == nil else { return }
+        do {
+            analysisPreview = try await service.preview()
+        } catch {
+            analysisPreview = AdvisorAnalysisPreview(
+                newsItemCount: 0,
+                newsCoverage: .unavailable
+            )
         }
     }
 
