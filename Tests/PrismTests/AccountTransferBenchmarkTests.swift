@@ -58,7 +58,7 @@ struct AccountTransferBenchmarkTests {
             exportedAt: Date(timeIntervalSince1970: 1_768_176_100)
         )
         let csv = try exportService.csv(snapshot: ledger)
-        let backupService = PrismBackupService(iterations: 100_000)
+        let backupService = PrismBackupService()
         let backup = try backupService.seal(
             snapshot: ledger,
             passphrase: "correct horse battery staple",

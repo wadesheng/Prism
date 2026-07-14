@@ -485,7 +485,7 @@ Phase B 固定负载：
 | 2026-07-13 | M4 / 48 GB, arm64 macOS, Swift 6.3.3 | 云端顾问 MVP Tasks 1–8 收口时历史树；10k CSV 资产行解析、指纹、提案与单次内存 CAS 应用，Release | 预览 2,225.373 ms；应用 12.386 ms | 独立测试进程 | `./script/run_performance_gates.sh` |
 | 2026-07-13 | M4 / 48 GB, arm64 macOS, Swift 6.3.3 | 云端顾问 MVP Tasks 1–8 收口时历史树；10k 资讯、50k 关系、365 份简报、500 条 RSS 与五次独立加密缓存往返，Release | 关系中位 1,723.100 ms、最慢 1,737.490 ms；简报中位 77.840 ms、最慢 79.903 ms；加密中位 310.041 ms、最慢 316.330 ms；保存中位 298.071 ms、最慢 303.781 ms；加载中位 11.967 ms、最慢 14.231 ms；冷加载 1,935.607 ms；RSS 中位 114.837 ms、最慢 116.089 ms | 独立进程 max RSS 469,254,144 bytes | `./script/run_performance_gates.sh` |
 
-| 2026-07-14 | M4 / 48 GB, arm64 macOS, Swift 6.3.3 | 100 个 Institution + 500 个 Account + 10,000 条 Transfer；构造账本、筛选历史、完整 JSON/CSV 导出、100k PBKDF2 加密备份往返，Release | 748.077 ms；JSON 5,426,353 bytes；CSV 6,196,675 bytes；备份 4,368,096 bytes | 独立测试进程；本门不设内存阈值 | `PRISM_ASSERT_PERFORMANCE=1 swift test -c release --scratch-path .build-performance-tests --filter AccountTransferBenchmarkTests` |
+| 2026-07-14 | M4 / 48 GB, arm64 macOS, Swift 6.3.3 | 100 个 Institution + 500 个 Account + 10,000 条 Transfer；构造账本、筛选历史、完整 JSON/CSV 导出、生产 600k PBKDF2 加密备份往返，Release | 900.636 ms；JSON 5,426,353 bytes；CSV 6,196,675 bytes；备份 4,368,096 bytes | 独立测试进程；本门不设内存阈值 | `PRISM_ASSERT_PERFORMANCE=1 swift test -c release --scratch-path .build-performance-tests --filter AccountTransferBenchmarkTests` |
 
 内存数据来自已缓存 Release 构建的第二次运行，避免把 Swift 编译器的峰值计入应用基准。首次含编译运行的引擎中位延迟为 22.172 ms，与缓存运行一致。
 
