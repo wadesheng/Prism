@@ -246,10 +246,8 @@ struct AccountInsightsView: View {
             uniqueKeysWithValues: snapshot.accounts.map { ($0.id, $0.name) }
         )
         return positions.compactMap { position in
-            let hasEvidence = position.cashValue.amount != .zero
+            let hasEvidence = position.activeCashAssetCount > 0
                 || position.targetCashCeiling != nil
-                || !position.missingValuationCashAssetIDs.isEmpty
-                || !position.missingExchangeRateCashAssetIDs.isEmpty
             guard hasEvidence else { return nil }
             let status: String
             switch position.assessment {

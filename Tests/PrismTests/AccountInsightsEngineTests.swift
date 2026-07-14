@@ -228,7 +228,7 @@ struct AccountInsightsEngineTests {
                 try makeValuation(aboveCash, amount: 20),
                 try makeValuation(aboveFund, amount: 60),
                 try makeValuation(missingRateCash, amount: 50),
-                try makeValuation(configuredCash, amount: 50),
+                try makeValuation(configuredCash, amount: 0),
                 try makeValuation(withinCash, amount: 80)
             ],
             rates: [
@@ -259,6 +259,8 @@ struct AccountInsightsEngineTests {
         #expect(incompletePosition.missingValuationCashAssetIDs == [missingValuationCash.id])
         #expect(incompletePosition.missingExchangeRateCashAssetIDs == [missingRateCash.id])
         #expect(notConfiguredPosition.assessment == .notConfigured)
+        #expect(notConfiguredPosition.activeCashAssetCount == 1)
+        #expect(notConfiguredPosition.cashValue == Money.zero(currency: .cny))
         #expect(withinPosition.assessment == .withinTarget)
     }
 

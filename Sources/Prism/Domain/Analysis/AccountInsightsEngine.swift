@@ -99,6 +99,7 @@ public enum AccountCashTargetAssessment: Equatable, Sendable {
 public struct AccountCashPosition: Equatable, Identifiable, Sendable {
     public var id: UUID { accountID }
     public let accountID: UUID
+    public let activeCashAssetCount: Int
     public let cashValue: Money
     public let cashShareOfCoveredAccountValue: Decimal?
     public let targetCashCeiling: Money?
@@ -113,6 +114,7 @@ private struct AccountCashAccumulator {
     var includedAssetIDs: Set<UUID> = []
     var missingValuationAssetIDs: Set<UUID> = []
     var missingExchangeRateAssetIDs: Set<UUID> = []
+    var activeCashAssetCount = 0
     var cashValue: Money
     var missingValuationCashAssetIDs: Set<UUID> = []
     var missingExchangeRateCashAssetIDs: Set<UUID> = []
@@ -361,6 +363,9 @@ public struct AccountInsightsEngine: Sendable {
             guard let accountID = asset.accountID,
                   let account = activeAccountsByID[accountID],
                   var accumulator = accumulators[accountID] else { continue }
+            if asset.category == .cash {
+                accumulator.activeCashAssetCount += 1
+            }
             guard let valuation = latestValuations[asset.id] else {
                 accumulator.missingValuationAssetIDs.insert(asset.id)
                 if asset.category == .cash {
@@ -413,6 +418,7 @@ public struct AccountInsightsEngine: Sendable {
             }
             return AccountCashPosition(
                 accountID: account.id,
+                activeCashAssetCount: accumulator.activeCashAssetCount,
                 cashValue: accumulator.cashValue,
                 cashShareOfCoveredAccountValue: share(
                     accumulator.cashValue.amount,
