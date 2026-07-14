@@ -15,10 +15,14 @@ struct TransferEditorDraft: Identifiable {
     var destinationAccountID: UUID?
     var sentAmount = ""
     var receivedAmount = ""
+    var sentCurrency: Currency
+    var receivedCurrency: Currency
 
     init(accounts: [Account]) {
         sourceAccountID = accounts.first?.id
         destinationAccountID = accounts.dropFirst().first?.id
+        sentCurrency = accounts.first?.baseCurrency ?? .cny
+        receivedCurrency = accounts.dropFirst().first?.baseCurrency ?? .cny
     }
 
     func build(accounts: [Account]) throws -> Transfer {
@@ -43,8 +47,8 @@ struct TransferEditorDraft: Identifiable {
             date: financialDate,
             sourceAccountID: source.id,
             destinationAccountID: destination.id,
-            sentAmount: Money(sent, currency: source.baseCurrency),
-            receivedAmount: Money(received, currency: destination.baseCurrency)
+            sentAmount: Money(sent, currency: sentCurrency),
+            receivedAmount: Money(received, currency: receivedCurrency)
         )
     }
 }
@@ -84,6 +88,11 @@ struct TransferEditorView: View {
                     }
                 }
                 TextField("转出金额", text: $draft.sentAmount)
+                Picker("转出币种", selection: $draft.sentCurrency) {
+                    ForEach(Currency.allCases, id: \.self) { currency in
+                        Text(currency.isoCode).tag(currency)
+                    }
+                }
                 Picker("目标账户", selection: $draft.destinationAccountID) {
                     ForEach(accounts) { account in
                         Text("\(account.name) · \(account.baseCurrency.isoCode)")
@@ -91,6 +100,11 @@ struct TransferEditorView: View {
                     }
                 }
                 TextField("转入金额", text: $draft.receivedAmount)
+                Picker("转入币种", selection: $draft.receivedCurrency) {
+                    ForEach(Currency.allCases, id: \.self) { currency in
+                        Text(currency.isoCode).tag(currency)
+                    }
+                }
                 Text("跨币种时分别填写实际转出与转入金额；Prism 不使用参考汇率推算。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -104,7 +118,7 @@ struct TransferEditorView: View {
             }
             .formStyle(.grouped)
         }
-        .frame(width: 520, height: 470)
+        .frame(width: 520, height: 530)
     }
 
     private func save() {

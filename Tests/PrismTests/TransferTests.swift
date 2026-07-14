@@ -4,6 +4,23 @@ import Testing
 
 @Suite("Immutable cash Transfer")
 struct TransferTests {
+    @Test("Transfer editor records independently selected actual currencies")
+    func editorBuildsMoneyFromExplicitCurrencies() throws {
+        let source = try makeAccount(name: "同币种来源", currency: .cny)
+        let destination = try makeAccount(name: "同币种目标", currency: .cny)
+        var draft = TransferEditorDraft(accounts: [source, destination])
+        draft.date = Date(timeIntervalSince1970: 1_768_176_000)
+        draft.sentAmount = "100"
+        draft.receivedAmount = "14"
+        draft.sentCurrency = .cny
+        draft.receivedCurrency = .usd
+
+        let transfer = try draft.build(accounts: [source, destination])
+
+        #expect(transfer.sentAmount == (try Money(100, currency: .cny)))
+        #expect(transfer.receivedAmount == (try Money(14, currency: .usd)))
+    }
+
     @Test("Transfer enforces distinct Accounts, positive amounts, and same-currency equality")
     func validatesStructuralFacts() throws {
         let sourceID = UUID()

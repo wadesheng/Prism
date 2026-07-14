@@ -226,6 +226,7 @@ struct DistributionArchitectureTests {
             "AssetImportBenchmarkTests",
             "PrismBackupServiceTests.productionPerformance",
             "PhaseDIntelligenceBenchmarkTests",
+            "AccountTransferBenchmarkTests",
         ] {
             #expect(script.contains("\"\(filter)\""))
         }

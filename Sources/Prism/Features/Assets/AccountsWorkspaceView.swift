@@ -56,7 +56,7 @@ private enum AccountLifecycleConfirmation: Identifiable {
     var message: String {
         switch self {
         case .archiveAccount:
-            "归档会保留账户身份及既有资产历史，但账户不能再承接新资产。"
+            "归档会保留账户身份、既有资产与转账历史，但账户不能再承接新资产或新转账。"
         case .deleteAccount:
             "此账户从未被资产引用。永久删除后无法恢复。"
         case .archiveInstitution:

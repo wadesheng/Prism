@@ -233,6 +233,7 @@ swift test --filter AccountInsightsEngineTests
 | Immutability | 已保存 Transfer 不提供编辑或物理删除；更正只作废原记录并新建，作废记录保留稳定 ID 和全部原始金额事实 |
 | Neutrality | Transfer 不绑定 Asset，不修改 Valuation；有效记录只进入账户间流向，作废记录完全排除，二者都不进入收入、支出、外部现金流、收益或净资产归因 |
 | History | Transfer History 按日期、来源与目标筛选；归档 Account 仍可解析旧记录；作废记录计入 10,000 条容量且绝不自动淘汰 |
+| Performance | 正式 Release 门以 500 个 Account、10,000 条 Transfer 构造账本并筛选历史，要求在 5 秒内完成 |
 
 专项命令：
 
@@ -437,7 +438,7 @@ Phase B 固定负载：
 
 基准结果必须记录测试日期、硬件、Swift 版本、命令、中位延迟、最慢延迟和峰值内存，不只保留“通过”结论。当前基线将在下方表格中写入：
 
-正式性能门只有一个入口：`./script/run_performance_gates.sh`。脚本在内部固定设置 `PRISM_ASSERT_PERFORMANCE=1`，并用五个独立 Release 测试进程依次运行 Phase B、Phase C、资产导入、加密备份和 Phase D 基准；任一进程失败时脚本立即失败。不要用普通 `swift test` 结果代替该脚本。普通全量测试仍执行最大负载的功能正确性断言并打印观测值，但不使用会被其他并行套件污染的墙钟或进程生命周期 `ru_maxrss` 判定发布失败。
+正式性能门只有一个入口：`./script/run_performance_gates.sh`。脚本在内部固定设置 `PRISM_ASSERT_PERFORMANCE=1`，并用六个独立 Release 测试进程依次运行 Phase B、Phase C、资产导入、加密备份、Phase D 以及 Account/Transfer 基准；任一进程失败时脚本立即失败。不要用普通 `swift test` 结果代替该脚本。普通全量测试仍执行最大负载的功能正确性断言并打印观测值，但不使用会被其他并行套件污染的墙钟或进程生命周期 `ru_maxrss` 判定发布失败。
 
 | 日期 | 硬件 | 负载 | 延迟 | 峰值内存 | 命令 |
 | --- | --- | --- | --- | --- | --- |
@@ -466,6 +467,8 @@ Phase B 固定负载：
 | 2026-07-13 | M4 / 48 GB, arm64 macOS, Swift 6.3.3 | 云端顾问 MVP Tasks 1–8 收口时历史树；600k PBKDF2-HMAC-SHA256 + ChaChaPoly 账本备份往返，Release | seal 90.666 ms；open 92.128 ms | 独立测试进程 | `./script/run_performance_gates.sh` |
 | 2026-07-13 | M4 / 48 GB, arm64 macOS, Swift 6.3.3 | 云端顾问 MVP Tasks 1–8 收口时历史树；10k CSV 资产行解析、指纹、提案与单次内存 CAS 应用，Release | 预览 2,225.373 ms；应用 12.386 ms | 独立测试进程 | `./script/run_performance_gates.sh` |
 | 2026-07-13 | M4 / 48 GB, arm64 macOS, Swift 6.3.3 | 云端顾问 MVP Tasks 1–8 收口时历史树；10k 资讯、50k 关系、365 份简报、500 条 RSS 与五次独立加密缓存往返，Release | 关系中位 1,723.100 ms、最慢 1,737.490 ms；简报中位 77.840 ms、最慢 79.903 ms；加密中位 310.041 ms、最慢 316.330 ms；保存中位 298.071 ms、最慢 303.781 ms；加载中位 11.967 ms、最慢 14.231 ms；冷加载 1,935.607 ms；RSS 中位 114.837 ms、最慢 116.089 ms | 独立进程 max RSS 469,254,144 bytes | `./script/run_performance_gates.sh` |
+
+| 2026-07-14 | M4 / 48 GB, arm64 macOS, Swift 6.3.3 | 500 个 Account + 10,000 条 Transfer，构造完整账本并按来源筛选历史，Release | 7.266 ms | 独立测试进程；本门不设内存阈值 | `PRISM_ASSERT_PERFORMANCE=1 swift test -c release --scratch-path .build-performance-tests --filter AccountTransferBenchmarkTests` |
 
 内存数据来自已缓存 Release 构建的第二次运行，避免把 Swift 编译器的峰值计入应用基准。首次含编译运行的引擎中位延迟为 22.172 ms，与缓存运行一致。
 
