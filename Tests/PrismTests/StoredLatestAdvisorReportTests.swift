@@ -160,6 +160,109 @@ struct StoredLatestAdvisorReportTests {
         }
     }
 
+    @Test("Reports saved before relationship coverage remain readable")
+    func legacyNewsCoverage() throws {
+        let (input, report) = try latestAdvisorFixture()
+        let stored = try StoredLatestAdvisorReport(report: report)
+        var root = try jsonObject(stored)
+        var reportData = try #require(Data(base64Encoded: root["reportData"] as! String))
+        var reportRoot = try #require(
+            JSONSerialization.jsonObject(with: reportData) as? [String: Any]
+        )
+        var coverage = try #require(reportRoot["newsCoverage"] as? [String: Any])
+        coverage.removeValue(forKey: "relationshipGapCount")
+        reportRoot["newsCoverage"] = coverage
+        reportData = try JSONSerialization.data(
+            withJSONObject: reportRoot,
+            options: [.sortedKeys]
+        )
+        root["reportData"] = reportData.base64EncodedString()
+        var metadata = root["metadata"] as! [String: Any]
+        metadata["reportDigest"] = sha256(reportData)
+        root["metadata"] = metadata
+
+        #expect(try AdvisorReport.persistedNewsCoverage(reportData) == nil)
+        #expect(try decodeStored(root).restore(against: input) == report)
+    }
+
+    @Test("Legacy news gaps do not retroactively constrain report input")
+    func legacyNewsCoverageDoesNotConstrainInput() throws {
+        let fact = try AdvisorTestSupport.newsFact()
+        let input = try AdvisorTestSupport.input(
+            officialNewsItemIDs: [],
+            officialNewsFacts: [fact]
+        )
+        let candidateObject: [String: Any] = [
+            "schemaVersion": 1,
+            "conclusion": [
+                "templateID": "overallBalance", "metricIDs": ["balance.netWorth"],
+                "allocationIDs": [], "goalIDs": [], "officialNewsItemIDs": [],
+            ],
+            "support": [[
+                "templateID": "newsSourceFact", "metricIDs": [],
+                "allocationIDs": [], "goalIDs": [],
+                "officialNewsItemIDs": [fact.newsItemID],
+            ]],
+            "counterevidence": [], "advantages": [], "risks": [], "dataGaps": [],
+            "scenarios": [], "plans": [], "triggers": [], "reviewConditions": [],
+            "confidence": 0.5,
+        ]
+        let candidate = try JSONDecoder().decode(
+            AdvisorReportCandidate.self,
+            from: JSONSerialization.data(withJSONObject: candidateObject, options: [.sortedKeys])
+        )
+        let guarded = try AdvisorCandidateValidator().validate(candidate: candidate, against: input)
+        let audit = try AdvisorAuditMetadata(
+            providerID: "openai.responses",
+            requestModelID: OpenAIAdvisorConfiguration.requestModelID,
+            responseModelID: OpenAIAdvisorConfiguration.requestModelID,
+            promptVersion: OpenAIAdvisorRequestFactory.promptVersion,
+            generatedAt: input.generatedAt,
+            validationStatus: .validated,
+            inputDigest: input.canonicalDigest
+        )
+        let evidence = try AdvisorReportNewsEvidenceSnapshot(
+            cloudFact: fact,
+            sourceName: "Example Authority",
+            originalURL: URL(string: "https://example.gov/releases/legacy")!,
+            attributionText: "Source: Example Authority",
+            licenseID: "EXAMPLE-OFFICIAL"
+        )
+        let report = try AdvisorReport.finalize(
+            guarded: guarded,
+            audit: audit,
+            labelSnapshot: .notRecorded,
+            availableNewsEvidence: [evidence],
+            newsCoverage: AdvisorNewsCoverage(
+                status: .included,
+                briefItemCount: 1,
+                selectedCount: 1,
+                permissionExcludedCount: 0,
+                byteBudgetExcludedCount: 0,
+                failedSourceCount: 1
+            )
+        )
+        var root = try jsonObject(StoredLatestAdvisorReport(report: report))
+        var reportData = try #require(Data(base64Encoded: root["reportData"] as! String))
+        var reportRoot = try #require(
+            JSONSerialization.jsonObject(with: reportData) as? [String: Any]
+        )
+        var coverage = try #require(reportRoot["newsCoverage"] as? [String: Any])
+        coverage.removeValue(forKey: "relationshipGapCount")
+        reportRoot["newsCoverage"] = coverage
+        reportData = try JSONSerialization.data(
+            withJSONObject: reportRoot,
+            options: [.sortedKeys]
+        )
+        root["reportData"] = reportData.base64EncodedString()
+        var metadata = root["metadata"] as! [String: Any]
+        metadata["reportDigest"] = sha256(reportData)
+        root["metadata"] = metadata
+
+        #expect(try AdvisorReport.persistedNewsCoverage(reportData) == nil)
+        #expect(try decodeStored(root).restore(against: input) == report)
+    }
+
     private func decodeStored(_ object: [String: Any]) throws -> StoredLatestAdvisorReport {
         try JSONDecoder().decode(
             StoredLatestAdvisorReport.self,

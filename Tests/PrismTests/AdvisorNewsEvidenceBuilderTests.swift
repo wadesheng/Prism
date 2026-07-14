@@ -165,6 +165,68 @@ struct AdvisorNewsEvidenceBuilderTests {
         #expect(try #require(request.httpBody).count <= 65_536)
     }
 
+    @Test("Missing relationship evidence is retained as a bounded coverage gap")
+    func incompleteRelationshipCoverage() throws {
+        let ledger = try PreviewData.sampleSnapshot()
+        let eligible = try source(permissions: .eligible)
+        let fixture = try state(ledger: ledger, source: eligible, itemCount: 1)
+        let brief = try #require(fixture.briefs.first)
+        let fact = try #require(brief.facts.first)
+        let missingRelationshipID = String(repeating: "f", count: 64)
+        let incompleteFact = try DailyBriefFact(
+            newsItemID: fact.newsItemID,
+            relationshipIDs: fact.relationshipIDs + [missingRelationshipID],
+            title: fact.title,
+            excerpt: fact.excerpt,
+            sourceID: fact.sourceID,
+            sourceName: fact.sourceName,
+            originalURL: fact.originalURL,
+            publishedAt: fact.publishedAt
+        )
+        let incompleteBrief = try DailyBrief(
+            date: brief.date,
+            timeZoneID: brief.timeZoneID,
+            revision: brief.revision,
+            ledgerRevision: brief.ledgerRevision,
+            newsSnapshotRevision: brief.newsSnapshotRevision,
+            inputDigest: brief.inputDigest,
+            selectedItemIDs: brief.selectedItemIDs,
+            relationshipIDs: brief.relationshipIDs + [missingRelationshipID],
+            facts: [incompleteFact],
+            sourceCoverage: brief.sourceCoverage,
+            generatedAt: brief.generatedAt,
+            briefRuleVersion: brief.briefRuleVersion
+        )
+        let incompleteState = try IntelligenceState(
+            revision: fixture.revision,
+            updatedAt: fixture.updatedAt,
+            sources: fixture.sources,
+            snapshot: fixture.snapshot,
+            briefs: [incompleteBrief],
+            conditionalStates: fixture.conditionalStates
+        )
+
+        let selection = try AdvisorNewsEvidenceBuilder().build(
+            state: incompleteState,
+            ledger: ledger,
+            generatedAt: now,
+            timeZone: beijing,
+            reviewedSources: [eligible]
+        )
+
+        #expect(selection.cloudFacts.count == 1)
+        #expect(selection.coverage.relationshipGapCount == 1)
+        let input = try DefaultAdvisorAnalysisInputBuilder().build(
+            ledger: ledger,
+            generatedAt: now,
+            timeZone: beijing,
+            officialNewsFacts: selection.cloudFacts,
+            newsCoverage: selection.coverage
+        )
+        #expect(input.dataGapIDs.contains("news.relationship.coverageIncomplete"))
+        #expect(input.maximumAllowedConfidence <= 0.5)
+    }
+
     private func source(permissions: CloudNewsPermissions) throws -> NewsSourceDescriptor {
         try NewsSourceDescriptor(
             sourceID: "official.example.releases",

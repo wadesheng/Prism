@@ -66,6 +66,13 @@ public protocol AdvisorAnalysisInputBuilding: Sendable {
         timeZone: TimeZone,
         officialNewsFacts: [AdvisorOfficialNewsFact]
     ) throws -> AdvisorAnalysisInput
+    func build(
+        ledger: LedgerSnapshot,
+        generatedAt: Date,
+        timeZone: TimeZone,
+        officialNewsFacts: [AdvisorOfficialNewsFact],
+        newsCoverage: AdvisorNewsCoverage
+    ) throws -> AdvisorAnalysisInput
 }
 
 
@@ -80,6 +87,21 @@ public extension AdvisorAnalysisInputBuilding {
             throw AdvisorInputError.invalidCollection("officialNewsFacts")
         }
         return try build(ledger: ledger, generatedAt: generatedAt, timeZone: timeZone)
+    }
+
+    func build(
+        ledger: LedgerSnapshot,
+        generatedAt: Date,
+        timeZone: TimeZone,
+        officialNewsFacts: [AdvisorOfficialNewsFact],
+        newsCoverage: AdvisorNewsCoverage
+    ) throws -> AdvisorAnalysisInput {
+        try build(
+            ledger: ledger,
+            generatedAt: generatedAt,
+            timeZone: timeZone,
+            officialNewsFacts: officialNewsFacts
+        ).applyingNewsCoverage(newsCoverage)
     }
 }
 
@@ -317,7 +339,8 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
                 ledger: ledger,
                 generatedAt: generatedAt,
                 timeZone: timeZone,
-                officialNewsFacts: newsSelection.cloudFacts
+                officialNewsFacts: newsSelection.cloudFacts,
+                newsCoverage: newsSelection.coverage
             )
         } catch {
             throw AdvisorAnalysisServiceError.invalidInput
@@ -345,7 +368,8 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
                 ledger: current,
                 generatedAt: generatedAt,
                 timeZone: timeZone,
-                officialNewsFacts: newsSelection.cloudFacts
+                officialNewsFacts: newsSelection.cloudFacts,
+                newsCoverage: newsSelection.coverage
             )
         } catch {
             throw AdvisorAnalysisServiceError.staleInput
@@ -419,7 +443,8 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
                 ledger: persistedLedger,
                 generatedAt: generatedAt,
                 timeZone: timeZone,
-                officialNewsFacts: newsSelection.cloudFacts
+                officialNewsFacts: newsSelection.cloudFacts,
+                newsCoverage: newsSelection.coverage
             )
             guard persistedInput == input else {
                 throw AdvisorAnalysisServiceError.staleInput

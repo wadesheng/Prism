@@ -5,6 +5,38 @@ import Testing
 
 @Suite("Advisor analysis input")
 struct AdvisorAnalysisInputTests {
+    @Test("Joint-news coverage becomes bounded data gaps and a stricter confidence ceiling")
+    func newsCoverageConstraints() throws {
+        let ledger = try PreviewData.sampleSnapshot()
+        let generatedAt = Date(timeIntervalSince1970: 1_784_006_400)
+        let fact = try AdvisorTestSupport.newsFact()
+        let coverage = AdvisorNewsCoverage(
+            status: .included,
+            briefItemCount: 3,
+            selectedCount: 1,
+            permissionExcludedCount: 1,
+            byteBudgetExcludedCount: 1,
+            truncatedItemCount: 1,
+            failedSourceCount: 1
+        )
+
+        let input = try DefaultAdvisorAnalysisInputBuilder().build(
+            ledger: ledger,
+            generatedAt: generatedAt,
+            timeZone: TimeZone(identifier: "Asia/Shanghai")!,
+            officialNewsFacts: [fact],
+            newsCoverage: coverage
+        )
+
+        #expect(Set(input.dataGapIDs).isSuperset(of: [
+            "news.selection.permissionExcluded",
+            "news.selection.byteBudgetExcluded",
+            "news.selection.textTruncated",
+            "news.source.refreshFailed",
+        ]))
+        #expect(input.maximumAllowedConfidence <= 0.5)
+    }
+
     @Test("Disclosure contract covers every encoded field path and approved metric identifier")
     func disclosureContractCoversWireSchema() throws {
         let input = try AdvisorTestSupport.input()

@@ -330,6 +330,9 @@ struct AdvisorReportPresentation: Equatable, Sendable {
         if coverage.truncatedItemCount > 0 {
             gaps.append("文本截断 \(coverage.truncatedItemCount) 条")
         }
+        if coverage.relationshipGapCount > 0 {
+            gaps.append("关系覆盖不足 \(coverage.relationshipGapCount) 条")
+        }
         if coverage.failedSourceCount > 0 {
             gaps.append("来源失败 \(coverage.failedSourceCount) 个")
         }

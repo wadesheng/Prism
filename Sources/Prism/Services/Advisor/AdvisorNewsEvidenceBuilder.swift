@@ -14,6 +14,7 @@ public struct AdvisorNewsCoverage: Codable, Equatable, Sendable {
     public let permissionExcludedCount: Int
     public let byteBudgetExcludedCount: Int
     public let truncatedItemCount: Int
+    public let relationshipGapCount: Int
     public let failedSourceCount: Int
 
     public init(
@@ -23,6 +24,7 @@ public struct AdvisorNewsCoverage: Codable, Equatable, Sendable {
         permissionExcludedCount: Int,
         byteBudgetExcludedCount: Int,
         truncatedItemCount: Int = 0,
+        relationshipGapCount: Int = 0,
         failedSourceCount: Int
     ) {
         self.status = status
@@ -31,6 +33,7 @@ public struct AdvisorNewsCoverage: Codable, Equatable, Sendable {
         self.permissionExcludedCount = permissionExcludedCount
         self.byteBudgetExcludedCount = byteBudgetExcludedCount
         self.truncatedItemCount = truncatedItemCount
+        self.relationshipGapCount = relationshipGapCount
         self.failedSourceCount = failedSourceCount
     }
 
@@ -41,6 +44,7 @@ public struct AdvisorNewsCoverage: Codable, Equatable, Sendable {
         permissionExcludedCount: 0,
         byteBudgetExcludedCount: 0,
         truncatedItemCount: 0,
+        relationshipGapCount: 0,
         failedSourceCount: 0
     )
 
@@ -51,18 +55,23 @@ public struct AdvisorNewsCoverage: Codable, Equatable, Sendable {
         permissionExcludedCount: 0,
         byteBudgetExcludedCount: 0,
         truncatedItemCount: 0,
+        relationshipGapCount: 0,
         failedSourceCount: 0
     )
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case status, briefItemCount, selectedCount, permissionExcludedCount
-        case byteBudgetExcludedCount, truncatedItemCount, failedSourceCount
+        case byteBudgetExcludedCount, truncatedItemCount, relationshipGapCount
+        case failedSourceCount
     }
 
     public init(from decoder: Decoder) throws {
-        try AdvisorReportValidation.requireKnownKeys(
+        try AdvisorReportValidation.requireKnownKeySets(
             decoder,
-            keys: CodingKeys.allCases.map(\.rawValue),
+            keySets: [
+                CodingKeys.allCases.map(\.rawValue),
+                CodingKeys.allCases.filter { $0 != .relationshipGapCount }.map(\.rawValue),
+            ],
             field: "newsCoverage"
         )
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -75,13 +84,20 @@ public struct AdvisorNewsCoverage: Codable, Equatable, Sendable {
             Int.self,
             forKey: .truncatedItemCount
         ) ?? 0
+        let relationshipGapCount = try values.decodeIfPresent(
+            Int.self,
+            forKey: .relationshipGapCount
+        ) ?? 0
         let failedSourceCount = try values.decode(Int.self, forKey: .failedSourceCount)
         guard (0...20).contains(briefItemCount), (0...20).contains(selectedCount),
               permissionExcludedCount >= 0, byteBudgetExcludedCount >= 0,
               truncatedItemCount >= 0, truncatedItemCount <= selectedCount,
+              relationshipGapCount >= 0, relationshipGapCount <= briefItemCount,
               failedSourceCount >= 0, selectedCount <= briefItemCount,
               selectedCount + permissionExcludedCount + byteBudgetExcludedCount
-                == briefItemCount,
+                <= briefItemCount,
+              briefItemCount - selectedCount - permissionExcludedCount
+                - byteBudgetExcludedCount <= relationshipGapCount,
               (status == .included) == (selectedCount > 0) else {
             throw AdvisorReportError.invalidField("newsCoverage")
         }
@@ -92,8 +108,53 @@ public struct AdvisorNewsCoverage: Codable, Equatable, Sendable {
             permissionExcludedCount: permissionExcludedCount,
             byteBudgetExcludedCount: byteBudgetExcludedCount,
             truncatedItemCount: truncatedItemCount,
+            relationshipGapCount: relationshipGapCount,
             failedSourceCount: failedSourceCount
         )
+    }
+}
+
+extension AdvisorNewsCoverage {
+    var advisorDataGapIDs: [String] {
+        var values: [String] = []
+        switch status {
+        case .included:
+            break
+        case .noBrief:
+            values.append("news.brief.missing")
+        case .noEligibleNews:
+            values.append("news.selection.noEligibleNews")
+        case .unavailable:
+            values.append("news.source.unavailable")
+        }
+        if permissionExcludedCount > 0 {
+            values.append("news.selection.permissionExcluded")
+        }
+        if byteBudgetExcludedCount > 0 {
+            values.append("news.selection.byteBudgetExcluded")
+        }
+        if truncatedItemCount > 0 {
+            values.append("news.selection.textTruncated")
+        }
+        if relationshipGapCount > 0 {
+            values.append("news.relationship.coverageIncomplete")
+        }
+        if failedSourceCount > 0 {
+            values.append("news.source.refreshFailed")
+        }
+        return values.sorted()
+    }
+
+    var advisorConfidenceCeiling: Double {
+        if status == .noBrief || status == .unavailable || failedSourceCount > 0
+            || relationshipGapCount > 0 {
+            return 0.5
+        }
+        if status == .noEligibleNews || permissionExcludedCount > 0
+            || byteBudgetExcludedCount > 0 || truncatedItemCount > 0 {
+            return 0.6
+        }
+        return 0.8
     }
 }
 
@@ -335,6 +396,7 @@ public struct AdvisorNewsEvidenceBuilder: Sendable {
         let relationshipsByID = Dictionary(uniqueKeysWithValues: snapshot.relationships.map { ($0.id, $0) })
 
         var permissionExcluded = 0
+        var relationshipGapCount = 0
         var candidates: [(AdvisorOfficialNewsFact, AdvisorReportNewsEvidenceSnapshot, Bool)] = []
         for itemID in brief.selectedItemIDs.prefix(Self.maximumCloudNewsItems) {
             guard let fact = factsByID[itemID],
@@ -346,15 +408,21 @@ public struct AdvisorNewsEvidenceBuilder: Sendable {
                 permissionExcluded += 1
                 continue
             }
-            let relationships: [AdvisorNewsRelationshipFact] = try fact.relationshipIDs.compactMap {
-                relationshipID -> AdvisorNewsRelationshipFact? in
-                guard let relationship = relationshipsByID[relationshipID] else { return nil }
-                return try Self.cloudRelationship(relationship, ledger: ledger)
+            var relationships: [AdvisorNewsRelationshipFact] = []
+            var hasRelationshipGap = fact.relationshipIDs.isEmpty
+            for relationshipID in fact.relationshipIDs {
+                guard let relationship = relationshipsByID[relationshipID],
+                      let cloudRelationship = try Self.cloudRelationship(
+                        relationship,
+                        ledger: ledger
+                      ) else {
+                    hasRelationshipGap = true
+                    continue
+                }
+                relationships.append(cloudRelationship)
             }
-            guard !relationships.isEmpty else {
-                permissionExcluded += 1
-                continue
-            }
+            if hasRelationshipGap { relationshipGapCount += 1 }
+            guard !relationships.isEmpty else { continue }
             let cloudFact = try AdvisorOfficialNewsFact(
                 newsItemID: fact.newsItemID,
                 title: try Self.boundedPrefix(fact.title, maximumBytes: 512),
@@ -403,6 +471,7 @@ public struct AdvisorNewsEvidenceBuilder: Sendable {
                 permissionExcludedCount: permissionExcluded,
                 byteBudgetExcludedCount: byteBudgetExcluded,
                 truncatedItemCount: truncatedItemCount,
+                relationshipGapCount: relationshipGapCount,
                 failedSourceCount: brief.sourceCoverage.failedSourceIDs.count
             )
         )

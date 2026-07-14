@@ -152,12 +152,21 @@ public struct StoredLatestAdvisorReport: Codable, Equatable, Sendable {
             throw StoredLatestAdvisorReportError.stale(.generatedAt)
         }
         let hasNewsInput: Bool
+        let validationInput: AdvisorAnalysisInput
         do {
             hasNewsInput = try AdvisorReport.hasPersistedNewsInput(reportData)
+            let coverage = try AdvisorReport.persistedNewsCoverage(reportData)
+            if !hasNewsInput, input.canonicalDigest == metadata.inputDigest {
+                validationInput = input
+            } else {
+                validationInput = try coverage.map {
+                    try input.applyingNewsCoverage($0)
+                } ?? input
+            }
         } catch {
             throw StoredLatestAdvisorReportError.corruptReport
         }
-        if !hasNewsInput, input.canonicalDigest != metadata.inputDigest {
+        if !hasNewsInput, validationInput.canonicalDigest != metadata.inputDigest {
             throw StoredLatestAdvisorReportError.stale(.inputDigest)
         }
         guard audit.generatedAt == metadata.generatedAt,
@@ -169,11 +178,15 @@ public struct StoredLatestAdvisorReport: Codable, Equatable, Sendable {
             report = if hasNewsInput {
                 try AdvisorReport.decodeSnapshotBacked(
                     from: reportData,
-                    against: input,
+                    against: validationInput,
                     audit: audit
                 )
             } else {
-                try AdvisorReport.decode(from: reportData, against: input, audit: audit)
+                try AdvisorReport.decode(
+                    from: reportData,
+                    against: validationInput,
+                    audit: audit
+                )
             }
         } catch {
             throw StoredLatestAdvisorReportError.corruptReport

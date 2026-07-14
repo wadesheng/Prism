@@ -221,6 +221,11 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
             .catalog.officialNewsItemIDs.isEmpty
     }
 
+    static func persistedNewsCoverage(_ data: Data) throws -> AdvisorNewsCoverage? {
+        let envelope = try JSONDecoder().decode(PersistedEnvelope.self, from: data)
+        return envelope.hasPersistedNewsCoverageConstraints ? envelope.newsCoverage : nil
+    }
+
     private static func citedNewsIDs(in rendered: AdvisorRenderedReport) -> Set<String> {
         var result = Set(rendered.conclusion.officialNewsItemIDs)
         for values in [
@@ -293,6 +298,7 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
         let labelSnapshot: AdvisorReportLabelSnapshot
         let newsEvidence: [AdvisorReportNewsEvidenceSnapshot]
         let newsCoverage: AdvisorNewsCoverage
+        let hasPersistedNewsCoverageConstraints: Bool
         private enum CodingKeys: String, CodingKey, CaseIterable {
             case schemaVersion, rendererVersion, sourceLedgerRevision, id, catalog, conclusion, support
             case counterevidence, advantages, risks, dataGaps, scenarios, plans, triggers, reviewConditions, confidence, audit
@@ -337,10 +343,19 @@ public struct AdvisorReport: Encodable, Equatable, Sendable, Identifiable {
                     limit: 20,
                     field: "report.newsEvidence"
                 ) : []
-            newsCoverage = try c.decodeIfPresent(
-                AdvisorNewsCoverage.self,
-                forKey: .newsCoverage
-            ) ?? .noBrief
+            if c.contains(.newsCoverage) {
+                let coverageDecoder = try c.superDecoder(forKey: .newsCoverage)
+                let coverageKeys = try coverageDecoder.container(
+                    keyedBy: AdvisorReportDynamicCodingKey.self
+                )
+                hasPersistedNewsCoverageConstraints = coverageKeys.allKeys.contains {
+                    $0.stringValue == "relationshipGapCount"
+                }
+                newsCoverage = try AdvisorNewsCoverage(from: coverageDecoder)
+            } else {
+                hasPersistedNewsCoverageConstraints = false
+                newsCoverage = .noBrief
+            }
         }
         func makeCandidate() throws -> AdvisorReportCandidate {
             let object: [String: Any] = ["schemaVersion": schemaVersion, "conclusion": conclusion.candidateObject,

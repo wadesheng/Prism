@@ -906,6 +906,30 @@ public struct AdvisorAnalysisInput: Encodable, Equatable, Sendable {
         )
     }
 
+    func applyingNewsCoverage(_ coverage: AdvisorNewsCoverage) throws -> AdvisorAnalysisInput {
+        try AdvisorAnalysisInput(
+            schemaVersion: schemaVersion,
+            sourceLedgerRevision: sourceLedgerRevision,
+            formulaVersion: formulaVersion,
+            reportingCurrency: reportingCurrency,
+            generatedAt: generatedAt,
+            metrics: metrics,
+            allocations: allocations,
+            goals: goals,
+            dataGapIDs: Array(Set(dataGapIDs + coverage.advisorDataGapIDs)).sorted(),
+            proposal: proposal,
+            officialNewsItemIDs: officialNewsItemIDs,
+            officialNewsFacts: officialNewsFacts,
+            maximumAllowedConfidence: min(
+                maximumAllowedConfidence,
+                coverage.advisorConfidenceCeiling
+            ),
+            sentFieldNames: sentFieldNames,
+            suppliedDigest: nil,
+            requireCanonicalOrder: false
+        )
+    }
+
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case schemaVersion
         case sourceLedgerRevision

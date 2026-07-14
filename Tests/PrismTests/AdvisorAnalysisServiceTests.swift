@@ -131,6 +131,8 @@ struct AdvisorAnalysisServiceTests {
         #expect(await financeProvider.inputs.first?.officialNewsFacts.isEmpty == true)
         #expect(financeReport.newsEvidence.isEmpty)
         #expect(financeReport.newsCoverage.status == .unavailable)
+        #expect(financeReport.catalog.maximumAllowedConfidence <= 0.5)
+        #expect(try await financeService.restoreLatest() == .current(financeReport))
         #expect(await financeRepository.saveCount == 1)
     }
 
