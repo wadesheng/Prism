@@ -9,10 +9,16 @@ extension AppStoreError {
             "已有历史估值的资产不能直接更改币种，请使用后续迁移流程。"
         case .duplicateInstitution:
             "同一机构不能重复添加。"
+        case .duplicateInstitutionName:
+            "已有同名的活跃机构，请使用其他名称。"
         case .missingInstitution:
             "找不到要更新的机构，请刷新后重试。"
+        case .inactiveInstitution:
+            "已归档机构不能用于新建或改绑账户。"
         case .duplicateAccount:
             "同一账户不能重复添加。"
+        case .duplicateAccountName:
+            "已有同名的活跃账户，请使用其他名称。"
         case .missingAccount:
             "找不到要更新的账户，请刷新后重试。"
         case .institutionLimitReached:

@@ -32,13 +32,30 @@ private actor AccountRepository: LedgerRepository {
     }
 }
 
+private actor LegacyAccountRepository: LedgerRepository {
+    let payload: Data
+
+    init(payload: Data) {
+        self.payload = payload
+    }
+
+    func load() async throws -> LedgerSnapshot {
+        try JSONDecoder().decode(LedgerSnapshot.self, from: payload)
+    }
+
+    func save(_ snapshot: LedgerSnapshot, expectedRevision: Int) async throws {
+        throw LedgerRepositoryError.saveFailed
+    }
+}
+
 @Suite("AccountStoreTests")
 struct AccountStoreTests {
     private let initialDate = Date(timeIntervalSinceReferenceDate: 100)
     private let mutationDate = Date(timeIntervalSinceReferenceDate: 200)
 
     @Test("Legacy snapshots decode with no institutions, accounts, or ownership")
-    func legacySnapshotDecoding() throws {
+    @MainActor
+    func legacySnapshotDecoding() async throws {
         let asset = try Asset(
             name: "活期存款",
             category: .deposit,
@@ -59,14 +76,52 @@ struct AccountStoreTests {
         portfolio["assets"] = assets
         root["portfolio"] = portfolio
 
-        let decoded = try JSONDecoder().decode(
-            LedgerSnapshot.self,
-            from: JSONSerialization.data(withJSONObject: root)
+        let repository = LegacyAccountRepository(
+            payload: try JSONSerialization.data(withJSONObject: root)
         )
+        let store = AppStore(repository: repository)
 
-        #expect(decoded.institutions.isEmpty)
-        #expect(decoded.accounts.isEmpty)
-        #expect(decoded.portfolio.assets.first?.accountID == nil)
+        await store.load()
+
+        #expect(store.loadState == .loaded)
+        #expect(store.snapshot?.institutions.isEmpty == true)
+        #expect(store.snapshot?.accounts.isEmpty == true)
+        #expect(store.snapshot?.portfolio.assets.first?.accountID == nil)
+    }
+
+    @Test("Account and institution decoding revalidates domain invariants")
+    func entityDecodingValidation() throws {
+        let institution = try Institution(name: "招商银行")
+        let account = try Account(
+            name: "储蓄账户",
+            type: .bank,
+            baseCurrency: .cny,
+            purpose: .savingsGoal,
+            accessibility: .immediatelyAvailable,
+            targetCashCeiling: Money(50_000, currency: .cny)
+        )
+        let encoder = JSONEncoder()
+        var institutionObject = try #require(
+            JSONSerialization.jsonObject(with: encoder.encode(institution)) as? [String: Any]
+        )
+        institutionObject["name"] = " \n "
+        #expect(throws: InstitutionError.emptyName) {
+            try JSONDecoder().decode(
+                Institution.self,
+                from: JSONSerialization.data(withJSONObject: institutionObject)
+            )
+        }
+
+        var accountObject = try #require(
+            JSONSerialization.jsonObject(with: encoder.encode(account)) as? [String: Any]
+        )
+        accountObject["baseCurrency"] = Currency.usd.rawValue
+        #expect(throws: AccountError.targetCashCeilingCurrencyMismatch) {
+            try JSONDecoder().decode(
+                Account.self,
+                from: JSONSerialization.data(withJSONObject: accountObject)
+            )
+        }
     }
 
     @Test("Institution, account, and asset ownership save as one revision")
@@ -206,6 +261,105 @@ struct AccountStoreTests {
         )
 
         #expect(snapshot.accounts.first?.institutionID == institution.id)
+    }
+
+    @Test("Archived institutions cannot receive new or reassigned accounts")
+    @MainActor
+    func archivedInstitutionAssignment() async throws {
+        let archived = try Institution(name: "历史机构", isArchived: true)
+        let existing = try Account(
+            name: "既有账户",
+            institutionID: archived.id,
+            type: .bank,
+            baseCurrency: .cny,
+            purpose: .savingsGoal,
+            accessibility: .restricted
+        )
+        let unassigned = try Account(
+            name: "未关联账户",
+            type: .cash,
+            baseCurrency: .cny,
+            purpose: .dailySpending,
+            accessibility: .immediatelyAvailable
+        )
+        let original = try makeSnapshot(
+            institutions: [archived],
+            accounts: [existing, unassigned]
+        )
+        let repository = AccountRepository(original)
+        let store = AppStore(repository: repository)
+        await store.load()
+
+        let newAccount = try Account(
+            name: "新增账户",
+            institutionID: archived.id,
+            type: .bank,
+            baseCurrency: .cny,
+            purpose: .other,
+            accessibility: .conditional
+        )
+        let added = await store.addAccount(newAccount)
+        #expect(!added)
+        #expect(store.lastError == .inactiveInstitution(archived.id))
+
+        let reassigned = try Account(
+            id: unassigned.id,
+            name: unassigned.name,
+            institutionID: archived.id,
+            type: unassigned.type,
+            baseCurrency: unassigned.baseCurrency,
+            purpose: unassigned.purpose,
+            accessibility: unassigned.accessibility
+        )
+        let reassignmentSaved = await store.updateAccount(reassigned)
+        #expect(!reassignmentSaved)
+        #expect(store.lastError == .inactiveInstitution(archived.id))
+
+        let renamedExisting = try Account(
+            id: existing.id,
+            name: "既有账户（重命名）",
+            institutionID: archived.id,
+            type: existing.type,
+            baseCurrency: existing.baseCurrency,
+            purpose: existing.purpose,
+            accessibility: existing.accessibility
+        )
+        #expect(await store.updateAccount(renamedExisting))
+    }
+
+    @Test("Normalized duplicate names return correctable store errors")
+    @MainActor
+    func normalizedDuplicateNames() async throws {
+        let institution = try Institution(name: "招商 银行")
+        let account = try Account(
+            name: "日常 账户",
+            type: .bank,
+            baseCurrency: .cny,
+            purpose: .dailySpending,
+            accessibility: .immediatelyAvailable
+        )
+        let original = try makeSnapshot(
+            institutions: [institution],
+            accounts: [account]
+        )
+        let repository = AccountRepository(original)
+        let store = AppStore(repository: repository)
+        await store.load()
+
+        let duplicateInstitutionSaved = await store.addInstitution(
+            try Institution(name: "  招商   银行 ")
+        )
+        #expect(!duplicateInstitutionSaved)
+        #expect(store.lastError == .duplicateInstitutionName)
+        let duplicateAccountSaved = await store.addAccount(try Account(
+            name: " 日常   账户 ",
+            type: .cash,
+            baseCurrency: .cny,
+            purpose: .other,
+            accessibility: .immediatelyAvailable
+        ))
+        #expect(!duplicateAccountSaved)
+        #expect(store.lastError == .duplicateAccountName)
     }
 
     @Test("Account total is partial and reports valuation and FX gaps")

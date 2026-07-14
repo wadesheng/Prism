@@ -25,6 +25,9 @@ public enum LedgerSnapshotError: Error, Equatable, Sendable {
 }
 
 public struct LedgerSnapshot: Codable, Equatable, Sendable {
+    public static let maximumInstitutionCount = 100
+    public static let maximumAccountCount = 500
+
     public let portfolio: Portfolio
     public let exchangeRateBook: ExchangeRateBook
     public let reportingCurrency: Currency
@@ -57,10 +60,10 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         guard updatedAt.timeIntervalSinceReferenceDate.isFinite else {
             throw LedgerSnapshotError.invalidUpdatedAt
         }
-        guard institutions.count <= 100 else {
+        guard institutions.count <= Self.maximumInstitutionCount else {
             throw LedgerSnapshotError.institutionLimitExceeded
         }
-        guard accounts.count <= 500 else {
+        guard accounts.count <= Self.maximumAccountCount else {
             throw LedgerSnapshotError.accountLimitExceeded
         }
         var institutionsByID: [UUID: Institution] = [:]
@@ -70,10 +73,7 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
                 throw LedgerSnapshotError.duplicateInstitution(institution.id)
             }
             if !institution.isArchived {
-                let key = institution.name.folding(
-                    options: [.caseInsensitive],
-                    locale: Locale(identifier: "en_US_POSIX")
-                )
+                let key = ledgerNameComparisonKey(institution.name)
                 guard institutionNames.insert(key).inserted else {
                     throw LedgerSnapshotError.duplicateActiveInstitutionName(institution.name)
                 }
@@ -94,10 +94,7 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
                 }
             }
             if !account.isArchived {
-                let key = account.name.folding(
-                    options: [.caseInsensitive],
-                    locale: Locale(identifier: "en_US_POSIX")
-                )
+                let key = ledgerNameComparisonKey(account.name)
                 guard accountNames.insert(key).inserted else {
                     throw LedgerSnapshotError.duplicateActiveAccountName(account.name)
                 }
@@ -248,14 +245,24 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         } else {
             actionPlanHistory = .empty
         }
-        let institutions = try container.decodeIfPresent(
-            [Institution].self,
-            forKey: .institutions
-        ) ?? []
-        let accounts = try container.decodeIfPresent(
-            [Account].self,
-            forKey: .accounts
-        ) ?? []
+        let institutions = try container.contains(.institutions)
+            ? prismDecodeBoundedArray(
+                Institution.self,
+                from: container,
+                forKey: .institutions,
+                maximumCount: Self.maximumInstitutionCount,
+                description: "Institution collection exceeds its limit."
+            )
+            : []
+        let accounts = try container.contains(.accounts)
+            ? prismDecodeBoundedArray(
+                Account.self,
+                from: container,
+                forKey: .accounts,
+                maximumCount: Self.maximumAccountCount,
+                description: "Account collection exceeds its limit."
+            )
+            : []
         try self.init(
             portfolio: container.decode(Portfolio.self, forKey: .portfolio),
             exchangeRateBook: container.decode(ExchangeRateBook.self, forKey: .exchangeRateBook),

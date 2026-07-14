@@ -20,4 +20,17 @@ public struct Institution: Codable, Hashable, Identifiable, Sendable {
         self.name = name
         self.isArchived = isArchived
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, isArchived
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            id: container.decode(UUID.self, forKey: .id),
+            name: container.decode(String.self, forKey: .name),
+            isArchived: container.decode(Bool.self, forKey: .isArchived)
+        )
+    }
 }

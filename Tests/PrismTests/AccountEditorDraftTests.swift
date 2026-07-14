@@ -56,4 +56,20 @@ struct AccountEditorDraftTests {
             try draft.build()
         }
     }
+
+    @Test("Account workspace summaries render numeric counts")
+    func workspaceSummaries() throws {
+        let total = AccountTotal(
+            value: Money.zero(currency: .cny),
+            includedAssetIDs: [],
+            missingValuationAssetIDs: [UUID(), UUID()],
+            missingExchangeRateAssetIDs: [UUID()]
+        )
+
+        #expect(AccountWorkspacePresentation.unassignedAssetSummary(count: 3) == "未归属资产 3 项")
+        #expect(
+            AccountWorkspacePresentation.partialTotalSummary(total)
+                == "部分结果：缺估值 2 项，缺汇率 1 项。"
+        )
+    }
 }

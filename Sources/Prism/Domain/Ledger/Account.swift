@@ -73,6 +73,32 @@ public struct Account: Codable, Hashable, Identifiable, Sendable {
         self.targetCashCeiling = targetCashCeiling
         self.isArchived = isArchived
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, institutionID, type, baseCurrency, purpose, accessibility
+        case targetCashCeiling, isArchived
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            id: container.decode(UUID.self, forKey: .id),
+            name: container.decode(String.self, forKey: .name),
+            institutionID: container.decodeIfPresent(UUID.self, forKey: .institutionID),
+            type: container.decode(AccountType.self, forKey: .type),
+            baseCurrency: container.decode(Currency.self, forKey: .baseCurrency),
+            purpose: container.decode(AccountPurpose.self, forKey: .purpose),
+            accessibility: container.decode(
+                AccountAccessibility.self,
+                forKey: .accessibility
+            ),
+            targetCashCeiling: container.decodeIfPresent(
+                Money.self,
+                forKey: .targetCashCeiling
+            ),
+            isArchived: container.decode(Bool.self, forKey: .isArchived)
+        )
+    }
 }
 
 public struct AccountTotal: Equatable, Sendable {
@@ -94,6 +120,13 @@ func normalizedLedgerName(_ name: String) -> String {
     name.components(separatedBy: .whitespacesAndNewlines)
         .filter { !$0.isEmpty }
         .joined(separator: " ")
+}
+
+func ledgerNameComparisonKey(_ name: String) -> String {
+    normalizedLedgerName(name).folding(
+        options: [.caseInsensitive],
+        locale: Locale(identifier: "en_US_POSIX")
+    )
 }
 
 public extension LedgerSnapshot {

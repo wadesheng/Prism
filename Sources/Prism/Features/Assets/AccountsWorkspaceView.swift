@@ -6,6 +6,16 @@ public enum AccountEditorDraftError: Error, Equatable, Sendable {
     case invalidTargetCashCeiling
 }
 
+enum AccountWorkspacePresentation {
+    static func unassignedAssetSummary(count: Int) -> String {
+        "未归属资产 \(count) 项"
+    }
+
+    static func partialTotalSummary(_ total: AccountTotal) -> String {
+        "部分结果：缺估值 \(total.missingValuationAssetIDs.count) 项，缺汇率 \(total.missingExchangeRateAssetIDs.count) 项。"
+    }
+}
+
 public struct AccountEditorDraft: Identifiable, Sendable {
     public var id: UUID
     public var name: String
@@ -190,7 +200,9 @@ struct AccountsWorkspaceView: View {
             if !unassignedAssets.isEmpty {
                 Divider()
                 Label(
-                    "未归属资产 (unassignedAssets.count) 项",
+                    AccountWorkspacePresentation.unassignedAssetSummary(
+                        count: unassignedAssets.count
+                    ),
                     systemImage: "tray"
                 )
                 .font(.callout)
@@ -239,9 +251,7 @@ struct AccountsWorkspaceView: View {
                 if let total = try? snapshot.accountTotal(for: account.id) {
                     LabeledContent("账户总额", value: formatter.string(from: total.value))
                     if !total.isComplete {
-                        Text(
-                            "部分结果：缺估值 (total.missingValuationAssetIDs.count) 项，缺汇率 (total.missingExchangeRateAssetIDs.count) 项。"
-                        )
+                        Text(AccountWorkspacePresentation.partialTotalSummary(total))
                         .font(.caption)
                         .foregroundStyle(.orange)
                     }

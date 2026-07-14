@@ -7,8 +7,11 @@ public enum AppStoreError: Error, Equatable, Sendable {
     case duplicateAsset(UUID)
     case missingAsset(UUID)
     case duplicateInstitution(UUID)
+    case duplicateInstitutionName
     case missingInstitution(UUID)
+    case inactiveInstitution(UUID)
     case duplicateAccount(UUID)
+    case duplicateAccountName
     case missingAccount(UUID)
     case institutionLimitReached
     case accountLimitReached
@@ -323,11 +326,18 @@ public final class AppStore {
     @discardableResult
     public func addInstitution(_ institution: Institution) async -> Bool {
         await mutate { current in
-            guard current.institutions.count < 100 else {
+            guard current.institutions.count < LedgerSnapshot.maximumInstitutionCount else {
                 throw AppStoreError.institutionLimitReached
             }
             guard !current.institutions.contains(where: { $0.id == institution.id }) else {
                 throw AppStoreError.duplicateInstitution(institution.id)
+            }
+            guard institution.isArchived || !current.institutions.contains(where: {
+                !$0.isArchived
+                    && ledgerNameComparisonKey($0.name)
+                        == ledgerNameComparisonKey(institution.name)
+            }) else {
+                throw AppStoreError.duplicateInstitutionName
             }
             return try self.replacingSnapshot(
                 in: current,
@@ -345,6 +355,14 @@ public final class AppStore {
                 throw AppStoreError.missingInstitution(institution.id)
             }
             var institutions = current.institutions
+            guard institution.isArchived || !institutions.contains(where: {
+                $0.id != institution.id
+                    && !$0.isArchived
+                    && ledgerNameComparisonKey($0.name)
+                        == ledgerNameComparisonKey(institution.name)
+            }) else {
+                throw AppStoreError.duplicateInstitutionName
+            }
             institutions[index] = institution
             return try self.replacingSnapshot(in: current, institutions: institutions)
         }
@@ -353,11 +371,28 @@ public final class AppStore {
     @discardableResult
     public func addAccount(_ account: Account) async -> Bool {
         await mutate { current in
-            guard current.accounts.count < 500 else {
+            guard current.accounts.count < LedgerSnapshot.maximumAccountCount else {
                 throw AppStoreError.accountLimitReached
             }
             guard !current.accounts.contains(where: { $0.id == account.id }) else {
                 throw AppStoreError.duplicateAccount(account.id)
+            }
+            if let institutionID = account.institutionID {
+                guard let institution = current.institutions.first(where: {
+                    $0.id == institutionID
+                }) else {
+                    throw AppStoreError.missingInstitution(institutionID)
+                }
+                guard !institution.isArchived else {
+                    throw AppStoreError.inactiveInstitution(institutionID)
+                }
+            }
+            guard account.isArchived || !current.accounts.contains(where: {
+                !$0.isArchived
+                    && ledgerNameComparisonKey($0.name)
+                        == ledgerNameComparisonKey(account.name)
+            }) else {
+                throw AppStoreError.duplicateAccountName
             }
             return try self.replacingSnapshot(
                 in: current,
@@ -374,7 +409,27 @@ public final class AppStore {
             }) else {
                 throw AppStoreError.missingAccount(account.id)
             }
+            let original = current.accounts[index]
+            if account.institutionID != original.institutionID,
+               let institutionID = account.institutionID {
+                guard let institution = current.institutions.first(where: {
+                    $0.id == institutionID
+                }) else {
+                    throw AppStoreError.missingInstitution(institutionID)
+                }
+                guard !institution.isArchived else {
+                    throw AppStoreError.inactiveInstitution(institutionID)
+                }
+            }
             var accounts = current.accounts
+            guard account.isArchived || !accounts.contains(where: {
+                $0.id != account.id
+                    && !$0.isArchived
+                    && ledgerNameComparisonKey($0.name)
+                        == ledgerNameComparisonKey(account.name)
+            }) else {
+                throw AppStoreError.duplicateAccountName
+            }
             accounts[index] = account
             return try self.replacingSnapshot(in: current, accounts: accounts)
         }
