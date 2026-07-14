@@ -6,6 +6,12 @@ public enum AppStoreError: Error, Equatable, Sendable {
     case busy
     case duplicateAsset(UUID)
     case missingAsset(UUID)
+    case duplicateInstitution(UUID)
+    case missingInstitution(UUID)
+    case duplicateAccount(UUID)
+    case missingAccount(UUID)
+    case institutionLimitReached
+    case accountLimitReached
     case duplicateLiability(UUID)
     case missingLiability(UUID)
     case invalidPortfolio
@@ -147,7 +153,9 @@ public final class AppStore {
                 reportHistory: imported.reportHistory,
                 actionPlanHistory: imported.actionPlanHistory.markingRestored(
                     at: restoredRevision
-                )
+                ),
+                institutions: imported.institutions,
+                accounts: imported.accounts
             )
         }
     }
@@ -309,6 +317,66 @@ public final class AppStore {
                 in: current,
                 assets: current.portfolio.assets + [asset]
             )
+        }
+    }
+
+    @discardableResult
+    public func addInstitution(_ institution: Institution) async -> Bool {
+        await mutate { current in
+            guard current.institutions.count < 100 else {
+                throw AppStoreError.institutionLimitReached
+            }
+            guard !current.institutions.contains(where: { $0.id == institution.id }) else {
+                throw AppStoreError.duplicateInstitution(institution.id)
+            }
+            return try self.replacingSnapshot(
+                in: current,
+                institutions: current.institutions + [institution]
+            )
+        }
+    }
+
+    @discardableResult
+    public func updateInstitution(_ institution: Institution) async -> Bool {
+        await mutate { current in
+            guard let index = current.institutions.firstIndex(where: {
+                $0.id == institution.id
+            }) else {
+                throw AppStoreError.missingInstitution(institution.id)
+            }
+            var institutions = current.institutions
+            institutions[index] = institution
+            return try self.replacingSnapshot(in: current, institutions: institutions)
+        }
+    }
+
+    @discardableResult
+    public func addAccount(_ account: Account) async -> Bool {
+        await mutate { current in
+            guard current.accounts.count < 500 else {
+                throw AppStoreError.accountLimitReached
+            }
+            guard !current.accounts.contains(where: { $0.id == account.id }) else {
+                throw AppStoreError.duplicateAccount(account.id)
+            }
+            return try self.replacingSnapshot(
+                in: current,
+                accounts: current.accounts + [account]
+            )
+        }
+    }
+
+    @discardableResult
+    public func updateAccount(_ account: Account) async -> Bool {
+        await mutate { current in
+            guard let index = current.accounts.firstIndex(where: {
+                $0.id == account.id
+            }) else {
+                throw AppStoreError.missingAccount(account.id)
+            }
+            var accounts = current.accounts
+            accounts[index] = account
+            return try self.replacingSnapshot(in: current, accounts: accounts)
         }
     }
 
@@ -520,6 +588,7 @@ public final class AppStore {
                 costBasis: asset.costBasis,
                 maturityDate: asset.maturityDate,
                 renewalDate: asset.renewalDate,
+                accountID: asset.accountID,
                 isArchived: true
             )
             return try self.replacingPortfolio(in: current, assets: assets)
@@ -1141,7 +1210,12 @@ public final class AppStore {
                  .missingAssetForImportBatch,
                  .missingValuationForImportBatch:
                 fail(.invalidAnalysisInput)
-            case .invalidRevision, .invalidUpdatedAt, .invalidActionPlanHistory:
+            case .invalidRevision, .invalidUpdatedAt, .invalidActionPlanHistory,
+                 .duplicateInstitution, .duplicateAccount,
+                 .duplicateActiveInstitutionName, .duplicateActiveAccountName,
+                 .institutionLimitExceeded, .accountLimitExceeded,
+                 .missingInstitutionForAccount,
+                 .missingAccountForAsset, .inactiveAccountForActiveAsset:
                 fail(.invalidSnapshot)
             }
         } catch is AnalysisInputStateError {
@@ -1178,7 +1252,9 @@ public final class AppStore {
         analysisInputState: AnalysisInputState? = nil,
         importHistory: ImportHistory? = nil,
         reportHistory: PeriodicReportHistory? = nil,
-        actionPlanHistory: ActionPlanHistory? = nil
+        actionPlanHistory: ActionPlanHistory? = nil,
+        institutions: [Institution]? = nil,
+        accounts: [Account]? = nil
     ) throws -> LedgerSnapshot {
         let (nextRevision, overflow) = current.revision.addingReportingOverflow(1)
         guard !overflow else {
@@ -1192,6 +1268,8 @@ public final class AppStore {
             importHistory: importHistory ?? current.importHistory,
             reportHistory: reportHistory ?? current.reportHistory,
             actionPlanHistory: actionPlanHistory ?? current.actionPlanHistory,
+            institutions: institutions ?? current.institutions,
+            accounts: accounts ?? current.accounts,
             revision: nextRevision,
             updatedAt: max(clock.now(), current.updatedAt)
         )

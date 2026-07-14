@@ -57,7 +57,11 @@ struct ContentView: View {
             )
         )
         .sheet(isPresented: $showAssetEditor) {
-            AssetEditor(draft: AssetEditorDraft(), title: "添加资产") { result in
+            AssetEditor(
+                draft: AssetEditorDraft(),
+                title: "添加资产",
+                accounts: store.snapshot?.accounts ?? []
+            ) { result in
                 await store.addAsset(result.asset, initialValuation: result.valuation)
                 return store.lastError?.userFacingDescription
             }

@@ -1,7 +1,11 @@
 import SwiftUI
 
 struct AssetsView: View {
-    enum LedgerKind: String, CaseIterable { case assets = "资产"; case liabilities = "负债" }
+    enum LedgerKind: String, CaseIterable {
+        case accounts = "账户"
+        case assets = "资产"
+        case liabilities = "负债"
+    }
 
     let store: AppStore
     let query: String
@@ -46,19 +50,26 @@ struct AssetsView: View {
                     }
                     .menuStyle(.borderlessButton)
                 }
-                Button {
-                    if kind == .assets {
-                        editorDraft = AssetEditorDraft()
-                    } else {
-                        liabilityEditorDraft = LiabilityEditorDraft()
+                if kind != .accounts {
+                    Button {
+                        if kind == .assets {
+                            editorDraft = AssetEditorDraft()
+                        } else {
+                            liabilityEditorDraft = LiabilityEditorDraft()
+                        }
+                    } label: {
+                        Label(
+                            kind == .assets ? "添加资产" : "添加负债",
+                            systemImage: "plus"
+                        )
                     }
-                } label: {
-                    Label(kind == .assets ? "添加资产" : "添加负债", systemImage: "plus")
                 }
             }
             .padding()
             Divider()
-            if kind == .assets {
+            if kind == .accounts, let snapshot {
+                AccountsWorkspaceView(store: store, snapshot: snapshot, query: query)
+            } else if kind == .assets {
                 assetContent
             } else {
                 LiabilityWorkspaceView(
@@ -71,7 +82,12 @@ struct AssetsView: View {
         }
         .navigationTitle("资产与负债")
         .sheet(item: $editorDraft) { draft in
-            AssetEditor(draft: draft, title: snapshot?.portfolio.assets.contains(where: { $0.id == draft.id }) == true ? "编辑资产" : "添加资产") { result in
+            AssetEditor(
+                draft: draft,
+                title: snapshot?.portfolio.assets.contains(where: { $0.id == draft.id }) == true
+                    ? "编辑资产" : "添加资产",
+                accounts: snapshot?.accounts ?? []
+            ) { result in
                 if self.snapshot?.portfolio.assets.contains(where: { $0.id == result.asset.id }) == true {
                     await store.updateAsset(result.asset, valuation: result.valuation)
                 } else {
@@ -147,6 +163,13 @@ struct AssetsView: View {
                         TableColumn("名称", value: \.name)
                         TableColumn("类别") { Text($0.category.displayName) }
                         TableColumn("币种") { Text($0.currency.isoCode) }
+                        TableColumn("所属账户") { asset in
+                            Text(
+                                snapshot?.accounts.first(where: {
+                                    $0.id == asset.accountID
+                                })?.name ?? "未归属"
+                            )
+                        }
                         TableColumn("当前价值") { asset in
                             if let value = snapshot?.portfolio.latestValuation(for: asset.id)?.value { Text(formatter.string(from: value)).monospacedDigit() }
                             else { Text("不可用").foregroundStyle(.secondary) }
@@ -172,6 +195,11 @@ struct AssetsView: View {
                 LabeledContent("类别", value: asset.category.displayName)
                 LabeledContent("市场", value: asset.market.displayName)
                 LabeledContent("流动性", value: asset.liquidity.displayName)
+                LabeledContent(
+                    "所属账户",
+                    value: snapshot?.accounts.first(where: { $0.id == asset.accountID })?.name
+                        ?? "未归属"
+                )
                 if let valuation = snapshot?.portfolio.latestValuation(for: id) {
                     LabeledContent("估值", value: formatter.string(from: valuation.value))
                     LabeledContent("估值日期", value: valuation.asOf.formatted(date: .abbreviated, time: .omitted))

@@ -7,6 +7,18 @@ extension AppStoreError {
             "本地账本操作失败，现有数据未被更改。"
         case .assetCurrencyChangeRequiresMigration:
             "已有历史估值的资产不能直接更改币种，请使用后续迁移流程。"
+        case .duplicateInstitution:
+            "同一机构不能重复添加。"
+        case .missingInstitution:
+            "找不到要更新的机构，请刷新后重试。"
+        case .duplicateAccount:
+            "同一账户不能重复添加。"
+        case .missingAccount:
+            "找不到要更新的账户，请刷新后重试。"
+        case .institutionLimitReached:
+            "个人版最多保存 100 个机构，请先整理现有机构。"
+        case .accountLimitReached:
+            "个人版最多保存 500 个账户，请先整理现有账户。"
         case .valuationAssetMismatch:
             "估值与资产或币种不匹配，请检查输入。"
         case .valuationDateConflict:

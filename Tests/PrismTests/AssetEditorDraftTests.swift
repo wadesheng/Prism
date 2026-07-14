@@ -100,6 +100,27 @@ struct AssetEditorDraftTests {
         #expect(try draft.build().asset.instrumentIdentifier == identifier)
     }
 
+    @Test("Draft exposes and preserves optional account ownership")
+    func accountOwnership() throws {
+        let accountID = UUID()
+        let asset = try Asset(
+            name: "活期存款",
+            category: .deposit,
+            market: .notApplicable,
+            currency: .cny,
+            liquidity: .high,
+            accountID: accountID
+        )
+        var draft = AssetEditorDraft(asset: asset, valuation: nil)
+        draft.currentValue = "1000"
+
+        #expect(draft.accountID == accountID)
+        #expect(try draft.build().asset.accountID == accountID)
+
+        draft.accountID = nil
+        #expect(try draft.build().asset.accountID == nil)
+    }
+
     @Test("Editing an existing asset preserves valuation provenance")
     func existingValuationProvenance() throws {
         let asset = try Asset(

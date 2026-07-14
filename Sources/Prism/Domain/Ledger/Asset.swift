@@ -48,6 +48,7 @@ public struct Asset: Codable, Hashable, Sendable {
     public let costBasis: Money?
     public let maturityDate: FinancialDate?
     public let renewalDate: FinancialDate?
+    public let accountID: UUID?
     public let isArchived: Bool
 
     public init(
@@ -62,6 +63,7 @@ public struct Asset: Codable, Hashable, Sendable {
         costBasis: Money? = nil,
         maturityDate: FinancialDate? = nil,
         renewalDate: FinancialDate? = nil,
+        accountID: UUID? = nil,
         isArchived: Bool = false
     ) throws {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -97,12 +99,13 @@ public struct Asset: Codable, Hashable, Sendable {
         self.costBasis = costBasis
         self.maturityDate = maturityDate
         self.renewalDate = renewalDate
+        self.accountID = accountID
         self.isArchived = isArchived
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, category, market, currency, liquidity, instrumentIdentifier
-        case quantity, costBasis, maturityDate, renewalDate, isArchived
+        case quantity, costBasis, maturityDate, renewalDate, accountID, isArchived
     }
 
     public init(from decoder: Decoder) throws {
@@ -122,6 +125,7 @@ public struct Asset: Codable, Hashable, Sendable {
             costBasis: container.decodeIfPresent(Money.self, forKey: .costBasis),
             maturityDate: container.decodeIfPresent(FinancialDate.self, forKey: .maturityDate),
             renewalDate: container.decodeIfPresent(FinancialDate.self, forKey: .renewalDate),
+            accountID: container.decodeIfPresent(UUID.self, forKey: .accountID),
             isArchived: container.decode(Bool.self, forKey: .isArchived)
         )
     }

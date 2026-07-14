@@ -13,6 +13,15 @@ public enum LedgerSnapshotError: Error, Equatable, Sendable {
     case missingAssetForImportBatch(batchID: UUID, assetID: UUID)
     case missingValuationForImportBatch(batchID: UUID, valuationID: UUID)
     case invalidActionPlanHistory
+    case duplicateInstitution(UUID)
+    case duplicateAccount(UUID)
+    case duplicateActiveInstitutionName(String)
+    case duplicateActiveAccountName(String)
+    case institutionLimitExceeded
+    case accountLimitExceeded
+    case missingInstitutionForAccount(accountID: UUID, institutionID: UUID)
+    case missingAccountForAsset(assetID: UUID, accountID: UUID)
+    case inactiveAccountForActiveAsset(assetID: UUID, accountID: UUID)
 }
 
 public struct LedgerSnapshot: Codable, Equatable, Sendable {
@@ -23,6 +32,8 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
     public let importHistory: ImportHistory
     public let reportHistory: PeriodicReportHistory
     public let actionPlanHistory: ActionPlanHistory
+    public let institutions: [Institution]
+    public let accounts: [Account]
     public let revision: Int
     public let updatedAt: Date
     public let updatedAtMillisecondsSince1970: Int64
@@ -35,6 +46,8 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         importHistory: ImportHistory = .empty,
         reportHistory: PeriodicReportHistory = .empty,
         actionPlanHistory: ActionPlanHistory = .empty,
+        institutions: [Institution] = [],
+        accounts: [Account] = [],
         revision: Int,
         updatedAt: Date
     ) throws {
@@ -44,9 +57,70 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         guard updatedAt.timeIntervalSinceReferenceDate.isFinite else {
             throw LedgerSnapshotError.invalidUpdatedAt
         }
+        guard institutions.count <= 100 else {
+            throw LedgerSnapshotError.institutionLimitExceeded
+        }
+        guard accounts.count <= 500 else {
+            throw LedgerSnapshotError.accountLimitExceeded
+        }
+        var institutionsByID: [UUID: Institution] = [:]
+        var institutionNames: Set<String> = []
+        for institution in institutions {
+            guard institutionsByID.updateValue(institution, forKey: institution.id) == nil else {
+                throw LedgerSnapshotError.duplicateInstitution(institution.id)
+            }
+            if !institution.isArchived {
+                let key = institution.name.folding(
+                    options: [.caseInsensitive],
+                    locale: Locale(identifier: "en_US_POSIX")
+                )
+                guard institutionNames.insert(key).inserted else {
+                    throw LedgerSnapshotError.duplicateActiveInstitutionName(institution.name)
+                }
+            }
+        }
+        var accountsByID: [UUID: Account] = [:]
+        var accountNames: Set<String> = []
+        for account in accounts {
+            guard accountsByID.updateValue(account, forKey: account.id) == nil else {
+                throw LedgerSnapshotError.duplicateAccount(account.id)
+            }
+            if let institutionID = account.institutionID {
+                guard institutionsByID[institutionID] != nil else {
+                    throw LedgerSnapshotError.missingInstitutionForAccount(
+                        accountID: account.id,
+                        institutionID: institutionID
+                    )
+                }
+            }
+            if !account.isArchived {
+                let key = account.name.folding(
+                    options: [.caseInsensitive],
+                    locale: Locale(identifier: "en_US_POSIX")
+                )
+                guard accountNames.insert(key).inserted else {
+                    throw LedgerSnapshotError.duplicateActiveAccountName(account.name)
+                }
+            }
+        }
         let assetsByID = Dictionary(
             uniqueKeysWithValues: portfolio.assets.map { ($0.id, $0) }
         )
+        for asset in portfolio.assets {
+            guard let accountID = asset.accountID else { continue }
+            guard let account = accountsByID[accountID] else {
+                throw LedgerSnapshotError.missingAccountForAsset(
+                    assetID: asset.id,
+                    accountID: accountID
+                )
+            }
+            guard asset.isArchived || !account.isArchived else {
+                throw LedgerSnapshotError.inactiveAccountForActiveAsset(
+                    assetID: asset.id,
+                    accountID: accountID
+                )
+            }
+        }
         for transaction in analysisInputState.transactions {
             guard let asset = assetsByID[transaction.assetID] else {
                 throw LedgerSnapshotError.missingAssetForTransaction(
@@ -118,6 +192,8 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         self.importHistory = importHistory
         self.reportHistory = reportHistory
         self.actionPlanHistory = actionPlanHistory
+        self.institutions = institutions
+        self.accounts = accounts
         self.revision = revision
         self.updatedAt = canonicalUpdatedAt
         updatedAtMillisecondsSince1970 = canonicalMilliseconds
@@ -131,6 +207,8 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         case importHistory
         case reportHistory
         case actionPlanHistory
+        case institutions
+        case accounts
         case revision
         case updatedAt
     }
@@ -170,6 +248,14 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         } else {
             actionPlanHistory = .empty
         }
+        let institutions = try container.decodeIfPresent(
+            [Institution].self,
+            forKey: .institutions
+        ) ?? []
+        let accounts = try container.decodeIfPresent(
+            [Account].self,
+            forKey: .accounts
+        ) ?? []
         try self.init(
             portfolio: container.decode(Portfolio.self, forKey: .portfolio),
             exchangeRateBook: container.decode(ExchangeRateBook.self, forKey: .exchangeRateBook),
@@ -178,10 +264,13 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
             importHistory: importHistory,
             reportHistory: reportHistory,
             actionPlanHistory: actionPlanHistory,
+            institutions: institutions,
+            accounts: accounts,
             revision: container.decode(Int.self, forKey: .revision),
             updatedAt: container.decode(Date.self, forKey: .updatedAt)
         )
     }
+
 }
 
 private func ledgerInstant(_ date: Date, isNotAfter limit: Int64) -> Bool {

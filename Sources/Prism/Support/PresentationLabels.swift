@@ -91,6 +91,43 @@ extension LiabilityKind {
     }
 }
 
+extension AccountType {
+    var displayName: String {
+        switch self {
+        case .bank: "银行账户"
+        case .securities: "证券账户"
+        case .cash: "现金账户"
+        case .electronicWallet: "电子钱包"
+        case .retirement: "退休账户"
+        case .other: "其他账户"
+        }
+    }
+}
+
+extension AccountPurpose {
+    var displayName: String {
+        switch self {
+        case .dailySpending: "日常支出"
+        case .emergencyReserve: "应急储备"
+        case .savingsGoal: "储蓄目标"
+        case .investment: "投资"
+        case .retirement: "退休"
+        case .other: "其他"
+        }
+    }
+}
+
+extension AccountAccessibility {
+    var displayName: String {
+        switch self {
+        case .immediatelyAvailable: "随时可用"
+        case .conditional: "有条件可用"
+        case .restricted: "受限"
+        case .longTermLocked: "长期锁定"
+        }
+    }
+}
+
 extension DataQualitySeverity {
     var displayName: String {
         switch self {

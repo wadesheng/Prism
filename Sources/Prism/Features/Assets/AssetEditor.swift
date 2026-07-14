@@ -37,6 +37,7 @@ public struct AssetEditorDraft: Identifiable, Sendable {
     public var market: Market = .notApplicable
     public var currency: Currency = .cny
     public var liquidity: LiquidityLevel = .high
+    public var accountID: UUID?
     public var currentValue = ""
     public var costBasis = ""
     public var quantity = ""
@@ -77,6 +78,7 @@ public struct AssetEditorDraft: Identifiable, Sendable {
         originalCurrency = asset.currency
         originalValuationID = valuation?.id
         liquidity = asset.liquidity
+        accountID = asset.accountID
         currentValue = valuation.map { NSDecimalNumber(decimal: $0.value.amount).stringValue } ?? ""
         costBasis = asset.costBasis.map { NSDecimalNumber(decimal: $0.amount).stringValue } ?? ""
         quantity = asset.quantity.map { NSDecimalNumber(decimal: $0).stringValue } ?? ""
@@ -152,7 +154,8 @@ public struct AssetEditorDraft: Identifiable, Sendable {
             maturityDate: hasMaturityDate && supportsMaturityDate
                 ? try Self.financialDate(from: maturityDate) : nil,
             renewalDate: hasRenewalDate && supportsRenewalDate
-                ? try Self.financialDate(from: renewalDate) : nil
+                ? try Self.financialDate(from: renewalDate) : nil,
+            accountID: accountID
         )
         let valuation: Valuation
         do {
@@ -216,9 +219,22 @@ struct AssetEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State var draft: AssetEditorDraft
     let title: String
+    let accounts: [Account]
     let onSave: (AssetEditorBuildResult) async -> String?
     @State private var errorText: String?
     @State private var state = AssetEditorState()
+
+    init(
+        draft: AssetEditorDraft,
+        title: String,
+        accounts: [Account] = [],
+        onSave: @escaping (AssetEditorBuildResult) async -> String?
+    ) {
+        _draft = State(initialValue: draft)
+        self.title = title
+        self.accounts = accounts
+        self.onSave = onSave
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -230,6 +246,12 @@ struct AssetEditor: View {
                     .disabled(draft.isCurrencyLocked)
                     .help(draft.isCurrencyLocked ? "已有估值的资产需要迁移流程才能更改币种" : "选择资产及估值使用的币种")
                 Picker("流动性", selection: $draft.liquidity) { ForEach(LiquidityLevel.allCases, id: \.self) { Text($0.displayName).tag($0) } }
+                Picker("所属账户", selection: $draft.accountID) {
+                    Text("未归属").tag(Optional<UUID>.none)
+                    ForEach(accounts.filter { !$0.isArchived }) { account in
+                        Text(account.name).tag(Optional(account.id))
+                    }
+                }
                 if draft.supportsInstrumentMapping {
                     Section("行情标识（可选）") {
                         Picker("交易场所", selection: $draft.tradingVenue) {
