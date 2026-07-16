@@ -9,6 +9,8 @@ struct AssetsView: View {
 
     let store: AppStore
     let query: String
+    let referenceDate: Date
+    let session: WorkspaceSession
     let onImport: () -> Void
     @State private var kind: LedgerKind = .assets
     @State private var selectedAssetID: UUID?
@@ -18,14 +20,18 @@ struct AssetsView: View {
     @State private var archiveLiability: Liability?
     @State private var historyAsset: Asset?
     @State private var showImportHistory = false
+    @State private var assetTargetOutcome: AssetTargetOutcome?
     private let formatter = MoneyFormatter()
+    private let presenter = AssetWorkspacePresenter()
 
     private var snapshot: LedgerSnapshot? { store.snapshot }
-    private var assets: [Asset] {
-        guard let snapshot else { return [] }
-        return snapshot.portfolio.activeAssets.filter {
-            WorkspaceSearch.matches(query: query, asset: $0, in: snapshot)
+    private var assetPresentation: AssetWorkspacePresentation? {
+        snapshot.map {
+            presenter.present($0, query: query, referenceDate: referenceDate)
         }
+    }
+    private var assets: [Asset] {
+        assetPresentation?.visibleAssets ?? []
     }
     private var liabilities: [Liability] {
         snapshot?.portfolio.activeLiabilities.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.kind.displayName.localizedCaseInsensitiveContains(query) } ?? []
@@ -72,7 +78,8 @@ struct AssetsView: View {
                     }
                 }
             }
-            .padding()
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
             Divider()
             if kind != .accounts,
                let globalSearchResults,
@@ -95,6 +102,23 @@ struct AssetsView: View {
             }
         }
         .navigationTitle("资产与负债")
+        .onAppear { synchronizeAssetWorkspace() }
+        .onChange(of: kind) { _, _ in synchronizeAssetWorkspace() }
+        .onChange(of: assets.map(\.id)) { _, _ in synchronizeAssetWorkspace() }
+        .onChange(of: session.pendingTarget) { _, target in
+            if target != nil { synchronizeAssetWorkspace() }
+        }
+        .onChange(of: selectedAssetID) { _, selectedID in
+            guard let snapshot else { return }
+            assetTargetOutcome = presenter.reconciledTargetOutcome(
+                assetTargetOutcome,
+                selectedAssetID: selectedID,
+                in: snapshot
+            )
+        }
+        .onChange(of: session.returnContext) { _, context in
+            if context == nil { assetTargetOutcome = nil }
+        }
         .sheet(item: $editorDraft) { draft in
             AssetEditor(
                 draft: draft,
@@ -161,7 +185,12 @@ struct AssetsView: View {
     }
 
     private var assetContent: some View {
-        Group {
+        VStack(spacing: 0) {
+            if let summary = assetPresentation?.summary {
+                AssetSummaryStrip(summary: summary, formatter: formatter)
+                Divider()
+            }
+            assetTargetBanner
             if assets.isEmpty {
                 VStack(spacing: 12) {
                     ContentUnavailableView(
@@ -175,34 +204,77 @@ struct AssetsView: View {
                     }
                     .help("手动添加一项资产，或从 CSV 导入资产快照。")
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                HSplitView {
-                    Table(assets, selection: $selectedAssetID) {
-                        TableColumn("名称", value: \.name)
-                        TableColumn("类别") { Text($0.category.displayName) }
-                        TableColumn("币种") { Text($0.currency.isoCode) }
-                        TableColumn("所属账户") { asset in
-                            Text(
-                                snapshot?.accounts.first(where: {
-                                    $0.id == asset.accountID
-                                })?.name ?? "未归属"
-                            )
-                        }
-                        TableColumn("当前价值") { asset in
-                            if let value = snapshot?.portfolio.latestValuation(for: asset.id)?.value { Text(formatter.string(from: value)).monospacedDigit() }
-                            else { Text("不可用").foregroundStyle(.secondary) }
-                        }
-                        TableColumn("流动性") { Text($0.liquidity.displayName) }
+                assetSplitView
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var assetSplitView: some View {
+        HSplitView {
+            Table(assets, selection: $selectedAssetID) {
+                TableColumn("名称", value: \.name)
+                    .width(min: 90, ideal: 130)
+                TableColumn("类别") { Text($0.category.displayName) }
+                    .width(min: 54, ideal: 70)
+                TableColumn("币种") { Text($0.currency.isoCode) }
+                    .width(min: 42, ideal: 48)
+                TableColumn("所属账户") { asset in
+                    Text(accountName(for: asset))
+                }
+                .width(min: 76, ideal: 94)
+                TableColumn("当前价值") { asset in
+                    if let value = currentValuation(for: asset)?.value {
+                        Text(formatter.string(from: value)).monospacedDigit()
+                    } else {
+                        Text("不可用").foregroundStyle(.secondary)
                     }
-                    .contextMenu(forSelectionType: UUID.self) { ids in
-                        if let id = ids.first, let asset = assets.first(where: { $0.id == id }) {
-                            Button("编辑") { edit(asset) }
-                            Button("归档", role: .destructive) { archiveAsset = asset }
-                        }
-                    }
-                    assetInspector.frame(minWidth: 220, idealWidth: 260, maxWidth: 320)
+                }
+                .width(min: 84, ideal: 100)
+                TableColumn("流动性") { Text($0.liquidity.displayName) }
+                    .width(min: 50, ideal: 60)
+            }
+            .frame(minWidth: 370, maxWidth: .infinity, maxHeight: .infinity)
+            .contextMenu(forSelectionType: UUID.self) { ids in
+                if let id = ids.first, let asset = assets.first(where: { $0.id == id }) {
+                    Button("编辑") { edit(asset) }
+                    Button("估值历史") { historyAsset = asset }
+                        .disabled(valuationCount(for: asset) == 0)
+                    Divider()
+                    Button("归档", role: .destructive) { archiveAsset = asset }
                 }
             }
+            assetInspector
+                .frame(minWidth: 230, idealWidth: 250, maxWidth: 290)
+                .frame(maxHeight: .infinity)
+        }
+    }
+
+    @ViewBuilder private var assetTargetBanner: some View {
+        if assetTargetOutcome != nil || session.returnContext != nil {
+            let presentation = assetTargetBannerPresentation
+            HStack(spacing: 10) {
+                Image(systemName: presentation.systemImage)
+                    .foregroundStyle(presentation.tint)
+                Text(presentation.message)
+                    .font(.callout)
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                if let source = session.returnContext?.section {
+                    Button {
+                        _ = session.returnToSource()
+                    } label: {
+                        Label("返回\(source.title)", systemImage: "arrow.uturn.backward")
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.bar)
+            Divider()
         }
     }
 
@@ -257,43 +329,55 @@ struct AssetsView: View {
 
     @ViewBuilder private var assetInspector: some View {
         if let id = selectedAssetID, let asset = assets.first(where: { $0.id == id }) {
-            Form {
-                LabeledContent("名称", value: asset.name)
-                LabeledContent("类别", value: asset.category.displayName)
-                LabeledContent("市场", value: asset.market.displayName)
-                LabeledContent("流动性", value: asset.liquidity.displayName)
-                LabeledContent(
-                    "所属账户",
-                    value: snapshot?.accounts.first(where: { $0.id == asset.accountID })?.name
-                        ?? "未归属"
-                )
-                if let valuation = snapshot?.portfolio.latestValuation(for: id) {
-                    LabeledContent("估值", value: formatter.string(from: valuation.value))
-                    LabeledContent("估值日期", value: valuation.asOf.formatted(date: .abbreviated, time: .omitted))
+            VStack(spacing: 0) {
+                Form {
+                    Section("资产详情") {
+                        AssetInspectorRow(label: "名称", value: asset.name)
+                        AssetInspectorRow(label: "类别", value: asset.category.displayName)
+                        AssetInspectorRow(label: "市场", value: asset.market.displayName)
+                        AssetInspectorRow(label: "币种", value: asset.currency.isoCode)
+                        AssetInspectorRow(label: "流动性", value: asset.liquidity.displayName)
+                        AssetInspectorRow(label: "所属账户", value: accountName(for: asset))
+                    }
+                    Section("当前估值") {
+                        AssetInspectorRow(
+                            label: "价值",
+                            value: currentValuation(for: asset).map {
+                                formatter.string(from: $0.value)
+                            } ?? "不可用"
+                        )
+                        AssetInspectorRow(
+                            label: "估值日期",
+                            value: currentValuation(for: asset)?.asOf.formatted(
+                                date: .abbreviated,
+                                time: .omitted
+                            ) ?? "不可用"
+                        )
+                    }
                 }
-                let historyCount = valuationCount(for: asset)
-                Button {
-                    historyAsset = asset
-                } label: {
-                    Label(
-                        "查看估值历史（\(historyCount)）",
-                        systemImage: "clock.arrow.circlepath"
-                    )
-                }
-                .disabled(historyCount == 0)
-                HStack {
-                    Button("编辑") { edit(asset) }.keyboardShortcut(.return, modifiers: [.command])
+                .formStyle(.grouped)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Divider()
+                HStack(spacing: 8) {
+                    Button("编辑") { edit(asset) }
+                        .keyboardShortcut(.return, modifiers: [.command])
+                    Button("历史（\(valuationCount(for: asset))）") {
+                        historyAsset = asset
+                    }
+                    .disabled(valuationCount(for: asset) == 0)
+                    Spacer(minLength: 0)
                     Button("归档", role: .destructive) { archiveAsset = asset }
                 }
+                .padding(10)
+                .controlSize(.small)
             }
-            .formStyle(.grouped)
         } else {
             ContentUnavailableView("选择一项资产", systemImage: "sidebar.right", description: Text("详情和编辑操作会显示在这里。"))
         }
     }
 
     private func edit(_ asset: Asset) {
-        editorDraft = AssetEditorDraft(asset: asset, valuation: snapshot?.portfolio.latestValuation(for: asset.id))
+        editorDraft = AssetEditorDraft(asset: asset, valuation: currentValuation(for: asset))
     }
 
     private func valuationCount(for asset: Asset) -> Int {
@@ -302,5 +386,174 @@ struct AssetsView: View {
 
     private func edit(_ liability: Liability) {
         liabilityEditorDraft = LiabilityEditorDraft(liability: liability)
+    }
+
+    private func accountName(for asset: Asset) -> String {
+        snapshot?.accounts.first(where: { $0.id == asset.accountID })?.name ?? "未归属"
+    }
+
+    private func currentValuation(for asset: Asset) -> Valuation? {
+        guard let snapshot else { return nil }
+        return presenter.latestValuation(
+            for: asset.id,
+            in: snapshot,
+            referenceDate: referenceDate
+        )
+    }
+
+    private func synchronizeAssetWorkspace() {
+        guard let snapshot else {
+            selectedAssetID = nil
+            return
+        }
+        if session.section == .assets,
+           case let .asset(assetID)? = session.pendingTarget {
+            _ = session.consumePendingTarget(for: .assets)
+            kind = .assets
+            let resolution = presenter.resolveTarget(
+                id: assetID,
+                in: snapshot,
+                currentQuery: query
+            )
+            if resolution.query != query {
+                session.updateQuery(resolution.query, for: .assets)
+            }
+            assetTargetOutcome = resolution.outcome
+            selectedAssetID = resolution.selectedAssetID
+            return
+        }
+        guard kind == .assets else { return }
+        if session.returnContext == nil {
+            assetTargetOutcome = nil
+        }
+        let reconciledSelection = presenter.reconciledSelection(
+            current: selectedAssetID,
+            visibleAssets: assets
+        )
+        assetTargetOutcome = presenter.reconciledTargetOutcome(
+            assetTargetOutcome,
+            selectedAssetID: reconciledSelection,
+            in: snapshot
+        )
+        selectedAssetID = reconciledSelection
+    }
+
+    private var assetTargetBannerPresentation: AssetTargetBannerPresentation {
+        switch assetTargetOutcome {
+        case .selected(let id):
+            let name = snapshot?.portfolio.assets.first(where: { $0.id == id })?.name
+                ?? "目标资产"
+            return AssetTargetBannerPresentation(
+                message: "已定位到“\(name)”；搜索已调整为显示这项资产。",
+                systemImage: "arrow.triangle.turn.up.right.diamond.fill",
+                tint: .accentColor
+            )
+        case .unavailable(.archived(let name)):
+            return AssetTargetBannerPresentation(
+                message: "“\(name)”已归档，无法打开；已显示当前可用资产。",
+                systemImage: "exclamationmark.triangle.fill",
+                tint: .orange
+            )
+        case .unavailable(.missing):
+            return AssetTargetBannerPresentation(
+                message: "目标资产已不存在，无法打开；已显示当前可用资产。",
+                systemImage: "exclamationmark.triangle.fill",
+                tint: .orange
+            )
+        case nil:
+            return AssetTargetBannerPresentation(
+                message: "已保留来源页的筛选与阅读位置。",
+                systemImage: "arrow.triangle.turn.up.right.diamond.fill",
+                tint: .accentColor
+            )
+        }
+    }
+}
+
+private struct AssetTargetBannerPresentation {
+    let message: String
+    let systemImage: String
+    let tint: Color
+}
+
+private struct AssetSummaryStrip: View {
+    let summary: AssetWorkspaceSummary
+    let formatter: MoneyFormatter
+
+    var body: some View {
+        let valuePresentation = valuePresentation
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(valuePresentation.label)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(valuePresentation.value)
+                    .font(.title3.weight(.semibold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 4)
+            AssetSummaryMetric(title: "活跃", value: summary.activeAssetCount)
+            AssetSummaryMetric(title: "未归属资产", value: summary.unassignedAssetCount)
+            AssetSummaryMetric(title: "估值过期", value: summary.staleAssetCount)
+            AssetSummaryMetric(
+                title: "未计入",
+                value: summary.excludedAssetCount,
+                highlightsGap: summary.excludedAssetCount > 0
+            )
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+    }
+
+    private var valuePresentation: (label: String, value: String) {
+        switch summary.valueCoverage {
+        case .complete(let value):
+            ("资产价值", formatter.string(from: value))
+        case .partial(let value):
+            ("已覆盖资产价值", formatter.string(from: value))
+        case .unavailable:
+            ("资产价值", "不可用")
+        }
+    }
+}
+
+private struct AssetSummaryMetric: View {
+    let title: String
+    let value: Int
+    var highlightsGap = false
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 1) {
+            Text(value.formatted())
+                .font(.headline)
+                .monospacedDigit()
+                .foregroundStyle(highlightsGap ? .orange : .primary)
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .frame(minWidth: 48, alignment: .trailing)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title)，\(value) 项")
+    }
+}
+
+private struct AssetInspectorRow: View {
+    let label: String
+    let value: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(label)
+            Spacer(minLength: 0)
+            Text(value)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(value)
+        }
     }
 }

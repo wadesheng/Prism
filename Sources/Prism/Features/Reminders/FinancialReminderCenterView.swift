@@ -3,51 +3,120 @@ import SwiftUI
 struct FinancialReminderCenterView: View {
     let reminders: [FinancialReminder]
     let referenceDate: Date
-    @State private var filter: ReminderFilter = .all
+    let session: WorkspaceSession
 
     private var visibleReminders: [FinancialReminder] {
-        switch filter {
-        case .all: reminders
-        case .critical: reminders.filter { $0.severity == .critical }
-        case .warning: reminders.filter { $0.severity == .warning }
-        case .info: reminders.filter { $0.severity == .info }
-        }
+        reminders.filter(session.reminderFilter.includes)
+    }
+
+    private var filter: Binding<FinancialReminderFilter> {
+        Binding(
+            get: { session.reminderFilter },
+            set: { session.updateReminderFilter($0) }
+        )
+    }
+
+    private var visibleReminderIDs: [FinancialReminderID] {
+        visibleReminders.map { FinancialReminderID($0.id) }
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                header
-                summary
-                Picker("提醒筛选", selection: $filter) {
-                    ForEach(ReminderFilter.allCases) { option in
-                        Text(option.title).tag(option)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    header
+                    summary
+                    Picker("提醒筛选", selection: filter) {
+                        ForEach(FinancialReminderFilter.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
                     }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityLabel("按严重程度筛选提醒")
+                    .pickerStyle(.segmented)
+                    .accessibilityLabel("按严重程度筛选提醒")
 
-                if visibleReminders.isEmpty {
-                    ContentUnavailableView(
-                        reminders.isEmpty ? "目前没有待复核事项" : "此分组没有提醒",
-                        systemImage: reminders.isEmpty ? "checkmark.circle" : "line.3.horizontal.decrease.circle",
-                        description: Text(emptyDescription)
-                    )
-                    .frame(maxWidth: .infinity, minHeight: 280)
-                } else {
-                    LazyVStack(spacing: 12) {
-                        ForEach(visibleReminders) { reminder in
-                            ReminderCard(reminder: reminder)
+                    if visibleReminders.isEmpty {
+                        ContentUnavailableView(
+                            reminders.isEmpty ? "目前没有待复核事项" : "此分组没有提醒",
+                            systemImage: reminders.isEmpty ? "checkmark.circle" : "line.3.horizontal.decrease.circle",
+                            description: Text(emptyDescription)
+                        )
+                        .frame(maxWidth: .infinity, minHeight: 280)
+                    } else {
+                        LazyVStack(spacing: 12) {
+                            ForEach(visibleReminders) { reminder in
+                                reminderRow(reminder)
+                                    .id(WorkspaceScrollAnchor.reminder(
+                                        FinancialReminderID(reminder.id)
+                                    ))
+                            }
                         }
                     }
                 }
+                .padding(24)
+                .frame(maxWidth: 980, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .top)
             }
-            .padding(24)
-            .frame(maxWidth: 980, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .top)
+            .onChange(of: visibleReminderIDs, initial: true) { _, _ in
+                reconcileSelection()
+                restoreScrollPosition(using: proxy)
+            }
+            .onChange(of: session.currentScrollAnchor) { _, _ in
+                restoreScrollPosition(using: proxy)
+            }
+            .onChange(of: session.selectedReminderID) { _, _ in
+                reconcileSelection()
+            }
         }
         .navigationTitle(AppSection.reminders.title)
-        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    @ViewBuilder
+    private func reminderRow(_ reminder: FinancialReminder) -> some View {
+        let reminderID = FinancialReminderID(reminder.id)
+        let isSelected = session.selectedReminderID == reminderID
+        if let target = FinancialReminderNavigation.target(for: reminder) {
+            Button {
+                open(reminderID, target: target)
+            } label: {
+                ReminderCard(
+                    reminder: reminder,
+                    isSelected: isSelected,
+                    showsAssetLink: true
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("打开对应资产详情，可返回此提醒")
+        } else {
+            ReminderCard(
+                reminder: reminder,
+                isSelected: isSelected,
+                showsAssetLink: false
+            )
+        }
+    }
+
+    private func open(
+        _ reminderID: FinancialReminderID,
+        target: WorkspaceTarget
+    ) {
+        session.drillDownFromReminder(id: reminderID, to: target)
+    }
+
+    private func reconcileSelection() {
+        let selectedID = session.selectedReminderID
+        let reconciledID = selectedID.flatMap { visibleReminderIDs.contains($0) ? $0 : nil }
+            ?? visibleReminderIDs.first
+
+        guard selectedID != reconciledID else { return }
+        session.selectReminder(id: reconciledID)
+        session.updateCurrentScrollAnchor(reconciledID.map(WorkspaceScrollAnchor.reminder))
+    }
+
+    private func restoreScrollPosition(using proxy: ScrollViewProxy) {
+        guard let anchor = session.currentScrollAnchor,
+              let reminderID = anchor.reminderID,
+              visibleReminderIDs.contains(reminderID) else { return }
+        proxy.scrollTo(anchor, anchor: .center)
     }
 
     private var header: some View {
@@ -105,19 +174,6 @@ struct FinancialReminderCenterView: View {
     }
 }
 
-private enum ReminderFilter: String, CaseIterable, Identifiable {
-    case all, critical, warning, info
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .all: "全部"
-        case .critical: "立即"
-        case .warning: "近期"
-        case .info: "计划"
-        }
-    }
-}
-
 private struct ReminderSummaryCard: View {
     let title: String
     let count: Int
@@ -154,6 +210,8 @@ private struct ReminderSummaryCard: View {
 
 private struct ReminderCard: View {
     let reminder: FinancialReminder
+    let isSelected: Bool
+    let showsAssetLink: Bool
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
@@ -182,15 +240,33 @@ private struct ReminderCard: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if showsAssetLink {
+                    Label("查看资产详情", systemImage: "arrow.right.circle.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tint)
+                        .padding(.top, 2)
+                }
             }
         }
         .padding(16)
+        .background(
+            isSelected ? Color.accentColor.opacity(0.08) : Color.clear,
+            in: RoundedRectangle(cornerRadius: 16)
+        )
         .background(.background.secondary, in: RoundedRectangle(cornerRadius: 16))
         .overlay {
             RoundedRectangle(cornerRadius: 16)
-                .stroke(.quaternary, lineWidth: 1)
+                .stroke(
+                    isSelected ? Color.accentColor : Color.primary.opacity(0.12),
+                    lineWidth: isSelected ? 2 : 1
+                )
         }
-        .accessibilityElement(children: .combine)
+        .contentShape(RoundedRectangle(cornerRadius: 16))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            "\(reminder.title)，\(reminder.severity.label)，\(reminder.detail)"
+        )
+        .accessibilityValue(isSelected ? "已选择" : "")
     }
 }
 

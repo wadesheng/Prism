@@ -13,6 +13,33 @@ struct WorkspaceScrollAnchor: RawRepresentable, Hashable, Sendable {
     }
 }
 
+struct FinancialReminderID: RawRepresentable, Hashable, Sendable {
+    let rawValue: String
+
+    init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    init(_ rawValue: String) {
+        self.init(rawValue: rawValue)
+    }
+}
+
+extension WorkspaceScrollAnchor {
+    private static let reminderPrefix = "reminder:"
+
+    static func reminder(_ id: FinancialReminderID) -> Self {
+        Self("\(reminderPrefix)\(id.rawValue)")
+    }
+
+    var reminderID: FinancialReminderID? {
+        guard rawValue.hasPrefix(Self.reminderPrefix) else { return nil }
+        let reminderID = String(rawValue.dropFirst(Self.reminderPrefix.count))
+        guard !reminderID.isEmpty else { return nil }
+        return FinancialReminderID(reminderID)
+    }
+}
+
 struct PeriodicReportTargetID: RawRepresentable, Hashable, Sendable {
     let rawValue: String
 }
@@ -58,6 +85,8 @@ final class WorkspaceSession {
     private(set) var section: AppSection
     private(set) var pendingTarget: WorkspaceTarget?
     private(set) var returnContext: WorkspaceReturnContext?
+    private(set) var reminderFilter: FinancialReminderFilter
+    private(set) var selectedReminderID: FinancialReminderID?
     private var queries: [AppSection: String]
     private var scrollAnchors: [AppSection: WorkspaceScrollAnchor]
 
@@ -65,6 +94,8 @@ final class WorkspaceSession {
         self.section = AppSection.sidebarSections.contains(section) ? section : .initial
         self.pendingTarget = nil
         self.returnContext = nil
+        self.reminderFilter = .all
+        self.selectedReminderID = nil
         self.queries = [:]
         self.scrollAnchors = [:]
     }
@@ -101,6 +132,14 @@ final class WorkspaceSession {
         scrollAnchors[section] = anchor
     }
 
+    func updateReminderFilter(_ filter: FinancialReminderFilter) {
+        reminderFilter = filter
+    }
+
+    func selectReminder(id: FinancialReminderID?) {
+        selectedReminderID = id
+    }
+
     func drillDown(to target: WorkspaceTarget) {
         returnContext = WorkspaceReturnContext(
             section: section,
@@ -109,6 +148,12 @@ final class WorkspaceSession {
         )
         section = target.section
         pendingTarget = target
+    }
+
+    func drillDownFromReminder(id: FinancialReminderID, to target: WorkspaceTarget) {
+        selectReminder(id: id)
+        updateCurrentScrollAnchor(.reminder(id))
+        drillDown(to: target)
     }
 
     func consumePendingTarget(for section: AppSection) -> WorkspaceTarget? {

@@ -1,0 +1,35 @@
+import Foundation
+import Testing
+@testable import Prism
+
+@Suite("Financial reminder presentation")
+struct FinancialReminderPresentationTests {
+    @Test("Only reminders backed by asset entities produce asset targets")
+    func exactAssetRoutes() {
+        let entityID = UUID()
+
+        for kind in [
+            FinancialReminderKind.assetMaturity,
+            .insuranceRenewal,
+            .staleData,
+        ] {
+            #expect(FinancialReminderNavigation.target(
+                for: kind,
+                entityID: entityID
+            ) == .asset(entityID))
+        }
+
+        for kind in [
+            FinancialReminderKind.goalReview,
+            .emergencyFund,
+            .allocationBoundary,
+            .actionPlanReview,
+            .actionPlanReconfirmation,
+        ] {
+            #expect(FinancialReminderNavigation.target(
+                for: kind,
+                entityID: entityID
+            ) == nil)
+        }
+    }
+}

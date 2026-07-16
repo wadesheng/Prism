@@ -41,7 +41,9 @@ struct WorkspaceSessionTests {
     @Test("A typed drill-down can return to its source context")
     func typedDrillDownPreservesReturnContext() {
         let assetID = UUID()
-        let sourceAnchor = WorkspaceScrollAnchor("reminder:renewal")
+        let sourceAnchor = WorkspaceScrollAnchor.reminder(
+            FinancialReminderID("renewal")
+        )
         let session = WorkspaceSession()
 
         session.selectSection(.reminders)
@@ -108,5 +110,35 @@ struct WorkspaceSessionTests {
         #expect(session.consumePendingTarget(for: .reports) == target)
         #expect(session.pendingTarget == nil)
         #expect(session.consumePendingTarget(for: .reports) == nil)
+    }
+
+    @Test("Reminder filter, selection, and anchor survive an asset drill-down")
+    func reminderContextSurvivesAssetDrillDown() {
+        let reminderID = FinancialReminderID("assetMaturity:asset-26")
+        let anchor = WorkspaceScrollAnchor.reminder(reminderID)
+        let session = WorkspaceSession(section: .reminders)
+
+        session.updateReminderFilter(.warning)
+        session.drillDownFromReminder(id: reminderID, to: .asset(UUID()))
+
+        #expect(session.section == .assets)
+        #expect(session.reminderFilter == .warning)
+        #expect(session.selectedReminderID == reminderID)
+
+        #expect(session.returnToSource())
+        #expect(session.section == .reminders)
+        #expect(session.reminderFilter == .warning)
+        #expect(session.selectedReminderID == reminderID)
+        #expect(session.currentScrollAnchor == anchor)
+    }
+
+    @Test("Reminder anchors round-trip through a typed identity")
+    func reminderAnchorsRoundTrip() {
+        let reminderID = FinancialReminderID("insuranceRenewal:asset-26")
+        let anchor = WorkspaceScrollAnchor.reminder(reminderID)
+
+        #expect(anchor.reminderID == reminderID)
+        #expect(WorkspaceScrollAnchor("report:monthly").reminderID == nil)
+        #expect(WorkspaceScrollAnchor("reminder:").reminderID == nil)
     }
 }

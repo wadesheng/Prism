@@ -145,6 +145,8 @@ struct ContentView: View {
                         AssetsView(
                             store: store,
                             query: workspaceSession.currentQuery,
+                            referenceDate: referenceDate,
+                            session: workspaceSession,
                             onImport: { showAssetImport = true }
                         )
                     case .analysis:
@@ -170,7 +172,8 @@ struct ContentView: View {
                     case .reminders:
                         FinancialReminderCenterView(
                             reminders: financialReminders,
-                            referenceDate: referenceDate
+                            referenceDate: referenceDate,
+                            session: workspaceSession
                         )
                     case .reports:
                         PeriodicReportsView(
