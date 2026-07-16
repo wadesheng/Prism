@@ -130,7 +130,6 @@ final class WorkspaceSession {
     private(set) var selectedReminderID: FinancialReminderID?
     private(set) var intelligenceSelection: IntelligenceWorkspaceSelection
     private(set) var intelligenceFilter: IntelligenceEventFilter
-    private(set) var readNewsEventIDs: Set<NewsEventTargetID>
     private(set) var temporarilyRetainedReadEventID: NewsEventTargetID?
     private var queries: [AppSection: String]
     private var ledgerQueries: [LedgerWorkspaceMode: String]
@@ -146,7 +145,6 @@ final class WorkspaceSession {
         self.selectedReminderID = nil
         self.intelligenceSelection = .todayBrief
         self.intelligenceFilter = .all
-        self.readNewsEventIDs = []
         self.temporarilyRetainedReadEventID = nil
         self.queries = [:]
         self.ledgerQueries = [:]
@@ -234,28 +232,28 @@ final class WorkspaceSession {
         intelligenceFilter = filter
     }
 
-    func isNewsEventRead(_ id: NewsEventTargetID) -> Bool {
-        readNewsEventIDs.contains(id)
-    }
-
-    func shouldIncludeNewsEvent(_ id: NewsEventTargetID) -> Bool {
+    func shouldIncludeNewsEvent(
+        _ id: NewsEventTargetID,
+        readEventIDs: Set<NewsEventTargetID>
+    ) -> Bool {
         intelligenceFilter.includes(
             id,
-            readEventIDs: readNewsEventIDs,
+            readEventIDs: readEventIDs,
             temporarilyRetainedReadEventID: temporarilyRetainedReadEventID
         )
     }
 
+    @discardableResult
     func confirmNewsEventDetailVisible(
         _ id: NewsEventTargetID,
         visibleEventIDs: Set<NewsEventTargetID>
-    ) {
+    ) -> Bool {
         guard intelligenceSelection == .event(id),
-              visibleEventIDs.contains(id) else { return }
-        readNewsEventIDs.insert(id)
+              visibleEventIDs.contains(id) else { return false }
         if intelligenceFilter == .unread {
             temporarilyRetainedReadEventID = id
         }
+        return true
     }
 
     func reconcileIntelligenceSelection(
@@ -266,11 +264,13 @@ final class WorkspaceSession {
         selectIntelligenceItem(.todayBrief)
     }
 
-    func beginIntelligenceVisit() {
+    func beginIntelligenceVisit(
+        readEventIDs: Set<NewsEventTargetID>
+    ) {
         temporarilyRetainedReadEventID = nil
         guard intelligenceFilter == .unread,
               case .event(let id) = intelligenceSelection,
-              isNewsEventRead(id) else { return }
+              readEventIDs.contains(id) else { return }
         intelligenceSelection = .todayBrief
     }
 

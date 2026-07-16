@@ -445,6 +445,36 @@ struct AppBootstrapTests {
         #expect(!context.isPreparingIntelligence)
     }
 
+    @Test("Intelligence bootstrap hydrates cached reads and clear rebuilds empty state")
+    @MainActor
+    func intelligenceReadStateLifecycle() async throws {
+        let expectedStore = try makeStore()
+        await expectedStore.load()
+        let ledger = try #require(expectedStore.snapshot)
+        let fixture = try makeIntelligenceState(ledger: ledger)
+        let repository = BootstrapIntelligenceRepository(state: fixture.state)
+        let runtime = AppBootstrap.IntelligenceRuntime(repository: repository)
+        let context = SharedAppContext(
+            makeStore: { expectedStore },
+            makeIntelligenceRuntime: { runtime }
+        )
+        await context.retry()
+
+        await context.prepareIntelligence()
+
+        #expect(
+            context.intelligenceController?.readNewsEventIDs
+                == [NewsEventTargetID(rawValue: fixture.eventID)]
+        )
+        #expect(context.intelligenceController?.snapshot == fixture.state.snapshot)
+
+        #expect(await context.clearIntelligenceCache())
+        await context.prepareIntelligence()
+
+        #expect(context.intelligenceController?.readNewsEventIDs.isEmpty == true)
+        #expect(context.intelligenceController?.snapshot == nil)
+    }
+
     @Test("Bootstrap preserves safe actionable persistence failure categories")
     func bootstrapFailureClassification() {
         #expect(AppBootstrap.classify(LedgerKeyProviderError.keychainLocked) == .keychainLocked)
@@ -510,6 +540,72 @@ struct AppBootstrapTests {
         )
         return AppStore(repository: InMemoryLedgerRepository(snapshot: snapshot))
     }
+
+    private func makeIntelligenceState(
+        ledger: LedgerSnapshot
+    ) throws -> (state: IntelligenceState, eventID: String) {
+        let now = ledger.updatedAt
+        let source = OfficialNewsSources.secPress
+        let item = try NewsItem(
+            sourceID: source.sourceID,
+            sourceItemID: "bootstrap-read",
+            canonicalURL: URL(string: "https://www.sec.gov/newsroom/press-releases/bootstrap-read")!,
+            originalURL: URL(string: "https://www.sec.gov/newsroom/press-releases/bootstrap-read")!,
+            title: "Bootstrap read event",
+            excerpt: "Official bootstrap fixture.",
+            publishedAt: now.addingTimeInterval(-60),
+            updatedAt: nil,
+            retrievedAt: now,
+            language: "en-US",
+            authors: [],
+            sourceName: source.displayName,
+            licenseID: source.licenseID,
+            permittedUse: source.permittedUse,
+            termsURL: source.termsURL
+        )
+        let relationship = try NewsRelationship(
+            newsItemID: item.id,
+            kind: .assetCategory,
+            entityID: "category:stock",
+            strength: .moderate,
+            evidence: "official-category:stock",
+            ruleID: "category.official-classification",
+            ruleVersion: 1
+        )
+        let snapshot = try NewsSnapshot(
+            revision: 0,
+            generatedAt: now,
+            sourceResults: [try NewsSourceRefreshResult(
+                sourceID: source.sourceID,
+                status: .success,
+                retrievedAt: now,
+                itemCount: 1,
+                errorCode: nil,
+                retryAfter: nil
+            )],
+            items: [item],
+            deduplicationDecisions: [],
+            relationships: [relationship],
+            ledgerRevision: ledger.revision,
+            exposureDigest: String(repeating: "a", count: 64)
+        )
+        let brief = try DailyBriefEngine().makeBrief(
+            date: FinancialDate(year: 2023, month: 11, day: 14),
+            timeZoneID: "UTC",
+            snapshot: snapshot,
+            generatedAt: now
+        )
+        let state = try IntelligenceState(
+            revision: 0,
+            updatedAt: now,
+            sources: [source],
+            snapshot: snapshot,
+            briefs: [brief],
+            conditionalStates: [:],
+            readEventIDs: [item.id]
+        )
+        return (state, item.id)
+    }
 }
 
 private final class ThreadRecordingLedgerKeyProvider: LedgerKeyProvider, @unchecked Sendable {
@@ -533,6 +629,29 @@ private actor BootstrapMarketCacheRepository: MarketCacheRepository {
     func save(_ snapshot: MarketCacheSnapshot, expectedRevision: Int?) async throws {
         self.snapshot = snapshot
     }
+}
+
+private actor BootstrapIntelligenceRepository: IntelligenceRepository {
+    private var state: IntelligenceState?
+
+    init(state: IntelligenceState?) {
+        self.state = state
+    }
+
+    func load() async throws -> IntelligenceState? { state }
+
+    func save(_ state: IntelligenceState, expectedRevision: Int?) async throws {
+        guard self.state?.revision == expectedRevision else {
+            throw IntelligenceRepositoryError.staleRevision(
+                current: self.state?.revision,
+                attempted: expectedRevision
+            )
+        }
+        self.state = state
+    }
+
+    func resetAfterCorruption() async throws { state = nil }
+    func clear() async throws { state = nil }
 }
 
 private struct BootstrapFailingHTTPClient: HTTPClient {

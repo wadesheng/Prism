@@ -10,6 +10,9 @@ public enum IntelligenceStateError: Error, Equatable, Sendable {
     case evidenceAfterUpdate
     case unknownSnapshotSource
     case invalidConditionalState
+    case unknownReadEvent
+    case duplicateReadEvent
+    case tooManyReadEvents
 }
 
 public struct IntelligenceState: Codable, Equatable, Sendable {
@@ -22,6 +25,7 @@ public struct IntelligenceState: Codable, Equatable, Sendable {
     public let snapshot: NewsSnapshot?
     public let briefs: [DailyBrief]
     public let conditionalStates: [String: NewsConditionalState]
+    public let readEventIDs: Set<String>
 
     public init(
         revision: Int,
@@ -29,7 +33,8 @@ public struct IntelligenceState: Codable, Equatable, Sendable {
         sources: [NewsSourceDescriptor],
         snapshot: NewsSnapshot?,
         briefs: [DailyBrief],
-        conditionalStates: [String: NewsConditionalState]
+        conditionalStates: [String: NewsConditionalState],
+        readEventIDs: Set<String> = []
     ) throws {
         guard revision >= 0 else { throw IntelligenceStateError.invalidRevision }
         guard BusinessDateValidator.isSupportedUTCInstant(updatedAt) else {
@@ -58,6 +63,13 @@ public struct IntelligenceState: Codable, Equatable, Sendable {
               conditionalStates.keys.allSatisfy(sourceIDs.contains) else {
             throw IntelligenceStateError.invalidConditionalState
         }
+        guard readEventIDs.count <= NewsSnapshot.maximumItems else {
+            throw IntelligenceStateError.tooManyReadEvents
+        }
+        let snapshotItemIDs = Set(snapshot?.items.map(\.id) ?? [])
+        guard readEventIDs.isSubset(of: snapshotItemIDs) else {
+            throw IntelligenceStateError.unknownReadEvent
+        }
         self.revision = revision
         self.updatedAt = updatedAt
         self.sources = canonicalizedIntelligenceStateValues(sources) {
@@ -70,6 +82,7 @@ public struct IntelligenceState: Codable, Equatable, Sendable {
             return $0.revision < $1.revision
         }
         self.conditionalStates = conditionalStates
+        self.readEventIDs = readEventIDs
     }
 
     private static func dateKey(_ date: FinancialDate) -> Int {
@@ -78,18 +91,50 @@ public struct IntelligenceState: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case revision, updatedAt, sources, snapshot, briefs, conditionalStates
+        case readEventIDs
     }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedReadEventIDs = try values.decodeIfPresent(
+            [String].self,
+            forKey: .readEventIDs
+        ) ?? []
+        guard decodedReadEventIDs.count <= NewsSnapshot.maximumItems else {
+            throw IntelligenceStateError.tooManyReadEvents
+        }
+        guard Set(decodedReadEventIDs).count == decodedReadEventIDs.count else {
+            throw IntelligenceStateError.duplicateReadEvent
+        }
         try self.init(
             revision: values.decode(Int.self, forKey: .revision),
             updatedAt: values.decode(Date.self, forKey: .updatedAt),
             sources: values.decode([NewsSourceDescriptor].self, forKey: .sources),
             snapshot: values.decodeIfPresent(NewsSnapshot.self, forKey: .snapshot),
             briefs: values.decode([DailyBrief].self, forKey: .briefs),
-            conditionalStates: values.decode([String: NewsConditionalState].self, forKey: .conditionalStates)
+            conditionalStates: values.decode([String: NewsConditionalState].self, forKey: .conditionalStates),
+            readEventIDs: Set(decodedReadEventIDs)
         )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(revision, forKey: .revision)
+        try values.encode(updatedAt, forKey: .updatedAt)
+        try values.encode(sources, forKey: .sources)
+        try values.encodeIfPresent(snapshot, forKey: .snapshot)
+        try values.encode(briefs, forKey: .briefs)
+        try values.encode(conditionalStates, forKey: .conditionalStates)
+        try values.encode(readEventIDs.sorted(), forKey: .readEventIDs)
+    }
+
+    /// Returns true when only the top-level revision and read-event IDs may differ.
+    func hasSameRefreshPayload(as other: IntelligenceState) -> Bool {
+        updatedAt == other.updatedAt
+            && sources == other.sources
+            && snapshot == other.snapshot
+            && briefs == other.briefs
+            && conditionalStates == other.conditionalStates
     }
 }
 
@@ -196,7 +241,10 @@ public struct IntelligenceRetentionPolicy: Sendable {
             sources: state.sources,
             snapshot: retainedSnapshot,
             briefs: retainedBriefs,
-            conditionalStates: state.conditionalStates
+            conditionalStates: state.conditionalStates,
+            readEventIDs: state.readEventIDs.intersection(
+                Set(retainedSnapshot?.items.map(\.id) ?? [])
+            )
         )
     }
 }

@@ -42,21 +42,29 @@ struct HoldingsIntelligenceView: View {
             events: presentation.eventCards,
             query: query,
             filter: session.intelligenceFilter,
-            readEventIDs: session.readNewsEventIDs,
+            readEventIDs: controller.readNewsEventIDs,
             temporarilyRetainedReadEventID: session.temporarilyRetainedReadEventID,
             selection: session.intelligenceSelection
         )
         return HSplitView {
-            eventList(presentation, projection: projection)
+            eventList(
+                presentation,
+                projection: projection,
+                readEventIDs: controller.readNewsEventIDs
+            )
                 .frame(minWidth: 250, idealWidth: 290, maxWidth: 340)
 
             detailPane(
                 presentation,
                 projection: projection,
-                isRefreshing: controller.isRefreshing
+                controller: controller
             )
         }
-        .onAppear { session.beginIntelligenceVisit() }
+        .onAppear {
+            session.beginIntelligenceVisit(
+                readEventIDs: controller.readNewsEventIDs
+            )
+        }
         .onDisappear { session.endIntelligenceVisit() }
         .onChange(of: projection.visibleEventIDs, initial: true) { _, ids in
             session.reconcileIntelligenceSelection(visibleEventIDs: ids)
@@ -65,7 +73,8 @@ struct HoldingsIntelligenceView: View {
 
     private func eventList(
         _ presentation: IntelligencePresentation,
-        projection: IntelligenceWorkspaceProjection
+        projection: IntelligenceWorkspaceProjection,
+        readEventIDs: Set<NewsEventTargetID>
     ) -> some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
@@ -131,7 +140,7 @@ struct HoldingsIntelligenceView: View {
                                 let eventID = NewsEventTargetID(rawValue: event.id)
                                 IntelligenceEventRow(
                                     event: event,
-                                    isUnread: !session.isNewsEventRead(eventID)
+                                    isUnread: !readEventIDs.contains(eventID)
                                 )
                                 .contentShape(Rectangle())
                                 .tag(IntelligenceWorkspaceSelection.event(eventID))
@@ -147,7 +156,7 @@ struct HoldingsIntelligenceView: View {
     private func detailPane(
         _ presentation: IntelligencePresentation,
         projection: IntelligenceWorkspaceProjection,
-        isRefreshing: Bool
+        controller: HoldingsIntelligenceController
     ) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
@@ -155,7 +164,7 @@ struct HoldingsIntelligenceView: View {
                 case .todayBrief:
                     IntelligenceHeroView(
                         presentation: presentation,
-                        isRefreshing: isRefreshing,
+                        isRefreshing: controller.isRefreshing,
                         marketPresentation: marketDataController?.presentation
                     )
                     briefView(presentation)
@@ -164,10 +173,12 @@ struct HoldingsIntelligenceView: View {
                         NewsEventDetailView(event: event)
                             .id(event.id)
                             .onAppear {
-                                session.confirmNewsEventDetailVisible(
-                                    NewsEventTargetID(rawValue: event.id),
+                                let eventID = NewsEventTargetID(rawValue: event.id)
+                                guard session.confirmNewsEventDetailVisible(
+                                    eventID,
                                     visibleEventIDs: projection.visibleEventIDs
-                                )
+                                ) else { return }
+                                Task { await controller.markRead(eventID) }
                             }
                         FailedSourcesDisclosure(sources: presentation.failedSources)
                     }

@@ -227,6 +227,45 @@ struct AdvisorNewsEvidenceBuilderTests {
         #expect(input.maximumAllowedConfidence <= 0.5)
     }
 
+    @Test("Read state never changes advisor news eligibility or evidence")
+    func readStateIsIndependentFromAdvisorEvidence() throws {
+        let ledger = try PreviewData.sampleSnapshot()
+        let eligible = try source(permissions: .eligible)
+        let unreadState = try state(
+            ledger: ledger,
+            source: eligible,
+            itemCount: 2
+        )
+        let readID = try #require(unreadState.snapshot?.items.first?.id)
+        let readState = try IntelligenceState(
+            revision: unreadState.revision + 1,
+            updatedAt: unreadState.updatedAt,
+            sources: unreadState.sources,
+            snapshot: unreadState.snapshot,
+            briefs: unreadState.briefs,
+            conditionalStates: unreadState.conditionalStates,
+            readEventIDs: [readID]
+        )
+        let builder = AdvisorNewsEvidenceBuilder()
+
+        let before = try builder.build(
+            state: unreadState,
+            ledger: ledger,
+            generatedAt: now,
+            timeZone: beijing,
+            reviewedSources: [eligible]
+        )
+        let after = try builder.build(
+            state: readState,
+            ledger: ledger,
+            generatedAt: now,
+            timeZone: beijing,
+            reviewedSources: [eligible]
+        )
+
+        #expect(after == before)
+    }
+
     private func source(permissions: CloudNewsPermissions) throws -> NewsSourceDescriptor {
         try NewsSourceDescriptor(
             sourceID: "official.example.releases",

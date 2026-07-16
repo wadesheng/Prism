@@ -213,20 +213,65 @@ struct EncryptedIntelligenceRepositoryTests {
     @Test("User clear removes only the intelligence ciphertext and repository remains reusable")
     func userClear() async throws {
         let location = temporaryLocation()
+        let advisorHistory = location.directory.appendingPathComponent(
+            "advisor-report-history.sqlite3"
+        )
         let repository = try await EncryptedIntelligenceRepository.open(
             fileURL: location.file,
             keyProvider: FixedIntelligenceCacheKeyProvider(key: key)
         )
         try await repository.save(makeState(revision: 0), expectedRevision: nil)
+        let reportEvidenceSentinel = Data("independent report news evidence".utf8)
+        try reportEvidenceSentinel.write(to: advisorHistory)
         #expect(FileManager.default.fileExists(atPath: location.file.path))
 
         try await repository.clear()
         #expect(!FileManager.default.fileExists(atPath: location.file.path))
         #expect(try await repository.load() == nil)
+        #expect(try Data(contentsOf: advisorHistory) == reportEvidenceSentinel)
 
         let replacement = try makeState(revision: 0)
         try await repository.save(replacement, expectedRevision: nil)
         #expect(try await repository.load() == replacement)
+    }
+
+    @Test("Clear linearizes after an in-flight save and cannot resurrect the cache")
+    func clearWaitsForInFlightSave() async throws {
+        let location = temporaryLocation()
+        let initial = try makeRelatedState(
+            revision: 0,
+            sourceItemIDs: ["clear-race"]
+        )
+        let eventID = try #require(initial.snapshot?.items.first?.id)
+        let proposed = try makeRelatedState(
+            revision: 1,
+            sourceItemIDs: ["clear-race"],
+            readEventIDs: [eventID]
+        )
+        let repository = try await EncryptedIntelligenceRepository.open(
+            fileURL: location.file,
+            keyProvider: FixedIntelligenceCacheKeyProvider(key: key)
+        )
+        try await repository.save(initial, expectedRevision: nil)
+        let writer = SuspendedIntelligenceWriter()
+        let savingRepository = try EncryptedIntelligenceRepository.openForTesting(
+            fileURL: location.file,
+            keyProvider: FixedIntelligenceCacheKeyProvider(key: key),
+            writer: writer
+        )
+
+        async let save: Void = savingRepository.save(
+            proposed,
+            expectedRevision: initial.revision
+        )
+        await writer.waitUntilEntered()
+        async let clear: Void = repository.clear()
+        for _ in 0..<20 { await Task.yield() }
+        writer.resume()
+        _ = try await (save, clear)
+
+        #expect(try await repository.load() == nil)
+        #expect(!FileManager.default.fileExists(atPath: location.file.path))
     }
 
     @Test("Intelligence cache uses a third independent Keychain service")
@@ -299,7 +344,8 @@ struct EncryptedIntelligenceRepositoryTests {
         )
         let state = try IntelligenceState(
             revision: 0, updatedAt: now, sources: [source],
-            snapshot: snapshot, briefs: [brief], conditionalStates: [:]
+            snapshot: snapshot, briefs: [brief], conditionalStates: [:],
+            readEventIDs: [referenced.id, expired.id]
         )
 
         let pruned = try IntelligenceRetentionPolicy().prune(
@@ -308,6 +354,7 @@ struct EncryptedIntelligenceRepositoryTests {
         #expect(pruned.snapshot?.items.map(\.id) == [referenced.id])
         #expect(pruned.snapshot?.relationships == [relationship])
         #expect(pruned.briefs == [brief])
+        #expect(pruned.readEventIDs == [referenced.id])
         #expect(pruned.revision == 1)
     }
 
@@ -344,6 +391,126 @@ struct EncryptedIntelligenceRepositoryTests {
         let tampered = try JSONSerialization.data(withJSONObject: object)
         #expect(throws: NewsProviderError.malformedResponse) {
             try decoder.decode(NewsConditionalState.self, from: tampered)
+        }
+    }
+
+    @Test("Legacy encrypted cache without read state opens with no read events")
+    func legacyCacheDefaultsReadStateToEmpty() async throws {
+        let location = temporaryLocation()
+        try FileManager.default.createDirectory(
+            at: location.directory,
+            withIntermediateDirectories: true
+        )
+        let state = try makeRelatedState(
+            revision: 0,
+            sourceItemIDs: ["legacy-read-state"]
+        )
+        var object = try #require(
+            JSONSerialization.jsonObject(
+                with: JSONEncoder().encode(state)
+            ) as? [String: Any]
+        )
+        object.removeValue(forKey: "readEventIDs")
+        try writeSchemaOnePlaintext(
+            JSONSerialization.data(withJSONObject: object),
+            key: key,
+            to: location.file
+        )
+
+        let repository = try await EncryptedIntelligenceRepository.open(
+            fileURL: location.file,
+            keyProvider: FixedIntelligenceCacheKeyProvider(key: key)
+        )
+        let loaded = try #require(try await repository.load())
+
+        #expect(loaded.readEventIDs.isEmpty)
+        #expect(loaded.snapshot == state.snapshot)
+    }
+
+    @Test("Read events persist in the encrypted cache across repository reopen")
+    func readEventsPersistAcrossReopen() async throws {
+        let location = temporaryLocation()
+        let draft = try makeRelatedState(
+            revision: 0,
+            sourceItemIDs: ["persisted-read"]
+        )
+        let eventID = try #require(draft.snapshot?.items.first?.id)
+        let state = try makeRelatedState(
+            revision: 0,
+            sourceItemIDs: ["persisted-read"],
+            readEventIDs: [eventID]
+        )
+        let repository = try await EncryptedIntelligenceRepository.open(
+            fileURL: location.file,
+            keyProvider: FixedIntelligenceCacheKeyProvider(key: key)
+        )
+
+        try await repository.save(state, expectedRevision: nil)
+        let ciphertext = try Data(contentsOf: location.file)
+        #expect(!ciphertext.contains(Data(eventID.utf8)))
+
+        let reopened = try await EncryptedIntelligenceRepository.open(
+            fileURL: location.file,
+            keyProvider: FixedIntelligenceCacheKeyProvider(key: key)
+        )
+        let loaded = try #require(try await reopened.load())
+        #expect(loaded.readEventIDs == [eventID])
+    }
+
+    @Test("Read state rejects event IDs outside the retained snapshot")
+    func readStateRejectsUnknownEvents() throws {
+        let state = try makeRelatedState(
+            revision: 0,
+            sourceItemIDs: ["known-event"]
+        )
+        let unknownEventID = String(repeating: "f", count: 64)
+
+        #expect(throws: IntelligenceStateError.unknownReadEvent) {
+            _ = try IntelligenceState(
+                revision: state.revision,
+                updatedAt: state.updatedAt,
+                sources: state.sources,
+                snapshot: state.snapshot,
+                briefs: state.briefs,
+                conditionalStates: state.conditionalStates,
+                readEventIDs: [unknownEventID]
+            )
+        }
+    }
+
+    @Test("Read state decoding rejects duplicate IDs and encodes canonically")
+    func readStateCodableIsBoundedAndCanonical() throws {
+        let draft = try makeRelatedState(
+            revision: 0,
+            sourceItemIDs: ["canonical-a", "canonical-b"]
+        )
+        let eventIDs = try #require(draft.snapshot?.items.map(\.id))
+        let state = try makeRelatedState(
+            revision: 0,
+            sourceItemIDs: ["canonical-a", "canonical-b"],
+            readEventIDs: Set(eventIDs)
+        )
+        let encoded = try JSONEncoder().encode(state)
+        let object = try #require(
+            JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+        )
+        #expect(object["readEventIDs"] as? [String] == eventIDs.sorted())
+
+        var duplicated = object
+        duplicated["readEventIDs"] = [eventIDs[0], eventIDs[0]]
+        let malformed = try JSONSerialization.data(withJSONObject: duplicated)
+        #expect(throws: IntelligenceStateError.duplicateReadEvent) {
+            _ = try JSONDecoder().decode(IntelligenceState.self, from: malformed)
+        }
+
+        var oversized = object
+        oversized["readEventIDs"] = Array(
+            repeating: eventIDs[0],
+            count: NewsSnapshot.maximumItems + 1
+        )
+        let oversizedData = try JSONSerialization.data(withJSONObject: oversized)
+        #expect(throws: IntelligenceStateError.tooManyReadEvents) {
+            _ = try JSONDecoder().decode(IntelligenceState.self, from: oversizedData)
         }
     }
 
@@ -520,6 +687,57 @@ struct EncryptedIntelligenceRepositoryTests {
         )
     }
 
+    private func makeRelatedState(
+        revision: Int,
+        sourceItemIDs: [String],
+        readEventIDs: Set<String> = []
+    ) throws -> IntelligenceState {
+        let source = try makeSource()
+        let items = try sourceItemIDs.enumerated().map { index, id in
+            try makeItem(
+                id: id,
+                publishedAt: now.addingTimeInterval(TimeInterval(-60 - index))
+            )
+        }
+        let relationships = try items.map { item in
+            try NewsRelationship(
+                newsItemID: item.id,
+                kind: .assetCategory,
+                entityID: "category:stock",
+                strength: .moderate,
+                evidence: "official-category:stock",
+                ruleID: "category.official-classification",
+                ruleVersion: 1
+            )
+        }
+        let snapshot = try NewsSnapshot(
+            revision: 0,
+            generatedAt: now,
+            sourceResults: [try NewsSourceRefreshResult(
+                sourceID: source.sourceID,
+                status: .success,
+                retrievedAt: now,
+                itemCount: items.count,
+                errorCode: nil,
+                retryAfter: nil
+            )],
+            items: items,
+            deduplicationDecisions: [],
+            relationships: relationships,
+            ledgerRevision: 4,
+            exposureDigest: String(repeating: "a", count: 64)
+        )
+        return try IntelligenceState(
+            revision: revision,
+            updatedAt: now,
+            sources: [source],
+            snapshot: snapshot,
+            briefs: [],
+            conditionalStates: [:],
+            readEventIDs: readEventIDs
+        )
+    }
+
     private func makeSource() throws -> NewsSourceDescriptor {
         try NewsSourceDescriptor(
             sourceID: "official.private", displayName: "Private Official Source",
@@ -584,6 +802,20 @@ struct EncryptedIntelligenceRepositoryTests {
         try (header + sealed.combined).write(to: url)
     }
 
+    private func writeSchemaOnePlaintext(
+        _ plaintext: Data,
+        key: Data,
+        to url: URL
+    ) throws {
+        let header = Data("PrismIntelligence".utf8) + Data([0, 0, 0, 1])
+        let sealed = try ChaChaPoly.seal(
+            plaintext,
+            using: SymmetricKey(data: key),
+            authenticating: header
+        )
+        try (header + sealed.combined).write(to: url)
+    }
+
     private func decryptSchemaOneFixture(_ data: Data, key: Data) throws -> Data {
         let header = Data("PrismIntelligence".utf8) + Data([0, 0, 0, 1])
         let box = try ChaChaPoly.SealedBox(combined: data.dropFirst(header.count))
@@ -633,6 +865,36 @@ private struct RemovingIntelligenceWriter: IntelligenceAtomicWriting {
     func write(_ data: Data, to url: URL) throws {
         try SystemIntelligenceAtomicWriter().write(data, to: url)
         try FileManager.default.removeItem(at: url)
+    }
+}
+
+private final class SuspendedIntelligenceWriter: IntelligenceAtomicWriting, @unchecked Sendable {
+    private let condition = NSCondition()
+    private var entered = false
+    private var released = false
+
+    func write(_ data: Data, to url: URL) throws {
+        condition.lock()
+        entered = true
+        condition.broadcast()
+        while !released { condition.wait() }
+        condition.unlock()
+        try SystemIntelligenceAtomicWriter().write(data, to: url)
+    }
+
+    func waitUntilEntered() async {
+        while true {
+            let hasEntered = condition.withLock { entered }
+            if hasEntered { return }
+            await Task.yield()
+        }
+    }
+
+    func resume() {
+        condition.withLock {
+            released = true
+            condition.broadcast()
+        }
     }
 }
 

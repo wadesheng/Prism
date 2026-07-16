@@ -127,6 +127,183 @@ struct HoldingsIntelligenceServiceTests {
         }?.status == .disabled)
     }
 
+    @Test("Marking a retained event read is persistent, revisioned, and idempotent")
+    func markReadIsPersistentAndIdempotent() async throws {
+        let now = Date(timeIntervalSince1970: 1_783_741_200)
+        let repository = IntelligenceRepositoryStub()
+        let provider = SequencedNewsProvider(results: [
+            OfficialNewsSources.secPress.sourceID: [
+                .success(response(
+                    sourceItemID: "read-once",
+                    title: "Read once",
+                    now: now
+                ))
+            ]
+        ])
+        let service = HoldingsIntelligenceService(
+            repository: repository,
+            provider: provider,
+            configuredSources: [OfficialNewsSources.secPress]
+        )
+        let refreshed = try await service.refresh(
+            exposures: emptyExposureIndex(now: now),
+            timeZone: .gmt,
+            now: now,
+            force: true
+        )
+        let eventID = try #require(refreshed.snapshot.items.first?.id)
+
+        let marked = try #require(
+            try await service.markRead(newsItemID: eventID)
+        )
+        let markedAgain = try #require(
+            try await service.markRead(newsItemID: eventID)
+        )
+
+        #expect(marked.readEventIDs == [eventID])
+        #expect(marked.revision == refreshed.state.revision + 1)
+        #expect(marked.updatedAt == refreshed.state.updatedAt)
+        #expect(marked.snapshot?.revision == refreshed.snapshot.revision)
+        #expect(marked.briefs == refreshed.state.briefs)
+        #expect(markedAgain == marked)
+        #expect(await repository.saveCount == 2)
+    }
+
+    @Test("Concurrent read markers merge through CAS without losing either event")
+    func concurrentReadMarkersMerge() async throws {
+        let now = Date(timeIntervalSince1970: 1_783_741_200)
+        let repository = ReadRaceIntelligenceRepository()
+        let response = NewsProviderResponse(
+            status: .modified,
+            entries: ["read-a", "read-b"].map { sourceItemID in
+                NewsProviderEntry(
+                    sourceItemID: sourceItemID,
+                    title: sourceItemID,
+                    url: URL(string: "https://example.com/\(sourceItemID)")!,
+                    excerpt: "Official update.",
+                    publishedAt: now.addingTimeInterval(-60),
+                    updatedAt: nil,
+                    authors: []
+                )
+            },
+            conditionalState: nil,
+            retrievedAt: now
+        )
+        let provider = SequencedNewsProvider(results: [
+            OfficialNewsSources.secPress.sourceID: [.success(response)]
+        ])
+        let service = HoldingsIntelligenceService(
+            repository: repository,
+            provider: provider,
+            configuredSources: [OfficialNewsSources.secPress]
+        )
+        let refreshed = try await service.refresh(
+            exposures: emptyExposureIndex(now: now),
+            timeZone: .gmt,
+            now: now,
+            force: true
+        )
+        let eventIDs = refreshed.snapshot.items.map(\.id)
+        #expect(eventIDs.count == 2)
+        await repository.synchronizeNextLoads(count: 2)
+
+        async let first = service.markRead(newsItemID: eventIDs[0])
+        async let second = service.markRead(newsItemID: eventIDs[1])
+        _ = try await (first, second)
+
+        let stored = try #require(await repository.state)
+        #expect(stored.readEventIDs == Set(eventIDs))
+        #expect(stored.revision == refreshed.state.revision + 2)
+    }
+
+    @Test("Refresh keeps read IDs for retained events and drops evicted events")
+    func refreshPrunesReadStateToRetainedEvents() async throws {
+        let now = Date(timeIntervalSince1970: 1_783_741_200)
+        let repository = IntelligenceRepositoryStub()
+        let firstResponse = response(
+            sourceItemIDs: ["retained-read", "evicted-read"],
+            now: now
+        )
+        let secondResponse = response(
+            sourceItemIDs: ["retained-read"],
+            now: now.addingTimeInterval(60)
+        )
+        let provider = SequencedNewsProvider(results: [
+            OfficialNewsSources.secPress.sourceID: [
+                .success(firstResponse),
+                .success(secondResponse)
+            ]
+        ])
+        let service = HoldingsIntelligenceService(
+            repository: repository,
+            provider: provider,
+            configuredSources: [OfficialNewsSources.secPress]
+        )
+        let exposures = try emptyExposureIndex(now: now)
+        let first = try await service.refresh(
+            exposures: exposures,
+            timeZone: .gmt,
+            now: now,
+            force: true
+        )
+        let firstIDs = Set(first.snapshot.items.map(\.id))
+        #expect(firstIDs.count == 2)
+        for id in firstIDs {
+            _ = try await service.markRead(newsItemID: id)
+        }
+
+        let second = try await service.refresh(
+            exposures: exposures,
+            timeZone: .gmt,
+            now: now.addingTimeInterval(60),
+            force: true
+        )
+        let retainedID = try #require(second.snapshot.items.first?.id)
+
+        #expect(second.state.readEventIDs == [retainedID])
+        #expect(second.state.readEventIDs.isSubset(of: firstIDs))
+    }
+
+    @Test("Refresh rebases over a concurrent read-only CAS winner")
+    func refreshRebasesOverConcurrentRead() async throws {
+        let now = Date(timeIntervalSince1970: 1_783_741_200)
+        let repository = ReadRaceIntelligenceRepository()
+        let provider = SequencedNewsProvider(results: [
+            OfficialNewsSources.secPress.sourceID: [
+                .success(response(sourceItemIDs: ["refresh-race"], now: now)),
+                .success(response(
+                    sourceItemIDs: ["refresh-race"],
+                    now: now.addingTimeInterval(60)
+                ))
+            ]
+        ])
+        let service = HoldingsIntelligenceService(
+            repository: repository,
+            provider: provider,
+            configuredSources: [OfficialNewsSources.secPress]
+        )
+        let exposures = try emptyExposureIndex(now: now)
+        let first = try await service.refresh(
+            exposures: exposures,
+            timeZone: .gmt,
+            now: now,
+            force: true
+        )
+        let eventID = try #require(first.snapshot.items.first?.id)
+        await repository.injectReadBeforeNextSave(eventID)
+
+        let second = try await service.refresh(
+            exposures: exposures,
+            timeZone: .gmt,
+            now: now.addingTimeInterval(60),
+            force: true
+        )
+
+        #expect(second.state.readEventIDs == [eventID])
+        #expect(second.state.revision == first.state.revision + 2)
+        #expect(second.snapshot.revision == first.snapshot.revision + 1)
+    }
+
     private func response(sourceItemID: String, title: String, now: Date) -> NewsProviderResponse {
         NewsProviderResponse(
             status: .modified,
@@ -140,6 +317,28 @@ struct HoldingsIntelligenceServiceTests {
                 authors: []
             )],
             conditionalState: try? NewsConditionalState(eTag: "\"\(sourceItemID)\"", lastModified: nil),
+            retrievedAt: now
+        )
+    }
+
+    private func response(
+        sourceItemIDs: [String],
+        now: Date
+    ) -> NewsProviderResponse {
+        NewsProviderResponse(
+            status: .modified,
+            entries: sourceItemIDs.map { sourceItemID in
+                NewsProviderEntry(
+                    sourceItemID: sourceItemID,
+                    title: sourceItemID,
+                    url: URL(string: "https://example.com/\(sourceItemID)")!,
+                    excerpt: "Official update.",
+                    publishedAt: now.addingTimeInterval(-60),
+                    updatedAt: nil,
+                    authors: []
+                )
+            },
+            conditionalState: nil,
             retrievedAt: now
         )
     }
@@ -199,6 +398,59 @@ private actor IntelligenceRepositoryStub: IntelligenceRepository {
         }
         self.state = state
         saveCount += 1
+    }
+
+    func resetAfterCorruption() async throws { state = nil }
+}
+
+private actor ReadRaceIntelligenceRepository: IntelligenceRepository {
+    private(set) var state: IntelligenceState?
+    private var pendingSynchronizedLoads = 0
+    private var loadWaiters: [CheckedContinuation<Void, Never>] = []
+    private var injectedReadEventID: String?
+
+    func synchronizeNextLoads(count: Int) {
+        pendingSynchronizedLoads = count
+    }
+
+    func injectReadBeforeNextSave(_ eventID: String) {
+        injectedReadEventID = eventID
+    }
+
+    func load() async throws -> IntelligenceState? {
+        if pendingSynchronizedLoads > 0 {
+            pendingSynchronizedLoads -= 1
+            if pendingSynchronizedLoads == 0 {
+                let waiters = loadWaiters
+                loadWaiters.removeAll()
+                waiters.forEach { $0.resume() }
+            } else {
+                await withCheckedContinuation { loadWaiters.append($0) }
+            }
+        }
+        return state
+    }
+
+    func save(_ state: IntelligenceState, expectedRevision: Int?) async throws {
+        if let eventID = injectedReadEventID, let current = self.state {
+            injectedReadEventID = nil
+            self.state = try IntelligenceState(
+                revision: current.revision + 1,
+                updatedAt: current.updatedAt,
+                sources: current.sources,
+                snapshot: current.snapshot,
+                briefs: current.briefs,
+                conditionalStates: current.conditionalStates,
+                readEventIDs: current.readEventIDs.union([eventID])
+            )
+        }
+        guard self.state?.revision == expectedRevision else {
+            throw IntelligenceRepositoryError.staleRevision(
+                current: self.state?.revision,
+                attempted: expectedRevision
+            )
+        }
+        self.state = state
     }
 
     func resetAfterCorruption() async throws { state = nil }

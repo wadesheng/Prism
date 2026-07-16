@@ -1399,7 +1399,7 @@ final class SharedAppContext {
             guard generation == intelligencePreparationGeneration,
                   self.store === store else { return }
             let factory: @Sendable ([NewsSourceDescriptor])
-                -> any HoldingsIntelligenceRefreshing = { configuredSources in
+                -> any HoldingsIntelligenceManaging = { configuredSources in
                     runtime.makeRefreshService(
                         sources: configuredSources,
                         httpClient: httpClient,
@@ -1412,12 +1412,16 @@ final class SharedAppContext {
             }
             guard generation == intelligencePreparationGeneration,
                   self.store === store else { return }
-            intelligenceController = HoldingsIntelligenceController(
+            let controller = HoldingsIntelligenceController(
                 store: store,
                 service: service,
                 serviceFactory: factory,
                 diagnosticsRecorder: diagnosticsRecordingHandler
             )
+            try await controller.restore()
+            guard generation == intelligencePreparationGeneration,
+                  self.store === store else { return }
+            intelligenceController = controller
             intelligenceFailureMessage = nil
         } catch {
             if generation == intelligencePreparationGeneration {

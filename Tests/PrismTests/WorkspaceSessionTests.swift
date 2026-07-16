@@ -5,38 +5,29 @@ import Testing
 @Suite("Workspace session")
 @MainActor
 struct WorkspaceSessionTests {
-    @Test("Intelligence starts on today's brief and only visible details become read")
-    func intelligenceReadStateFollowsVisibleDetail() {
+    @Test("Intelligence authorizes a read write only for the visible selected detail")
+    func intelligenceReadWriteFollowsVisibleDetail() {
         let currentEvent = NewsEventTargetID(rawValue: "event-current")
         let otherEvent = NewsEventTargetID(rawValue: "event-other")
         let session = WorkspaceSession(section: .intelligence)
 
         #expect(session.intelligenceSelection == .todayBrief)
         #expect(session.intelligenceFilter == .all)
-        #expect(session.readNewsEventIDs.isEmpty)
-
         session.selectIntelligenceItem(.event(currentEvent))
 
-        #expect(!session.isNewsEventRead(currentEvent))
-
-        session.confirmNewsEventDetailVisible(
+        #expect(!session.confirmNewsEventDetailVisible(
             otherEvent,
             visibleEventIDs: [currentEvent, otherEvent]
-        )
-        session.confirmNewsEventDetailVisible(
+        ))
+        #expect(!session.confirmNewsEventDetailVisible(
             currentEvent,
             visibleEventIDs: [otherEvent]
-        )
+        ))
 
-        #expect(session.readNewsEventIDs.isEmpty)
-
-        session.confirmNewsEventDetailVisible(
+        #expect(session.confirmNewsEventDetailVisible(
             currentEvent,
             visibleEventIDs: [currentEvent, otherEvent]
-        )
-
-        #expect(session.isNewsEventRead(currentEvent))
-        #expect(!session.isNewsEventRead(otherEvent))
+        ))
     }
 
     @Test("Unread events remain visible only while their new detail stays current")
@@ -48,32 +39,33 @@ struct WorkspaceSessionTests {
 
         session.updateIntelligenceFilter(.unread)
         session.selectIntelligenceItem(.event(firstEvent))
-        session.confirmNewsEventDetailVisible(
+        #expect(session.confirmNewsEventDetailVisible(
             firstEvent,
             visibleEventIDs: visibleEvents
-        )
+        ))
+        var readEventIDs: Set<NewsEventTargetID> = [firstEvent]
 
-        #expect(session.isNewsEventRead(firstEvent))
-        #expect(session.shouldIncludeNewsEvent(firstEvent))
+        #expect(session.shouldIncludeNewsEvent(firstEvent, readEventIDs: readEventIDs))
         #expect(session.temporarilyRetainedReadEventID == firstEvent)
 
         session.selectIntelligenceItem(.event(secondEvent))
 
-        #expect(!session.shouldIncludeNewsEvent(firstEvent))
-        #expect(session.shouldIncludeNewsEvent(secondEvent))
+        #expect(!session.shouldIncludeNewsEvent(firstEvent, readEventIDs: readEventIDs))
+        #expect(session.shouldIncludeNewsEvent(secondEvent, readEventIDs: readEventIDs))
         #expect(session.temporarilyRetainedReadEventID == nil)
 
-        session.confirmNewsEventDetailVisible(
+        #expect(session.confirmNewsEventDetailVisible(
             secondEvent,
             visibleEventIDs: visibleEvents
-        )
-        #expect(session.shouldIncludeNewsEvent(secondEvent))
+        ))
+        readEventIDs.insert(secondEvent)
+        #expect(session.shouldIncludeNewsEvent(secondEvent, readEventIDs: readEventIDs))
 
         session.updateIntelligenceFilter(.all)
         session.updateIntelligenceFilter(.unread)
 
-        #expect(!session.shouldIncludeNewsEvent(firstEvent))
-        #expect(!session.shouldIncludeNewsEvent(secondEvent))
+        #expect(!session.shouldIncludeNewsEvent(firstEvent, readEventIDs: readEventIDs))
+        #expect(!session.shouldIncludeNewsEvent(secondEvent, readEventIDs: readEventIDs))
         #expect(session.temporarilyRetainedReadEventID == nil)
 
         session.reconcileIntelligenceSelection(visibleEventIDs: [])
@@ -87,17 +79,16 @@ struct WorkspaceSessionTests {
 
         session.updateIntelligenceFilter(.unread)
         session.selectIntelligenceItem(.event(event))
-        session.confirmNewsEventDetailVisible(event, visibleEventIDs: [event])
+        #expect(session.confirmNewsEventDetailVisible(event, visibleEventIDs: [event]))
 
         session.endIntelligenceVisit()
 
-        #expect(session.isNewsEventRead(event))
         #expect(session.temporarilyRetainedReadEventID == nil)
 
-        session.beginIntelligenceVisit()
+        session.beginIntelligenceVisit(readEventIDs: [event])
 
         #expect(session.intelligenceSelection == .todayBrief)
-        #expect(!session.shouldIncludeNewsEvent(event))
+        #expect(!session.shouldIncludeNewsEvent(event, readEventIDs: [event]))
     }
 
     @Test("Intelligence selection repairs when search, filter, or refresh hides an event")

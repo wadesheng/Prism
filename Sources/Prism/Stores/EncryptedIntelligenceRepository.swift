@@ -268,6 +268,13 @@ public actor EncryptedIntelligenceRepository: IntelligenceRepository {
     }
 
     public func clear() async throws {
+        let lock = try IntelligenceAdvisoryFileLock(path: fileURL.path + ".lock")
+        try withExtendedLifetime(lock) {
+            try clearWhileLocked()
+        }
+    }
+
+    private func clearWhileLocked() throws {
         do {
             if FileManager.default.fileExists(atPath: fileURL.path) {
                 try FileManager.default.removeItem(at: fileURL)

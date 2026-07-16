@@ -6,7 +6,9 @@ public struct HoldingsIntelligenceRefreshResult: Sendable {
     public let brief: DailyBrief
 }
 
-public protocol HoldingsIntelligenceRefreshing: Sendable {
+public protocol HoldingsIntelligenceManaging: Sendable {
+    func loadState() async throws -> IntelligenceState?
+    func markRead(newsItemID: String) async throws -> IntelligenceState?
     func refresh(
         exposures: ExposureIndex,
         timeZone: TimeZone,
@@ -58,7 +60,7 @@ public struct OfficialNewsClassifier: NewsClassifying {
     }
 }
 
-public struct HoldingsIntelligenceService: HoldingsIntelligenceRefreshing {
+public struct HoldingsIntelligenceService: HoldingsIntelligenceManaging {
     private let repository: any IntelligenceRepository
     private let provider: any NewsProvider
     private let classifier: any NewsClassifying
@@ -80,6 +82,42 @@ public struct HoldingsIntelligenceService: HoldingsIntelligenceRefreshing {
         self.classifier = classifier
         self.retentionPolicy = retentionPolicy
         self.configuredSources = configuredSources.sorted { $0.sourceID < $1.sourceID }
+    }
+
+    public func loadState() async throws -> IntelligenceState? {
+        try await repository.load()
+    }
+
+    public func markRead(newsItemID: String) async throws -> IntelligenceState? {
+        var lastConflict: IntelligenceRepositoryError?
+        for _ in 0..<8 {
+            try Task.checkCancellation()
+            guard let current = try await repository.load() else { return nil }
+            guard current.snapshot?.items.contains(where: { $0.id == newsItemID }) == true else {
+                return current
+            }
+            guard !current.readEventIDs.contains(newsItemID) else { return current }
+            let state = try IntelligenceState(
+                revision: try nextRevision(current.revision),
+                updatedAt: current.updatedAt,
+                sources: current.sources,
+                snapshot: current.snapshot,
+                briefs: current.briefs,
+                conditionalStates: current.conditionalStates,
+                readEventIDs: current.readEventIDs.union([newsItemID])
+            )
+            do {
+                try await repository.save(state, expectedRevision: current.revision)
+                return state
+            } catch let error as IntelligenceRepositoryError {
+                guard case .staleRevision = error else { throw error }
+                lastConflict = error
+            }
+        }
+        throw lastConflict ?? IntelligenceRepositoryError.staleRevision(
+            current: nil,
+            attempted: nil
+        )
     }
 
     public func refresh(
@@ -191,11 +229,64 @@ public struct HoldingsIntelligenceService: HoldingsIntelligenceRefreshing {
             sources: sources,
             snapshot: snapshot,
             briefs: briefs,
-            conditionalStates: conditionalStates
+            conditionalStates: conditionalStates,
+            readEventIDs: (current?.readEventIDs ?? []).intersection(
+                Set(snapshot.items.map(\.id))
+            )
         )
         try Task.checkCancellation()
-        try await repository.save(state, expectedRevision: current?.revision)
-        return HoldingsIntelligenceRefreshResult(state: state, snapshot: snapshot, brief: brief)
+        let persistedState = try await persistRefreshState(
+            state,
+            basedOn: current
+        )
+        return HoldingsIntelligenceRefreshResult(
+            state: persistedState,
+            snapshot: snapshot,
+            brief: brief
+        )
+    }
+
+    private func persistRefreshState(
+        _ proposed: IntelligenceState,
+        basedOn original: IntelligenceState?
+    ) async throws -> IntelligenceState {
+        var candidate = proposed
+        var expectedRevision = original?.revision
+        var lastConflict: IntelligenceRepositoryError?
+        for _ in 0..<8 {
+            try Task.checkCancellation()
+            do {
+                try await repository.save(
+                    candidate,
+                    expectedRevision: expectedRevision
+                )
+                return candidate
+            } catch let error as IntelligenceRepositoryError {
+                guard case .staleRevision = error,
+                      let original,
+                      let latest = try await repository.load(),
+                      latest.hasSameRefreshPayload(as: original) else {
+                    throw error
+                }
+                lastConflict = error
+                expectedRevision = latest.revision
+                candidate = try IntelligenceState(
+                    revision: try nextRevision(latest.revision),
+                    updatedAt: proposed.updatedAt,
+                    sources: proposed.sources,
+                    snapshot: proposed.snapshot,
+                    briefs: proposed.briefs,
+                    conditionalStates: proposed.conditionalStates,
+                    readEventIDs: latest.readEventIDs.intersection(
+                        Set(proposed.snapshot?.items.map(\.id) ?? [])
+                    )
+                )
+            }
+        }
+        throw lastConflict ?? IntelligenceRepositoryError.staleRevision(
+            current: expectedRevision,
+            attempted: expectedRevision
+        )
     }
 
     private func fetchSources(

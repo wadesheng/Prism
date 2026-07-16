@@ -12,10 +12,16 @@ public enum IntelligenceAvailability: String, Equatable, Sendable {
 @MainActor
 @Observable
 final class HoldingsIntelligenceController {
+    private struct ReadOperation {
+        let eventID: NewsEventTargetID
+        let task: Task<IntelligenceState?, Error>
+    }
+
     let store: AppStore
     private(set) var isRefreshing = false
     private(set) var lastErrorMessage: String?
     private(set) var lastRefreshAt: Date?
+    private(set) var readNewsEventIDs: Set<NewsEventTargetID> = []
 
     var snapshot: NewsSnapshot? {
         guard let storedSnapshot,
@@ -35,9 +41,9 @@ final class HoldingsIntelligenceController {
         return storedStatus
     }
 
-    @ObservationIgnored private var service: any HoldingsIntelligenceRefreshing
+    @ObservationIgnored private var service: any HoldingsIntelligenceManaging
     @ObservationIgnored private let serviceFactory: @Sendable ([NewsSourceDescriptor])
-        -> any HoldingsIntelligenceRefreshing
+        -> any HoldingsIntelligenceManaging
     @ObservationIgnored private let clock: any AppClock
     @ObservationIgnored private let timeZone: @Sendable () -> TimeZone
     @ObservationIgnored private let refreshInterval: TimeInterval
@@ -48,14 +54,17 @@ final class HoldingsIntelligenceController {
     @ObservationIgnored private var scheduleTask: Task<Void, Never>?
     @ObservationIgnored private var activeOperationTask: Task<Void, Never>?
     @ObservationIgnored private var activeOperationID: UUID?
+    @ObservationIgnored private var readOperations: [UUID: ReadOperation] = [:]
     @ObservationIgnored private var serviceToken = UUID()
     @ObservationIgnored private var refreshAllowed = true
+    private var storedStateRevision: Int?
+    private var persistedReadNewsEventIDs: Set<NewsEventTargetID> = []
 
     init(
         store: AppStore,
-        service: any HoldingsIntelligenceRefreshing,
+        service: any HoldingsIntelligenceManaging,
         serviceFactory: @escaping @Sendable ([NewsSourceDescriptor])
-            -> any HoldingsIntelligenceRefreshing,
+            -> any HoldingsIntelligenceManaging,
         clock: any AppClock = SystemAppClock(),
         timeZone: @escaping @Sendable () -> TimeZone = { .current },
         diagnosticsRecorder: LocalDiagnosticsRecordingHandler? = nil,
@@ -70,6 +79,36 @@ final class HoldingsIntelligenceController {
         self.refreshInterval = max(60, refreshInterval)
     }
 
+    func restore() async throws {
+        guard let state = try await service.loadState() else { return }
+        publish(state)
+        lastErrorMessage = nil
+    }
+
+    func markRead(_ id: NewsEventTargetID) async {
+        guard refreshAllowed,
+              storedSnapshot?.items.contains(where: { $0.id == id.rawValue }) == true,
+              !readNewsEventIDs.contains(id) else { return }
+        let operationID = UUID()
+        let activeService = service
+        let task = Task {
+            try await activeService.markRead(newsItemID: id.rawValue)
+        }
+        readOperations[operationID] = ReadOperation(eventID: id, task: task)
+        readNewsEventIDs.insert(id)
+        let result = await task.result
+        readOperations[operationID] = nil
+        switch result {
+        case .success(let state?):
+            publish(state)
+        case .success(nil):
+            break
+        case .failure:
+            lastErrorMessage = "已读状态未能保存；资讯内容未受影响。"
+        }
+        reconcileReadEventIDs()
+    }
+
     func refresh() async {
         await refresh(force: true)
     }
@@ -77,6 +116,7 @@ final class HoldingsIntelligenceController {
     func replaceSources(_ sources: [NewsSourceDescriptor]) async {
         serviceToken = UUID()
         await cancelAndAwaitActiveOperation(invalidate: false)
+        await drainReadOperations()
         service = serviceFactory(sources)
         storedSnapshot = nil
         storedBrief = nil
@@ -107,6 +147,7 @@ final class HoldingsIntelligenceController {
         scheduleTask = nil
         serviceToken = UUID()
         await cancelAndAwaitActiveOperation(invalidate: false)
+        await drainReadOperations()
     }
 
     private func refresh(force: Bool) async {
@@ -130,7 +171,7 @@ final class HoldingsIntelligenceController {
     }
 
     private func performRefresh(
-        service: any HoldingsIntelligenceRefreshing,
+        service: any HoldingsIntelligenceManaging,
         token: UUID,
         force: Bool
     ) async {
@@ -163,10 +204,7 @@ final class HoldingsIntelligenceController {
             guard token == serviceToken,
                   store.snapshot?.revision == exposures.ledgerRevision,
                   result.snapshot.ledgerRevision == exposures.ledgerRevision else { return }
-            storedSnapshot = result.snapshot
-            storedBrief = result.brief
-            storedStatus = Self.availability(for: result.snapshot)
-            lastRefreshAt = result.state.updatedAt
+            publish(result.state)
             lastErrorMessage = nil
             await diagnosticsRecorder?(
                 .dailyBriefGenerated,
@@ -195,6 +233,46 @@ final class HoldingsIntelligenceController {
             return .unlicensed
         }
         return .available
+    }
+
+    private func publish(_ state: IntelligenceState) {
+        guard storedStateRevision.map({ state.revision >= $0 }) ?? true else { return }
+        storedStateRevision = state.revision
+        storedSnapshot = state.snapshot
+        storedBrief = state.snapshot.flatMap { snapshot in
+            state.briefs
+                .filter {
+                    $0.ledgerRevision == snapshot.ledgerRevision
+                        && $0.newsSnapshotRevision == snapshot.revision
+                }
+                .max {
+                    if $0.generatedAt != $1.generatedAt {
+                        return $0.generatedAt < $1.generatedAt
+                    }
+                    return $0.revision < $1.revision
+                }
+        }
+        storedStatus = state.snapshot.map(Self.availability) ?? .unavailable
+        lastRefreshAt = state.updatedAt
+        readNewsEventIDs = Set(
+            state.readEventIDs.map(NewsEventTargetID.init(rawValue:))
+        )
+        persistedReadNewsEventIDs = readNewsEventIDs
+        reconcileReadEventIDs()
+    }
+
+    private func reconcileReadEventIDs() {
+        readNewsEventIDs = persistedReadNewsEventIDs.union(
+            readOperations.values.map(\.eventID)
+        )
+    }
+
+    private func drainReadOperations() async {
+        while !readOperations.isEmpty {
+            let tasks = readOperations.values.map(\.task)
+            for task in tasks { _ = await task.result }
+            await Task.yield()
+        }
     }
 
     private func cancelAndAwaitActiveOperation(invalidate: Bool = true) async {

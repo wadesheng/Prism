@@ -28,11 +28,11 @@ struct IntelligenceSettingsView: View {
         .formStyle(.grouped)
         .disabled(isWorking)
         .confirmationDialog(
-            "清除资讯缓存与全部简报？",
+            "清除资讯缓存、已读状态与全部简报？",
             isPresented: $showClearConfirmation,
             titleVisibility: .visible
         ) {
-            Button("仅清除资讯缓存", role: .destructive) {
+            Button("清除资讯缓存与已读状态", role: .destructive) {
                 Task { await clearCache() }
             }
             Button("取消", role: .cancel) {}
@@ -117,7 +117,7 @@ struct IntelligenceSettingsView: View {
         Section("资讯缓存") {
             LabeledContent("存储", value: AppBootstrap.storageDirectoryDisplayName + "/intelligence-cache.enc")
             LabeledContent("加密", value: "独立密钥 · ChaChaPoly")
-            Button("清除资讯缓存与简报…", role: .destructive) {
+            Button("清除资讯缓存、已读状态与简报…", role: .destructive) {
                 showClearConfirmation = true
             }
         }
@@ -136,7 +136,7 @@ struct IntelligenceSettingsView: View {
                 throw IntelligenceSettingsActionError.clearFailed
             }
             await prepareRuntime()
-            statusMessage = "资讯缓存与简报已清除；财务账本未更改。"
+            statusMessage = "资讯缓存、已读状态与简报已清除；财务账本和顾问报告未更改。"
         }
     }
 
