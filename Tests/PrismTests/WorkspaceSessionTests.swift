@@ -179,6 +179,62 @@ struct WorkspaceSessionTests {
         #expect(session.selectedLedgerItemID(for: .accounts) == accountID)
     }
 
+    @Test("Plan modes retain independent queries and stable selections")
+    func planModesRetainContext() {
+        let goalID = UUID()
+        let actionPlanID = UUID()
+        let session = WorkspaceSession(section: .plans)
+
+        session.selectPlansMode(.goals)
+        session.updateCurrentQuery("首付")
+        session.selectPlansItem(id: goalID, in: .goals)
+
+        session.selectPlansMode(.actions)
+        session.updateCurrentQuery("配置复核")
+        session.selectPlansItem(id: actionPlanID, in: .actions)
+
+        #expect(session.currentQuery == "配置复核")
+        #expect(session.selectedPlansItemID(for: .actions) == actionPlanID)
+
+        session.selectPlansMode(.goals)
+        #expect(session.currentQuery == "首付")
+        #expect(session.selectedPlansItemID(for: .goals) == goalID)
+
+        session.selectPlansMode(.actions)
+        #expect(session.plansQuery(for: .actions) == "配置复核")
+        #expect(session.selectedPlansItemID(for: .actions) == actionPlanID)
+    }
+
+    @Test("Typed plan targets switch mode, select their stable ID, and restore source context")
+    func typedPlanTargetsSwitchModeAndRestoreSource() {
+        let actionPlanID = UUID()
+        let goalID = UUID()
+        let session = WorkspaceSession(section: .plans)
+
+        session.selectPlansMode(.actions)
+        session.updateCurrentQuery("进行中")
+        session.selectPlansItem(id: actionPlanID, in: .actions)
+        session.drillDown(to: .financialGoal(goalID))
+
+        #expect(session.section == .plans)
+        #expect(session.plansMode == .goals)
+        #expect(session.selectedPlansItemID(for: .goals) == goalID)
+        #expect(session.pendingTarget == .financialGoal(goalID))
+        #expect(session.returnContext?.plansMode == .actions)
+
+        session.updatePlansQuery("首套房首付", for: .goals)
+        #expect(session.currentQuery == "首套房首付")
+
+        #expect(session.returnToSource())
+        #expect(session.plansMode == .actions)
+        #expect(session.currentQuery == "进行中")
+        #expect(session.selectedPlansItemID(for: .actions) == actionPlanID)
+
+        session.drillDown(to: .actionPlan(actionPlanID))
+        #expect(session.plansMode == .actions)
+        #expect(session.selectedPlansItemID(for: .actions) == actionPlanID)
+    }
+
     @Test("A typed ledger target switches modes and can restore its source mode")
     func ledgerTargetSwitchesModeAndRestoresSource() {
         let accountID = UUID()

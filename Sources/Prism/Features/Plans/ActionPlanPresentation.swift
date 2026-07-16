@@ -23,6 +23,25 @@ public struct ActionPlanListRowPresentation: Identifiable, Equatable, Sendable {
     public let progress: Double
     public let progressText: String
     public let reviewLabel: String
+    public let targetDateText: String
+
+    public init(
+        id: UUID,
+        title: String,
+        status: ActionPlanPresentationStatus,
+        progress: Double,
+        progressText: String,
+        reviewLabel: String,
+        targetDateText: String = ""
+    ) {
+        self.id = id
+        self.title = title
+        self.status = status
+        self.progress = progress
+        self.progressText = progressText
+        self.reviewLabel = reviewLabel
+        self.targetDateText = targetDateText
+    }
 }
 
 public struct ActionPlanTaskPresentation: Identifiable, Equatable, Sendable {
@@ -33,6 +52,7 @@ public struct ActionPlanTaskPresentation: Identifiable, Equatable, Sendable {
     public let status: ActionPlanTaskStatus
     public let currentWeight: String
     public let targetWeight: String
+    public let targetRange: String
     public let boundaryAdjustment: String
     public let targetAdjustment: String
 }
@@ -49,6 +69,7 @@ public struct ActionPlanDetailPresentation: Identifiable, Equatable, Sendable {
     public let title: String
     public let status: ActionPlanPresentationStatus
     public let progress: Double
+    public let createdAtText: String
     public let sourceText: String
     public let scheduleText: String
     public let dataGapTexts: [String]
@@ -118,22 +139,19 @@ public struct ActionPlanPresenter: Sendable {
         timeZone: TimeZone
     ) -> [ActionPlanListRowPresentation] {
         history.plans.map { plan in
-            let progress = Self.progress(plan)
+            let progress = Self.progress(for: plan)
             return ActionPlanListRowPresentation(
                 id: plan.id,
                 title: plan.title,
-                status: Self.status(
-                    archived: plan.archivedAt != nil,
-                    complete: plan.isComplete,
-                    requiresReconfirmation: Self.requiresReconfirmation(plan, ledger: ledger)
-                ),
+                status: Self.status(for: plan, ledger: ledger),
                 progress: progress,
-                progressText: "\(Self.finishedCount(plan))/\(plan.tasks.count) 项已处理",
+                progressText: "\(Self.handledTaskCount(in: plan))/\(plan.tasks.count) 项已处理",
                 reviewLabel: Self.reviewLabel(
                     plan.reviewDate,
                     referenceDate: referenceDate,
                     timeZone: timeZone
-                )
+                ),
+                targetDateText: Self.format(plan.targetDate)
             )
         }
     }
@@ -144,11 +162,7 @@ public struct ActionPlanPresenter: Sendable {
         referenceDate: Date,
         timeZone: TimeZone
     ) -> ActionPlanDetailPresentation {
-        let status = Self.status(
-            archived: plan.archivedAt != nil,
-            complete: plan.isComplete,
-            requiresReconfirmation: Self.requiresReconfirmation(plan, ledger: ledger)
-        )
+        let status = Self.status(for: plan, ledger: ledger)
         let tasks = plan.tasks.map { task in
             ActionPlanTaskPresentation(
                 id: task.id,
@@ -158,6 +172,7 @@ public struct ActionPlanPresenter: Sendable {
                 status: task.status,
                 currentWeight: Self.percent(task.categorySnapshot.currentWeight),
                 targetWeight: Self.percent(task.categorySnapshot.targetWeight),
+                targetRange: Self.rangeText(task.categorySnapshot),
                 boundaryAdjustment: moneyFormatter.string(
                     from: task.categorySnapshot.adjustmentToNearestBoundary
                 ),
@@ -180,7 +195,8 @@ public struct ActionPlanPresenter: Sendable {
             id: plan.id,
             title: plan.title,
             status: status,
-            progress: Self.progress(plan),
+            progress: Self.progress(for: plan),
+            createdAtText: "创建 \(Self.format(plan.createdAt, timeZone: timeZone))",
             sourceText: "账本修订 \(plan.sourceLedgerRevision) · \(plan.formulaVersion)",
             scheduleText: "复盘 \(Self.format(plan.reviewDate)) · 目标 \(Self.format(plan.targetDate))",
             dataGapTexts: plan.dataGaps.map(Self.dataGapText),
@@ -200,6 +216,26 @@ public struct ActionPlanPresenter: Sendable {
         return .active
     }
 
+    static func status(
+        for plan: ActionPlan,
+        ledger: LedgerSnapshot
+    ) -> ActionPlanPresentationStatus {
+        status(
+            archived: plan.archivedAt != nil,
+            complete: plan.isComplete,
+            requiresReconfirmation: requiresReconfirmation(plan, ledger: ledger)
+        )
+    }
+
+    static func handledTaskCount(in plan: ActionPlan) -> Int {
+        plan.tasks.count { $0.status == .completed || $0.status == .skipped }
+    }
+
+    static func progress(for plan: ActionPlan) -> Double {
+        guard !plan.tasks.isEmpty else { return 0 }
+        return Double(handledTaskCount(in: plan)) / Double(plan.tasks.count)
+    }
+
     public static func unavailableReason(for error: ActionPlanProposalError) -> String {
         switch error {
         case .invalidReferenceDate: "当前分析日期不可用。"
@@ -212,7 +248,8 @@ public struct ActionPlanPresenter: Sendable {
 
     public static func reviewGapText(_ gap: ActionPlanReviewGap) -> String {
         switch gap {
-        case .attributionUnavailable: "只能比较前后事实，不能归因于该计划。"
+        case .attributionUnavailable:
+            "缺少执行证据，无法区分市场变化、现金流变化与用户操作，不能归因于该计划。"
         case .reportingCurrencyChanged: "报告币种已变化，前后金额不可直接比较。"
         case .allocationPolicyChanged: "配置策略已变化，需要重新确认比较基础。"
         case .categoryUnavailable: "部分原始类别当前缺少可比较证据。"
@@ -226,15 +263,6 @@ public struct ActionPlanPresenter: Sendable {
     ) -> Bool {
         ledger.reportingCurrency != plan.reportingCurrency ||
             ledger.analysisInputState.allocationPolicy?.id != plan.allocationPolicyID
-    }
-
-    private static func finishedCount(_ plan: ActionPlan) -> Int {
-        plan.tasks.count { $0.status == .completed || $0.status == .skipped }
-    }
-
-    private static func progress(_ plan: ActionPlan) -> Double {
-        guard !plan.tasks.isEmpty else { return 0 }
-        return Double(finishedCount(plan)) / Double(plan.tasks.count)
     }
 
     private static func reviewLabel(
@@ -287,7 +315,28 @@ public struct ActionPlanPresenter: Sendable {
         return number.formatted(.percent.precision(.fractionLength(1)))
     }
 
+    private static func rangeText(_ snapshot: ActionPlanCategorySnapshot) -> String {
+        "\(percent(snapshot.minimumWeight))–\(percent(snapshot.maximumWeight))"
+    }
+
     private static func format(_ date: FinancialDate) -> String {
         String(format: "%04d-%02d-%02d", date.year, date.month, date.day)
+    }
+
+    private static func format(_ date: Date, timeZone: TimeZone) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let components = calendar.dateComponents(
+            [.year, .month, .day, .hour, .minute],
+            from: date
+        )
+        return String(
+            format: "%04d-%02d-%02d %02d:%02d",
+            components.year ?? 0,
+            components.month ?? 0,
+            components.day ?? 0,
+            components.hour ?? 0,
+            components.minute ?? 0
+        )
     }
 }

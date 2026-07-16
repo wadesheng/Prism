@@ -38,6 +38,7 @@ struct ContentView: View {
                     SectionSearchModifier(
                         section: section,
                         ledgerMode: section == .assets ? workspaceSession.ledgerMode : nil,
+                        plansMode: section == .plans ? workspaceSession.plansMode : nil,
                         query: queryBinding(for: section)
                     )
                 )
@@ -181,7 +182,7 @@ struct ContentView: View {
                             snapshot: snapshot,
                             referenceDate: referenceDate,
                             diagnostics: localDiagnosticsController,
-                            query: workspaceSession.currentQuery
+                            session: workspaceSession
                         )
                     case .reminders:
                         FinancialReminderCenterView(
@@ -235,16 +236,22 @@ struct ContentView: View {
 
     private func queryBinding(for section: AppSection) -> Binding<String> {
         let ledgerMode = section == .assets ? workspaceSession.ledgerMode : nil
+        let plansMode = section == .plans ? workspaceSession.plansMode : nil
         return Binding(
             get: {
                 if let ledgerMode {
                     return workspaceSession.ledgerQuery(for: ledgerMode)
+                }
+                if let plansMode {
+                    return workspaceSession.plansQuery(for: plansMode)
                 }
                 return workspaceSession.query(for: section)
             },
             set: { query in
                 if let ledgerMode {
                     workspaceSession.updateLedgerQuery(query, for: ledgerMode)
+                } else if let plansMode {
+                    workspaceSession.updatePlansQuery(query, for: plansMode)
                 } else {
                     workspaceSession.updateQuery(query, for: section)
                 }
@@ -299,6 +306,7 @@ struct ContentView: View {
 private struct SectionSearchModifier: ViewModifier {
     let section: AppSection
     let ledgerMode: LedgerWorkspaceMode?
+    let plansMode: PlansWorkspaceMode?
     @Binding var query: String
 
     @ViewBuilder
@@ -315,6 +323,9 @@ private struct SectionSearchModifier: ViewModifier {
     }
 
     private var searchPrompt: String? {
+        if section == .plans, let plansMode {
+            return plansMode == .goals ? "搜索目标、优先级或风险" : "搜索行动计划或类别"
+        }
         guard section == .assets, let ledgerMode else {
             return section.searchPrompt
         }

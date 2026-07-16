@@ -58,6 +58,11 @@ enum LedgerWorkspaceMode: String, CaseIterable, Hashable, Sendable {
     case liabilities = "负债"
 }
 
+enum PlansWorkspaceMode: String, CaseIterable, Hashable, Sendable {
+    case goals = "财务目标"
+    case actions = "行动计划"
+}
+
 enum IntelligenceWorkspaceSelection: Hashable, Sendable {
     case todayBrief
     case event(NewsEventTargetID)
@@ -110,11 +115,29 @@ enum WorkspaceTarget: Equatable, Sendable {
              .dataQualityIssue: nil
         }
     }
+
+    var plansMode: PlansWorkspaceMode? {
+        switch self {
+        case .financialGoal: .goals
+        case .actionPlan: .actions
+        case .asset, .account, .liability, .periodicReport, .newsEvent,
+             .dataQualityIssue: nil
+        }
+    }
+
+    var plansItemID: UUID? {
+        switch self {
+        case let .financialGoal(id), let .actionPlan(id): id
+        case .asset, .account, .liability, .periodicReport, .newsEvent,
+             .dataQualityIssue: nil
+        }
+    }
 }
 
 struct WorkspaceReturnContext: Equatable, Sendable {
     let section: AppSection
     let ledgerMode: LedgerWorkspaceMode?
+    let plansMode: PlansWorkspaceMode?
     let query: String
     let scrollAnchor: WorkspaceScrollAnchor?
 }
@@ -124,6 +147,7 @@ struct WorkspaceReturnContext: Equatable, Sendable {
 final class WorkspaceSession {
     private(set) var section: AppSection
     private(set) var ledgerMode: LedgerWorkspaceMode
+    private(set) var plansMode: PlansWorkspaceMode
     private(set) var pendingTarget: WorkspaceTarget?
     private(set) var returnContext: WorkspaceReturnContext?
     private(set) var reminderFilter: FinancialReminderFilter
@@ -134,11 +158,14 @@ final class WorkspaceSession {
     private var queries: [AppSection: String]
     private var ledgerQueries: [LedgerWorkspaceMode: String]
     private var ledgerSelections: [LedgerWorkspaceMode: UUID]
+    private var plansQueries: [PlansWorkspaceMode: String]
+    private var plansSelections: [PlansWorkspaceMode: UUID]
     private var scrollAnchors: [AppSection: WorkspaceScrollAnchor]
 
     init(section: AppSection = .initial) {
         self.section = AppSection.sidebarSections.contains(section) ? section : .initial
         self.ledgerMode = .assets
+        self.plansMode = .goals
         self.pendingTarget = nil
         self.returnContext = nil
         self.reminderFilter = .all
@@ -149,6 +176,8 @@ final class WorkspaceSession {
         self.queries = [:]
         self.ledgerQueries = [:]
         self.ledgerSelections = [:]
+        self.plansQueries = [:]
+        self.plansSelections = [:]
         self.scrollAnchors = [:]
     }
 
@@ -164,11 +193,18 @@ final class WorkspaceSession {
         if section == .assets {
             return ledgerQueries[ledgerMode] ?? ""
         }
+        if section == .plans {
+            return plansQueries[plansMode] ?? ""
+        }
         return queries[section] ?? ""
     }
 
     func ledgerQuery(for mode: LedgerWorkspaceMode) -> String {
         ledgerQueries[mode] ?? ""
+    }
+
+    func plansQuery(for mode: PlansWorkspaceMode) -> String {
+        plansQueries[mode] ?? ""
     }
 
     func selectSection(_ section: AppSection) {
@@ -188,6 +224,10 @@ final class WorkspaceSession {
             updateLedgerQuery(query, for: ledgerMode)
             return
         }
+        if section == .plans {
+            updatePlansQuery(query, for: plansMode)
+            return
+        }
         queries[section] = query
     }
 
@@ -199,12 +239,28 @@ final class WorkspaceSession {
         ledgerMode = mode
     }
 
+    func selectPlansMode(_ mode: PlansWorkspaceMode) {
+        plansMode = mode
+    }
+
     func selectedLedgerItemID(for mode: LedgerWorkspaceMode) -> UUID? {
         ledgerSelections[mode]
     }
 
     func selectLedgerItem(id: UUID?, in mode: LedgerWorkspaceMode) {
         ledgerSelections[mode] = id
+    }
+
+    func selectedPlansItemID(for mode: PlansWorkspaceMode) -> UUID? {
+        plansSelections[mode]
+    }
+
+    func selectPlansItem(id: UUID?, in mode: PlansWorkspaceMode) {
+        plansSelections[mode] = id
+    }
+
+    func updatePlansQuery(_ query: String, for mode: PlansWorkspaceMode) {
+        plansQueries[mode] = query
     }
 
     func updateCurrentScrollAnchor(_ anchor: WorkspaceScrollAnchor?) {
@@ -282,12 +338,17 @@ final class WorkspaceSession {
         returnContext = WorkspaceReturnContext(
             section: section,
             ledgerMode: section == .assets ? ledgerMode : nil,
+            plansMode: section == .plans ? plansMode : nil,
             query: currentQuery,
             scrollAnchor: currentScrollAnchor
         )
         section = target.section
         if let targetMode = target.ledgerMode {
             ledgerMode = targetMode
+        }
+        if let targetMode = target.plansMode {
+            plansMode = targetMode
+            plansSelections[targetMode] = target.plansItemID
         }
         pendingTarget = target
     }
@@ -313,6 +374,10 @@ final class WorkspaceSession {
            let sourceMode = returnContext.ledgerMode {
             ledgerMode = sourceMode
             ledgerQueries[sourceMode] = returnContext.query
+        } else if returnContext.section == .plans,
+                  let sourceMode = returnContext.plansMode {
+            plansMode = sourceMode
+            plansQueries[sourceMode] = returnContext.query
         } else {
             queries[returnContext.section] = returnContext.query
         }

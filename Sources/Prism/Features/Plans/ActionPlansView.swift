@@ -6,8 +6,9 @@ struct ActionPlansView: View {
     let referenceDate: Date
     let diagnostics: LocalDiagnosticsController?
     let query: String
+    @Binding var selection: UUID?
+    let openDeterministicAnalysis: () -> Void
 
-    @State private var selection: UUID?
     @State private var isWorking = false
     @State private var showArchiveConfirmation = false
     @State private var localError: String?
@@ -31,7 +32,10 @@ struct ActionPlansView: View {
             }
             return WorkspaceSearch.matches(
                 query: query,
-                fields: ActionPlanWorkspaceSearch.fields(row: row, plan: plan)
+                fields: PlansWorkspaceNavigator.actionPlanSearchFields(
+                    row: row,
+                    plan: plan
+                )
             )
         }
     }
@@ -42,7 +46,10 @@ struct ActionPlansView: View {
                 ContentUnavailableView {
                     Label("还没有行动计划", systemImage: "checklist")
                 } description: {
-                    Text("当类别配置超出你设定的区间时，可在“分析”中明确确认并创建计划。")
+                    Text("行动计划只会在当前确定性分析发现类别配置偏离后，由你明确确认创建。")
+                } actions: {
+                    Button("前往确定性分析") { openDeterministicAnalysis() }
+                        .buttonStyle(.borderedProminent)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if rows.isEmpty {
@@ -55,9 +62,17 @@ struct ActionPlansView: View {
             } else {
                 HSplitView {
                     planList
-                        .frame(minWidth: 240, idealWidth: 280, maxWidth: 330)
+                        .frame(
+                            minWidth: PlansWorkspaceLayout.listMinimumWidth,
+                            idealWidth: PlansWorkspaceLayout.listIdealWidth,
+                            maxWidth: PlansWorkspaceLayout.listMaximumWidth
+                        )
                     detailPane
-                        .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(
+                            minWidth: PlansWorkspaceLayout.detailMinimumWidth,
+                            maxWidth: .infinity,
+                            maxHeight: .infinity
+                        )
                 }
             }
         }
@@ -74,6 +89,21 @@ struct ActionPlansView: View {
         } message: {
             Text("归档会停止复盘提醒，但保留计划、手动状态与历史证据。")
         }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    guard let plan = selectedPlan else { return }
+                    review(plan.id)
+                } label: {
+                    Label("立即复盘", systemImage: "arrow.clockwise")
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .help("立即复盘（⇧⌘R）")
+                .disabled(
+                    isWorking || selectedPlan == nil || selectedPlan?.archivedAt != nil
+                )
+            }
+        }
     }
 
     private var planList: some View {
@@ -85,9 +115,16 @@ struct ActionPlansView: View {
                             .foregroundStyle(row.status.color)
                             .frame(width: 16)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(row.title)
-                                .lineLimit(1)
-                            Text("\(row.progressText) · \(row.reviewLabel)")
+                            HStack(spacing: 6) {
+                                Text(row.title)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                Text(row.status.title)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(row.status.color)
+                                    .lineLimit(1)
+                            }
+                            Text("\(row.progressText) · 目标 \(row.targetDateText)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -132,6 +169,8 @@ struct ActionPlansView: View {
 
                     if let review = detail.latestReview {
                         latestReviewCard(review)
+                    } else {
+                        noReviewCard(plan: plan)
                     }
 
                     if !detail.dataGapTexts.isEmpty {
@@ -190,7 +229,8 @@ struct ActionPlansView: View {
             ProgressView(value: detail.progress)
                 .accessibilityLabel("计划进度")
                 .accessibilityValue(detail.progress.formatted(.percent))
-            HStack(spacing: 22) {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(detail.createdAtText, systemImage: "clock")
                 Label(detail.scheduleText, systemImage: "calendar")
                 Label(detail.sourceText, systemImage: "doc.text.magnifyingglass")
             }
@@ -224,6 +264,8 @@ struct ActionPlansView: View {
                 .labelsHidden()
                 .frame(width: 130)
                 .disabled(isWorking || plan.archivedAt != nil)
+                .accessibilityLabel("\(task.category)任务状态")
+                .accessibilityValue(task.status.displayTitle)
             }
             Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 7) {
                 GridRow {
@@ -238,6 +280,12 @@ struct ActionPlansView: View {
                     Text("达到目标").foregroundStyle(.secondary)
                     Text(task.targetAdjustment).monospacedDigit()
                 }
+                GridRow {
+                    Text("目标区间").foregroundStyle(.secondary)
+                    Text(task.targetRange)
+                        .monospacedDigit()
+                        .gridCellColumns(3)
+                }
             }
             .font(.callout)
             Text("金额是类别级差额，不代表买卖任何具体证券。")
@@ -246,7 +294,6 @@ struct ActionPlansView: View {
         }
         .padding(16)
         .background(.background.secondary, in: RoundedRectangle(cornerRadius: 14))
-        .accessibilityElement(children: .combine)
     }
 
     private func latestReviewCard(_ review: ActionPlanReviewPresentation) -> some View {
@@ -270,6 +317,19 @@ struct ActionPlansView: View {
         .background(.blue.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
     }
 
+    private func noReviewCard(plan: ActionPlan) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Label("尚未记录复盘", systemImage: "clock.arrow.circlepath")
+                .font(.headline)
+            Text("任务状态只来自你的手动更新；当前没有复盘事实，也不会根据持仓或交易自动判定任务完成。")
+                .foregroundStyle(.secondary)
+            Button("立即复盘") { review(plan.id) }
+                .disabled(isWorking || plan.archivedAt != nil)
+        }
+        .padding(16)
+        .background(.blue.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+    }
+
     private var selectedPlan: ActionPlan? {
         guard let selection, rows.contains(where: { $0.id == selection }) else { return nil }
         let planByID = Dictionary(
@@ -279,7 +339,7 @@ struct ActionPlansView: View {
     }
 
     private func repairSelection() {
-        selection = ActionPlanSelectionReconciler.reconcile(
+        selection = PlansWorkspaceNavigator.reconcileSelection(
             selection,
             visibleIDs: rows.map(\.id)
         )
@@ -341,25 +401,6 @@ struct ActionPlansView: View {
             result: saved ? .succeeded : .failed,
             failure: saved ? nil : .validationFailed
         )
-    }
-}
-
-enum ActionPlanWorkspaceSearch {
-    static func fields(
-        row: ActionPlanListRowPresentation,
-        plan: ActionPlan
-    ) -> [String] {
-        [row.title, row.status.title, row.progressText, row.reviewLabel]
-            + plan.tasks.map { $0.categorySnapshot.category.actionPlanDisplayName }
-    }
-}
-
-enum ActionPlanSelectionReconciler {
-    static func reconcile(_ selection: UUID?, visibleIDs: [UUID]) -> UUID? {
-        guard let selection, visibleIDs.contains(selection) else {
-            return visibleIDs.first
-        }
-        return selection
     }
 }
 

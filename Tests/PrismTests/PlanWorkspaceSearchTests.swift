@@ -4,7 +4,7 @@ import Testing
 
 @Suite("Plan workspace search")
 struct PlanWorkspaceSearchTests {
-    @Test("Goal fields expose the title, localized kind, status, and explanation")
+    @Test("Goal fields expose title, kind, priority, risk basis, and timing")
     func goalFields() throws {
         let goal = try FinancialGoal(
             name: "大学储备",
@@ -15,36 +15,56 @@ struct PlanWorkspaceSearchTests {
             priority: .high,
             acceptableDelayDays: 30
         )
-        let item = GoalAnalysisPresentation(
+        let item = PlanGoalPresentation(
             id: goal.id,
             name: goal.name,
+            kind: goal.kind,
+            priority: goal.priority,
             targetDate: goal.targetDate,
+            targetTiming: .upcoming(days: 90),
+            preparationProgress: 0.16,
+            preparedAmount: goal.preparedAmount,
+            targetAmount: goal.targetAmount,
             fundingGap: try Money(420_000, currency: .cny),
             suggestedMonthlyContribution: try Money(3_500, currency: .cny),
-            statusTitle: "计划不足",
-            explanation: "按当前投入速度无法按期完成。",
-            severity: .warning
+            hasFundingPlan: false,
+            assessment: .needsPlan
         )
 
-        let fields = GoalWorkspaceSearch.fields(item: item, source: goal)
-        let kindLabel = GoalWorkspaceSearch.kindLabel(for: goal)
+        let fields = PlansWorkspaceNavigator.goalSearchFields(for: item)
 
-        #expect(kindLabel == GoalKind.education.displayName)
-        #expect(
-            fields == ["大学储备", kindLabel, "计划不足", "按当前投入速度无法按期完成。"]
-        )
+        #expect(fields == [
+            "大学储备",
+            GoalKind.education.displayName,
+            "高优先级",
+            "尚未设置计划",
+            "目标缺口可见，但尚未设置月度投入计划。",
+            "90 天后",
+        ])
         #expect(!WorkspaceSearch.matches(query: "教育", fields: [item.name]))
         #expect(WorkspaceSearch.matches(query: "教育", fields: fields))
-        #expect(WorkspaceSearch.matches(query: "无法按期", fields: fields))
+        #expect(WorkspaceSearch.matches(query: "高优先级", fields: fields))
+        #expect(WorkspaceSearch.matches(query: "90 天后", fields: fields))
     }
 
     @Test("Action-plan fields expose summary text and localized task categories")
     func actionPlanFields() throws {
         let (row, plan) = try actionPlanFixture()
 
-        let fields = ActionPlanWorkspaceSearch.fields(row: row, plan: plan)
+        let fields = PlansWorkspaceNavigator.actionPlanSearchFields(
+            row: row,
+            plan: plan
+        )
 
-        #expect(fields == ["降低权益集中度", "执行中", "0/2 项已处理", "14 天后复盘", "现金", "股票"])
+        #expect(fields == [
+            "降低权益集中度",
+            "执行中",
+            "0/2 项已处理",
+            "14 天后复盘",
+            "2026-08-10",
+            "现金",
+            "股票",
+        ])
         #expect(WorkspaceSearch.matches(query: "执行中", fields: fields))
         #expect(WorkspaceSearch.matches(query: "股票", fields: fields))
     }
@@ -53,20 +73,13 @@ struct PlanWorkspaceSearchTests {
     func actionPlanCategoryFieldsMatchVisibleDetail() throws {
         let (row, plan) = try actionPlanFixture(categories: [.realEstate, .other])
 
-        let fields = ActionPlanWorkspaceSearch.fields(row: row, plan: plan)
+        let fields = PlansWorkspaceNavigator.actionPlanSearchFields(
+            row: row,
+            plan: plan
+        )
 
         #expect(WorkspaceSearch.matches(query: "房产", fields: fields))
         #expect(WorkspaceSearch.matches(query: "其他资产", fields: fields))
-    }
-
-    @Test("Action-plan selection falls back when changing filters hides the selected row")
-    func actionPlanSelectionReconciliation() {
-        let first = UUID()
-        let second = UUID()
-
-        #expect(ActionPlanSelectionReconciler.reconcile(first, visibleIDs: [first, second]) == first)
-        #expect(ActionPlanSelectionReconciler.reconcile(first, visibleIDs: [second]) == second)
-        #expect(ActionPlanSelectionReconciler.reconcile(first, visibleIDs: []) == nil)
     }
 
     private func actionPlanFixture(
@@ -165,7 +178,8 @@ struct PlanWorkspaceSearchTests {
             status: .active,
             progress: 0,
             progressText: "0/2 项已处理",
-            reviewLabel: "14 天后复盘"
+            reviewLabel: "14 天后复盘",
+            targetDateText: "2026-08-10"
         )
         return (row, plan)
     }
