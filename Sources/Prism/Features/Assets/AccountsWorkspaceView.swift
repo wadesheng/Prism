@@ -6,20 +6,6 @@ public enum AccountEditorDraftError: Error, Equatable, Sendable {
     case invalidTargetCashCeiling
 }
 
-enum AccountWorkspacePresentation {
-    static func unassignedAssetSummary(count: Int) -> String {
-        "未归属资产 \(count) 项"
-    }
-
-    static func partialTotalSummary(_ total: AccountTotal) -> String {
-        "部分结果：缺估值 \(total.missingValuationAssetIDs.count) 项，缺汇率 \(total.missingExchangeRateAssetIDs.count) 项。"
-    }
-
-    static func activeAssetArchiveBlockReason(count: Int) -> String {
-        "该账户仍有 \(count) 项活跃资产，请先将这些资产移出或归档。"
-    }
-}
-
 private enum AccountLifecycleConfirmation: Identifiable {
     case archiveAccount(Account)
     case deleteAccount(Account)
@@ -159,7 +145,8 @@ struct AccountsWorkspaceView: View {
     let store: AppStore
     let snapshot: LedgerSnapshot
     let query: String
-    @State private var selectedAccountID: UUID?
+    let presentation: AccountWorkspacePresentation
+    @Binding var selection: UUID?
     @State private var accountDraft: AccountEditorDraft?
     @State private var institutionDraft: InstitutionEditorDraft?
     @State private var lifecycleConfirmation: AccountLifecycleConfirmation?
@@ -172,20 +159,11 @@ struct AccountsWorkspaceView: View {
     private let formatter = MoneyFormatter()
 
     private var accounts: [Account] {
-        snapshot.accounts.filter { account in
-            WorkspaceSearch.matches(query: query, account: account, in: snapshot)
-        }
+        presentation.visibleAccounts
     }
 
     private var matchingInstitutions: [Institution] {
-        guard !normalizedLedgerName(query).isEmpty else { return [] }
-        return snapshot.institutions.filter {
-            WorkspaceSearch.matches(query: query, institution: $0)
-        }
-    }
-
-    private var unassignedAssets: [Asset] {
-        snapshot.portfolio.activeAssets.filter { $0.accountID == nil }
+        presentation.matchingInstitutions
     }
 
     private var archivedAccounts: [Account] {
@@ -198,111 +176,18 @@ struct AccountsWorkspaceView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("账户容器").font(.headline)
-                    Text("余额由下属资产估值汇总，不单独手工录入。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button {
-                    showsAccountInsights = true
-                } label: {
-                    Label("账户洞察", systemImage: "chart.pie")
-                }
-                Menu {
-                    Button("记录现金转账…", systemImage: "arrow.left.arrow.right") {
-                        transferDraft = TransferEditorDraft(accounts: activeAccounts)
-                    }
-                    .disabled(activeAccounts.count < 2)
-                    Button("转账历史…", systemImage: "clock.arrow.circlepath") {
-                        showsTransferHistory = true
-                    }
-                } label: {
-                    Label("转账", systemImage: "arrow.left.arrow.right")
-                }
-                Menu {
-                    Button("添加机构…", systemImage: "building.2") {
-                        institutionDraft = InstitutionEditorDraft()
-                    }
-                    if !snapshot.institutions.filter({ !$0.isArchived }).isEmpty {
-                        Menu("管理机构") {
-                            ForEach(snapshot.institutions.filter { !$0.isArchived }) { institution in
-                                Menu(institution.name) {
-                                    Button("编辑") {
-                                        institutionDraft = InstitutionEditorDraft(
-                                            institution: institution
-                                        )
-                                    }
-                                    Divider()
-                                    institutionLifecycleButton(institution)
-                                }
-                            }
-                        }
-                    }
-                } label: {
-                    Label("机构", systemImage: "building.2")
-                }
-                Button {
-                    accountDraft = AccountEditorDraft()
-                } label: {
-                    Label("添加账户", systemImage: "plus")
-                }
-            }
-            .padding()
+            AccountSummaryStrip(
+                summary: presentation.summary,
+                formatter: formatter
+            )
             Divider()
-            if accounts.isEmpty && matchingInstitutions.isEmpty {
-                ContentUnavailableView(
-                    query.isEmpty ? "还没有账户" : "没有匹配的账户",
-                    systemImage: "rectangle.stack",
-                    description: Text(
-                        query.isEmpty
-                            ? "创建银行、证券或现金账户，再把资产归属到对应账户。"
-                            : "尝试其他账户名、类型、用途或机构。"
-                    )
-                )
-            } else if !accounts.isEmpty {
-                HSplitView {
-                    Table(accounts, selection: $selectedAccountID) {
-                        TableColumn("账户", value: \.name)
-                        TableColumn("机构") { Text(institutionName(for: $0)) }
-                        TableColumn("类型") { Text($0.type.displayName) }
-                        TableColumn("基准币种") { Text($0.baseCurrency.isoCode) }
-                        TableColumn("账户总额") { account in
-                            accountTotalLabel(account)
-                        }
-                    }
-                    .contextMenu(forSelectionType: UUID.self) { ids in
-                        if let id = ids.first,
-                           let account = accounts.first(where: { $0.id == id }) {
-                            Button("编辑") {
-                                accountDraft = AccountEditorDraft(account: account)
-                            }
-                            Divider()
-                            accountLifecycleButton(account)
-                        }
-                    }
-                    accountInspector
-                        .frame(minWidth: 240, idealWidth: 300, maxWidth: 360)
-                }
-            }
-            institutionSearchResults
-            archivedHistory
-            if !unassignedAssets.isEmpty {
+            accountActionBar
+            if !matchingInstitutions.isEmpty && !accounts.isEmpty {
                 Divider()
-                Label(
-                    AccountWorkspacePresentation.unassignedAssetSummary(
-                        count: unassignedAssets.count
-                    ),
-                    systemImage: "tray"
-                )
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                institutionSearchContext
             }
+            Divider()
+            accountWorkspaceContent
             if let lifecycleError {
                 Divider()
                 Label(lifecycleError, systemImage: "exclamationmark.triangle.fill")
@@ -313,6 +198,7 @@ struct AccountsWorkspaceView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(item: $accountDraft) { draft in
             AccountEditor(
                 draft: draft,
@@ -337,6 +223,13 @@ struct AccountsWorkspaceView: View {
         }
         .sheet(isPresented: $showsTransferHistory) {
             TransferHistoryView(store: store)
+        }
+        .sheet(isPresented: $showsArchivedHistory) {
+            AccountArchivedHistoryView(
+                accounts: archivedAccounts,
+                institutions: archivedInstitutions,
+                allInstitutions: snapshot.institutions
+            )
         }
         .sheet(item: $institutionDraft) { draft in
             InstitutionEditor(draft: draft) { institution in
@@ -369,142 +262,274 @@ struct AccountsWorkspaceView: View {
         }
     }
 
-    @ViewBuilder private var accountInspector: some View {
-        if let selectedAccountID,
-           let account = accounts.first(where: { $0.id == selectedAccountID }) {
-            Form {
-                LabeledContent("账户", value: account.name)
-                LabeledContent("机构", value: institutionName(for: account))
-                LabeledContent("类型", value: account.type.displayName)
-                LabeledContent("用途", value: account.purpose.displayName)
-                LabeledContent("可用性", value: account.accessibility.displayName)
-                LabeledContent("基准币种", value: account.baseCurrency.isoCode)
-                if let ceiling = account.targetCashCeiling {
-                    LabeledContent("目标现金上限", value: formatter.string(from: ceiling))
+    private var accountActionBar: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("账户工作区")
+                    .font(.subheadline.weight(.semibold))
+                Text("金额由下属资产的最新估值派生，不保存独立余额。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Button {
+                showsAccountInsights = true
+            } label: {
+                Label("账户洞察", systemImage: "chart.pie")
+            }
+            Menu {
+                Button("记录现金转账…", systemImage: "arrow.left.arrow.right") {
+                    transferDraft = TransferEditorDraft(accounts: activeAccounts)
                 }
-                if let total = try? snapshot.accountTotal(for: account.id) {
-                    LabeledContent("账户总额", value: formatter.string(from: total.value))
-                    if !total.isComplete {
-                        Text(AccountWorkspacePresentation.partialTotalSummary(total))
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                    }
+                .disabled(activeAccounts.count < 2)
+                Button("转账历史…", systemImage: "clock.arrow.circlepath") {
+                    showsTransferHistory = true
                 }
-                Section("下属资产") {
-                    let children = snapshot.portfolio.activeAssets.filter {
-                        $0.accountID == account.id
-                    }
-                    if children.isEmpty {
-                        Text("暂无资产").foregroundStyle(.secondary)
-                    } else {
-                        ForEach(children) { asset in
-                            LabeledContent(
-                                asset.name,
-                                value: snapshot.portfolio.latestValuation(for: asset.id).map {
-                                    formatter.string(from: $0.value)
-                                } ?? "缺少估值"
-                            )
+                Divider()
+                Button("添加机构…", systemImage: "building.2") {
+                    institutionDraft = InstitutionEditorDraft()
+                }
+                if !activeInstitutions.isEmpty {
+                    Menu("管理机构") {
+                        ForEach(activeInstitutions) { institution in
+                            Menu(institution.name) {
+                                Button("编辑") {
+                                    institutionDraft = InstitutionEditorDraft(
+                                        institution: institution
+                                    )
+                                }
+                                Divider()
+                                institutionLifecycleButton(institution)
+                            }
                         }
                     }
                 }
-                Section("转账") {
-                    let transferCount = snapshot.transfers.count {
-                        $0.sourceAccountID == account.id
-                            || $0.destinationAccountID == account.id
+                if !archivedAccounts.isEmpty || !archivedInstitutions.isEmpty {
+                    Divider()
+                    Button("查看归档历史…", systemImage: "archivebox") {
+                        showsArchivedHistory = true
                     }
-                    LabeledContent("历史记录", value: "\(transferCount) 条")
-                    Button("查看转账历史…") { showsTransferHistory = true }
                 }
-                Section("账户管理") {
-                    Button("编辑账户") {
-                        accountDraft = AccountEditorDraft(account: account)
-                    }
-                    let activeAssetCount = activeAssetCount(for: account.id)
-                    if activeAssetCount > 0 {
-                        Label(
-                            AccountWorkspacePresentation.activeAssetArchiveBlockReason(
-                                count: activeAssetCount
-                            ),
-                            systemImage: "exclamationmark.triangle.fill"
+            } label: {
+                Label("更多", systemImage: "ellipsis.circle")
+            }
+            Button {
+                accountDraft = AccountEditorDraft()
+            } label: {
+                Label("添加账户", systemImage: "plus")
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .controlSize(.small)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+    }
+
+    @ViewBuilder private var accountWorkspaceContent: some View {
+        if accounts.isEmpty {
+            VStack(spacing: 12) {
+                if !matchingInstitutions.isEmpty {
+                    ContentUnavailableView(
+                        "找到机构，但没有关联账户",
+                        systemImage: "building.2",
+                        description: Text(
+                            "“\(matchingInstitutions.map(\.name).joined(separator: "、"))”没有可显示的活跃账户。"
                         )
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        Button("归档账户…", role: .destructive) {}
-                            .disabled(true)
-                    } else {
+                    )
+                    HStack {
+                        Button("添加账户") { accountDraft = AccountEditorDraft() }
+                            .buttonStyle(.borderedProminent)
+                        if let institution = matchingInstitutions.first {
+                            Button("管理机构") {
+                                institutionDraft = InstitutionEditorDraft(
+                                    institution: institution
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    ContentUnavailableView(
+                        query.isEmpty ? "还没有账户" : "没有匹配的账户或机构",
+                        systemImage: "rectangle.stack",
+                        description: Text(
+                            query.isEmpty
+                                ? "创建银行、证券或现金账户，再把资产归属到对应账户。"
+                                : "尝试其他账户名、类型、用途或机构名称。"
+                        )
+                    )
+                    HStack {
+                        Button("添加账户") { accountDraft = AccountEditorDraft() }
+                            .buttonStyle(.borderedProminent)
+                        Button("添加机构") { institutionDraft = InstitutionEditorDraft() }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            HSplitView {
+                Table(accounts, selection: $selection) {
+                    TableColumn("账户", value: \.name)
+                        .width(min: 92, ideal: 132)
+                    TableColumn("机构") { Text(institutionName(for: $0)) }
+                        .width(min: 76, ideal: 108)
+                    TableColumn("类型") { Text($0.type.displayName) }
+                        .width(min: 54, ideal: 70)
+                    TableColumn("账户主币种") { Text($0.baseCurrency.isoCode) }
+                        .width(min: 44, ideal: 50)
+                    TableColumn("账户总额") { account in
+                        accountTotalLabel(account)
+                    }
+                    .width(min: 94, ideal: 118)
+                }
+                .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
+                .contextMenu(forSelectionType: UUID.self) { ids in
+                    if let id = ids.first,
+                       let account = accounts.first(where: { $0.id == id }) {
+                        Button("编辑") {
+                            accountDraft = AccountEditorDraft(account: account)
+                        }
+                        Divider()
                         accountLifecycleButton(account)
                     }
                 }
+                accountInspector
+                    .frame(minWidth: 230, idealWidth: 260, maxWidth: 300)
+                    .frame(maxHeight: .infinity)
             }
-            .formStyle(.grouped)
-        } else {
-            ContentUnavailableView(
-                "选择一个账户",
-                systemImage: "sidebar.right",
-                description: Text("账户属性、总额和下属资产会显示在这里。")
-            )
         }
     }
 
-    @ViewBuilder private var archivedHistory: some View {
-        if !archivedAccounts.isEmpty || !archivedInstitutions.isEmpty {
-            Divider()
-            DisclosureGroup(isExpanded: $showsArchivedHistory) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(archivedAccounts) { account in
-                            Label {
-                                Text("\(account.name) · \(institutionName(for: account))")
-                            } icon: {
-                                Image(systemName: "archivebox")
-                            }
-                        }
-                        ForEach(archivedInstitutions) { institution in
-                            Label(institution.name, systemImage: "building.2.crop.circle")
-                        }
-                    }
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 8)
-                }
-                .frame(maxHeight: 120)
-            } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("已归档历史（账户 \(archivedAccounts.count) · 机构 \(archivedInstitutions.count)）")
-                    Text("只读保留，继续用于既有历史引用。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(.horizontal)
-            .padding(.vertical, 8)
-        }
-    }
-
-    @ViewBuilder private var institutionSearchResults: some View {
-        if !matchingInstitutions.isEmpty {
-            Divider()
-            VStack(alignment: .leading, spacing: 8) {
+    private var institutionSearchContext: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 12) {
                 Text("匹配机构")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 ForEach(matchingInstitutions) { institution in
-                    Label {
-                        HStack {
-                            Text(institution.name)
-                            Spacer()
-                            Text("\(activeAccountCount(for: institution.id)) 个活跃账户")
-                                .foregroundStyle(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "building.2")
-                    }
+                    Label(
+                        "\(institution.name) · \(activeAccountCount(for: institution.id)) 个账户",
+                        systemImage: "building.2"
+                    )
                 }
             }
             .font(.callout)
-            .padding(.horizontal)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    @ViewBuilder private var accountInspector: some View {
+        if let selection,
+           let account = accounts.first(where: { $0.id == selection }) {
+            VStack(spacing: 0) {
+                Form {
+                    Section("账户详情") {
+                        LabeledContent("账户", value: account.name)
+                        LabeledContent("机构", value: institutionName(for: account))
+                        LabeledContent("类型", value: account.type.displayName)
+                        LabeledContent("用途", value: account.purpose.displayName)
+                        LabeledContent("可用性", value: account.accessibility.displayName)
+                        LabeledContent("账户主币种", value: account.baseCurrency.isoCode)
+                    }
+                    Section("派生价值") {
+                        if let total = presentation.totalsByAccountID[account.id] {
+                            LabeledContent(
+                                total.isComplete ? "账户总额" : "已覆盖账户总额",
+                                value: formatter.string(from: total.value)
+                            )
+                            if !total.isComplete {
+                                Label(
+                                    AccountWorkspacePresentation.partialTotalSummary(total),
+                                    systemImage: "exclamationmark.triangle.fill"
+                                )
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                            }
+                        } else {
+                            LabeledContent("账户总额", value: "不可用")
+                        }
+                        cashTargetFacts(for: account)
+                    }
+                    Section("下属资产") {
+                        let children = snapshot.portfolio.activeAssets.filter {
+                            $0.accountID == account.id
+                        }
+                        if children.isEmpty {
+                            Text("暂无资产").foregroundStyle(.secondary)
+                        } else {
+                            ForEach(children) { asset in
+                                LabeledContent(
+                                    asset.name,
+                                    value: snapshot.portfolio.latestValuation(for: asset.id).map {
+                                        formatter.string(from: $0.value)
+                                    } ?? "缺少估值"
+                                )
+                            }
+                        }
+                    }
+                    Section("转账") {
+                        let transferCount = snapshot.transfers.count {
+                            $0.sourceAccountID == account.id
+                                || $0.destinationAccountID == account.id
+                        }
+                        LabeledContent("历史记录", value: "\(transferCount) 条")
+                        Button("查看转账历史…") { showsTransferHistory = true }
+                    }
+                }
+                .formStyle(.grouped)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Divider()
+                HStack(spacing: 8) {
+                    Button("编辑") {
+                        accountDraft = AccountEditorDraft(account: account)
+                    }
+                    .keyboardShortcut(.return, modifiers: [.command])
+                    Spacer(minLength: 0)
+                    let assetCount = activeAssetCount(for: account.id)
+                    if assetCount > 0 {
+                        Button("归档", role: .destructive) {}
+                            .disabled(true)
+                            .help(
+                                AccountWorkspacePresentation.activeAssetArchiveBlockReason(
+                                    count: assetCount
+                                )
+                            )
+                    } else {
+                        accountLifecycleButton(account)
+                    }
+                }
+                .padding(10)
+                .controlSize(.small)
+            }
+        } else {
+            ContentUnavailableView(
+                "选择一个账户",
+                systemImage: "sidebar.right",
+                description: Text("账户属性、派生价值和管理操作会显示在这里。")
+            )
+        }
+    }
+
+    @ViewBuilder private func cashTargetFacts(for account: Account) -> some View {
+        if let position = presentation.cashPositionsByAccountID[account.id] {
+            switch position.assessment {
+            case .notConfigured:
+                EmptyView()
+            case .insufficientData:
+                Label("现金目标资料不足，不作判断", systemImage: "questionmark.circle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            case .withinTarget:
+                Label("现金未超过用户目标", systemImage: "checkmark.circle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            case .aboveTarget(let amount):
+                LabeledContent(
+                    "超出用户目标的现金",
+                    value: formatter.string(from: amount)
+                )
+            }
         }
     }
 
@@ -548,6 +573,10 @@ struct AccountsWorkspaceView: View {
         snapshot.accounts.filter { !$0.isArchived }
     }
 
+    private var activeInstitutions: [Institution] {
+        snapshot.institutions.filter { !$0.isArchived }
+    }
+
     private func activeAccountCount(for institutionID: UUID) -> Int {
         snapshot.accounts.count {
             !$0.isArchived && $0.institutionID == institutionID
@@ -573,7 +602,7 @@ struct AccountsWorkspaceView: View {
             if saved {
                 switch confirmation {
                 case .archiveAccount(let account), .deleteAccount(let account):
-                    if selectedAccountID == account.id { selectedAccountID = nil }
+                    if selection == account.id { selection = nil }
                 case .archiveInstitution, .deleteInstitution:
                     break
                 }
@@ -591,7 +620,7 @@ struct AccountsWorkspaceView: View {
     }
 
     @ViewBuilder private func accountTotalLabel(_ account: Account) -> some View {
-        if let total = try? snapshot.accountTotal(for: account.id) {
+        if let total = presentation.totalsByAccountID[account.id] {
             HStack(spacing: 5) {
                 Text(formatter.string(from: total.value)).monospacedDigit()
                 if !total.isComplete {
@@ -603,6 +632,157 @@ struct AccountsWorkspaceView: View {
         } else {
             Text("不可用").foregroundStyle(.secondary)
         }
+    }
+}
+
+private struct AccountSummaryStrip: View {
+    let summary: AccountWorkspaceSummary
+    let formatter: MoneyFormatter
+
+    var body: some View {
+        HStack(spacing: 18) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(valueTitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(valueLabel)
+                    .font(.title3.weight(.semibold))
+                    .monospacedDigit()
+                if let coverage = summary.coverage, !coverage.isComplete {
+                    Text(
+                        "缺估值 \(coverage.missingValuationAssetIDs.count) · 缺汇率 \(coverage.missingExchangeRateAssetIDs.count)"
+                    )
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                } else {
+                    Text("按报告币种汇总活跃资产")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(minWidth: 178, alignment: .leading)
+
+            Divider().frame(height: 38)
+
+            AccountSummaryMetric(
+                title: "活跃账户",
+                value: summary.activeAccountCount,
+                systemImage: "rectangle.stack"
+            )
+            AccountSummaryMetric(
+                title: "活跃机构",
+                value: summary.activeInstitutionCount,
+                systemImage: "building.2"
+            )
+            AccountSummaryMetric(
+                title: "空账户",
+                value: summary.emptyAccountCount,
+                systemImage: "rectangle.dashed",
+                highlights: summary.emptyAccountCount > 0
+            )
+            AccountSummaryMetric(
+                title: "未归属资产",
+                value: summary.unassignedAssetCount,
+                systemImage: "tray",
+                highlights: summary.unassignedAssetCount > 0
+            )
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.quaternary.opacity(0.18))
+    }
+
+    private var valueTitle: String {
+        guard let coverage = summary.coverage else { return "资产价值" }
+        return coverage.isComplete ? "资产价值" : "已覆盖资产价值"
+    }
+
+    private var valueLabel: String {
+        summary.coverage.map { formatter.string(from: $0.coveredValue) } ?? "不可用"
+    }
+}
+
+private struct AccountSummaryMetric: View {
+    let title: String
+    let value: Int
+    let systemImage: String
+    var highlights = false
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: systemImage)
+                .foregroundStyle(highlights ? Color.orange : Color.secondary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("\(value)")
+                    .font(.headline)
+                    .monospacedDigit()
+                Text(title)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(minWidth: 78, alignment: .leading)
+    }
+}
+
+private struct AccountArchivedHistoryView: View {
+    @Environment(\.dismiss) private var dismiss
+    let accounts: [Account]
+    let institutions: [Institution]
+    let allInstitutions: [Institution]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("账户归档历史")
+                        .font(.title3.weight(.semibold))
+                    Text("只读保留，继续用于既有资产与转账历史引用。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("完成") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding()
+            Divider()
+            List {
+                if !accounts.isEmpty {
+                    Section("账户 · \(accounts.count)") {
+                        ForEach(accounts) { account in
+                            Label {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(account.name)
+                                    Text(institutionName(for: account))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            } icon: {
+                                Image(systemName: "archivebox")
+                            }
+                        }
+                    }
+                }
+                if !institutions.isEmpty {
+                    Section("机构 · \(institutions.count)") {
+                        ForEach(institutions) { institution in
+                            Label(
+                                institution.name,
+                                systemImage: "building.2.crop.circle"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        .frame(width: 540, height: 420)
+    }
+
+    private func institutionName(for account: Account) -> String {
+        guard let id = account.institutionID else { return "未关联机构" }
+        return allInstitutions.first { $0.id == id }?.name ?? "未知机构"
     }
 }
 
@@ -629,7 +809,7 @@ private struct AccountEditor: View {
                         Text($0.displayName).tag($0)
                     }
                 }
-                Picker("基准币种", selection: $draft.baseCurrency) {
+                Picker("账户主币种", selection: $draft.baseCurrency) {
                     ForEach(Currency.allCases, id: \.self) { Text($0.isoCode).tag($0) }
                 }
                 Picker("用途", selection: $draft.purpose) {

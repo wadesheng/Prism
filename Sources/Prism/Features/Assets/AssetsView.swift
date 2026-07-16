@@ -1,56 +1,88 @@
 import SwiftUI
 
 struct AssetsView: View {
-    enum LedgerKind: String, CaseIterable {
-        case accounts = "账户"
-        case assets = "资产"
-        case liabilities = "负债"
-    }
-
     let store: AppStore
     let query: String
     let referenceDate: Date
     let session: WorkspaceSession
     let onImport: () -> Void
-    @State private var kind: LedgerKind = .assets
-    @State private var selectedAssetID: UUID?
     @State private var editorDraft: AssetEditorDraft?
     @State private var liabilityEditorDraft: LiabilityEditorDraft?
     @State private var archiveAsset: Asset?
     @State private var archiveLiability: Liability?
     @State private var historyAsset: Asset?
     @State private var showImportHistory = false
-    @State private var assetTargetOutcome: AssetTargetOutcome?
+    @State private var ledgerTargetOutcome: LedgerTargetOutcome?
+    @State private var focusedInstitutionID: UUID?
     private let formatter = MoneyFormatter()
-    private let presenter = AssetWorkspacePresenter()
+    private let assetPresenter = AssetWorkspacePresenter()
+    private let accountPresenter = AccountWorkspacePresenter()
+    private let liabilityPresenter = LiabilityWorkspacePresenter()
+    private let navigator = LedgerWorkspaceNavigator()
 
     private var snapshot: LedgerSnapshot? { store.snapshot }
+    private var mode: LedgerWorkspaceMode { session.ledgerMode }
     private var assetPresentation: AssetWorkspacePresentation? {
         snapshot.map {
-            presenter.present($0, query: query, referenceDate: referenceDate)
+            assetPresenter.present($0, query: query, referenceDate: referenceDate)
         }
     }
     private var assets: [Asset] {
         assetPresentation?.visibleAssets ?? []
     }
-    private var liabilities: [Liability] {
-        snapshot?.portfolio.activeLiabilities.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.kind.displayName.localizedCaseInsensitiveContains(query) } ?? []
+    private var accountPresentation: AccountWorkspacePresentation? {
+        snapshot.map {
+            accountPresenter.present(
+                $0,
+                query: query,
+                focusedInstitutionID: mode == .accounts ? focusedInstitutionID : nil
+            )
+        }
+    }
+    private var liabilityPresentation: LiabilityWorkspacePresentation? {
+        snapshot.map { liabilityPresenter.present($0, query: query) }
     }
     private var globalSearchResults: WorkspaceSearch.Results? {
         guard let snapshot, !normalizedLedgerName(query).isEmpty else { return nil }
         return WorkspaceSearch.results(query: query, in: snapshot)
     }
+    private var selectedAssetID: UUID? {
+        session.selectedLedgerItemID(for: .assets)
+    }
+    private var assetSelection: Binding<UUID?> {
+        Binding(
+            get: { session.selectedLedgerItemID(for: .assets) },
+            set: { session.selectLedgerItem(id: $0, in: .assets) }
+        )
+    }
+    private var accountSelection: Binding<UUID?> {
+        Binding(
+            get: { session.selectedLedgerItemID(for: .accounts) },
+            set: { session.selectLedgerItem(id: $0, in: .accounts) }
+        )
+    }
+    private var liabilitySelection: Binding<UUID?> {
+        Binding(
+            get: { session.selectedLedgerItemID(for: .liabilities) },
+            set: { session.selectLedgerItem(id: $0, in: .liabilities) }
+        )
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Picker("账本类型", selection: $kind) {
-                    ForEach(LedgerKind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                Picker("账本类型", selection: Binding(
+                    get: { session.ledgerMode },
+                    set: { session.selectLedgerMode($0) }
+                )) {
+                    ForEach(LedgerWorkspaceMode.allCases, id: \.self) {
+                        Text($0.rawValue).tag($0)
+                    }
                 }
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 280)
                 Spacer()
-                if kind == .assets {
+                if mode == .assets {
                     Menu {
                         Button("导入资产快照…", systemImage: "square.and.arrow.down") {
                             onImport()
@@ -63,16 +95,16 @@ struct AssetsView: View {
                     }
                     .menuStyle(.borderlessButton)
                 }
-                if kind != .accounts {
+                if mode != .accounts {
                     Button {
-                        if kind == .assets {
+                        if mode == .assets {
                             editorDraft = AssetEditorDraft()
                         } else {
                             liabilityEditorDraft = LiabilityEditorDraft()
                         }
                     } label: {
                         Label(
-                            kind == .assets ? "添加资产" : "添加负债",
+                            mode == .assets ? "添加资产" : "添加负债",
                             systemImage: "plus"
                         )
                     }
@@ -81,43 +113,51 @@ struct AssetsView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             Divider()
-            if kind != .accounts,
+            if mode != .accounts,
                let globalSearchResults,
                !globalSearchResults.accounts.isEmpty
                     || !globalSearchResults.institutions.isEmpty {
                 containerSearchResults(globalSearchResults)
                 Divider()
             }
-            if kind == .accounts, let snapshot {
-                AccountsWorkspaceView(store: store, snapshot: snapshot, query: query)
-            } else if kind == .assets {
-                assetContent
-            } else {
-                LiabilityWorkspaceView(
-                    liabilities: liabilities,
+            ledgerTargetBanner
+            if mode == .accounts,
+               let snapshot,
+               let accountPresentation {
+                AccountsWorkspaceView(
+                    store: store,
+                    snapshot: snapshot,
                     query: query,
+                    presentation: accountPresentation,
+                    selection: accountSelection
+                )
+            } else if mode == .assets {
+                assetContent
+            } else if let liabilityPresentation {
+                LiabilityWorkspaceView(
+                    presentation: liabilityPresentation,
+                    query: query,
+                    selection: liabilitySelection,
+                    onAdd: { liabilityEditorDraft = LiabilityEditorDraft() },
                     onEdit: edit,
                     onArchive: { archiveLiability = $0 }
                 )
             }
         }
         .navigationTitle("资产与负债")
-        .onAppear { synchronizeAssetWorkspace() }
-        .onChange(of: kind) { _, _ in synchronizeAssetWorkspace() }
-        .onChange(of: assets.map(\.id)) { _, _ in synchronizeAssetWorkspace() }
+        .onAppear { synchronizeLedgerWorkspace() }
+        .onChange(of: mode) { _, _ in synchronizeLedgerWorkspace() }
+        .onChange(of: query) { _, _ in synchronizeLedgerWorkspace() }
+        .onChange(of: visibleLedgerItemIDs) { _, _ in synchronizeLedgerWorkspace() }
+        .onChange(of: snapshot?.revision) { _, _ in synchronizeLedgerWorkspace() }
         .onChange(of: session.pendingTarget) { _, target in
-            if target != nil { synchronizeAssetWorkspace() }
+            if target != nil { synchronizeLedgerWorkspace() }
         }
-        .onChange(of: selectedAssetID) { _, selectedID in
-            guard let snapshot else { return }
-            assetTargetOutcome = presenter.reconciledTargetOutcome(
-                assetTargetOutcome,
-                selectedAssetID: selectedID,
-                in: snapshot
-            )
+        .onChange(of: currentLedgerSelection) { _, _ in
+            reconcileTargetOutcome()
         }
         .onChange(of: session.returnContext) { _, context in
-            if context == nil { assetTargetOutcome = nil }
+            if context == nil { ledgerTargetOutcome = nil }
         }
         .sheet(item: $editorDraft) { draft in
             AssetEditor(
@@ -190,7 +230,6 @@ struct AssetsView: View {
                 AssetSummaryStrip(summary: summary, formatter: formatter)
                 Divider()
             }
-            assetTargetBanner
             if assets.isEmpty {
                 VStack(spacing: 12) {
                     ContentUnavailableView(
@@ -214,7 +253,7 @@ struct AssetsView: View {
 
     private var assetSplitView: some View {
         HSplitView {
-            Table(assets, selection: $selectedAssetID) {
+            Table(assets, selection: assetSelection) {
                 TableColumn("名称", value: \.name)
                     .width(min: 90, ideal: 130)
                 TableColumn("类别") { Text($0.category.displayName) }
@@ -252,9 +291,9 @@ struct AssetsView: View {
         }
     }
 
-    @ViewBuilder private var assetTargetBanner: some View {
-        if assetTargetOutcome != nil || session.returnContext != nil {
-            let presentation = assetTargetBannerPresentation
+    @ViewBuilder private var ledgerTargetBanner: some View {
+        if ledgerTargetOutcome != nil || session.returnContext != nil {
+            let presentation = ledgerTargetBannerPresentation
             HStack(spacing: 10) {
                 Image(systemName: presentation.systemImage)
                     .foregroundStyle(presentation.tint)
@@ -262,11 +301,14 @@ struct AssetsView: View {
                     .font(.callout)
                     .lineLimit(2)
                 Spacer(minLength: 8)
-                if let source = session.returnContext?.section {
+                if let context = session.returnContext {
                     Button {
                         _ = session.returnToSource()
                     } label: {
-                        Label("返回\(source.title)", systemImage: "arrow.uturn.backward")
+                        Label(
+                            "返回\(sourceTitle(for: context))",
+                            systemImage: "arrow.uturn.backward"
+                        )
                     }
                     .buttonStyle(.bordered)
                 }
@@ -299,7 +341,7 @@ struct AssetsView: View {
                 HStack(spacing: 8) {
                     ForEach(results.accounts) { account in
                         Button {
-                            kind = .accounts
+                            openSearchTarget(.account(account.id))
                         } label: {
                             Label(
                                 "账户 · \(account.name)",
@@ -310,7 +352,7 @@ struct AssetsView: View {
                     }
                     ForEach(results.institutions) { institution in
                         Button {
-                            kind = .accounts
+                            openSearchTarget(.institution(institution.id))
                         } label: {
                             Label(
                                 "机构 · \(institution.name)",
@@ -394,74 +436,228 @@ struct AssetsView: View {
 
     private func currentValuation(for asset: Asset) -> Valuation? {
         guard let snapshot else { return nil }
-        return presenter.latestValuation(
+        return assetPresenter.latestValuation(
             for: asset.id,
             in: snapshot,
             referenceDate: referenceDate
         )
     }
 
-    private func synchronizeAssetWorkspace() {
-        guard let snapshot else {
-            selectedAssetID = nil
-            return
+    private var visibleLedgerItemIDs: [UUID] {
+        switch mode {
+        case .accounts:
+            accountPresentation?.visibleAccounts.map(\.id) ?? []
+        case .assets:
+            assets.map(\.id)
+        case .liabilities:
+            liabilityPresentation?.visibleLiabilities.map(\.id) ?? []
         }
-        if session.section == .assets,
-           case let .asset(assetID)? = session.pendingTarget {
-            _ = session.consumePendingTarget(for: .assets)
-            kind = .assets
-            let resolution = presenter.resolveTarget(
-                id: assetID,
-                in: snapshot,
-                currentQuery: query
-            )
-            if resolution.query != query {
-                session.updateQuery(resolution.query, for: .assets)
-            }
-            assetTargetOutcome = resolution.outcome
-            selectedAssetID = resolution.selectedAssetID
-            return
-        }
-        guard kind == .assets else { return }
-        if session.returnContext == nil {
-            assetTargetOutcome = nil
-        }
-        let reconciledSelection = presenter.reconciledSelection(
-            current: selectedAssetID,
-            visibleAssets: assets
-        )
-        assetTargetOutcome = presenter.reconciledTargetOutcome(
-            assetTargetOutcome,
-            selectedAssetID: reconciledSelection,
-            in: snapshot
-        )
-        selectedAssetID = reconciledSelection
     }
 
-    private var assetTargetBannerPresentation: AssetTargetBannerPresentation {
-        switch assetTargetOutcome {
-        case .selected(let id):
-            let name = snapshot?.portfolio.assets.first(where: { $0.id == id })?.name
-                ?? "目标资产"
-            return AssetTargetBannerPresentation(
-                message: "已定位到“\(name)”；搜索已调整为显示这项资产。",
+    private var currentLedgerSelection: UUID? {
+        session.selectedLedgerItemID(for: mode)
+    }
+
+    private func synchronizeLedgerWorkspace() {
+        guard let snapshot else {
+            session.selectLedgerItem(id: nil, in: mode)
+            return
+        }
+        reconcileFocusedInstitution(in: snapshot)
+        if session.section == .assets,
+           let target = session.pendingTarget,
+           let targetMode = target.ledgerMode {
+            _ = session.consumePendingTarget(for: .assets)
+            if targetMode == .accounts {
+                focusedInstitutionID = nil
+            }
+            session.selectLedgerMode(targetMode)
+            let resolution = resolve(target, in: snapshot, mode: targetMode)
+            session.updateLedgerQuery(resolution.query, for: targetMode)
+            ledgerTargetOutcome = resolution.outcome
+            session.selectLedgerItem(id: resolution.selectedID, in: targetMode)
+            return
+        }
+
+        if session.returnContext == nil {
+            ledgerTargetOutcome = nil
+        }
+        let current = session.selectedLedgerItemID(for: mode)
+        let reconciled = reconciledLedgerSelection(current: current)
+        ledgerTargetOutcome = navigator.reconciledTargetOutcome(
+            ledgerTargetOutcome,
+            currentMode: mode,
+            selectedID: reconciled,
+            entries: ledgerEntries(for: mode, in: snapshot)
+        )
+        session.selectLedgerItem(id: reconciled, in: mode)
+    }
+
+    private func reconciledLedgerSelection(current: UUID?) -> UUID? {
+        switch mode {
+        case .accounts:
+            return accountPresenter.reconciledSelection(
+                current: current,
+                visibleAccounts: accountPresentation?.visibleAccounts ?? []
+            )
+        case .assets:
+            return assetPresenter.reconciledSelection(
+                current: current,
+                visibleAssets: assetPresentation?.visibleAssets ?? []
+            )
+        case .liabilities:
+            return liabilityPresenter.reconciledSelection(
+                current: current,
+                visibleLiabilities: liabilityPresentation?.visibleLiabilities ?? []
+            )
+        }
+    }
+
+    private func resolve(
+        _ target: WorkspaceTarget,
+        in snapshot: LedgerSnapshot,
+        mode: LedgerWorkspaceMode
+    ) -> LedgerTargetResolution {
+        let targetID: UUID
+        switch target {
+        case .asset(let id), .account(let id), .liability(let id):
+            targetID = id
+        default:
+            preconditionFailure("Only ledger targets can enter the ledger workspace")
+        }
+        let currentQuery = session.ledgerQuery(for: mode)
+        return navigator.resolveTarget(
+            id: targetID,
+            mode: mode,
+            entries: ledgerEntries(for: mode, in: snapshot),
+            visibleIDs: visibleItemIDs(
+                for: mode,
+                query: currentQuery,
+                in: snapshot
+            ),
+            currentQuery: currentQuery
+        )
+    }
+
+    private func visibleItemIDs(
+        for mode: LedgerWorkspaceMode,
+        query: String,
+        in snapshot: LedgerSnapshot
+    ) -> [UUID] {
+        switch mode {
+        case .accounts:
+            accountPresenter.present(snapshot, query: query).visibleAccounts.map(\.id)
+        case .assets:
+            assetPresenter.present(
+                snapshot,
+                query: query,
+                referenceDate: referenceDate
+            ).visibleAssets.map(\.id)
+        case .liabilities:
+            liabilityPresenter.present(snapshot, query: query)
+                .visibleLiabilities.map(\.id)
+        }
+    }
+
+    private func ledgerEntries(
+        for mode: LedgerWorkspaceMode,
+        in snapshot: LedgerSnapshot
+    ) -> [LedgerWorkspaceEntry] {
+        switch mode {
+        case .accounts:
+            snapshot.accounts.map {
+                LedgerWorkspaceEntry(id: $0.id, name: $0.name, isArchived: $0.isArchived)
+            }
+        case .assets:
+            snapshot.portfolio.assets.map {
+                LedgerWorkspaceEntry(id: $0.id, name: $0.name, isArchived: $0.isArchived)
+            }
+        case .liabilities:
+            snapshot.portfolio.liabilities.map {
+                LedgerWorkspaceEntry(id: $0.id, name: $0.name, isArchived: $0.isArchived)
+            }
+        }
+    }
+
+    private func reconcileTargetOutcome() {
+        guard let snapshot else { return }
+        ledgerTargetOutcome = navigator.reconciledTargetOutcome(
+            ledgerTargetOutcome,
+            currentMode: mode,
+            selectedID: currentLedgerSelection,
+            entries: ledgerEntries(for: mode, in: snapshot)
+        )
+    }
+
+    private func openSearchTarget(_ target: AccountSearchTarget) {
+        guard let snapshot else { return }
+        let targetQuery: String
+        switch target {
+        case .account:
+            focusedInstitutionID = nil
+            targetQuery = query
+        case .institution(let institutionID):
+            guard let institution = snapshot.institutions.first(where: {
+                $0.id == institutionID
+            }) else { return }
+            focusedInstitutionID = institutionID
+            targetQuery = institution.name
+        }
+        session.updateLedgerQuery(targetQuery, for: .accounts)
+        session.selectLedgerMode(.accounts)
+        let presentation = accountPresenter.present(
+            snapshot,
+            query: targetQuery,
+            focusedInstitutionID: focusedInstitutionID
+        )
+        session.selectLedgerItem(
+            id: accountPresenter.selection(for: target, in: presentation),
+            in: .accounts
+        )
+    }
+
+    private func reconcileFocusedInstitution(in snapshot: LedgerSnapshot) {
+        guard mode == .accounts, let focusedInstitutionID else { return }
+        guard let institution = snapshot.institutions.first(where: {
+            $0.id == focusedInstitutionID
+        }),
+        normalizedLedgerName(session.ledgerQuery(for: .accounts))
+            == normalizedLedgerName(institution.name)
+        else {
+            self.focusedInstitutionID = nil
+            return
+        }
+    }
+
+    private func sourceTitle(for context: WorkspaceReturnContext) -> String {
+        if context.section == .assets, let mode = context.ledgerMode {
+            return mode.rawValue
+        }
+        return context.section.title
+    }
+
+    private var ledgerTargetBannerPresentation: LedgerTargetBannerPresentation {
+        switch ledgerTargetOutcome {
+        case let .selected(mode, _, name):
+            return LedgerTargetBannerPresentation(
+                message: "已定位到\(mode.rawValue)“\(name)”；搜索已调整为显示这项条目。",
                 systemImage: "arrow.triangle.turn.up.right.diamond.fill",
                 tint: .accentColor
             )
-        case .unavailable(.archived(let name)):
-            return AssetTargetBannerPresentation(
-                message: "“\(name)”已归档，无法打开；已显示当前可用资产。",
+        case let .unavailable(_, .archived(name)):
+            return LedgerTargetBannerPresentation(
+                message: "“\(name)”已归档，无法打开；已显示当前可用条目。",
                 systemImage: "exclamationmark.triangle.fill",
                 tint: .orange
             )
-        case .unavailable(.missing):
-            return AssetTargetBannerPresentation(
-                message: "目标资产已不存在，无法打开；已显示当前可用资产。",
+        case let .unavailable(mode, .missing):
+            return LedgerTargetBannerPresentation(
+                message: "目标\(mode.rawValue)已不存在，无法打开；已显示当前可用条目。",
                 systemImage: "exclamationmark.triangle.fill",
                 tint: .orange
             )
         case nil:
-            return AssetTargetBannerPresentation(
+            return LedgerTargetBannerPresentation(
                 message: "已保留来源页的筛选与阅读位置。",
                 systemImage: "arrow.triangle.turn.up.right.diamond.fill",
                 tint: .accentColor
@@ -470,7 +666,7 @@ struct AssetsView: View {
     }
 }
 
-private struct AssetTargetBannerPresentation {
+private struct LedgerTargetBannerPresentation {
     let message: String
     let systemImage: String
     let tint: Color

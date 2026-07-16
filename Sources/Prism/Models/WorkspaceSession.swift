@@ -52,6 +52,12 @@ struct DataQualityIssueTargetID: RawRepresentable, Hashable, Sendable {
     let rawValue: String
 }
 
+enum LedgerWorkspaceMode: String, CaseIterable, Hashable, Sendable {
+    case accounts = "账户"
+    case assets = "资产"
+    case liabilities = "负债"
+}
+
 enum WorkspaceTarget: Equatable, Sendable {
     case asset(UUID)
     case account(UUID)
@@ -71,10 +77,21 @@ enum WorkspaceTarget: Equatable, Sendable {
         case .dataQualityIssue: .dataQuality
         }
     }
+
+    var ledgerMode: LedgerWorkspaceMode? {
+        switch self {
+        case .asset: .assets
+        case .account: .accounts
+        case .liability: .liabilities
+        case .financialGoal, .actionPlan, .periodicReport, .newsEvent,
+             .dataQualityIssue: nil
+        }
+    }
 }
 
 struct WorkspaceReturnContext: Equatable, Sendable {
     let section: AppSection
+    let ledgerMode: LedgerWorkspaceMode?
     let query: String
     let scrollAnchor: WorkspaceScrollAnchor?
 }
@@ -83,20 +100,26 @@ struct WorkspaceReturnContext: Equatable, Sendable {
 @Observable
 final class WorkspaceSession {
     private(set) var section: AppSection
+    private(set) var ledgerMode: LedgerWorkspaceMode
     private(set) var pendingTarget: WorkspaceTarget?
     private(set) var returnContext: WorkspaceReturnContext?
     private(set) var reminderFilter: FinancialReminderFilter
     private(set) var selectedReminderID: FinancialReminderID?
     private var queries: [AppSection: String]
+    private var ledgerQueries: [LedgerWorkspaceMode: String]
+    private var ledgerSelections: [LedgerWorkspaceMode: UUID]
     private var scrollAnchors: [AppSection: WorkspaceScrollAnchor]
 
     init(section: AppSection = .initial) {
         self.section = AppSection.sidebarSections.contains(section) ? section : .initial
+        self.ledgerMode = .assets
         self.pendingTarget = nil
         self.returnContext = nil
         self.reminderFilter = .all
         self.selectedReminderID = nil
         self.queries = [:]
+        self.ledgerQueries = [:]
+        self.ledgerSelections = [:]
         self.scrollAnchors = [:]
     }
 
@@ -109,7 +132,14 @@ final class WorkspaceSession {
     }
 
     func query(for section: AppSection) -> String {
-        queries[section] ?? ""
+        if section == .assets {
+            return ledgerQueries[ledgerMode] ?? ""
+        }
+        return queries[section] ?? ""
+    }
+
+    func ledgerQuery(for mode: LedgerWorkspaceMode) -> String {
+        ledgerQueries[mode] ?? ""
     }
 
     func selectSection(_ section: AppSection) {
@@ -125,7 +155,27 @@ final class WorkspaceSession {
 
     func updateQuery(_ query: String, for section: AppSection) {
         guard AppSection.sidebarSections.contains(section) else { return }
+        if section == .assets {
+            updateLedgerQuery(query, for: ledgerMode)
+            return
+        }
         queries[section] = query
+    }
+
+    func updateLedgerQuery(_ query: String, for mode: LedgerWorkspaceMode) {
+        ledgerQueries[mode] = query
+    }
+
+    func selectLedgerMode(_ mode: LedgerWorkspaceMode) {
+        ledgerMode = mode
+    }
+
+    func selectedLedgerItemID(for mode: LedgerWorkspaceMode) -> UUID? {
+        ledgerSelections[mode]
+    }
+
+    func selectLedgerItem(id: UUID?, in mode: LedgerWorkspaceMode) {
+        ledgerSelections[mode] = id
     }
 
     func updateCurrentScrollAnchor(_ anchor: WorkspaceScrollAnchor?) {
@@ -143,10 +193,14 @@ final class WorkspaceSession {
     func drillDown(to target: WorkspaceTarget) {
         returnContext = WorkspaceReturnContext(
             section: section,
+            ledgerMode: section == .assets ? ledgerMode : nil,
             query: currentQuery,
             scrollAnchor: currentScrollAnchor
         )
         section = target.section
+        if let targetMode = target.ledgerMode {
+            ledgerMode = targetMode
+        }
         pendingTarget = target
     }
 
@@ -167,7 +221,13 @@ final class WorkspaceSession {
     @discardableResult
     func returnToSource() -> Bool {
         guard let returnContext else { return false }
-        queries[returnContext.section] = returnContext.query
+        if returnContext.section == .assets,
+           let sourceMode = returnContext.ledgerMode {
+            ledgerMode = sourceMode
+            ledgerQueries[sourceMode] = returnContext.query
+        } else {
+            queries[returnContext.section] = returnContext.query
+        }
         scrollAnchors[returnContext.section] = returnContext.scrollAnchor
         section = returnContext.section
         pendingTarget = nil

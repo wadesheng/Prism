@@ -37,6 +37,7 @@ struct ContentView: View {
                 .modifier(
                     SectionSearchModifier(
                         section: section,
+                        ledgerMode: section == .assets ? workspaceSession.ledgerMode : nil,
                         query: queryBinding(for: section)
                     )
                 )
@@ -219,9 +220,21 @@ struct ContentView: View {
     }
 
     private func queryBinding(for section: AppSection) -> Binding<String> {
-        Binding(
-            get: { workspaceSession.query(for: section) },
-            set: { workspaceSession.updateQuery($0, for: section) }
+        let ledgerMode = section == .assets ? workspaceSession.ledgerMode : nil
+        return Binding(
+            get: {
+                if let ledgerMode {
+                    return workspaceSession.ledgerQuery(for: ledgerMode)
+                }
+                return workspaceSession.query(for: section)
+            },
+            set: { query in
+                if let ledgerMode {
+                    workspaceSession.updateLedgerQuery(query, for: ledgerMode)
+                } else {
+                    workspaceSession.updateQuery(query, for: section)
+                }
+            }
         )
     }
 
@@ -271,11 +284,12 @@ struct ContentView: View {
 
 private struct SectionSearchModifier: ViewModifier {
     let section: AppSection
+    let ledgerMode: LedgerWorkspaceMode?
     @Binding var query: String
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if let prompt = section.searchPrompt {
+        if let prompt = searchPrompt {
             content.searchable(
                 text: $query,
                 placement: .toolbar,
@@ -286,6 +300,19 @@ private struct SectionSearchModifier: ViewModifier {
         }
     }
 
+    private var searchPrompt: String? {
+        guard section == .assets, let ledgerMode else {
+            return section.searchPrompt
+        }
+        switch ledgerMode {
+        case .accounts:
+            return "搜索账户或机构"
+        case .assets:
+            return "搜索资产、账户或机构"
+        case .liabilities:
+            return "搜索负债名称或类型"
+        }
+    }
 }
 
 private struct MarketReliabilityWarning {

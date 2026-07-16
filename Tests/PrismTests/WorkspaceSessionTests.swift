@@ -38,6 +38,61 @@ struct WorkspaceSessionTests {
         #expect(session.query(for: .assets) == "现金")
     }
 
+    @Test("Ledger modes retain independent queries and stable selections")
+    func ledgerModesRetainContext() {
+        let assetID = UUID()
+        let accountID = UUID()
+        let liabilityID = UUID()
+        let session = WorkspaceSession(section: .assets)
+
+        session.selectLedgerMode(.assets)
+        session.updateCurrentQuery("现金")
+        session.selectLedgerItem(id: assetID, in: .assets)
+
+        session.selectLedgerMode(.accounts)
+        session.updateCurrentQuery("招商银行")
+        session.selectLedgerItem(id: accountID, in: .accounts)
+
+        session.selectLedgerMode(.liabilities)
+        session.updateCurrentQuery("房贷")
+        session.selectLedgerItem(id: liabilityID, in: .liabilities)
+
+        #expect(session.currentQuery == "房贷")
+        #expect(session.selectedLedgerItemID(for: .liabilities) == liabilityID)
+
+        session.selectLedgerMode(.assets)
+        #expect(session.currentQuery == "现金")
+        #expect(session.selectedLedgerItemID(for: .assets) == assetID)
+
+        session.selectLedgerMode(.accounts)
+        #expect(session.currentQuery == "招商银行")
+        #expect(session.selectedLedgerItemID(for: .accounts) == accountID)
+    }
+
+    @Test("A typed ledger target switches modes and can restore its source mode")
+    func ledgerTargetSwitchesModeAndRestoresSource() {
+        let accountID = UUID()
+        let liabilityID = UUID()
+        let session = WorkspaceSession(section: .assets)
+
+        session.selectLedgerMode(.accounts)
+        session.updateCurrentQuery("储蓄")
+        session.selectLedgerItem(id: accountID, in: .accounts)
+        session.drillDown(to: .liability(liabilityID))
+
+        #expect(session.section == .assets)
+        #expect(session.ledgerMode == .liabilities)
+        #expect(session.pendingTarget == .liability(liabilityID))
+        #expect(session.returnContext?.ledgerMode == .accounts)
+
+        session.updateCurrentQuery("房贷")
+        #expect(session.returnToSource())
+        #expect(session.ledgerMode == .accounts)
+        #expect(session.currentQuery == "储蓄")
+        #expect(session.selectedLedgerItemID(for: .accounts) == accountID)
+        #expect(session.ledgerQuery(for: .liabilities) == "房贷")
+    }
+
     @Test("A typed drill-down can return to its source context")
     func typedDrillDownPreservesReturnContext() {
         let assetID = UUID()
