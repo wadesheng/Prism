@@ -1,19 +1,149 @@
 import Foundation
 
-public enum DashboardUnavailableReason: Equatable, Sendable {
-    case missingValuation
-    case missingExchangeRate
-    case invalidLedger
+public enum DashboardCoveredValue: Equatable, Sendable {
+    case complete(Money)
+    case partial(Money)
+    case unavailable
 }
 
-public enum DashboardPresentation: Equatable, Sendable {
-    case available(DashboardAvailablePresentation)
-    case unavailable(DashboardUnavailableReason)
+struct DashboardCoverageSummary: Equatable, Sendable {
+    let includedCount: Int
+    let totalCount: Int
+    let excludedCount: Int
+    let missingValuationCount: Int
+    let missingExchangeRateCount: Int
+    let calculationFailureCount: Int
+}
 
-    public var availableValue: DashboardAvailablePresentation? {
+public struct DashboardAssetCoverage: Equatable, Sendable {
+    public let activeAssetCount: Int
+    public let includedAssetIDs: Set<UUID>
+    public let missingValuationAssetIDs: Set<UUID>
+    public let missingExchangeRateAssetIDs: Set<UUID>
+    public let calculationFailedAssetIDs: Set<UUID>
+    public let coveredValue: Money
+
+    public var excludedAssetCount: Int {
+        activeAssetCount - includedAssetIDs.count
+    }
+
+    public var isComplete: Bool {
+        includedAssetIDs.count == activeAssetCount
+            && missingValuationAssetIDs.isEmpty
+            && missingExchangeRateAssetIDs.isEmpty
+            && calculationFailedAssetIDs.isEmpty
+    }
+
+    public var value: DashboardCoveredValue {
+        if isComplete { return .complete(coveredValue) }
+        if !includedAssetIDs.isEmpty { return .partial(coveredValue) }
+        return .unavailable
+    }
+
+    var summary: DashboardCoverageSummary {
+        DashboardCoverageSummary(
+            includedCount: includedAssetIDs.count,
+            totalCount: activeAssetCount,
+            excludedCount: excludedAssetCount,
+            missingValuationCount: missingValuationAssetIDs.count,
+            missingExchangeRateCount: missingExchangeRateAssetIDs.count,
+            calculationFailureCount: calculationFailedAssetIDs.count
+        )
+    }
+}
+
+public struct DashboardLiabilityCoverage: Equatable, Sendable {
+    public let activeLiabilityCount: Int
+    public let includedLiabilityIDs: Set<UUID>
+    public let missingExchangeRateLiabilityIDs: Set<UUID>
+    public let calculationFailedLiabilityIDs: Set<UUID>
+    public let coveredValue: Money
+
+    public var excludedLiabilityCount: Int {
+        activeLiabilityCount - includedLiabilityIDs.count
+    }
+
+    public var isComplete: Bool {
+        includedLiabilityIDs.count == activeLiabilityCount
+            && missingExchangeRateLiabilityIDs.isEmpty
+            && calculationFailedLiabilityIDs.isEmpty
+    }
+
+    public var value: DashboardCoveredValue {
+        if isComplete { return .complete(coveredValue) }
+        if !includedLiabilityIDs.isEmpty { return .partial(coveredValue) }
+        return .unavailable
+    }
+
+    var summary: DashboardCoverageSummary {
+        DashboardCoverageSummary(
+            includedCount: includedLiabilityIDs.count,
+            totalCount: activeLiabilityCount,
+            excludedCount: excludedLiabilityCount,
+            missingValuationCount: 0,
+            missingExchangeRateCount: missingExchangeRateLiabilityIDs.count,
+            calculationFailureCount: calculationFailedLiabilityIDs.count
+        )
+    }
+}
+
+public enum DashboardNetWorthUnavailableReason: Equatable, Sendable {
+    case assetCoverageIncomplete
+    case liabilityCoverageIncomplete
+    case multipleCoverageGaps
+    case calculationFailed
+}
+
+public enum DashboardNetWorthPresentation: Equatable, Sendable {
+    case available(Money)
+    case unavailable(DashboardNetWorthUnavailableReason)
+}
+
+public struct DashboardComparableNetWorthChange: Equatable, Sendable {
+    public let value: Money
+    public let baselineReportID: String
+    public let baselineDate: Date
+    public let periodStart: Date
+    public let periodEnd: Date
+}
+
+public enum DashboardComparableChangeUnavailableReason: Equatable, Sendable {
+    case noCompatibleBaseline
+    case currentNetWorthUnavailable
+    case calculationFailed
+}
+
+public enum DashboardComparableChangePresentation: Equatable, Sendable {
+    case available(DashboardComparableNetWorthChange)
+    case unavailable(DashboardComparableChangeUnavailableReason)
+}
+
+public enum DashboardAllocationPresentation: Equatable, Sendable {
+    case available([DashboardAllocation])
+    case unavailableDueToCoverage
+
+    var availableValue: [DashboardAllocation]? {
         guard case .available(let value) = self else { return nil }
         return value
     }
+}
+
+public enum DashboardQualityPresentation: Equatable, Sendable {
+    case available(criticalCount: Int, warningCount: Int)
+    case unavailable
+}
+
+public struct DashboardPresentation: Equatable, Sendable {
+    public let assets: DashboardAssetCoverage
+    public let liabilities: DashboardLiabilityCoverage
+    public let netWorth: DashboardNetWorthPresentation
+    public let comparableChange: DashboardComparableChangePresentation
+    public let quality: DashboardQualityPresentation
+    public let allocation: DashboardAllocationPresentation
+    public let activeAccountCount: Int
+    public let unassignedAssetCount: Int
+    public let updatedAt: Date
+    public let isEmpty: Bool
 }
 
 public struct DashboardAllocation: Identifiable, Equatable, Sendable {
@@ -22,86 +152,226 @@ public struct DashboardAllocation: Identifiable, Equatable, Sendable {
     public let value: Money
 }
 
-public struct DashboardAvailablePresentation: Equatable, Sendable {
-    public let totalAssets: Money
-    public let totalLiabilities: Money
-    public let netWorth: Money
-    public let activeAssetCount: Int
-    public let activeLiabilityCount: Int
-    public let qualityCriticalCount: Int
-    public let qualityWarningCount: Int
-    public let allocation: [DashboardAllocation]
-    public let updatedAt: Date
-    public let emptyMessage: String?
-}
-
 public struct DashboardPresenter: Sendable {
     public init() {}
 
     public func present(_ snapshot: LedgerSnapshot, referenceDate: Date) -> DashboardPresentation {
-        do {
-            let portfolio = snapshot.portfolio
-            let latestValuations = portfolio.latestValuationsByAssetID
-            let totalAssets = try assetsTotal(snapshot: snapshot, latestValuations: latestValuations)
-            let totalLiabilities = try portfolio.liabilitiesTotal(in: snapshot.reportingCurrency, using: snapshot.exchangeRateBook)
-            let netWorth = try totalAssets.subtracting(totalLiabilities)
-            let evaluator = try DataQualityEvaluator(referenceDate: referenceDate, staleAfterDays: 30)
-            let issues = try evaluator.evaluate(
-                portfolio: portfolio,
-                reportingCurrency: snapshot.reportingCurrency,
-                exchangeRateBook: snapshot.exchangeRateBook
-            )
-            let allocation = try allocation(for: snapshot, latestValuations: latestValuations)
-            let isEmpty = portfolio.activeAssets.isEmpty && portfolio.activeLiabilities.isEmpty
-            return .available(DashboardAvailablePresentation(
-                totalAssets: totalAssets,
-                totalLiabilities: totalLiabilities,
-                netWorth: netWorth,
-                activeAssetCount: portfolio.activeAssets.count,
-                activeLiabilityCount: portfolio.activeLiabilities.count,
-                qualityCriticalCount: issues.filter { $0.severity == .critical }.count,
-                qualityWarningCount: issues.filter { $0.severity == .warning }.count,
-                allocation: allocation,
-                updatedAt: snapshot.updatedAt,
-                emptyMessage: isEmpty ? "还没有资产或负债记录" : nil
-            ))
-        } catch PortfolioError.missingValuation {
-            return .unavailable(.missingValuation)
-        } catch ExchangeRateBookError.missingRate {
-            return .unavailable(.missingExchangeRate)
-        } catch {
-            return .unavailable(.invalidLedger)
+        let latestValuations = snapshot.portfolio.valuations
+            .filter { $0.asOf <= snapshot.updatedAt }
+            .reduce(into: [UUID: Valuation]()) { latest, valuation in
+                if let existing = latest[valuation.assetID], existing.asOf >= valuation.asOf {
+                    return
+                }
+                latest[valuation.assetID] = valuation
+            }
+        let exchangeRateBook = try? ExchangeRateBook(
+            rates: snapshot.exchangeRateBook.rates,
+            snapshotDate: snapshot.updatedAt
+        )
+        let assetResult = assetCoverage(
+            snapshot: snapshot,
+            latestValuations: latestValuations,
+            exchangeRateBook: exchangeRateBook
+        )
+        let liabilities = liabilityCoverage(
+            snapshot: snapshot,
+            exchangeRateBook: exchangeRateBook
+        )
+        let netWorth = netWorth(assets: assetResult.coverage, liabilities: liabilities)
+        let quality = quality(
+            snapshot: snapshot,
+            referenceDate: referenceDate,
+            exchangeRateBook: exchangeRateBook
+        )
+        let allocation: DashboardAllocationPresentation = if assetResult.coverage.isComplete {
+            .available(assetResult.categoryTotals.map(DashboardAllocation.init(category:value:)).sorted {
+                if $0.value.amount != $1.value.amount { return $0.value.amount > $1.value.amount }
+                return $0.category.rawValue < $1.category.rawValue
+            })
+        } else {
+            .unavailableDueToCoverage
         }
+
+        return DashboardPresentation(
+            assets: assetResult.coverage,
+            liabilities: liabilities,
+            netWorth: netWorth,
+            comparableChange: comparableChange(snapshot: snapshot, netWorth: netWorth),
+            quality: quality,
+            allocation: allocation,
+            activeAccountCount: snapshot.accounts.count { !$0.isArchived },
+            unassignedAssetCount: snapshot.portfolio.activeAssets.count { $0.accountID == nil },
+            updatedAt: snapshot.updatedAt,
+            isEmpty: snapshot.portfolio.activeAssets.isEmpty
+                && snapshot.portfolio.activeLiabilities.isEmpty
+        )
     }
 
-    private func assetsTotal(snapshot: LedgerSnapshot, latestValuations: [UUID: Valuation]) throws -> Money {
+    private func assetCoverage(
+        snapshot: LedgerSnapshot,
+        latestValuations: [UUID: Valuation],
+        exchangeRateBook: ExchangeRateBook?
+    ) -> (coverage: DashboardAssetCoverage, categoryTotals: [AssetCategory: Money]) {
         var total = Money.zero(currency: snapshot.reportingCurrency)
+        var included: Set<UUID> = []
+        var missingValuation: Set<UUID> = []
+        var missingExchangeRate: Set<UUID> = []
+        var calculationFailed: Set<UUID> = []
+        var categoryTotals: [AssetCategory: Money] = [:]
+
         for asset in snapshot.portfolio.activeAssets {
             guard let valuation = latestValuations[asset.id] else {
-                throw PortfolioError.missingValuation(asset.id)
+                missingValuation.insert(asset.id)
+                continue
             }
-            let converted = try snapshot.exchangeRateBook.convert(valuation.value, to: snapshot.reportingCurrency)
-            total = try total.adding(converted)
+            do {
+                let converted = try convert(
+                    valuation.value,
+                    to: snapshot.reportingCurrency,
+                    using: exchangeRateBook
+                )
+                let nextTotal = try total.adding(converted)
+                let nextCategoryTotal = try categoryTotals[
+                    asset.category,
+                    default: .zero(currency: snapshot.reportingCurrency)
+                ].adding(converted)
+                total = nextTotal
+                categoryTotals[asset.category] = nextCategoryTotal
+                included.insert(asset.id)
+            } catch ExchangeRateBookError.missingRate {
+                missingExchangeRate.insert(asset.id)
+            } catch {
+                calculationFailed.insert(asset.id)
+            }
         }
-        return total
+
+        return (
+            DashboardAssetCoverage(
+                activeAssetCount: snapshot.portfolio.activeAssets.count,
+                includedAssetIDs: included,
+                missingValuationAssetIDs: missingValuation,
+                missingExchangeRateAssetIDs: missingExchangeRate,
+                calculationFailedAssetIDs: calculationFailed,
+                coveredValue: total
+            ),
+            categoryTotals
+        )
     }
 
-    private func allocation(
-        for snapshot: LedgerSnapshot,
-        latestValuations: [UUID: Valuation]
-    ) throws -> [DashboardAllocation] {
-        var totals: [AssetCategory: Money] = [:]
-        for asset in snapshot.portfolio.activeAssets {
-            guard let valuation = latestValuations[asset.id] else {
-                throw PortfolioError.missingValuation(asset.id)
+    private func liabilityCoverage(
+        snapshot: LedgerSnapshot,
+        exchangeRateBook: ExchangeRateBook?
+    ) -> DashboardLiabilityCoverage {
+        var total = Money.zero(currency: snapshot.reportingCurrency)
+        var included: Set<UUID> = []
+        var missingExchangeRate: Set<UUID> = []
+        var calculationFailed: Set<UUID> = []
+
+        for liability in snapshot.portfolio.activeLiabilities {
+            do {
+                let converted = try convert(
+                    liability.balance,
+                    to: snapshot.reportingCurrency,
+                    using: exchangeRateBook
+                )
+                total = try total.adding(converted)
+                included.insert(liability.id)
+            } catch ExchangeRateBookError.missingRate {
+                missingExchangeRate.insert(liability.id)
+            } catch {
+                calculationFailed.insert(liability.id)
             }
-            let converted = try snapshot.exchangeRateBook.convert(valuation.value, to: snapshot.reportingCurrency)
-            totals[asset.category] = try totals[asset.category, default: .zero(currency: snapshot.reportingCurrency)].adding(converted)
         }
-        return totals.map(DashboardAllocation.init(category:value:)).sorted {
-            if $0.value.amount != $1.value.amount { return $0.value.amount > $1.value.amount }
-            return $0.category.rawValue < $1.category.rawValue
+
+        return DashboardLiabilityCoverage(
+            activeLiabilityCount: snapshot.portfolio.activeLiabilities.count,
+            includedLiabilityIDs: included,
+            missingExchangeRateLiabilityIDs: missingExchangeRate,
+            calculationFailedLiabilityIDs: calculationFailed,
+            coveredValue: total
+        )
+    }
+
+    private func netWorth(
+        assets: DashboardAssetCoverage,
+        liabilities: DashboardLiabilityCoverage
+    ) -> DashboardNetWorthPresentation {
+        switch (assets.isComplete, liabilities.isComplete) {
+        case (false, false): return .unavailable(.multipleCoverageGaps)
+        case (false, true): return .unavailable(.assetCoverageIncomplete)
+        case (true, false): return .unavailable(.liabilityCoverageIncomplete)
+        case (true, true):
+            do {
+                return .available(try assets.coveredValue.subtracting(liabilities.coveredValue))
+            } catch {
+                return .unavailable(.calculationFailed)
+            }
         }
+    }
+
+    private func comparableChange(
+        snapshot: LedgerSnapshot,
+        netWorth: DashboardNetWorthPresentation
+    ) -> DashboardComparableChangePresentation {
+        guard let baseline = snapshot.reportHistory.reports.reversed().first(where: {
+            $0.reportingCurrency == snapshot.reportingCurrency
+                && $0.formulaVersion == PeriodicReport.formulaVersion
+                && $0.generatedAt < snapshot.updatedAt
+                && $0.snapshot.netWorth != nil
+        }), let baselineNetWorth = baseline.snapshot.netWorth else {
+            return .unavailable(.noCompatibleBaseline)
+        }
+        guard case .available(let currentNetWorth) = netWorth else {
+            return .unavailable(.currentNetWorthUnavailable)
+        }
+        do {
+            return .available(DashboardComparableNetWorthChange(
+                value: try currentNetWorth.subtracting(baselineNetWorth),
+                baselineReportID: baseline.id,
+                baselineDate: baseline.generatedAt,
+                periodStart: baseline.generatedAt,
+                periodEnd: snapshot.updatedAt
+            ))
+        } catch {
+            return .unavailable(.calculationFailed)
+        }
+    }
+
+    private func quality(
+        snapshot: LedgerSnapshot,
+        referenceDate: Date,
+        exchangeRateBook: ExchangeRateBook?
+    ) -> DashboardQualityPresentation {
+        guard let exchangeRateBook else { return .unavailable }
+        do {
+            let evaluator = try DataQualityEvaluator(
+                referenceDate: referenceDate,
+                staleAfterDays: 30
+            )
+            let issues = try evaluator.evaluate(
+                portfolio: snapshot.portfolio,
+                reportingCurrency: snapshot.reportingCurrency,
+                exchangeRateBook: exchangeRateBook
+            )
+            return .available(
+                criticalCount: issues.count { $0.severity == .critical },
+                warningCount: issues.count { $0.severity == .warning }
+            )
+        } catch {
+            return .unavailable
+        }
+    }
+
+    private func convert(
+        _ money: Money,
+        to currency: Currency,
+        using exchangeRateBook: ExchangeRateBook?
+    ) throws -> Money {
+        guard money.currency != currency else { return money }
+        guard let exchangeRateBook else {
+            throw ExchangeRateBookError.invalidSnapshotDate
+        }
+        return try exchangeRateBook.convert(money, to: currency)
     }
 }
 

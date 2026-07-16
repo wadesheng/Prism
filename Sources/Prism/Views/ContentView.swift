@@ -141,7 +141,20 @@ struct ContentView: View {
                             .background(.bar)
                     }
                     switch workspaceSession.section {
-                    case .dashboard: DashboardView(snapshot: snapshot, referenceDate: referenceDate)
+                    case .dashboard:
+                        DashboardView(
+                            snapshot: snapshot,
+                            referenceDate: referenceDate,
+                            onOpenAssets: {
+                                workspaceSession.selectSection(.assets)
+                            },
+                            onOpenReports: {
+                                workspaceSession.selectSection(.reports)
+                            },
+                            onOpenDataQuality: {
+                                workspaceSession.selectSection(.dataQuality)
+                            }
+                        )
                     case .assets:
                         AssetsView(
                             store: store,
