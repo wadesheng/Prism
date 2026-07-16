@@ -34,9 +34,100 @@ struct IntelligencePresentationTests {
         #expect(model.failedSources.map(\.sourceID) == ["official.ecb.press"])
         #expect(model.eventCards.map(\.id) == [fixture.item.id])
         #expect(model.eventCards[0].reason.contains("现金"))
+        #expect(model.eventCards[0].licenseID == fixture.item.licenseID)
+        #expect(model.eventCards[0].permittedUse == fixture.item.permittedUse)
+        #expect(
+            model.eventCards[0].relationships[0].evidenceSummary
+                == "Prism 根据官方来源目录在本地归类，并与当前持仓类别规则匹配。"
+        )
         #expect(model.briefSections.first?.items.first?.text == fixture.item.title)
+        #expect(model.briefSections.first?.kind.title == "来源事实")
         #expect(model.metrics.relatedEventCount == 1)
         #expect(model.metrics.exposureCount == 1)
+        #expect(model.hasCompletedCoverageCheck)
+    }
+
+    @Test("Coverage state distinguishes a workspace that has not refreshed yet")
+    func distinguishesPendingCoverageCheck() {
+        let model = IntelligencePresentation.make(
+            snapshot: nil,
+            brief: nil,
+            status: .unavailable,
+            lastRefreshAt: nil,
+            errorMessage: nil
+        )
+
+        #expect(!model.hasCompletedCoverageCheck)
+        #expect(model.eventCards.isEmpty)
+    }
+
+    @Test("Relationship evidence is truthful, anonymous, and type specific")
+    func relationshipEvidencePresentation() throws {
+        let newsItemID = String(repeating: "a", count: 64)
+        let assetID = "asset:2F4D6318-6E58-43A2-B1C5-7CA019C05E03"
+        let privateAlias = "Private Holding Alias"
+        let aliasRelationship = try NewsRelationship(
+            newsItemID: newsItemID,
+            kind: .directHolding,
+            entityID: assetID,
+            strength: .strong,
+            evidence: "confirmed-alias:\(privateAlias)",
+            ruleID: "direct.confirmed-alias",
+            ruleVersion: 3
+        )
+        let currencyRelationship = try NewsRelationship(
+            newsItemID: newsItemID,
+            kind: .currency,
+            entityID: "currency:USD",
+            strength: .moderate,
+            evidence: "official-currency:USD",
+            ruleID: "currency.official-source",
+            ruleVersion: 2
+        )
+        let macroRelationship = try NewsRelationship(
+            newsItemID: newsItemID,
+            kind: .macroTopic,
+            entityID: "macro:interestRates",
+            strength: .contextual,
+            evidence: "official-topic:interestRates",
+            ruleID: "macro.enabled-topic",
+            ruleVersion: 4
+        )
+
+        let alias = IntelligenceRelationshipPresentation.make(aliasRelationship)
+        let currency = IntelligenceRelationshipPresentation.make(currencyRelationship)
+        let macro = IntelligenceRelationshipPresentation.make(macroRelationship)
+        let aliasVisibleText = [
+            alias.title,
+            alias.strengthLabel,
+            alias.anonymousExposure,
+            alias.evidenceSummary,
+            alias.ruleReference
+        ].joined(separator: " ")
+
+        #expect(alias.title == "直接持仓")
+        #expect(alias.strengthLabel == "强关系")
+        #expect(alias.anonymousExposure == "一项当前持仓（匿名）")
+        #expect(alias.evidenceSummary == "来源名称与本地确认别名精确一致。")
+        #expect(alias.ruleReference == "本地规则 direct.confirmed-alias · v3")
+        #expect(!aliasVisibleText.contains(assetID))
+        #expect(!aliasVisibleText.contains(privateAlias))
+
+        #expect(currency.title == "币种暴露")
+        #expect(currency.strengthLabel == "中等关系")
+        #expect(currency.anonymousExposure == "币种：USD")
+        #expect(
+            currency.evidenceSummary
+                == "Prism 根据官方来源目录在本地归类币种，并与当前持有或报告币种规则匹配。"
+        )
+
+        #expect(macro.title == "宏观主题")
+        #expect(macro.strengthLabel == "背景关系")
+        #expect(macro.anonymousExposure == "宏观主题：利率")
+        #expect(
+            macro.evidenceSummary
+                == "Prism 根据官方来源目录在本地归类主题；该主题已启用，并与当前资产类别或币种规则相关。"
+        )
     }
 
     private func makeFixture(includeNarrative: Bool) throws -> PresentationFixture {

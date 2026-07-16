@@ -6,10 +6,7 @@ struct HoldingsIntelligenceView: View {
     let retry: (() async -> Void)?
     let marketDataController: MarketDataController?
     let query: String
-
-    @State private var selectedEventID: String?
-    @State private var filter: IntelligenceEventFilter = .all
-    @State private var readEventIDs: Set<String> = []
+    let session: WorkspaceSession
 
     var body: some View {
         Group {
@@ -19,7 +16,7 @@ struct HoldingsIntelligenceView: View {
                 unavailable
             }
         }
-        .navigationTitle("持仓情报")
+        .navigationTitle(AppSection.intelligence.title)
         .toolbar {
             ToolbarItemGroup {
                 Button {
@@ -41,58 +38,57 @@ struct HoldingsIntelligenceView: View {
             lastRefreshAt: controller.lastRefreshAt,
             errorMessage: controller.lastErrorMessage
         )
+        let projection = IntelligenceWorkspaceProjection(
+            events: presentation.eventCards,
+            query: query,
+            filter: session.intelligenceFilter,
+            readEventIDs: session.readNewsEventIDs,
+            temporarilyRetainedReadEventID: session.temporarilyRetainedReadEventID,
+            selection: session.intelligenceSelection
+        )
         return HSplitView {
-            eventList(presentation)
+            eventList(presentation, projection: projection)
                 .frame(minWidth: 250, idealWidth: 290, maxWidth: 340)
 
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    IntelligenceHeroView(
-                        presentation: presentation,
-                        isRefreshing: controller.isRefreshing,
-                        marketPresentation: marketDataController?.presentation
-                    )
-                    briefView(presentation)
-                    if let selected = presentation.eventCards.first(where: {
-                        $0.id == selectedEventID
-                    }) {
-                        NewsEventDetailView(event: selected)
-                    } else if !presentation.eventCards.isEmpty {
-                        ContentUnavailableView(
-                            "选择一条相关事件",
-                            systemImage: "newspaper",
-                            description: Text("查看来源、关联依据、许可说明与原始链接。")
-                        )
-                        .frame(maxWidth: .infinity, minHeight: 180)
-                    }
-                }
-                .padding(22)
-                .frame(maxWidth: 980)
-                .frame(maxWidth: .infinity)
-            }
+            detailPane(
+                presentation,
+                projection: projection,
+                isRefreshing: controller.isRefreshing
+            )
         }
-        .onChange(of: selectedEventID) { _, value in
-            if let value { readEventIDs.insert(value) }
-        }
-        .onChange(of: presentation.eventCards.map(\.id)) { _, ids in
-            if let selectedEventID, !ids.contains(selectedEventID) {
-                self.selectedEventID = nil
-            }
+        .onAppear { session.beginIntelligenceVisit() }
+        .onDisappear { session.endIntelligenceVisit() }
+        .onChange(of: projection.visibleEventIDs, initial: true) { _, ids in
+            session.reconcileIntelligenceSelection(visibleEventIDs: ids)
         }
     }
 
-    private func eventList(_ presentation: IntelligencePresentation) -> some View {
+    private func eventList(
+        _ presentation: IntelligencePresentation,
+        projection: IntelligenceWorkspaceProjection
+    ) -> some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("相关事件")
+                    Text("情报工作区")
                         .font(.headline)
                     Spacer()
-                    Text("\(filteredEvents(presentation).count)")
+                    Text("\(projection.visibleEvents.count)")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
-                Picker("事件范围", selection: $filter) {
+                HStack(spacing: 7) {
+                    Image(systemName: presentation.availability.systemImage)
+                        .foregroundStyle(presentation.availability.status.tint)
+                    Text(presentation.availability.title)
+                    if !presentation.failedSources.isEmpty {
+                        Text("· \(presentation.failedSources.count) 个来源失败")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+                Picker("事件范围", selection: intelligenceFilter) {
                     ForEach(IntelligenceEventFilter.allCases) { value in
                         Text(value.title).tag(value)
                     }
@@ -104,35 +100,90 @@ struct HoldingsIntelligenceView: View {
 
             Divider()
 
-            if filteredEvents(presentation).isEmpty {
-                ContentUnavailableView(
-                    filter == .unread ? "没有未读事件" : "暂无相关事件",
-                    systemImage: filter == .unread ? "checkmark.circle" : "newspaper",
-                    description: Text("资讯只会在存在可解释的持仓、类别、币种或宏观关系时出现。")
-                )
-            } else {
-                List(selection: $selectedEventID) {
-                    ForEach(groupedEvents(presentation)) { group in
+            List(selection: intelligenceSelection) {
+                Section {
+                    IntelligenceBriefRow(presentation: presentation)
+                    .contentShape(Rectangle())
+                    .tag(IntelligenceWorkspaceSelection.todayBrief)
+                }
+
+                if projection.visibleEvents.isEmpty {
+                    Section {
+                        IntelligenceEventListEmptyRow(
+                            title: emptyListTitle(
+                                presentation,
+                                projection: projection
+                            ),
+                            message: emptyListMessage(
+                                presentation,
+                                projection: projection
+                            ),
+                            systemImage: session.intelligenceFilter == .unread
+                                ? "checkmark.circle"
+                                : "newspaper"
+                        )
+                        .selectionDisabled(true)
+                    }
+                } else {
+                    ForEach(groupedEvents(projection.visibleEvents)) { group in
                         Section(group.date.formatted(date: .abbreviated, time: .omitted)) {
                             ForEach(group.events) { event in
+                                let eventID = NewsEventTargetID(rawValue: event.id)
                                 IntelligenceEventRow(
                                     event: event,
-                                    isUnread: !readEventIDs.contains(event.id)
+                                    isUnread: !session.isNewsEventRead(eventID)
                                 )
-                                .tag(event.id)
+                                .contentShape(Rectangle())
+                                .tag(IntelligenceWorkspaceSelection.event(eventID))
                             }
                         }
                     }
                 }
-                .listStyle(.sidebar)
             }
+            .listStyle(.sidebar)
         }
+    }
+
+    private func detailPane(
+        _ presentation: IntelligencePresentation,
+        projection: IntelligenceWorkspaceProjection,
+        isRefreshing: Bool
+    ) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                switch projection.selection {
+                case .todayBrief:
+                    IntelligenceHeroView(
+                        presentation: presentation,
+                        isRefreshing: isRefreshing,
+                        marketPresentation: marketDataController?.presentation
+                    )
+                    briefView(presentation)
+                case .event:
+                    if let event = projection.selectedEvent {
+                        NewsEventDetailView(event: event)
+                            .id(event.id)
+                            .onAppear {
+                                session.confirmNewsEventDetailVisible(
+                                    NewsEventTargetID(rawValue: event.id),
+                                    visibleEventIDs: projection.visibleEventIDs
+                                )
+                            }
+                        FailedSourcesDisclosure(sources: presentation.failedSources)
+                    }
+                }
+            }
+            .padding(22)
+            .frame(maxWidth: 980)
+            .frame(maxWidth: .infinity, alignment: .top)
+        }
+        .id(projection.selection)
     }
 
     private func briefView(_ presentation: IntelligencePresentation) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
-                Text("每日简报")
+                Text("今日简报")
                     .font(.title2.weight(.semibold))
                 Spacer()
                 Text("事实模式")
@@ -142,39 +193,31 @@ struct HoldingsIntelligenceView: View {
 
             if presentation.briefSections.isEmpty {
                 ContentUnavailableView(
-                    "尚无每日简报",
+                    "尚无今日简报",
                     systemImage: "doc.text.magnifyingglass",
-                    description: Text("刷新资讯后，Prism 会先生成可核验的事实简报。")
+                    description: Text(
+                        !presentation.hasCompletedCoverageCheck
+                            ? "尚未完成资讯覆盖检查。刷新后将检查当前持仓、资产类别、币种与已启用宏观主题。"
+                            : presentation.eventCards.isEmpty
+                            ? "已检查当前持仓、资产类别、币种与已启用宏观主题，暂未形成可解释的相关事件。"
+                            : "刷新资讯后，Prism 会生成带来源依据的事实简报。"
+                    )
                 )
                 .frame(maxWidth: .infinity, minHeight: 180)
             } else {
                 ForEach(presentation.briefSections) { section in
                     IntelligenceBriefSectionView(section: section)
                 }
-                FailedSourcesDisclosure(sources: presentation.failedSources)
             }
-        }
-    }
-
-    private func filteredEvents(
-        _ presentation: IntelligencePresentation
-    ) -> [IntelligenceEventCard] {
-        presentation.eventCards.filter { event in
-            let matchesFilter = filter == .all || !readEventIDs.contains(event.id)
-            let normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            let matchesQuery = normalizedQuery.isEmpty
-                || event.title.localizedCaseInsensitiveContains(normalizedQuery)
-                || event.sourceName.localizedCaseInsensitiveContains(normalizedQuery)
-                || event.reason.localizedCaseInsensitiveContains(normalizedQuery)
-            return matchesFilter && matchesQuery
+            FailedSourcesDisclosure(sources: presentation.failedSources)
         }
     }
 
     private func groupedEvents(
-        _ presentation: IntelligencePresentation
+        _ events: [IntelligenceEventCard]
     ) -> [IntelligenceEventDayGroup] {
         let calendar = Calendar.current
-        let grouped = Dictionary(grouping: filteredEvents(presentation)) {
+        let grouped = Dictionary(grouping: events) {
             calendar.startOfDay(for: $0.publishedAt)
         }
         return grouped.keys.sorted(by: >).map {
@@ -182,10 +225,50 @@ struct HoldingsIntelligenceView: View {
         }
     }
 
+    private var intelligenceSelection: Binding<IntelligenceWorkspaceSelection?> {
+        Binding(
+            get: { session.intelligenceSelection },
+            set: { session.selectIntelligenceItem($0) }
+        )
+    }
+
+    private var intelligenceFilter: Binding<IntelligenceEventFilter> {
+        Binding(
+            get: { session.intelligenceFilter },
+            set: { session.updateIntelligenceFilter($0) }
+        )
+    }
+
+    private func emptyListTitle(
+        _ presentation: IntelligencePresentation,
+        projection: IntelligenceWorkspaceProjection
+    ) -> String {
+        if !presentation.hasCompletedCoverageCheck { return "尚未完成覆盖检查" }
+        if presentation.eventCards.isEmpty { return "暂无相关事件" }
+        if projection.searchResults.isEmpty { return "没有匹配的事件" }
+        return session.intelligenceFilter == .unread ? "没有未读事件" : "暂无相关事件"
+    }
+
+    private func emptyListMessage(
+        _ presentation: IntelligencePresentation,
+        projection: IntelligenceWorkspaceProjection
+    ) -> String {
+        if !presentation.hasCompletedCoverageCheck {
+            return "刷新资讯后，将检查当前持仓、资产类别、币种及已启用宏观主题。"
+        }
+        if presentation.eventCards.isEmpty {
+            return "已检查当前持仓、资产类别、币种及已启用宏观主题，当前没有形成确定性关系的事件。"
+        }
+        if projection.searchResults.isEmpty {
+            return "尝试搜索事件标题、来源或资产关联原因。"
+        }
+        return "本次会话中打开过的事件仍可在“全部”中查看。"
+    }
+
     private var unavailable: some View {
         VStack(spacing: 12) {
             ContentUnavailableView(
-                failureMessage == nil ? "正在准备持仓情报" : "持仓情报不可用",
+                failureMessage == nil ? "正在准备情报" : "情报不可用",
                 systemImage: failureMessage == nil ? "newspaper" : "exclamationmark.triangle",
                 description: Text(
                     failureMessage ?? "正在打开独立的本地加密资讯缓存。"
@@ -205,11 +288,45 @@ private struct IntelligenceEventDayGroup: Identifiable {
     let events: [IntelligenceEventCard]
 }
 
-private enum IntelligenceEventFilter: String, CaseIterable, Identifiable {
-    case unread
-    case all
-    var id: String { rawValue }
-    var title: String { self == .unread ? "未读" : "全部" }
+private struct IntelligenceBriefRow: View {
+    let presentation: IntelligencePresentation
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "doc.text")
+                .foregroundStyle(.secondary)
+                .frame(width: 16)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("今日简报")
+                    .fontWeight(.semibold)
+                Text("\(presentation.metrics.relatedEventCount) 条相关事件 · \(presentation.availability.title)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct IntelligenceEventListEmptyRow: View {
+    let title: String
+    let message: String
+    let systemImage: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Label(title, systemImage: systemImage)
+                .font(.callout.weight(.medium))
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
+    }
 }
 
 private struct IntelligenceEventRow: View {

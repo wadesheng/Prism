@@ -4,7 +4,7 @@ enum IntelligenceBriefSectionKind: String, Equatable, Sendable {
     case sourceFacts
 
     var title: String {
-        "已核验事实"
+        "来源事实"
     }
 
     var systemImage: String {
@@ -37,8 +37,36 @@ struct IntelligenceEventCard: Identifiable, Equatable, Sendable {
     let originalURL: URL
     let termsURL: URL
     let attribution: String
+    let licenseID: String
+    let permittedUse: ExternalDataUse
     let reason: String
-    let relationships: [NewsRelationship]
+    let relationships: [IntelligenceRelationshipPresentation]
+}
+
+struct IntelligenceRelationshipPresentation: Identifiable, Equatable, Sendable {
+    let id: String
+    let title: String
+    let strengthLabel: String
+    let anonymousExposure: String
+    let evidenceSummary: String
+    let ruleReference: String
+
+    static func make(_ relationship: NewsRelationship) -> Self {
+        Self(
+            id: relationship.id,
+            title: IntelligenceRelationshipLabels.title(for: relationship.kind),
+            strengthLabel: IntelligenceRelationshipLabels.strength(
+                relationship.strength
+            ),
+            anonymousExposure: IntelligenceRelationshipLabels.anonymousExposure(
+                for: relationship
+            ),
+            evidenceSummary: IntelligenceRelationshipLabels.evidenceSummary(
+                for: relationship
+            ),
+            ruleReference: "本地规则 \(relationship.ruleID) · v\(relationship.ruleVersion)"
+        )
+    }
 }
 
 struct IntelligenceFailedSource: Identifiable, Equatable, Sendable {
@@ -75,6 +103,7 @@ struct IntelligencePresentation: Equatable, Sendable {
     let failedSources: [IntelligenceFailedSource]
     let lastRefreshAt: Date?
     let errorMessage: String?
+    let hasCompletedCoverageCheck: Bool
 
     static func make(
         snapshot: NewsSnapshot?,
@@ -101,8 +130,12 @@ struct IntelligencePresentation: Equatable, Sendable {
                 originalURL: item.originalURL,
                 termsURL: item.termsURL,
                 attribution: attribution(for: item.sourceID, fallback: item.sourceName),
+                licenseID: item.licenseID,
+                permittedUse: item.permittedUse,
                 reason: reason(for: relations),
-                relationships: relations.sorted { $0.id < $1.id }
+                relationships: relations
+                    .sorted { $0.id < $1.id }
+                    .map(IntelligenceRelationshipPresentation.make)
             )
         }.sorted {
             if $0.publishedAt != $1.publishedAt { return $0.publishedAt > $1.publishedAt }
@@ -133,7 +166,8 @@ struct IntelligencePresentation: Equatable, Sendable {
             eventCards: eventCards,
             failedSources: failed,
             lastRefreshAt: lastRefreshAt,
-            errorMessage: errorMessage
+            errorMessage: errorMessage,
+            hasCompletedCoverageCheck: snapshot != nil
         )
     }
 
@@ -151,7 +185,7 @@ struct IntelligencePresentation: Equatable, Sendable {
         return [IntelligenceBriefSection(
                 kind: .sourceFacts,
                 items: facts,
-                accessibilityLabel: "已核验事实，共 \(facts.count) 条"
+                accessibilityLabel: "来源事实，共 \(facts.count) 条"
             )]
     }
 
@@ -185,16 +219,73 @@ struct IntelligencePresentation: Equatable, Sendable {
             let value = entityID.split(separator: ":", maxSplits: 1).last
                 .map(String.init) ?? entityID
             switch relationship.kind {
-            case .directHolding: return "直接关联持仓 \(value)"
-            case .assetCategory: return "涉及你的\(categoryName(value))类资产"
+            case .directHolding: return "与一项当前持仓直接关联"
+            case .assetCategory:
+                return "涉及你的\(IntelligenceRelationshipLabels.categoryName(value))类资产"
             case .currency: return "涉及你持有或报告使用的 \(value)"
-            case .macroTopic: return "涉及已启用主题“\(macroName(value))”"
+            case .macroTopic:
+                return "涉及已启用主题“\(IntelligenceRelationshipLabels.macroName(value))”"
             }
         }
         return Array(Set(labels)).sorted().joined(separator: "；")
     }
 
-    private static func categoryName(_ value: String) -> String {
+    private static func attribution(for sourceID: String, fallback: String) -> String {
+        OfficialNewsSources.all.first { $0.sourceID == sourceID }?.attributionText
+            ?? "来源：\(fallback)"
+    }
+}
+
+private enum IntelligenceRelationshipLabels {
+    static func title(for kind: NewsRelationshipKind) -> String {
+        switch kind {
+        case .directHolding: "直接持仓"
+        case .assetCategory: "资产类别"
+        case .currency: "币种暴露"
+        case .macroTopic: "宏观主题"
+        }
+    }
+
+    static func strength(_ strength: NewsRelationshipStrength) -> String {
+        switch strength {
+        case .strong: "强关系"
+        case .moderate: "中等关系"
+        case .contextual: "背景关系"
+        }
+    }
+
+    static func anonymousExposure(for relationship: NewsRelationship) -> String {
+        let value = entityValue(relationship.entityID)
+        switch relationship.kind {
+        case .directHolding:
+            return "一项当前持仓（匿名）"
+        case .assetCategory:
+            return "资产类别：\(categoryName(value))"
+        case .currency:
+            return "币种：\(value)"
+        case .macroTopic:
+            return "宏观主题：\(macroName(value))"
+        }
+    }
+
+    static func evidenceSummary(for relationship: NewsRelationship) -> String {
+        switch relationship.ruleID {
+        case "direct.provider-id":
+            return "来源资产标识与本地确认的供应商标识一致。"
+        case "direct.confirmed-alias":
+            return "来源名称与本地确认别名精确一致。"
+        case "category.official-classification":
+            return "Prism 根据官方来源目录在本地归类，并与当前持仓类别规则匹配。"
+        case "currency.official-source":
+            return "Prism 根据官方来源目录在本地归类币种，并与当前持有或报告币种规则匹配。"
+        case "macro.enabled-topic":
+            return "Prism 根据官方来源目录在本地归类主题；该主题已启用，并与当前资产类别或币种规则相关。"
+        default:
+            return fallbackEvidenceSummary(for: relationship.kind)
+        }
+    }
+
+    static func categoryName(_ value: String) -> String {
         switch value {
         case "cash": "现金"
         case "deposit": "存款"
@@ -207,7 +298,7 @@ struct IntelligencePresentation: Equatable, Sendable {
         }
     }
 
-    private static func macroName(_ value: String) -> String {
+    static func macroName(_ value: String) -> String {
         switch value {
         case "interestRates": "利率"
         case "inflation": "通胀"
@@ -217,8 +308,24 @@ struct IntelligencePresentation: Equatable, Sendable {
         }
     }
 
-    private static func attribution(for sourceID: String, fallback: String) -> String {
-        OfficialNewsSources.all.first { $0.sourceID == sourceID }?.attributionText
-            ?? "来源：\(fallback)"
+    private static func entityValue(_ entityID: String?) -> String {
+        guard let entityID else { return "未命名暴露" }
+        return entityID.split(separator: ":", maxSplits: 1).last
+            .map(String.init) ?? "未命名暴露"
+    }
+
+    private static func fallbackEvidenceSummary(
+        for kind: NewsRelationshipKind
+    ) -> String {
+        switch kind {
+        case .directHolding:
+            return "来源标识与一项当前持仓的本地确认标识一致。"
+        case .assetCategory:
+            return "来源分类与当前持仓的资产类别规则匹配。"
+        case .currency:
+            return "来源币种与当前持有或报告使用的币种匹配。"
+        case .macroTopic:
+            return "来源主题与当前资产类别或币种启用的宏观规则匹配。"
+        }
     }
 }

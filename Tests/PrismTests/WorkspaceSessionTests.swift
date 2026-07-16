@@ -5,6 +5,125 @@ import Testing
 @Suite("Workspace session")
 @MainActor
 struct WorkspaceSessionTests {
+    @Test("Intelligence starts on today's brief and only visible details become read")
+    func intelligenceReadStateFollowsVisibleDetail() {
+        let currentEvent = NewsEventTargetID(rawValue: "event-current")
+        let otherEvent = NewsEventTargetID(rawValue: "event-other")
+        let session = WorkspaceSession(section: .intelligence)
+
+        #expect(session.intelligenceSelection == .todayBrief)
+        #expect(session.intelligenceFilter == .all)
+        #expect(session.readNewsEventIDs.isEmpty)
+
+        session.selectIntelligenceItem(.event(currentEvent))
+
+        #expect(!session.isNewsEventRead(currentEvent))
+
+        session.confirmNewsEventDetailVisible(
+            otherEvent,
+            visibleEventIDs: [currentEvent, otherEvent]
+        )
+        session.confirmNewsEventDetailVisible(
+            currentEvent,
+            visibleEventIDs: [otherEvent]
+        )
+
+        #expect(session.readNewsEventIDs.isEmpty)
+
+        session.confirmNewsEventDetailVisible(
+            currentEvent,
+            visibleEventIDs: [currentEvent, otherEvent]
+        )
+
+        #expect(session.isNewsEventRead(currentEvent))
+        #expect(!session.isNewsEventRead(otherEvent))
+    }
+
+    @Test("Unread events remain visible only while their new detail stays current")
+    func unreadRetentionEndsWhenContextChanges() {
+        let firstEvent = NewsEventTargetID(rawValue: "event-first")
+        let secondEvent = NewsEventTargetID(rawValue: "event-second")
+        let visibleEvents: Set<NewsEventTargetID> = [firstEvent, secondEvent]
+        let session = WorkspaceSession(section: .intelligence)
+
+        session.updateIntelligenceFilter(.unread)
+        session.selectIntelligenceItem(.event(firstEvent))
+        session.confirmNewsEventDetailVisible(
+            firstEvent,
+            visibleEventIDs: visibleEvents
+        )
+
+        #expect(session.isNewsEventRead(firstEvent))
+        #expect(session.shouldIncludeNewsEvent(firstEvent))
+        #expect(session.temporarilyRetainedReadEventID == firstEvent)
+
+        session.selectIntelligenceItem(.event(secondEvent))
+
+        #expect(!session.shouldIncludeNewsEvent(firstEvent))
+        #expect(session.shouldIncludeNewsEvent(secondEvent))
+        #expect(session.temporarilyRetainedReadEventID == nil)
+
+        session.confirmNewsEventDetailVisible(
+            secondEvent,
+            visibleEventIDs: visibleEvents
+        )
+        #expect(session.shouldIncludeNewsEvent(secondEvent))
+
+        session.updateIntelligenceFilter(.all)
+        session.updateIntelligenceFilter(.unread)
+
+        #expect(!session.shouldIncludeNewsEvent(firstEvent))
+        #expect(!session.shouldIncludeNewsEvent(secondEvent))
+        #expect(session.temporarilyRetainedReadEventID == nil)
+
+        session.reconcileIntelligenceSelection(visibleEventIDs: [])
+        #expect(session.intelligenceSelection == .todayBrief)
+    }
+
+    @Test("Re-entering intelligence clears unread retention but keeps session reads")
+    func reenteringIntelligenceEndsUnreadRetention() {
+        let event = NewsEventTargetID(rawValue: "event-reentry")
+        let session = WorkspaceSession(section: .intelligence)
+
+        session.updateIntelligenceFilter(.unread)
+        session.selectIntelligenceItem(.event(event))
+        session.confirmNewsEventDetailVisible(event, visibleEventIDs: [event])
+
+        session.endIntelligenceVisit()
+
+        #expect(session.isNewsEventRead(event))
+        #expect(session.temporarilyRetainedReadEventID == nil)
+
+        session.beginIntelligenceVisit()
+
+        #expect(session.intelligenceSelection == .todayBrief)
+        #expect(!session.shouldIncludeNewsEvent(event))
+    }
+
+    @Test("Intelligence selection repairs when search, filter, or refresh hides an event")
+    func intelligenceSelectionRepairsAgainstVisibleEvents() {
+        let currentEvent = NewsEventTargetID(rawValue: "event-current")
+        let otherEvent = NewsEventTargetID(rawValue: "event-other")
+        let session = WorkspaceSession(section: .intelligence)
+
+        session.selectIntelligenceItem(.event(currentEvent))
+        session.reconcileIntelligenceSelection(
+            visibleEventIDs: [currentEvent, otherEvent]
+        )
+        #expect(session.intelligenceSelection == .event(currentEvent))
+
+        session.reconcileIntelligenceSelection(visibleEventIDs: [otherEvent])
+        #expect(session.intelligenceSelection == .todayBrief)
+
+        session.selectIntelligenceItem(.event(otherEvent))
+        session.selectIntelligenceItem(nil)
+        #expect(session.intelligenceSelection == .todayBrief)
+
+        session.selectIntelligenceItem(.event(otherEvent))
+        session.reconcileIntelligenceSelection(visibleEventIDs: [])
+        #expect(session.intelligenceSelection == .todayBrief)
+    }
+
     @Test("Each workspace keeps its own search query")
     func workspaceQueriesStayIndependent() {
         let session = WorkspaceSession()

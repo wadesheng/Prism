@@ -58,6 +58,29 @@ enum LedgerWorkspaceMode: String, CaseIterable, Hashable, Sendable {
     case liabilities = "负债"
 }
 
+enum IntelligenceWorkspaceSelection: Hashable, Sendable {
+    case todayBrief
+    case event(NewsEventTargetID)
+}
+
+enum IntelligenceEventFilter: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case unread
+    case all
+
+    var id: String { rawValue }
+    var title: String { self == .unread ? "未读" : "全部" }
+
+    func includes(
+        _ id: NewsEventTargetID,
+        readEventIDs: Set<NewsEventTargetID>,
+        temporarilyRetainedReadEventID: NewsEventTargetID?
+    ) -> Bool {
+        self == .all
+            || !readEventIDs.contains(id)
+            || temporarilyRetainedReadEventID == id
+    }
+}
+
 enum WorkspaceTarget: Equatable, Sendable {
     case asset(UUID)
     case account(UUID)
@@ -105,6 +128,10 @@ final class WorkspaceSession {
     private(set) var returnContext: WorkspaceReturnContext?
     private(set) var reminderFilter: FinancialReminderFilter
     private(set) var selectedReminderID: FinancialReminderID?
+    private(set) var intelligenceSelection: IntelligenceWorkspaceSelection
+    private(set) var intelligenceFilter: IntelligenceEventFilter
+    private(set) var readNewsEventIDs: Set<NewsEventTargetID>
+    private(set) var temporarilyRetainedReadEventID: NewsEventTargetID?
     private var queries: [AppSection: String]
     private var ledgerQueries: [LedgerWorkspaceMode: String]
     private var ledgerSelections: [LedgerWorkspaceMode: UUID]
@@ -117,6 +144,10 @@ final class WorkspaceSession {
         self.returnContext = nil
         self.reminderFilter = .all
         self.selectedReminderID = nil
+        self.intelligenceSelection = .todayBrief
+        self.intelligenceFilter = .all
+        self.readNewsEventIDs = []
+        self.temporarilyRetainedReadEventID = nil
         self.queries = [:]
         self.ledgerQueries = [:]
         self.ledgerSelections = [:]
@@ -188,6 +219,63 @@ final class WorkspaceSession {
 
     func selectReminder(id: FinancialReminderID?) {
         selectedReminderID = id
+    }
+
+    func selectIntelligenceItem(_ selection: IntelligenceWorkspaceSelection?) {
+        let selection = selection ?? .todayBrief
+        guard intelligenceSelection != selection else { return }
+        temporarilyRetainedReadEventID = nil
+        intelligenceSelection = selection
+    }
+
+    func updateIntelligenceFilter(_ filter: IntelligenceEventFilter) {
+        guard intelligenceFilter != filter else { return }
+        temporarilyRetainedReadEventID = nil
+        intelligenceFilter = filter
+    }
+
+    func isNewsEventRead(_ id: NewsEventTargetID) -> Bool {
+        readNewsEventIDs.contains(id)
+    }
+
+    func shouldIncludeNewsEvent(_ id: NewsEventTargetID) -> Bool {
+        intelligenceFilter.includes(
+            id,
+            readEventIDs: readNewsEventIDs,
+            temporarilyRetainedReadEventID: temporarilyRetainedReadEventID
+        )
+    }
+
+    func confirmNewsEventDetailVisible(
+        _ id: NewsEventTargetID,
+        visibleEventIDs: Set<NewsEventTargetID>
+    ) {
+        guard intelligenceSelection == .event(id),
+              visibleEventIDs.contains(id) else { return }
+        readNewsEventIDs.insert(id)
+        if intelligenceFilter == .unread {
+            temporarilyRetainedReadEventID = id
+        }
+    }
+
+    func reconcileIntelligenceSelection(
+        visibleEventIDs: Set<NewsEventTargetID>
+    ) {
+        guard case .event(let id) = intelligenceSelection,
+              !visibleEventIDs.contains(id) else { return }
+        selectIntelligenceItem(.todayBrief)
+    }
+
+    func beginIntelligenceVisit() {
+        temporarilyRetainedReadEventID = nil
+        guard intelligenceFilter == .unread,
+              case .event(let id) = intelligenceSelection,
+              isNewsEventRead(id) else { return }
+        intelligenceSelection = .todayBrief
+    }
+
+    func endIntelligenceVisit() {
+        temporarilyRetainedReadEventID = nil
     }
 
     func drillDown(to target: WorkspaceTarget) {

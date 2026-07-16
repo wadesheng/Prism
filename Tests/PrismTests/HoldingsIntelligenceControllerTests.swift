@@ -112,6 +112,38 @@ struct HoldingsIntelligenceControllerTests {
         #expect(events.map(\.1) == [.succeeded, .failed])
     }
 
+    @Test("A failed refresh keeps the last successful brief and event snapshot")
+    func failedRefreshRetainsSuccessfulContent() async throws {
+        let fixture = try await makeFixture()
+        let service = ControllableIntelligenceService()
+        let controller = HoldingsIntelligenceController(
+            store: fixture.store,
+            service: service,
+            serviceFactory: { _ in service },
+            timeZone: { .gmt }
+        )
+
+        async let successfulRefresh: Void = controller.refresh()
+        await service.waitForRequestCount(1)
+        await service.resume(with: .success(fixture.result))
+        await successfulRefresh
+
+        let successfulSnapshot = controller.snapshot
+        let successfulBrief = controller.latestBrief
+        let successfulRefreshAt = controller.lastRefreshAt
+
+        async let failedRefresh: Void = controller.refresh()
+        await service.waitForRequestCount(2)
+        await service.resume(with: .failure(ControllerIntelligenceFailure.expected))
+        await failedRefresh
+
+        #expect(controller.snapshot == successfulSnapshot)
+        #expect(controller.latestBrief == successfulBrief)
+        #expect(controller.lastRefreshAt == successfulRefreshAt)
+        #expect(controller.status == .partial)
+        #expect(controller.lastErrorMessage != nil)
+    }
+
     private func makeFixture() async throws -> ControllerFixture {
         let now = Date(timeIntervalSince1970: 1_783_741_200)
         let ledger = try LedgerSnapshot(

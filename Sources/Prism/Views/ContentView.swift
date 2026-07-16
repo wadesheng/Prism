@@ -203,7 +203,8 @@ struct ContentView: View {
                             failureMessage: intelligenceFailureMessage,
                             retry: retryIntelligence,
                             marketDataController: marketDataController,
-                            query: workspaceSession.currentQuery
+                            query: workspaceSession.currentQuery,
+                            session: workspaceSession
                         )
                     case .dataQuality:
                         DataQualityView(
