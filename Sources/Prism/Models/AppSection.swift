@@ -1,6 +1,30 @@
 import Foundation
 
-enum AppSection: String, CaseIterable, Hashable, Identifiable {
+enum AppSectionGroup: String, CaseIterable, Identifiable, Sendable {
+    case core
+    case decision
+    case maintenance
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .core: "核心"
+        case .decision: "决策"
+        case .maintenance: "维护"
+        }
+    }
+
+    var sections: [AppSection] {
+        switch self {
+        case .core: [.dashboard, .assets, .analysis]
+        case .decision: [.intelligence, .plans, .reports]
+        case .maintenance: [.reminders, .dataQuality]
+        }
+    }
+}
+
+enum AppSection: String, CaseIterable, Hashable, Identifiable, Sendable {
     case dashboard
     case assets
     case analysis
@@ -12,23 +36,23 @@ enum AppSection: String, CaseIterable, Hashable, Identifiable {
     case settings
 
     static let initial: AppSection = .dashboard
-    static let sidebarSections: [AppSection] = [
-        .dashboard,
-        .assets,
-        .analysis,
-        .intelligence,
-        .plans,
-        .reports,
-        .reminders,
-        .dataQuality,
-    ]
+    static let sidebarGroups = AppSectionGroup.allCases
+    static let sidebarSections = sidebarGroups.flatMap(\.sections)
 
     var id: String { rawValue }
 
     var supportsSearch: Bool {
+        searchPrompt != nil
+    }
+
+    var searchPrompt: String? {
         switch self {
-        case .assets, .analysis, .intelligence, .plans, .reports: true
-        default: false
+        case .assets: "搜索资产、账户或机构"
+        case .analysis: "搜索顾问报告正文"
+        case .intelligence: "搜索事件、来源或关联原因"
+        case .plans: "搜索目标、计划、状态或类别"
+        case .reports: "搜索周期报告类型、期间或状态"
+        default: nil
         }
     }
 
@@ -48,8 +72,8 @@ enum AppSection: String, CaseIterable, Hashable, Identifiable {
         case .analysis: "分析"
         case .intelligence: "情报"
         case .plans: "计划"
-        case .reminders: "提醒"
-        case .reports: "报告"
+        case .reminders: "财务提醒"
+        case .reports: "周期报告"
         case .dataQuality: "数据质量"
         case .settings: "设置"
         }

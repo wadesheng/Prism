@@ -239,7 +239,7 @@ struct SettingsTests {
         #expect(commands.map(\.section) == AppSection.sidebarSections)
         #expect(commands.map(\.title) == [
             "前往总览", "前往资产", "前往分析", "前往情报",
-            "前往计划", "前往报告", "前往提醒", "前往数据质量",
+            "前往计划", "前往周期报告", "前往财务提醒", "前往数据质量",
         ])
         #expect(commands.map(\.key) == ["1", "2", "3", "4", "5", "6", "7", "8"])
         #expect(commands.allSatisfy { $0.modifiers == [.command] })

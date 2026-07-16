@@ -36,6 +36,28 @@ func sidebarExcludesPlaceholderDestinations() {
     #expect(!AppSection.sidebarSections.contains(.settings))
 }
 
+@Test("Sidebar groups workspaces by user task")
+func sidebarGroupsAreCanonical() {
+    #expect(AppSection.sidebarGroups.map(\.title) == ["核心", "决策", "维护"])
+    #expect(AppSection.sidebarGroups.map(\.sections) == [
+        [.dashboard, .assets, .analysis],
+        [.intelligence, .plans, .reports],
+        [.reminders, .dataQuality],
+    ])
+    #expect(AppSection.sidebarGroups.flatMap(\.sections) == AppSection.sidebarSections)
+    #expect(Set(AppSection.sidebarSections).count == 8)
+    #expect(!AppSection.sidebarSections.contains(.settings))
+}
+
+@Test("Workspace names and search prompts use canonical language")
+func workspacePresentationUsesCanonicalLanguage() {
+    #expect(AppSection.reports.title == "周期报告")
+    #expect(AppSection.reminders.title == "财务提醒")
+    #expect(AppSection.reports.searchPrompt == "搜索周期报告类型、期间或状态")
+    #expect(AppSection.analysis.searchPrompt == "搜索顾问报告正文")
+    #expect(AppSection.dashboard.searchPrompt == nil)
+}
+
 @Test("Global toolbar does not duplicate workspace actions")
 func globalToolbarScopeIsExplicit() {
     #expect(!AppSection.intelligence.showsGlobalRefresh)

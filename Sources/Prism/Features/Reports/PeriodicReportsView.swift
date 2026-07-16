@@ -79,7 +79,7 @@ struct PeriodicReportsView: View {
                 }
             }
         }
-        .navigationTitle("报告")
+        .navigationTitle(AppSection.reports.title)
         .onAppear { reconcileSelection() }
         .onChange(of: query) { _, _ in reconcileSelection() }
         .onChange(of: snapshot.reportHistory.reports.map(\.id)) { _, _ in

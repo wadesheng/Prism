@@ -15,8 +15,7 @@ struct ContentView: View {
     let retryAdvisor: () async -> Void
     let reminderPreferences: ReminderPreferences
     let reminderNotificationController: ReminderNotificationController
-    @State private var selection = AppSection.initial
-    @State private var query = ""
+    @State private var workspaceSession = WorkspaceSession()
     @State private var showAssetEditor = false
     @State private var showAssetImport = false
     @State private var referenceDate = Date()
@@ -24,22 +23,34 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
+        let section = workspaceSession.section
         NavigationSplitView {
-            SidebarView(selection: $selection, reminderCount: financialReminders.count)
+            SidebarView(
+                selection: Binding(
+                    get: { workspaceSession.section },
+                    set: { workspaceSession.selectSection($0) }
+                ),
+                reminderCount: financialReminders.count
+            )
         } detail: {
             detail
-                .modifier(SectionSearchModifier(section: selection, query: $query))
+                .modifier(
+                    SectionSearchModifier(
+                        section: section,
+                        query: queryBinding(for: section)
+                    )
+                )
         }
         .toolbar {
             ToolbarItemGroup {
-                if selection.showsGlobalRefresh {
+                if section.showsGlobalRefresh {
                     Button { refresh() } label: {
                         Label("刷新", systemImage: "arrow.clockwise")
                     }
                     .help("刷新本地账本与已配置行情")
                     .disabled(marketDataController?.isRefreshing == true)
                 }
-                if selection.showsGlobalAddAsset {
+                if section.showsGlobalAddAsset {
                     Button { showAssetEditor = true } label: {
                         Label("添加资产", systemImage: "plus")
                     }
@@ -52,8 +63,8 @@ struct ContentView: View {
             PrismFocusedActions(
                 refresh: refresh,
                 addAsset: { showAssetEditor = true },
-                importAssets: selection == .assets ? { showAssetImport = true } : nil,
-                selectSection: { selection = $0 }
+                importAssets: section == .assets ? { showAssetImport = true } : nil,
+                selectSection: { workspaceSession.selectSection($0) }
             )
         )
         .sheet(isPresented: $showAssetEditor) {
@@ -81,9 +92,6 @@ struct ContentView: View {
             let nextReference = max(Date(), store.snapshot?.updatedAt ?? Date())
             referenceDate = nextReference
             refreshReminders(referenceDate: nextReference)
-        }
-        .onChange(of: selection) { _, _ in
-            query = ""
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
@@ -131,12 +139,12 @@ struct ContentView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(.bar)
                     }
-                    switch selection {
+                    switch workspaceSession.section {
                     case .dashboard: DashboardView(snapshot: snapshot, referenceDate: referenceDate)
                     case .assets:
                         AssetsView(
                             store: store,
-                            query: query,
+                            query: workspaceSession.currentQuery,
                             onImport: { showAssetImport = true }
                         )
                     case .analysis:
@@ -144,7 +152,7 @@ struct ContentView: View {
                             store: store,
                             snapshot: snapshot,
                             referenceDate: referenceDate,
-                            query: query,
+                            query: workspaceSession.currentQuery,
                             diagnostics: localDiagnosticsController,
                             advisorController: advisorController,
                             advisorFailureMessage: advisorFailureMessage,
@@ -157,7 +165,7 @@ struct ContentView: View {
                             snapshot: snapshot,
                             referenceDate: referenceDate,
                             diagnostics: localDiagnosticsController,
-                            query: query
+                            query: workspaceSession.currentQuery
                         )
                     case .reminders:
                         FinancialReminderCenterView(
@@ -170,7 +178,7 @@ struct ContentView: View {
                             snapshot: snapshot,
                             referenceDate: referenceDate,
                             diagnostics: localDiagnosticsController,
-                            query: query
+                            query: workspaceSession.currentQuery
                         )
                     case .intelligence:
                         HoldingsIntelligenceView(
@@ -178,7 +186,7 @@ struct ContentView: View {
                             failureMessage: intelligenceFailureMessage,
                             retry: retryIntelligence,
                             marketDataController: marketDataController,
-                            query: query
+                            query: workspaceSession.currentQuery
                         )
                     case .dataQuality:
                         DataQualityView(
@@ -186,7 +194,7 @@ struct ContentView: View {
                             referenceDate: referenceDate,
                             marketData: marketDataController?.presentation
                         )
-                    default: ComingSoonView(section: selection)
+                    default: ComingSoonView(section: workspaceSession.section)
                     }
                 }
             } else {
@@ -204,6 +212,13 @@ struct ContentView: View {
             ledger: snapshot,
             referenceDate: referenceDate,
             timeZone: .current
+        )
+    }
+
+    private func queryBinding(for section: AppSection) -> Binding<String> {
+        Binding(
+            get: { workspaceSession.query(for: section) },
+            set: { workspaceSession.updateQuery($0, for: section) }
         )
     }
 
@@ -257,7 +272,7 @@ private struct SectionSearchModifier: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if section.supportsSearch {
+        if let prompt = section.searchPrompt {
             content.searchable(
                 text: $query,
                 placement: .toolbar,
@@ -268,16 +283,6 @@ private struct SectionSearchModifier: ViewModifier {
         }
     }
 
-    private var prompt: String {
-        switch section {
-        case .assets: "搜索资产、账户或机构"
-        case .analysis: "搜索顾问报告正文"
-        case .intelligence: "搜索事件、来源或关联原因"
-        case .reports: "搜索报告类型、期间或状态"
-        case .plans: "搜索目标、计划、状态或类别"
-        default: "搜索名称或类别"
-        }
-    }
 }
 
 private struct MarketReliabilityWarning {

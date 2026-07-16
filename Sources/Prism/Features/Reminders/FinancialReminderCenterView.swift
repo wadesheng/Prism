@@ -46,7 +46,7 @@ struct FinancialReminderCenterView: View {
             .frame(maxWidth: 980, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .top)
         }
-        .navigationTitle("提醒")
+        .navigationTitle(AppSection.reminders.title)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
