@@ -23,13 +23,13 @@ struct PrismCommandPresentation {
     )
 
     static let workspaceNavigation: [PrismWorkspaceCommandPresentation] = {
-        let sections = AppSection.sidebarSections
-        let keys = Array("12345678")
-        guard sections.count == keys.count else { return [] }
-        return zip(sections, keys).map { section, key in
+        let workspaces = PrimaryWorkspace.allCases
+        let keys = Array("12345")
+        guard workspaces.count == keys.count else { return [] }
+        return zip(workspaces, keys).map { workspace, key in
             PrismWorkspaceCommandPresentation(
-                section: section,
-                title: "前往\(section.title)",
+                section: workspace.defaultSection,
+                title: "前往\(workspace.title)",
                 key: key,
                 modifiers: [.command]
             )

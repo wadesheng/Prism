@@ -232,16 +232,17 @@ struct SettingsTests {
         #expect(importAssets.modifiers == [.command, .shift])
     }
 
-    @Test("Workspace commands follow the canonical sidebar with stable Command-number shortcuts")
+    @Test("Workspace commands follow the five decision workspaces with stable Command-number shortcuts")
     func commandNavigationIsStable() {
         let commands = PrismCommandPresentation.workspaceNavigation
 
-        #expect(commands.map(\.section) == AppSection.sidebarSections)
-        #expect(commands.map(\.title) == [
-            "前往总览", "前往资产", "前往分析", "前往情报",
-            "前往计划", "前往周期报告", "前往财务提醒", "前往数据质量",
+        #expect(commands.map(\.section) == [
+            .dashboard, .assets, .analysis, .plans, .reports,
         ])
-        #expect(commands.map(\.key) == ["1", "2", "3", "4", "5", "6", "7", "8"])
+        #expect(commands.map(\.title) == [
+            "前往决策简报", "前往财富", "前往分析", "前往计划", "前往记录",
+        ])
+        #expect(commands.map(\.key) == ["1", "2", "3", "4", "5"])
         #expect(commands.allSatisfy { $0.modifiers == [.command] })
         #expect(Set(commands.map(\.key)).count == commands.count)
     }

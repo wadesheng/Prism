@@ -67,7 +67,7 @@ struct FinancialReminderCenterView: View {
                 reconcileSelection()
             }
         }
-        .navigationTitle(AppSection.reminders.title)
+        .navigationTitle("待复核事项")
     }
 
     @ViewBuilder
@@ -120,50 +120,37 @@ struct FinancialReminderCenterView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 18) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(.blue.gradient.opacity(0.16))
-                Image(systemName: reminders.isEmpty ? "bell" : "bell.badge.fill")
-                    .font(.system(size: 27, weight: .semibold))
-                    .foregroundStyle(.blue)
-            }
-            .frame(width: 62, height: 62)
-            .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("财务提醒中心")
-                    .font(.largeTitle.weight(.bold))
-                Text("基于本地账本和确定性分析生成 · 更新于 \(referenceDate.formatted(date: .abbreviated, time: .shortened))")
-                    .foregroundStyle(.secondary)
-                Text("提醒用于复核，不代表交易建议；Prism 不会自动赎回、续期或下单。")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-        }
+        PrismPageHeader(
+            "待复核事项",
+            subtitle: "基于本地账本和确定性分析生成 · 更新于 \(referenceDate.formatted(date: .abbreviated, time: .shortened))"
+        )
     }
 
     private var summary: some View {
-        HStack(spacing: 12) {
-            ReminderSummaryCard(
-                title: "需要立即复核",
-                count: reminders.count { $0.severity == .critical },
-                systemImage: "exclamationmark.octagon.fill",
-                tint: .red
+        HStack(spacing: 18) {
+            PrismMetric(
+                "立即复核",
+                value: reminders.count { $0.severity == .critical }.formatted(),
+                detail: "需要优先确认",
+                color: .red
             )
-            ReminderSummaryCard(
-                title: "近期关注",
-                count: reminders.count { $0.severity == .warning },
-                systemImage: "exclamationmark.triangle.fill",
-                tint: .orange
+            PrismDivider()
+            PrismMetric(
+                "近期关注",
+                value: reminders.count { $0.severity == .warning }.formatted(),
+                detail: "建议近期处理",
+                color: .orange
             )
-            ReminderSummaryCard(
-                title: "计划复核",
-                count: reminders.count { $0.severity == .info },
-                systemImage: "info.circle.fill",
-                tint: .blue
+            PrismDivider()
+            PrismMetric(
+                "计划复核",
+                value: reminders.count { $0.severity == .info }.formatted(),
+                detail: "按计划复查",
+                color: PrismTheme.accent
             )
         }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .contain)
     }
 
     private var emptyDescription: String {
@@ -171,40 +158,6 @@ struct FinancialReminderCenterView: View {
             return "已检查到期与续期日期、目标进度、应急金、配置区间和数据新鲜度。没有足够证据的项目不会生成提醒。"
         }
         return "切换到“全部”或其他严重程度查看剩余事项。"
-    }
-}
-
-private struct ReminderSummaryCard: View {
-    let title: String
-    let count: Int
-    let systemImage: String
-    let tint: Color
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.title2)
-                .foregroundStyle(tint)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(count.formatted())
-                    .font(.title2.weight(.bold))
-                    .monospacedDigit()
-                Text(title)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 4)
-        }
-        .padding(15)
-        .frame(maxWidth: .infinity)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 14))
-        .overlay {
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(tint.opacity(0.18), lineWidth: 1)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title)，\(count) 项")
     }
 }
 

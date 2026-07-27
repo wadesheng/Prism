@@ -53,7 +53,7 @@ EXPECTED_BUILD_VERSION="$(canonical_plist_value CFBundleVersion)"
 assert_plist CFBundleIdentifier com.wadesheng.Prism
 assert_plist CFBundleShortVersionString "$EXPECTED_SHORT_VERSION"
 assert_plist CFBundleVersion "$EXPECTED_BUILD_VERSION"
-assert_plist LSMinimumSystemVersion 15.0
+assert_plist LSMinimumSystemVersion 26.0
 assert_plist LSApplicationCategoryType public.app-category.finance
 assert_plist CFBundlePackageType APPL
 assert_plist CFBundleIconFile Prism.icns

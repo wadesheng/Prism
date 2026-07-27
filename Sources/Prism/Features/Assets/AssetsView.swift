@@ -71,48 +71,28 @@ struct AssetsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Picker("账本类型", selection: Binding(
-                    get: { session.ledgerMode },
-                    set: { session.selectLedgerMode($0) }
-                )) {
+            PrismPageHeader(
+                "财富",
+                subtitle: "Account、资产与负债共享同一组可追溯财务事实。"
+            ) {
+                Picker(
+                    "财富视图",
+                    selection: Binding(
+                        get: { session.ledgerMode },
+                        set: { session.selectLedgerMode($0) }
+                    )
+                ) {
                     ForEach(LedgerWorkspaceMode.allCases, id: \.self) {
                         Text($0.rawValue).tag($0)
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(maxWidth: 280)
-                Spacer()
-                if mode == .assets {
-                    Menu {
-                        Button("导入资产快照…", systemImage: "square.and.arrow.down") {
-                            onImport()
-                        }
-                        Button("导入历史…", systemImage: "clock.arrow.circlepath") {
-                            showImportHistory = true
-                        }
-                    } label: {
-                        Label("导入", systemImage: "square.and.arrow.down")
-                    }
-                    .menuStyle(.borderlessButton)
-                }
-                if mode != .accounts {
-                    Button {
-                        if mode == .assets {
-                            editorDraft = AssetEditorDraft()
-                        } else {
-                            liabilityEditorDraft = LiabilityEditorDraft()
-                        }
-                    } label: {
-                        Label(
-                            mode == .assets ? "添加资产" : "添加负债",
-                            systemImage: "plus"
-                        )
-                    }
-                }
+                .labelsHidden()
+                .frame(width: 300)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.horizontal, PrismTheme.pagePadding)
+            .padding(.top, 22)
+            .padding(.bottom, 16)
             Divider()
             if mode != .accounts,
                let globalSearchResults,
@@ -164,7 +144,44 @@ struct AssetsView: View {
                 )
             }
         }
-        .navigationTitle("资产与负债")
+        .navigationTitle("财富")
+        .toolbar {
+            ToolbarItemGroup {
+                if mode == .assets {
+                    Menu {
+                        Button(
+                            "导入资产快照…",
+                            systemImage: "square.and.arrow.down"
+                        ) {
+                            onImport()
+                        }
+                        Button(
+                            "导入历史…",
+                            systemImage: "clock.arrow.circlepath"
+                        ) {
+                            showImportHistory = true
+                        }
+                    } label: {
+                        Label("导入", systemImage: "square.and.arrow.down")
+                    }
+                }
+                if mode != .accounts {
+                    Button {
+                        if mode == .assets {
+                            editorDraft = AssetEditorDraft()
+                        } else {
+                            liabilityEditorDraft = LiabilityEditorDraft()
+                        }
+                    } label: {
+                        Label(
+                            mode == .assets ? "添加资产" : "添加负债",
+                            systemImage: "plus"
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+        }
         .onAppear { synchronizeLedgerWorkspace() }
         .onChange(of: mode) { _, _ in synchronizeLedgerWorkspace() }
         .onChange(of: query) { _, _ in synchronizeLedgerWorkspace() }

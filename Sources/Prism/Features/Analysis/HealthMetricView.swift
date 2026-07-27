@@ -4,29 +4,36 @@ struct HealthMetricView: View {
     let metric: HealthMetricPresentation
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label(metric.title, systemImage: metric.systemImage)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Image(systemName: metric.severity.symbolName)
-                    .foregroundStyle(metric.severity.color)
-                    .accessibilityHidden(true)
-            }
+        HStack(alignment: .center, spacing: 14) {
+            Image(systemName: metric.systemImage)
+                .foregroundStyle(.secondary)
+                .frame(width: 20)
+            Text(metric.title)
+                .font(.callout.weight(.medium))
+                .frame(width: 150, alignment: .leading)
             Text(metric.display.text)
-                .font(metric.display.isAvailable ? .title2.weight(.semibold) : .callout)
+                .font(
+                    metric.display.isAvailable
+                        ? .headline : .callout
+                )
                 .foregroundStyle(metric.display.isAvailable ? .primary : .secondary)
                 .monospacedDigit()
-                .lineLimit(2)
+                .frame(width: 150, alignment: .leading)
             Text(metric.formulaExplanation)
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .lineLimit(2)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 12)
+            Label(
+                metric.severity.title,
+                systemImage: metric.severity.symbolName
+            )
+            .font(.callout.weight(.medium))
+            .foregroundStyle(metric.severity.color)
         }
-        .frame(maxWidth: .infinity, minHeight: 104, alignment: .topLeading)
-        .padding(16)
-        .analysisSurface()
+        .padding(.horizontal, 12)
+        .padding(.vertical, 11)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 }
@@ -39,18 +46,28 @@ extension View {
 
 private struct AnalysisSurfaceModifier: ViewModifier {
     func body(content: Content) -> some View {
-        if #available(macOS 26, *) {
-            content.glassEffect(.regular, in: .rect(cornerRadius: 16))
-        } else {
-            content.background(
-                .regularMaterial,
-                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        content
+            .background(
+                Color(nsColor: .controlBackgroundColor).opacity(0.55),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
             )
-        }
+            .overlay {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(.quaternary, lineWidth: 1)
+            }
     }
 }
 
 extension AnalysisPresentationSeverity {
+    var title: String {
+        switch self {
+        case .neutral: "待复核"
+        case .positive: "健康"
+        case .warning: "关注"
+        case .critical: "风险"
+        }
+    }
+
     var color: Color {
         switch self {
         case .neutral: .secondary

@@ -1,5 +1,45 @@
 import Foundation
 
+enum PrimaryWorkspace: String, CaseIterable, Identifiable, Sendable {
+    case decisionBrief
+    case wealth
+    case analysis
+    case planning
+    case records
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .decisionBrief: "决策简报"
+        case .wealth: "财富"
+        case .analysis: "分析"
+        case .planning: "计划"
+        case .records: "记录"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .decisionBrief: "doc.text.image"
+        case .wealth: "chart.pie"
+        case .analysis: "chart.xyaxis.line"
+        case .planning: "calendar"
+        case .records: "books.vertical"
+        }
+    }
+
+    var defaultSection: AppSection {
+        switch self {
+        case .decisionBrief: .dashboard
+        case .wealth: .assets
+        case .analysis: .analysis
+        case .planning: .plans
+        case .records: .reports
+        }
+    }
+}
+
 enum AppSectionGroup: String, CaseIterable, Identifiable, Sendable {
     case core
     case decision
@@ -41,6 +81,17 @@ enum AppSection: String, CaseIterable, Hashable, Identifiable, Sendable {
 
     var id: String { rawValue }
 
+    var primaryWorkspace: PrimaryWorkspace {
+        switch self {
+        case .dashboard: .decisionBrief
+        case .assets: .wealth
+        case .analysis: .analysis
+        case .plans: .planning
+        case .intelligence, .reminders, .reports, .dataQuality: .records
+        case .settings: .decisionBrief
+        }
+    }
+
     var supportsSearch: Bool {
         searchPrompt != nil
     }
@@ -67,8 +118,8 @@ enum AppSection: String, CaseIterable, Hashable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .dashboard: "总览"
-        case .assets: "资产"
+        case .dashboard: "决策简报"
+        case .assets: "财富"
         case .analysis: "分析"
         case .intelligence: "情报"
         case .plans: "计划"

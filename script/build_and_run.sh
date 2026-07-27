@@ -4,7 +4,7 @@ set -euo pipefail
 MODE="${1:-run}"
 APP_NAME="Prism"
 BUNDLE_ID="com.wadesheng.Prism"
-MIN_SYSTEM_VERSION="15.0"
+MIN_SYSTEM_VERSION="26.0"
 E2E_KEYCHAIN_NAMESPACE="${PRISM_E2E_KEYCHAIN_NAMESPACE:-prism-local-development}"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

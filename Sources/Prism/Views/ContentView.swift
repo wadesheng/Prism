@@ -18,6 +18,7 @@ struct ContentView: View {
     @State private var workspaceSession = WorkspaceSession()
     @State private var showAssetEditor = false
     @State private var showAssetImport = false
+    @State private var showCommandPalette = false
     @State private var referenceDate = Date()
     @State private var financialReminders: [FinancialReminder] = []
     @Environment(\.scenePhase) private var scenePhase
@@ -27,10 +28,22 @@ struct ContentView: View {
         NavigationSplitView {
             SidebarView(
                 selection: Binding(
-                    get: { workspaceSession.section },
-                    set: { workspaceSession.selectSection($0) }
+                    get: {
+                        workspaceSession.section.primaryWorkspace
+                    },
+                    set: {
+                        workspaceSession.selectSection(
+                            $0.defaultSection
+                        )
+                    }
                 ),
-                reminderCount: financialReminders.count
+                reminderCount: financialReminders.count,
+                onOpenReview: {
+                    workspaceSession.selectSection(.reminders)
+                },
+                onOpenDataQuality: {
+                    workspaceSession.selectSection(.dataQuality)
+                }
             )
         } detail: {
             detail
@@ -59,6 +72,15 @@ struct ContentView: View {
                     .help("添加资产及当前估值")
                 }
             }
+            ToolbarItem {
+                Button {
+                    showCommandPalette = true
+                } label: {
+                    Label("命令面板", systemImage: "command")
+                }
+                .help("搜索或运行命令")
+                .keyboardShortcut("k", modifiers: .command)
+            }
         }
         .focusedSceneValue(
             \.prismActions,
@@ -85,6 +107,15 @@ struct ContentView: View {
                 diagnostics: localDiagnosticsController
             )
         }
+        .sheet(isPresented: $showCommandPalette) {
+            CommandPaletteView(
+                items: commandPaletteItems,
+                onDismiss: {
+                    showCommandPalette = false
+                }
+            )
+            .presentationBackground(.clear)
+        }
         .onAppear {
             let nextReference = max(Date(), store.snapshot?.updatedAt ?? Date())
             referenceDate = nextReference
@@ -109,6 +140,40 @@ struct ContentView: View {
                 now: referenceDate
             )
         }
+    }
+
+    private var commandPaletteItems: [PrismCommandPaletteItem] {
+        PrismCommandCatalog.items(
+            reminderCount: financialReminders.count,
+            actions: PrismCommandActions(
+                selectWorkspace: { workspace in
+                    workspaceSession.selectSection(
+                        workspace.defaultSection
+                    )
+                },
+                addAsset: {
+                    showAssetEditor = true
+                },
+                importAssets: {
+                    workspaceSession.selectSection(.assets)
+                    showAssetImport = true
+                },
+                reconcileAccount: {
+                    workspaceSession.selectLedgerMode(.accounts)
+                    workspaceSession.selectSection(.assets)
+                },
+                generateReport: {
+                    workspaceSession.selectSection(.reports)
+                },
+                refresh: refresh,
+                openReminders: {
+                    workspaceSession.selectSection(.reminders)
+                },
+                openDataQuality: {
+                    workspaceSession.selectSection(.dataQuality)
+                }
+            )
+        )
     }
 
     @ViewBuilder private var detail: some View {
@@ -143,7 +208,7 @@ struct ContentView: View {
                     }
                     switch workspaceSession.section {
                     case .dashboard:
-                        DashboardView(
+                        DecisionBriefView(
                             snapshot: snapshot,
                             referenceDate: referenceDate,
                             onOpenAssets: {
@@ -204,22 +269,22 @@ struct ContentView: View {
                             referenceDate: referenceDate,
                             session: workspaceSession
                         )
-                    case .reports:
-                        PeriodicReportsView(
+                    case .reports, .intelligence:
+                        RecordsWorkspaceView(
                             store: store,
                             snapshot: snapshot,
                             referenceDate: referenceDate,
                             diagnostics: localDiagnosticsController,
-                            query: workspaceSession.currentQuery
-                        )
-                    case .intelligence:
-                        HoldingsIntelligenceView(
-                            controller: intelligenceController,
-                            failureMessage: intelligenceFailureMessage,
-                            retry: retryIntelligence,
+                            advisorController: advisorController,
+                            intelligenceController: intelligenceController,
+                            intelligenceFailureMessage:
+                                intelligenceFailureMessage,
+                            retryIntelligence: retryIntelligence,
                             marketDataController: marketDataController,
-                            query: workspaceSession.currentQuery,
-                            session: workspaceSession
+                            session: workspaceSession,
+                            onOpenAnalysis: {
+                                workspaceSession.selectSection(.analysis)
+                            }
                         )
                     case .dataQuality:
                         DataQualityView(

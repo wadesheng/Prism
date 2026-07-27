@@ -174,7 +174,7 @@ struct DistributionArchitectureTests {
             <key>CFBundleIdentifier</key><string>com.wadesheng.Prism</string>
             <key>CFBundleShortVersionString</key><string>2.4.6-beta.2</string>
             <key>CFBundleVersion</key><string>42</string>
-            <key>LSMinimumSystemVersion</key><string>15.0</string>
+            <key>LSMinimumSystemVersion</key><string>26.0</string>
             <key>LSApplicationCategoryType</key><string>public.app-category.finance</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleIconFile</key><string>Prism.icns</string>

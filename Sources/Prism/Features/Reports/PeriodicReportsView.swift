@@ -65,8 +65,23 @@ struct PeriodicReportsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            reportToolbar
-            Divider()
+            if let message = errorMessage ?? statusMessage {
+                Label(
+                    message,
+                    systemImage: errorMessage == nil
+                        ? "checkmark.circle"
+                        : "exclamationmark.triangle"
+                )
+                .font(.callout)
+                .foregroundStyle(
+                    errorMessage == nil ? .green : .red
+                )
+                .padding(.horizontal, 18)
+                .padding(.vertical, 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.bar)
+                Divider()
+            }
             if reports.isEmpty {
                 if allReports.isEmpty {
                     emptyState
@@ -97,6 +112,37 @@ struct PeriodicReportsView: View {
             }
         }
         .navigationTitle(AppSection.reports.title)
+        .toolbar {
+            ToolbarItemGroup {
+                Picker("报告类型", selection: $selectedKind) {
+                    ForEach(PeriodicReportKind.allCases, id: \.self) {
+                        Text($0.title).tag($0)
+                    }
+                }
+                .frame(width: 140)
+                Button {
+                    showsBaselines = true
+                } label: {
+                    Label(
+                        "月末基线…",
+                        systemImage: "calendar.badge.checkmark"
+                    )
+                }
+                Button {
+                    generateReport()
+                } label: {
+                    Label("生成报告…", systemImage: "doc.badge.plus")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(isGenerating)
+                Button {
+                    exportSelectedReport()
+                } label: {
+                    Label("导出…", systemImage: "square.and.arrow.up")
+                }
+                .disabled(selectedReport == nil || isGenerating)
+            }
+        }
         .onAppear { reconcileSelection() }
         .onChange(of: query) { _, _ in reconcileSelection() }
         .onChange(of: snapshot.reportHistory.reports.map(\.id)) { _, _ in
@@ -126,67 +172,6 @@ struct PeriodicReportsView: View {
                 query: query
             )
             .frame(minWidth: 920, minHeight: 620)
-        }
-    }
-
-    private var reportToolbar: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("周期报告")
-                    .font(.title2.weight(.semibold))
-                Text("归档当前证据后，后续报告才能形成真实比较。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            Picker("报告类型", selection: $selectedKind) {
-                ForEach(PeriodicReportKind.allCases, id: \.self) { kind in
-                    Text(kind.title).tag(kind)
-                }
-            }
-            .frame(width: 150)
-            Button {
-                showsBaselines = true
-            } label: {
-                Label(
-                    "月末基线…",
-                    systemImage:
-                        "calendar.badge.checkmark"
-                )
-            }
-            Button {
-                generateReport()
-            } label: {
-                Label("生成报告", systemImage: "doc.badge.plus")
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(isGenerating)
-            Button {
-                exportSelectedReport()
-            } label: {
-                Label("导出…", systemImage: "square.and.arrow.up")
-            }
-            .disabled(selectedReport == nil || isGenerating)
-            if isGenerating {
-                ProgressView().controlSize(.small)
-                    .accessibilityLabel("正在生成报告")
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 14)
-        .background(.bar)
-        .overlay(alignment: .bottomLeading) {
-            if let message = errorMessage ?? statusMessage {
-                Label(
-                    message,
-                    systemImage: errorMessage == nil
-                        ? "checkmark.circle" : "exclamationmark.triangle"
-                )
-                .font(.caption)
-                .foregroundStyle(errorMessage == nil ? .green : .red)
-                .padding(.horizontal, 20)
-                .offset(y: 18)
-            }
         }
     }
 

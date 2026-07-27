@@ -82,6 +82,18 @@ struct PlansWorkspaceView: View {
             }
         }
         .navigationTitle("计划")
+        .toolbar {
+            ToolbarItem {
+                Button {
+                    showCashEvents = true
+                } label: {
+                    Label(
+                        "现金事项",
+                        systemImage: "calendar.badge.plus"
+                    )
+                }
+            }
+        }
         .onAppear { applyPendingTarget() }
         .onChange(of: session.pendingTarget) { _, _ in applyPendingTarget() }
         .onChange(of: snapshot.revision) { _, _ in applyPendingTarget() }
@@ -94,16 +106,11 @@ struct PlansWorkspaceView: View {
     }
 
     private var workspaceHeader: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 20) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("计划工作区")
-                        .font(.title2.bold())
-                    Text("用本地目标投影与手动计划状态安排下一步。")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 12)
+        VStack(alignment: .leading, spacing: 18) {
+            PrismPageHeader(
+                "计划",
+                subtitle: "用确定性投影、明确假设和手动状态安排下一步。"
+            ) {
                 Picker("计划工作区", selection: modeBinding) {
                     ForEach(PlansWorkspaceMode.allCases, id: \.self) { mode in
                         Text(mode.rawValue).tag(mode)
@@ -111,97 +118,75 @@ struct PlansWorkspaceView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 420)
-                Button {
-                    showCashEvents = true
-                } label: {
-                    Label(
-                        "现金事项",
-                        systemImage:
-                            "calendar.badge.plus"
-                    )
-                }
-                .buttonStyle(.borderedProminent)
+                .frame(width: 360)
             }
 
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 150, maximum: 320), spacing: 12)],
-                spacing: 12
-            ) {
-                Button { session.selectPlansMode(.goals) } label: {
-                    PlansSummaryCard(
-                        title: "当前目标",
+            HStack(alignment: .top, spacing: 0) {
+                Button {
+                    session.selectPlansMode(.goals)
+                } label: {
+                    PrismMetric(
+                        "当前目标",
                         value: "\(presentation.activeGoalCount)",
-                        detail: "未归档财务目标",
-                        systemImage: "target",
-                        tint: .blue
+                        detail: "未归档财务目标"
                     )
                 }
                 .buttonStyle(.plain)
-                .help("打开财务目标")
-                Button { session.selectPlansMode(.goals) } label: {
-                    PlansSummaryCard(
-                        title: "已识别风险",
-                        value: "\(presentation.goalRiskCoverage.knownRiskCount)",
+                Divider().padding(.horizontal, 20)
+                Button {
+                    session.selectPlansMode(.goals)
+                } label: {
+                    PrismMetric(
+                        "已识别风险",
+                        value:
+                            "\(presentation.goalRiskCoverage.knownRiskCount)",
                         detail: riskCoverageText,
-                        systemImage: "exclamationmark.triangle",
-                        tint: presentation.goalRiskCoverage.knownRiskCount > 0 ? .orange : .green
+                        color:
+                            presentation.goalRiskCoverage.knownRiskCount > 0
+                            ? .orange : .green
                     )
                 }
                 .buttonStyle(.plain)
-                .help("查看目标风险")
+                Divider().padding(.horizontal, 20)
                 if let milestone = presentation.nearestMilestone {
                     Button {
                         openTarget(milestone.target)
                     } label: {
-                        PlansSummaryCard(
-                            title: "最近里程碑",
+                        PrismMetric(
+                            "最近里程碑",
                             value: milestone.timing.displayText,
                             detail: "\(milestone.kind.title) · \(milestone.title)",
-                            systemImage: milestone.kind.systemImage,
-                            tint: milestone.timing.isOverdue ? .red : .purple
+                            color: milestone.timing.isOverdue ? .red : .primary
                         )
                     }
                     .buttonStyle(.plain)
-                    .help("打开 \(milestone.title)")
                 } else {
-                    PlansSummaryCard(
-                        title: "最近里程碑",
+                    PrismMetric(
+                        "最近里程碑",
                         value: "—",
-                        detail: "暂无待推进里程碑",
-                        systemImage: "calendar.badge.checkmark",
-                        tint: .secondary
+                        detail: "暂无待推进里程碑"
                     )
                 }
+                Divider().padding(.horizontal, 20)
                 if let progress = presentation.actionProgress {
-                    Button { session.selectPlansMode(.actions) } label: {
-                        PlansSummaryCard(
-                            title: "行动计划进度",
-                            value: "\(progress.handledTaskCount)/\(progress.totalTaskCount)",
-                            detail: actionProgressText(progress),
-                            systemImage: "checklist",
-                            tint: .indigo
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .help("打开行动计划")
+                    PrismMetric(
+                        "行动计划进度",
+                        value:
+                            "\(progress.handledTaskCount)/\(progress.totalTaskCount)",
+                        detail: actionProgressText(progress)
+                    )
                 } else {
-                    Button { session.selectPlansMode(.actions) } label: {
-                        PlansSummaryCard(
-                            title: "行动计划进度",
-                            value: "—",
-                            detail: "暂无当前计划，不显示虚构的 0%",
-                            systemImage: "checklist",
-                            tint: .secondary
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .help("打开行动计划")
+                    PrismMetric(
+                        "行动计划进度",
+                        value: "—",
+                        detail: "暂无当前计划"
+                    )
                 }
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 16)
+        .padding(.horizontal, PrismTheme.pagePadding)
+        .padding(.top, 22)
+        .padding(.bottom, 18)
     }
 
     private var riskCoverageText: String {

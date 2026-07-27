@@ -5,7 +5,7 @@ import PackageDescription
 let package = Package(
     name: "Prism",
     platforms: [
-        .macOS(.v15)
+        .macOS(.v26)
     ],
     products: [
         .executable(name: "Prism", targets: ["Prism"])

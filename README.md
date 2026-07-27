@@ -9,7 +9,7 @@ Prism 是一款面向 macOS 的本地优先个人财务分析、持仓情报与�
 ### 环境要求
 
 - Apple Silicon Mac（arm64）
-- macOS 15 或更高版本
+- macOS 26 或更高版本
 - Xcode 26 或兼容的 Swift 6.2+ 工具链
 - 首次编译需要接受 Xcode License，并确保 `swift --version` 可用
 
@@ -239,7 +239,7 @@ Developer ID 正式发行构建改用 `~/Library/Application Support/Prism` 和 
 
 ### SwiftPM 产品
 
-`Package.swift` 定义一个 macOS 15+ 可执行产品：
+`Package.swift` 定义一个 macOS 26+ 可执行产品：
 
 ```text
 Prism

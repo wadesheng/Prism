@@ -124,13 +124,25 @@ struct AnalysisView: View {
                         detail: "请先在分析输入中完善现金流。"
                     )
                 } else {
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 210), spacing: 12)],
-                        spacing: 12
-                    ) {
-                        ForEach(presentation.healthMetrics) {
-                            HealthMetricView(metric: $0)
+                    VStack(spacing: 0) {
+                        ForEach(
+                            Array(presentation.healthMetrics.enumerated()),
+                            id: \.element.id
+                        ) { index, metric in
+                            HealthMetricView(metric: metric)
+                            if index
+                                < presentation.healthMetrics.count - 1 {
+                                Divider()
+                            }
                         }
+                    }
+                    .background(
+                        Color(nsColor: .controlBackgroundColor).opacity(0.35),
+                        in: RoundedRectangle(cornerRadius: 10)
+                    )
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(.quaternary, lineWidth: 1)
                     }
                 }
 
@@ -154,34 +166,42 @@ struct AnalysisView: View {
         report: DeterministicAnalysisReport,
         presentation: AnalysisPresentation
     ) -> some View {
-        HStack(alignment: .top, spacing: 16) {
-            VStack(alignment: .leading, spacing: 7) {
-                Label(
-                    presentation.status.title,
-                    systemImage: presentation.status.severity.symbolName
-                )
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(presentation.status.severity.color)
-                Text(presentation.status.detail)
-                    .foregroundStyle(.secondary)
-                Text(
-                    "账本修订 \(report.snapshot.ledgerRevision) · "
-                        + "分析日 \(report.snapshot.referenceDate.formatted(date: .abbreviated, time: .shortened))"
-                )
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+        VStack(alignment: .leading, spacing: 16) {
+            PrismPageHeader(
+                "分析",
+                subtitle:
+                    "分析期间与结论共同显示，所有判断都可追溯到本地证据。"
+            ) {
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(report.snapshot.reportingCurrency.isoCode)
+                        .font(.headline.monospaced())
+                    Text(report.formulaVersion)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                }
             }
-            Spacer()
-            VStack(alignment: .trailing, spacing: 5) {
-                Text(report.snapshot.reportingCurrency.isoCode)
-                    .font(.headline.monospaced())
-                Text(report.formulaVersion)
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
+
+            HStack(alignment: .top, spacing: 12) {
+                Image(
+                    systemName: presentation.status.severity.symbolName
+                )
+                .font(.title2)
+                .foregroundStyle(presentation.status.severity.color)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(presentation.status.title)
+                        .font(.title2.weight(.semibold))
+                    Text(presentation.status.detail)
+                        .foregroundStyle(.secondary)
+                    Text(
+                        "账本修订 \(report.snapshot.ledgerRevision) · "
+                            + "分析日 \(report.snapshot.referenceDate.formatted(date: .abbreviated, time: .shortened))"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                }
+                Spacer()
             }
         }
-        .padding(18)
-        .analysisSurface()
     }
 
     private func profitLossSection(

@@ -6,11 +6,24 @@ func initialSectionIsDashboard() {
     #expect(AppSection.initial == .dashboard)
 }
 
-@Test("Every primary section has a stable title and symbol")
-func sectionsHavePresentationMetadata() {
+@Test("Every internal route has stable presentation metadata")
+func internalRoutesHavePresentationMetadata() {
     #expect(AppSection.allCases.count == 9)
     #expect(AppSection.allCases.allSatisfy { !$0.title.isEmpty })
     #expect(AppSection.allCases.allSatisfy { !$0.systemImage.isEmpty })
+}
+
+@Test("Sidebar exposes five decision-oriented workspaces")
+func primaryWorkspacesAreCanonical() {
+    #expect(PrimaryWorkspace.allCases == [
+        .decisionBrief, .wealth, .analysis, .planning, .records,
+    ])
+    #expect(PrimaryWorkspace.allCases.map(\.title) == [
+        "决策简报", "财富", "分析", "计划", "记录",
+    ])
+    #expect(PrimaryWorkspace.allCases.map(\.defaultSection) == [
+        .dashboard, .assets, .analysis, .plans, .reports,
+    ])
 }
 
 @Test("Search is exposed only where the query changes visible content")
@@ -27,26 +40,16 @@ func searchScopeIsExplicit() {
     )
 }
 
-@Test("Sidebar exposes only implemented workspaces")
-func sidebarExcludesPlaceholderDestinations() {
-    #expect(AppSection.sidebarSections == [
-        .dashboard, .assets, .analysis, .intelligence, .plans, .reports,
-        .reminders, .dataQuality,
-    ])
-    #expect(!AppSection.sidebarSections.contains(.settings))
-}
-
-@Test("Sidebar groups workspaces by user task")
-func sidebarGroupsAreCanonical() {
-    #expect(AppSection.sidebarGroups.map(\.title) == ["核心", "决策", "维护"])
-    #expect(AppSection.sidebarGroups.map(\.sections) == [
-        [.dashboard, .assets, .analysis],
-        [.intelligence, .plans, .reports],
-        [.reminders, .dataQuality],
-    ])
-    #expect(AppSection.sidebarGroups.flatMap(\.sections) == AppSection.sidebarSections)
-    #expect(Set(AppSection.sidebarSections).count == 8)
-    #expect(!AppSection.sidebarSections.contains(.settings))
+@Test("Internal routes map back to one stable sidebar workspace")
+func internalRoutesMapToPrimaryWorkspaces() {
+    #expect(AppSection.dashboard.primaryWorkspace == .decisionBrief)
+    #expect(AppSection.assets.primaryWorkspace == .wealth)
+    #expect(AppSection.analysis.primaryWorkspace == .analysis)
+    #expect(AppSection.plans.primaryWorkspace == .planning)
+    #expect(AppSection.reports.primaryWorkspace == .records)
+    #expect(AppSection.intelligence.primaryWorkspace == .records)
+    #expect(AppSection.reminders.primaryWorkspace == .records)
+    #expect(AppSection.dataQuality.primaryWorkspace == .records)
 }
 
 @Test("Workspace names and search prompts use canonical language")

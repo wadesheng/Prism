@@ -22,12 +22,12 @@ struct PrismApp: App {
                 reminderPreferences: reminderPreferences,
                 reminderNotificationController: reminderNotificationController
             )
-                .frame(minWidth: 980, minHeight: 640)
+                .frame(minWidth: 1_080, minHeight: 700)
                 .task {
                     appDelegate.shutdownHandler = { await context.shutdown() }
                 }
         }
-        .defaultSize(width: 1180, height: 760)
+        .defaultSize(width: 1_360, height: 860)
         .commands {
             PrismCommands()
         }

@@ -9,6 +9,16 @@ struct DataQualityView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            PrismPageHeader(
+                "数据完整性",
+                subtitle: "检查估值、汇率、时效性与行情授权，定位会影响判断的证据缺口"
+            )
+            .padding(.horizontal, PrismTheme.pagePadding)
+            .padding(.top, 24)
+            .padding(.bottom, 18)
+
+            PrismDivider()
+
             if let marketData {
                 HStack(spacing: 10) {
                     Image(systemName: marketData.overallStatus.systemImage)
@@ -23,7 +33,7 @@ struct DataQualityView: View {
                     Spacer()
                 }
                 .padding(12)
-                .background(.regularMaterial)
+                .padding(.horizontal, 16)
             }
             Group {
             if let errorText {
@@ -54,7 +64,7 @@ struct DataQualityView: View {
             } else { ProgressView("正在检查账本…") }
             }
         }
-        .navigationTitle("数据质量")
+        .navigationTitle("数据完整性")
         .task(id: EvaluationID(revision: snapshot.revision, referenceDate: referenceDate)) { evaluate() }
     }
 

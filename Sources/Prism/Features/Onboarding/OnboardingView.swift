@@ -36,27 +36,32 @@ struct OnboardingView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ZStack {
-                LinearGradient(
-                    colors: [Color.accentColor.opacity(0.18), Color.indigo.opacity(0.08)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                HStack {
-                    Image(systemName: pageSymbol)
-                        .font(.system(size: 34, weight: .semibold))
-                        .foregroundStyle(.tint)
-                        .frame(width: 58, height: 58)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(pageTitle).font(.title.weight(.semibold))
-                        Text(pageSubtitle).foregroundStyle(.secondary)
-                    }
-                    Spacer()
+            HStack(spacing: 18) {
+                Image(systemName: pageSymbol)
+                    .font(.system(size: 27, weight: .semibold))
+                    .foregroundStyle(PrismTheme.accent)
+                    .frame(width: 54, height: 54)
+                    .glassEffect(
+                        .regular,
+                        in: .rect(cornerRadius: 16)
+                    )
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(pageTitle)
+                        .font(.largeTitle.weight(.semibold))
+                        .tracking(-0.5)
+                    Text(pageSubtitle)
+                        .foregroundStyle(.secondary)
                 }
-                .padding(28)
+                Spacer()
+                Text("\(page + 1) / \(pageCount)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
             }
-            .frame(height: 120)
+            .padding(.horizontal, 30)
+            .padding(.vertical, 24)
+            .background(.background)
+
+            Divider()
 
             Group {
                 switch page {
@@ -213,7 +218,14 @@ struct OnboardingView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, minHeight: 165, alignment: .topLeading)
-        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
+            .background(
+                Color(nsColor: .controlBackgroundColor).opacity(0.45),
+                in: RoundedRectangle(cornerRadius: 12)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(.quaternary, lineWidth: 1)
+            }
     }
 
     private func scoreSlider(
