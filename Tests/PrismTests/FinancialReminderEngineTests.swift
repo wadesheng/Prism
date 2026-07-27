@@ -79,8 +79,11 @@ struct FinancialReminderEngineTests {
             timeZone: utc
         )
 
-        #expect(reminders.map(\.kind) == [.insuranceRenewal, .assetMaturity])
-        #expect(reminders.map(\.entityID) == [insurance.id, dueSoon.id])
+        let attentionReminders = reminders.filter {
+            $0.kind == .insuranceRenewal || $0.kind == .assetMaturity
+        }
+        #expect(attentionReminders.map(\.kind) == [.insuranceRenewal, .assetMaturity])
+        #expect(attentionReminders.map(\.entityID) == [insurance.id, dueSoon.id])
         #expect(reminders.map(\.id).count == Set(reminders.map(\.id)).count)
     }
 

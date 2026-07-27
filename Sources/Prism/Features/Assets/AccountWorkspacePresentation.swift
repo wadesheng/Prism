@@ -14,6 +14,9 @@ struct AccountWorkspacePresentation: Sendable {
     let matchingInstitutions: [Institution]
     let totalsByAccountID: [UUID: AccountTotal]
     let cashPositionsByAccountID: [UUID: AccountCashPosition]
+    let reconciliationRecordsByAccountID: [UUID: [ReconciliationRecord]]
+    let securitiesReconciliationRecordsByAccountID:
+        [UUID: [SecuritiesReconciliationRecord]]
 
     static func unassignedAssetSummary(count: Int) -> String {
         "未归属资产 \(count) 项"
@@ -90,7 +93,30 @@ struct AccountWorkspacePresenter: Sendable {
             totalsByAccountID: totalsByAccountID,
             cashPositionsByAccountID: Dictionary(
                 uniqueKeysWithValues: cashPositions.map { ($0.accountID, $0) }
-            )
+            ),
+            reconciliationRecordsByAccountID: Dictionary(
+                grouping: snapshot.reconciliationHistory.records,
+                by: \.accountID
+            ).mapValues {
+                $0.sorted {
+                    if $0.createdAt != $1.createdAt {
+                        return $0.createdAt > $1.createdAt
+                    }
+                    return $0.id.uuidString < $1.id.uuidString
+                }
+            },
+            securitiesReconciliationRecordsByAccountID: Dictionary(
+                grouping:
+                    snapshot.securitiesReconciliationHistory.records,
+                by: \.accountID
+            ).mapValues {
+                $0.sorted {
+                    if $0.createdAt != $1.createdAt {
+                        return $0.createdAt > $1.createdAt
+                    }
+                    return $0.id.uuidString < $1.id.uuidString
+                }
+            }
         )
     }
 

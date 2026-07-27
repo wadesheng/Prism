@@ -155,6 +155,9 @@ struct AccountsWorkspaceView: View {
     @State private var showsArchivedHistory = false
     @State private var showsAccountInsights = false
     @State private var transferDraft: TransferEditorDraft?
+    @State private var reconciliationAccount: Account?
+    @State private var csvReconciliationAccount: Account?
+    @State private var securitiesReconciliationAccount: Account?
     @State private var showsTransferHistory = false
     private let formatter = MoneyFormatter()
 
@@ -223,6 +226,25 @@ struct AccountsWorkspaceView: View {
         }
         .sheet(isPresented: $showsTransferHistory) {
             TransferHistoryView(store: store)
+        }
+        .sheet(item: $reconciliationAccount) { account in
+            ManualCashReconciliationView(
+                store: store,
+                snapshot: snapshot,
+                account: account
+            )
+        }
+        .sheet(item: $csvReconciliationAccount) { account in
+            CashReconciliationCSVView(
+                store: store,
+                account: account
+            )
+        }
+        .sheet(item: $securitiesReconciliationAccount) { account in
+            SecuritiesReconciliationCSVView(
+                store: store,
+                account: account
+            )
         }
         .sheet(isPresented: $showsArchivedHistory) {
             AccountArchivedHistoryView(
@@ -432,6 +454,19 @@ struct AccountsWorkspaceView: View {
                         LabeledContent("可用性", value: account.accessibility.displayName)
                         LabeledContent("账户主币种", value: account.baseCurrency.isoCode)
                     }
+                    Section("复核频率") {
+                        Picker(
+                            "频率",
+                            selection: reviewCadenceBinding(for: account)
+                        ) {
+                            ForEach(ReviewCadence.allCases, id: \.self) {
+                                Text($0.displayName).tag($0)
+                            }
+                        }
+                        Text("只决定本地到期提醒；不会补造历史复核，也不会自动同步或写入服务商。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     Section("派生价值") {
                         if let total = presentation.totalsByAccountID[account.id] {
                             LabeledContent(
@@ -476,6 +511,110 @@ struct AccountsWorkspaceView: View {
                         LabeledContent("历史记录", value: "\(transferCount) 条")
                         Button("查看转账历史…") { showsTransferHistory = true }
                     }
+                    Section("对账") {
+                        if account.type == .securities {
+                            Button("导入证券持仓快照 CSV…") {
+                                securitiesReconciliationAccount = account
+                            }
+                        }
+                        if account.type.supportsManualCashReconciliation {
+                            if account.type != .securities {
+                                Button("手工现金对账…") {
+                                    reconciliationAccount = account
+                                }
+                                Button("导入现金快照 CSV…") {
+                                    csvReconciliationAccount = account
+                                }
+                            }
+                        } else {
+                            Text("该账户类型不使用手工现金对账")
+                                .foregroundStyle(.secondary)
+                        }
+                        let records = presentation.reconciliationRecordsByAccountID[
+                            account.id,
+                            default: []
+                        ]
+                        if records.isEmpty {
+                            Text("尚无已确认对账记录")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(records) { record in
+                                let status = snapshot
+                                    .reconciliationWorkflowHistory
+                                    .status(for: record.id)
+                                    ?? record.status
+                                VStack(alignment: .leading, spacing: 3) {
+                                    LabeledContent(
+                                        reconciliationDate(record.snapshot.asOf),
+                                        value: formatter.string(
+                                            from: record.snapshot.balance
+                                        )
+                                    )
+                                    Text(
+                                        "\(status.displayName) · 来源 revision \(record.sourceLedgerRevision) → 结果 revision \(record.resultLedgerRevision)"
+                                    )
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    if status == .partial
+                                        || status == .reconciled {
+                                        Button("安全撤销此对账") {
+                                            Task {
+                                                _ = await store
+                                                    .undoReconciliation(
+                                                        recordID:
+                                                            record.id
+                                                    )
+                                            }
+                                        }
+                                        .buttonStyle(.link)
+                                    }
+                                }
+                            }
+                        }
+                        let securitiesRecords = presentation
+                            .securitiesReconciliationRecordsByAccountID[
+                                account.id,
+                                default: []
+                            ]
+                        ForEach(securitiesRecords) { record in
+                            let status = snapshot
+                                .reconciliationWorkflowHistory
+                                .status(for: record.id)
+                                ?? record.status
+                            VStack(alignment: .leading, spacing: 3) {
+                                LabeledContent(
+                                    "证券持仓 · \(status.displayName)",
+                                    value:
+                                        "\(record.decisions.count) 行"
+                                )
+                                Text(
+                                    "未解决 \(record.unresolvedRowCount) · "
+                                        + "错误 \(record.invalidRowCount) · "
+                                        + "revision \(record.sourceLedgerRevision) → \(record.resultLedgerRevision)"
+                                )
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                if status == .partial {
+                                    Text("仍有未解决项目；完成处理后创建更正对账。")
+                                        .font(.caption)
+                                        .foregroundStyle(.orange)
+                                }
+                                if status == .partial
+                                    || status == .reconciled {
+                                    Button("安全撤销此对账") {
+                                        Task {
+                                            _ = await store
+                                                .undoReconciliation(
+                                                    recordID:
+                                                        record.id
+                                                )
+                                        }
+                                    }
+                                    .buttonStyle(.link)
+                                }
+                            }
+                        }
+                    }
                 }
                 .formStyle(.grouped)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -509,6 +648,23 @@ struct AccountsWorkspaceView: View {
                 description: Text("账户属性、派生价值和管理操作会显示在这里。")
             )
         }
+    }
+
+    private func reviewCadenceBinding(
+        for account: Account
+    ) -> Binding<ReviewCadence> {
+        Binding(
+            get: { snapshot.reviewCadence(for: account) },
+            set: { cadence in
+                Task {
+                    await store.setReviewCadence(
+                        cadence,
+                        subjectKind: .account,
+                        subjectID: account.id
+                    )
+                }
+            }
+        )
     }
 
     @ViewBuilder private func cashTargetFacts(for account: Account) -> some View {
@@ -617,6 +773,10 @@ struct AccountsWorkspaceView: View {
     private func institutionName(for account: Account) -> String {
         guard let institutionID = account.institutionID else { return "未关联机构" }
         return snapshot.institutions.first { $0.id == institutionID }?.name ?? "未知机构"
+    }
+
+    private func reconciliationDate(_ date: FinancialDate) -> String {
+        String(format: "%04d-%02d-%02d", date.year, date.month, date.day)
     }
 
     @ViewBuilder private func accountTotalLabel(_ account: Account) -> some View {

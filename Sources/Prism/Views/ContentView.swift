@@ -154,6 +154,20 @@ struct ContentView: View {
                             },
                             onOpenDataQuality: {
                                 workspaceSession.selectSection(.dataQuality)
+                            },
+                            onOpenCashSafety: {
+                                workspaceSession.selectSection(
+                                    .analysis
+                                )
+                            },
+                            onOpenLongTerm: { id in
+                                workspaceSession.drillDown(
+                                    to:
+                                        .longTermScenario(id)
+                                )
+                            },
+                            onOpenReviewTarget: { target in
+                                workspaceSession.drillDown(to: target)
                             }
                         )
                     case .assets:

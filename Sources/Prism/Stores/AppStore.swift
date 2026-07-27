@@ -31,6 +31,18 @@ public enum AppStoreError: Error, Equatable, Sendable {
     case transferLimitReached
     case duplicateLiability(UUID)
     case missingLiability(UUID)
+    case inactiveLiability(UUID)
+    case liabilityObservationCurrencyMismatch(
+        expected: Currency,
+        actual: Currency
+    )
+    case liabilityObservationDateConflict(
+        liabilityID: UUID,
+        asOf: FinancialDate
+    )
+    case futureLiabilityObservationDate
+    case staleLiabilityReconciliationPreview
+    case duplicateLiabilityReconciliationRecord(UUID)
     case invalidPortfolio
     case invalidSnapshot
     case valuationAssetMismatch
@@ -59,6 +71,45 @@ public enum AppStoreError: Error, Equatable, Sendable {
     case invalidImportProposal
     case invalidPeriodicReport
     case invalidActionPlan
+    case invalidReconciliation
+    case ambiguousCashAssets(accountID: UUID, currency: Currency)
+    case cashAssetNameRequired
+    case unsupportedCashReconciliationAccountType(AccountType)
+    case futureReconciliationDate
+    case staleReconciliationPreview(expected: Int, actual: Int)
+    case duplicateReconciliationRecord(UUID)
+    case missingReconciliationMappingTemplate(UUID)
+    case reconciliationMappingTemplateInUse(UUID)
+    case missingReconciliationMappingTemplateVersion(UUID)
+    case duplicateReconciliationSnapshot(String)
+    case staleSecuritiesReconciliationPreview(
+        expected: Int,
+        actual: Int
+    )
+    case invalidSecuritiesReconciliationAccount(UUID)
+    case duplicateSecuritiesReconciliationRecord(UUID)
+    case duplicateSecuritiesReconciliationFile(String)
+    case invalidSecuritiesReconciliationProposal
+    case staleReconciliationDraft(expected: Int, actual: Int)
+    case invalidReconciliationDraft
+    case missingReconciliationWorkflowRecord(UUID)
+    case invalidReconciliationCorrection(UUID)
+    case reconciliationUndoHasDependencies(UUID)
+    case reconciliationUndoFactsChanged(UUID)
+    case missingMonthEndBaseline(UUID)
+    case missingExpectedCashEvent(UUID)
+    case expectedCashEventNotFuture
+    case expectedCashEventTooFar
+    case invalidExpectedCashEvent
+    case missingExpectedCashOccurrence(UUID)
+    case invalidExpectedCashOccurrence
+    case invalidCashSafetyForecast
+    case missingLongTermScenario(UUID)
+    case invalidLongTermWealth
+    case invalidReviewCadenceSubject(
+        ReviewSubjectKind,
+        UUID
+    )
     case staleActionPlanProposal
     case missingActionPlan(UUID)
     case missingActionPlanTask(UUID)
@@ -165,21 +216,571 @@ public final class AppStore {
                     && $0.reportingCurrency == current.reportingCurrency
                     && $0.generatedAt < generatedAt
             }
+            let monthEndBaseline = kind == .monthly
+                ? current.monthEndBaselineHistory.baselines
+                    .reversed().first {
+                        $0.reportingCurrency
+                            == current.reportingCurrency
+                            && $0.createdAt <= generatedAt
+                            && !current.monthEndBaselineHistory
+                                .isSuperseded($0.id)
+                    }
+                : nil
             let report = try PeriodicReportGenerator(timeZone: timeZone).generate(
                 kind: kind,
                 ledger: current,
                 generatedAt: generatedAt,
-                baseline: baseline
+                baseline: baseline,
+                monthEndBaseline: monthEndBaseline
             )
             if let latest,
                latest.period == report.period,
                latest.snapshot == report.snapshot,
+               latest.cashSafetyFact
+                    == report.cashSafetyFact,
+               latest.longTermFact
+                    == report.longTermFact,
+               latest.monthEndBaselineID
+                    == report.monthEndBaselineID,
                latest.intrinsicDataGaps == report.intrinsicDataGaps {
                 return current
             }
             return try self.replacingSnapshot(
                 in: current,
                 reportHistory: current.reportHistory.appending(report)
+            )
+        }
+    }
+
+    @discardableResult
+    public func freezeMonthEndBaseline(
+        cutoff: FinancialDate,
+        reportingCurrency: Currency,
+        correcting baselineID: UUID? = nil,
+        at createdAt: Date = Date()
+    ) async -> Bool {
+        await mutate { current in
+            let original: MonthEndFinancialBaseline?
+            if let baselineID {
+                guard let found = current
+                    .monthEndBaselineHistory.baselines.first(
+                        where: { $0.id == baselineID }
+                    ),
+                    !current.monthEndBaselineHistory
+                        .isSuperseded(baselineID) else {
+                    throw AppStoreError
+                        .missingMonthEndBaseline(baselineID)
+                }
+                original = found
+            } else {
+                original = nil
+            }
+            let baseline = try MonthEndBaselineBuilder()
+                .build(
+                    ledger: current,
+                    cutoff: cutoff,
+                    reportingCurrency: reportingCurrency,
+                    createdAt: createdAt,
+                    correcting: original
+                )
+            return try self.replacingSnapshot(
+                in: current,
+                monthEndBaselineHistory:
+                    current.monthEndBaselineHistory
+                        .appending(baseline)
+            )
+        }
+    }
+
+    @discardableResult
+    public func addExpectedCashEvent(
+        name: String,
+        direction: ExpectedCashEventDirection,
+        amount: ExpectedCashAmountRange,
+        occurrenceDate: FinancialDate,
+        necessity: ExpectedCashEventNecessity,
+        recurrence:
+            ExpectedCashRecurrenceRule? = nil,
+        accountID: UUID? = nil,
+        at createdAt: Date = Date()
+    ) async -> Bool {
+        await saveExpectedCashEvent(
+            eventID: nil,
+            name: name,
+            direction: direction,
+            amount: amount,
+            occurrenceDate: occurrenceDate,
+            necessity: necessity,
+            recurrence: recurrence,
+            accountID: accountID,
+            at: createdAt
+        )
+    }
+
+    @discardableResult
+    public func updateExpectedCashEvent(
+        eventID: UUID,
+        name: String,
+        direction: ExpectedCashEventDirection,
+        amount: ExpectedCashAmountRange,
+        occurrenceDate: FinancialDate,
+        necessity: ExpectedCashEventNecessity,
+        recurrence:
+            ExpectedCashRecurrenceRule? = nil,
+        accountID: UUID? = nil,
+        at createdAt: Date = Date()
+    ) async -> Bool {
+        await saveExpectedCashEvent(
+            eventID: eventID,
+            name: name,
+            direction: direction,
+            amount: amount,
+            occurrenceDate: occurrenceDate,
+            necessity: necessity,
+            recurrence: recurrence,
+            accountID: accountID,
+            at: createdAt
+        )
+    }
+
+    @discardableResult
+    public func generateCashSafetyForecast(
+        analysisDate: FinancialDate,
+        reportingCurrency: Currency,
+        at createdAt: Date = Date()
+    ) async -> Bool {
+        await mutate { current in
+            let refreshed =
+                try current.expectedCashOccurrenceHistory
+                    .refreshing(
+                        eventHistory:
+                            current.expectedCashEventHistory,
+                        analysisDate: analysisDate,
+                        horizonDays:
+                            CashSafetyForecast.horizonDays,
+                        createdAt: createdAt
+                    )
+            let forecast = try CashSafetyForecastEngine()
+                .forecast(
+                    ledger: current,
+                    analysisDate: analysisDate,
+                    reportingCurrency: reportingCurrency,
+                    createdAt: createdAt,
+                    occurrenceHistory: refreshed
+                )
+            return try self.replacingSnapshot(
+                in: current,
+                expectedCashOccurrenceHistory:
+                    refreshed,
+                cashSafetyForecastHistory:
+                    current.cashSafetyForecastHistory
+                        .appending(forecast)
+            )
+        }
+    }
+
+    private func saveExpectedCashEvent(
+        eventID: UUID?,
+        name: String,
+        direction: ExpectedCashEventDirection,
+        amount: ExpectedCashAmountRange,
+        occurrenceDate: FinancialDate,
+        necessity: ExpectedCashEventNecessity,
+        recurrence: ExpectedCashRecurrenceRule?,
+        accountID: UUID?,
+        at createdAt: Date
+    ) async -> Bool {
+        await mutate { current in
+            guard let createdDate =
+                    try? self.liabilityObservationDate(
+                        at: createdAt
+                    ),
+                  occurrenceDate.isAfter(createdDate) else {
+                throw AppStoreError
+                    .expectedCashEventNotFuture
+            }
+            let latestAllowed =
+                self.cashPlanningDate(
+                    addingDays: 1_830,
+                    to: createdDate
+                )
+            guard let latestAllowed,
+                  !occurrenceDate.isAfter(
+                      latestAllowed
+                  ) else {
+                throw AppStoreError
+                    .expectedCashEventTooFar
+            }
+            let stableEventID: UUID
+            let version: Int
+            if let eventID {
+                guard let previous = current
+                    .expectedCashEventHistory.latest.first(
+                        where: {
+                            $0.eventID == eventID
+                        }
+                    ) else {
+                    throw AppStoreError
+                        .missingExpectedCashEvent(eventID)
+                }
+                guard previous.occurrenceDate.isAfter(
+                    createdDate
+                ) else {
+                    throw AppStoreError
+                        .expectedCashEventNotFuture
+                }
+                stableEventID = eventID
+                version = current
+                    .expectedCashEventHistory.nextVersion(
+                        eventID: eventID
+                    )
+            } else {
+                stableEventID = UUID()
+                version = 1
+            }
+            if let accountID {
+                guard let account = current.accounts.first(
+                    where: { $0.id == accountID }
+                ) else {
+                    throw AppStoreError
+                        .missingAccount(accountID)
+                }
+                guard !account.isArchived else {
+                    throw AppStoreError
+                        .inactiveAccount(accountID)
+                }
+            }
+            let value = try ExpectedCashEventVersion(
+                eventID: stableEventID,
+                version: version,
+                name: name,
+                direction: direction,
+                amount: amount,
+                occurrenceDate: occurrenceDate,
+                necessity: necessity,
+                recurrence: recurrence,
+                accountID: accountID,
+                createdAt: createdAt
+            )
+            let eventHistory = try current
+                .expectedCashEventHistory.appending(value)
+            let occurrenceHistory = try current
+                .expectedCashOccurrenceHistory
+                .refreshing(
+                    eventHistory: eventHistory,
+                    analysisDate: createdDate,
+                    horizonDays:
+                        CashSafetyForecast.horizonDays,
+                    createdAt: createdAt
+                )
+            return try self.replacingSnapshot(
+                in: current,
+                expectedCashEventHistory:
+                    eventHistory,
+                expectedCashOccurrenceHistory:
+                    occurrenceHistory
+            )
+        }
+    }
+
+    @discardableResult
+    public func resolveExpectedCashOccurrence(
+        occurrenceID: UUID,
+        as status: ExpectedCashOccurrenceStatus,
+        rescheduledTo newDate: FinancialDate? = nil,
+        at occurredAt: Date = Date()
+    ) async -> Bool {
+        await mutate { current in
+            guard current.expectedCashOccurrenceHistory
+                .occurrences.contains(where: {
+                    $0.id == occurrenceID
+                }) else {
+                throw AppStoreError
+                    .missingExpectedCashOccurrence(
+                        occurrenceID
+                    )
+            }
+            let resolved = try current
+                .expectedCashOccurrenceHistory.resolving(
+                    occurrenceID: occurrenceID,
+                    as: status,
+                    rescheduledTo: newDate,
+                    eventHistory:
+                        current.expectedCashEventHistory,
+                    at: occurredAt
+                )
+            let today =
+                try self.liabilityObservationDate(
+                    at: occurredAt
+                )
+            let refreshed = try resolved.refreshing(
+                eventHistory:
+                    current.expectedCashEventHistory,
+                analysisDate: today,
+                horizonDays:
+                    CashSafetyForecast.horizonDays,
+                createdAt: occurredAt
+            )
+            return try self.replacingSnapshot(
+                in: current,
+                expectedCashOccurrenceHistory:
+                    refreshed
+            )
+        }
+    }
+
+    @discardableResult
+    public func freezeLongTermScenario(
+        name: String,
+        kind: LongTermScenarioKind,
+        baselineID: UUID,
+        assumptions: LongTermScenarioAssumptions,
+        parentVersionID: UUID? = nil,
+        changedFields:
+            [LongTermScenarioChangeField] = [],
+        at createdAt: Date = Date()
+    ) async -> Bool {
+        await mutate { current in
+            guard let baseline = current
+                .monthEndBaselineHistory.baselines.first(
+                    where: { $0.id == baselineID }
+                ) else {
+                throw AppStoreError
+                    .missingMonthEndBaseline(baselineID)
+            }
+            let familyID: UUID
+            let version: Int
+            if let parentVersionID {
+                guard let parent = current
+                    .longTermWealthHistory.scenarios.first(
+                        where: {
+                            $0.id == parentVersionID
+                        }
+                    ) else {
+                    throw AppStoreError
+                        .missingLongTermScenario(
+                            parentVersionID
+                        )
+                }
+                familyID = parent.familyID
+                version = parent.version + 1
+            } else {
+                familyID = UUID()
+                version = 1
+            }
+            let scenario =
+                try LongTermScenarioVersion(
+                    familyID: familyID,
+                    version: version,
+                    parentVersionID:
+                        parentVersionID,
+                    name: name,
+                    kind: kind,
+                    baseline: baseline,
+                    sourceLedgerRevision:
+                        current.revision,
+                    assumptions: assumptions,
+                    changedFields: changedFields,
+                    createdAt: createdAt
+                )
+            return try self.replacingSnapshot(
+                in: current,
+                longTermWealthHistory:
+                    current.longTermWealthHistory
+                        .appending(scenario: scenario)
+            )
+        }
+    }
+
+    @discardableResult
+    public func generateLongTermProjection(
+        scenarioVersionID: UUID,
+        baselineID: UUID? = nil,
+        at generatedAt: Date = Date()
+    ) async -> Bool {
+        await mutate { current in
+            guard let scenario = current
+                .longTermWealthHistory.scenarios.first(
+                    where: {
+                        $0.id == scenarioVersionID
+                    }
+                ) else {
+                throw AppStoreError
+                    .missingLongTermScenario(
+                        scenarioVersionID
+                    )
+            }
+            let resolvedBaselineID =
+                baselineID ?? scenario.baselineID
+            guard let baseline = current
+                .monthEndBaselineHistory.baselines.first(
+                    where: {
+                        $0.id == resolvedBaselineID
+                    }
+                ) else {
+                throw AppStoreError
+                    .missingMonthEndBaseline(
+                        resolvedBaselineID
+                    )
+            }
+            let projection =
+                try LongTermProjectionEngine().project(
+                    scenario: scenario,
+                    baseline: baseline,
+                    sourceLedgerRevision:
+                        current.revision,
+                    generatedAt: generatedAt
+                )
+            return try self.replacingSnapshot(
+                in: current,
+                longTermWealthHistory:
+                    current.longTermWealthHistory
+                        .appending(
+                            projection: projection
+                        )
+            )
+        }
+    }
+
+    @discardableResult
+    public func archiveLongTermScenarioFamily(
+        _ familyID: UUID
+    ) async -> Bool {
+        await mutate { current in
+            try self.replacingSnapshot(
+                in: current,
+                longTermWealthHistory:
+                    current.longTermWealthHistory
+                        .archiving(
+                            familyID: familyID
+                        )
+            )
+        }
+    }
+
+    @discardableResult
+    public func selectPrimaryLongTermScenario(
+        _ scenarioVersionID: UUID
+    ) async -> Bool {
+        await mutate { current in
+            try self.replacingSnapshot(
+                in: current,
+                longTermWealthHistory:
+                    current.longTermWealthHistory
+                        .selectingPrimary(
+                            scenarioVersionID:
+                                scenarioVersionID
+                        )
+            )
+        }
+    }
+
+    @discardableResult
+    public func solveLongTermFundingCoverage(
+        scenarioVersionID: UUID,
+        baselineID: UUID? = nil,
+        maximumMonthlyContribution: Money,
+        tolerance: Money,
+        at generatedAt: Date = Date()
+    ) async -> Bool {
+        await mutate { current in
+            guard let scenario = current
+                .longTermWealthHistory.scenarios.first(
+                    where: { $0.id == scenarioVersionID }
+                ) else {
+                throw AppStoreError.missingLongTermScenario(
+                    scenarioVersionID
+                )
+            }
+            guard !current.longTermWealthHistory
+                .archivedFamilyIDs.contains(
+                    scenario.familyID
+                ) else {
+                throw AppStoreError.invalidLongTermWealth
+            }
+            let resolvedBaselineID =
+                baselineID ?? scenario.baselineID
+            guard let baseline = current
+                .monthEndBaselineHistory.baselines.first(
+                    where: {
+                        $0.id == resolvedBaselineID
+                    }
+                ) else {
+                throw AppStoreError.missingMonthEndBaseline(
+                    resolvedBaselineID
+                )
+            }
+            let solved =
+                try LongTermFundingCoverageSolver()
+                    .solve(
+                        scenario: scenario,
+                        baseline: baseline,
+                        sourceLedgerRevision:
+                            current.revision,
+                        generatedAt: generatedAt,
+                        maximumMonthlyContribution:
+                            maximumMonthlyContribution,
+                        tolerance: tolerance
+                    )
+            return try self.replacingSnapshot(
+                in: current,
+                longTermWealthHistory:
+                    current.longTermWealthHistory
+                        .appending(
+                            projection:
+                                solved.projection,
+                            coverage: solved.coverage
+                        )
+            )
+        }
+    }
+
+    @discardableResult
+    public func deleteLongTermProjection(
+        _ projectionID: UUID
+    ) async -> Bool {
+        await mutate { current in
+            let references = Set(
+                current.reportHistory.reports
+                    .compactMap {
+                        $0.longTermFact?
+                            .projectionID
+                    }
+            )
+            return try self.replacingSnapshot(
+                in: current,
+                longTermWealthHistory:
+                    current.longTermWealthHistory
+                        .deletingProjection(
+                            id: projectionID,
+                            referencedProjectionIDs:
+                                references
+                        )
+            )
+        }
+    }
+
+    @discardableResult
+    public func deleteLongTermScenario(
+        _ scenarioVersionID: UUID
+    ) async -> Bool {
+        await mutate { current in
+            let references = Set(
+                current.reportHistory.reports
+                    .compactMap {
+                        $0.longTermFact?
+                            .scenarioVersionID
+                    }
+            )
+            return try self.replacingSnapshot(
+                in: current,
+                longTermWealthHistory:
+                    current.longTermWealthHistory
+                        .deletingScenario(
+                            id: scenarioVersionID,
+                            referencedScenarioIDs:
+                                references
+                        )
             )
         }
     }
@@ -200,11 +801,42 @@ public final class AppStore {
                 actionPlanHistory: imported.actionPlanHistory.markingRestored(
                     at: restoredRevision
                 ),
+                reconciliationHistory: imported.reconciliationHistory,
+                reconciliationMappingTemplateHistory:
+                    imported.reconciliationMappingTemplateHistory,
+                liabilityBalanceHistory: imported.liabilityBalanceHistory,
+                securitiesReconciliationHistory:
+                    imported.securitiesReconciliationHistory,
+                reviewCadenceHistory: imported.reviewCadenceHistory,
+                positionReconciliationAdjustmentHistory:
+                    imported.positionReconciliationAdjustmentHistory,
+                reconciliationWorkflowHistory:
+                    imported.reconciliationWorkflowHistory,
+                monthEndBaselineHistory:
+                    imported.monthEndBaselineHistory,
+                expectedCashEventHistory:
+                    imported.expectedCashEventHistory,
+                expectedCashOccurrenceHistory:
+                    imported.expectedCashOccurrenceHistory,
+                cashSafetyForecastHistory:
+                    imported.cashSafetyForecastHistory,
+                longTermWealthHistory:
+                    imported.longTermWealthHistory,
                 institutions: imported.institutions,
                 accounts: imported.accounts,
                 transfers: imported.transfers,
                 referencedInstitutionIDs: imported.referencedInstitutionIDs,
-                referencedAccountIDs: imported.referencedAccountIDs
+                referencedAccountIDs: imported.referencedAccountIDs,
+                restoredHistorySourceRevisionCeiling: max(
+                    imported.revision,
+                    imported.restoredHistorySourceRevisionCeiling
+                        ?? imported.revision
+                ),
+                restoredHistorySourceUpdatedAt: max(
+                    imported.updatedAt,
+                    imported.restoredHistorySourceUpdatedAt
+                        ?? imported.updatedAt
+                )
             )
         }
     }
@@ -568,9 +1200,582 @@ public final class AppStore {
             }
             return try self.replacingSnapshot(
                 in: current,
+                reviewCadenceHistory:
+                    current.reviewCadenceHistory.removing(
+                        subjectKind: .account,
+                        subjectID: id
+                    ),
                 accounts: current.accounts.filter { $0.id != id }
             )
         }
+    }
+
+    @discardableResult
+    public func setReviewCadence(
+        _ cadence: ReviewCadence,
+        subjectKind: ReviewSubjectKind,
+        subjectID: UUID
+    ) async -> Bool {
+        await mutate { current in
+            let isValidSubject: Bool
+            switch subjectKind {
+            case .account:
+                isValidSubject = current.accounts.contains {
+                    $0.id == subjectID && !$0.isArchived
+                }
+            case .liability:
+                isValidSubject = current.portfolio.activeLiabilities
+                    .contains { $0.id == subjectID }
+            case .unassignedAsset:
+                isValidSubject = current.portfolio.activeAssets
+                    .contains {
+                        $0.id == subjectID && $0.accountID == nil
+                    }
+            }
+            guard isValidSubject else {
+                throw AppStoreError.invalidReviewCadenceSubject(
+                    subjectKind,
+                    subjectID
+                )
+            }
+            let latest = current.reviewCadenceHistory.latest(
+                subjectKind: subjectKind,
+                subjectID: subjectID
+            )
+            guard latest?.cadence != cadence else {
+                return current
+            }
+            let setting = try ReviewCadenceSetting(
+                subjectID: subjectID,
+                subjectKind: subjectKind,
+                version: (latest?.version ?? 0) + 1,
+                cadence: cadence,
+                configuredAt: self.clock.now()
+            )
+            return try self.replacingSnapshot(
+                in: current,
+                reviewCadenceHistory:
+                    current.reviewCadenceHistory.appending(setting)
+            )
+        }
+    }
+
+    @discardableResult
+    public func saveReconciliationDraft(
+        _ draft: ReconciliationDraft
+    ) async -> Bool {
+        await mutate { current in
+            guard draft.sourceLedgerRevision
+                    == current.revision else {
+                throw AppStoreError.staleReconciliationDraft(
+                    expected: draft.sourceLedgerRevision,
+                    actual: current.revision
+                )
+            }
+            let targetIsValid: Bool
+            switch draft.targetKind {
+            case .cashAccount:
+                targetIsValid = current.accounts.contains {
+                    $0.id == draft.targetID
+                        && !$0.isArchived
+                        && $0.type
+                            .supportsManualCashReconciliation
+                }
+            case .securitiesAccount:
+                targetIsValid = current.accounts.contains {
+                    $0.id == draft.targetID
+                        && !$0.isArchived
+                        && $0.type == .securities
+                }
+            case .liability:
+                targetIsValid = current.portfolio
+                    .activeLiabilities.contains {
+                        $0.id == draft.targetID
+                    }
+            }
+            guard targetIsValid,
+                  draft.updatedAt <= self.clock.now() else {
+                throw AppStoreError.invalidReconciliationDraft
+            }
+            return try self.replacingSnapshot(
+                in: current,
+                reconciliationWorkflowHistory:
+                    current.reconciliationWorkflowHistory
+                        .saving(draft)
+            )
+        }
+    }
+
+    @discardableResult
+    public func undoReconciliation(
+        recordID: UUID
+    ) async -> Bool {
+        await mutate { current in
+            guard let record = current.reconciliationHistory
+                .records.first(where: { $0.id == recordID }) else {
+                if current.securitiesReconciliationHistory.records
+                    .contains(where: { $0.id == recordID }) {
+                    return try self
+                        .undoSecuritiesReconciliation(
+                            recordID: recordID,
+                            in: current
+                        )
+                }
+                if current.liabilityBalanceHistory
+                    .reconciliationRecords.contains(
+                        where: { $0.id == recordID }
+                    ) {
+                    return try self
+                        .undoLiabilityReconciliation(
+                            recordID: recordID,
+                            in: current
+                        )
+                }
+                throw AppStoreError
+                    .missingReconciliationWorkflowRecord(recordID)
+            }
+            let effectiveStatus =
+                current.reconciliationWorkflowHistory.status(
+                    for: recordID
+                ) ?? record.status
+            guard effectiveStatus == .partial
+                    || effectiveStatus == .reconciled else {
+                throw AppStoreError
+                    .reconciliationUndoHasDependencies(recordID)
+            }
+            let hasLaterReconciliation =
+                current.reconciliationHistory.records.contains {
+                    $0.id != record.id
+                        && $0.accountID == record.accountID
+                        && $0.resultLedgerRevision
+                            > record.resultLedgerRevision
+                }
+                || current.securitiesReconciliationHistory.records
+                    .contains {
+                        $0.accountID == record.accountID
+                            && $0.resultLedgerRevision
+                                > record.resultLedgerRevision
+                    }
+            let hasReportDependency =
+                current.reportHistory.reports.contains {
+                    $0.sourceLedgerRevision
+                        >= record.resultLedgerRevision
+                }
+            let hasPlanDependency =
+                current.actionPlanHistory.plans.contains {
+                    $0.sourceLedgerRevision
+                        >= record.resultLedgerRevision
+                }
+            let hasBaselineDependency =
+                current.monthEndBaselineHistory.baselines
+                    .contains {
+                        $0.sourceLedgerRevision
+                            >= record.resultLedgerRevision
+                    }
+            guard !hasLaterReconciliation,
+                  !hasReportDependency,
+                  !hasPlanDependency,
+                  !hasBaselineDependency else {
+                throw AppStoreError
+                    .reconciliationUndoHasDependencies(recordID)
+            }
+            let change = record.confirmedChange
+            guard current.portfolio.valuations.contains(
+                change.valuation
+            ) else {
+                throw AppStoreError
+                    .reconciliationUndoFactsChanged(recordID)
+            }
+            var assets = current.portfolio.assets
+            if change.createsAsset {
+                guard let asset = assets.first(where: {
+                    $0.id == change.asset.id
+                }),
+                asset == change.asset,
+                current.portfolio.valuations.filter({
+                    $0.assetID == asset.id
+                }) == [change.valuation],
+                !current.analysisInputState.transactions.contains(
+                    where: { $0.assetID == asset.id }
+                ) else {
+                    throw AppStoreError
+                        .reconciliationUndoFactsChanged(recordID)
+                }
+                assets.removeAll { $0.id == asset.id }
+            } else {
+                guard assets.contains(change.asset) else {
+                    throw AppStoreError
+                        .reconciliationUndoFactsChanged(recordID)
+                }
+            }
+            let valuations = current.portfolio.valuations.filter {
+                $0.id != change.valuation.id
+            }
+            let portfolio = try Portfolio(
+                assets: assets,
+                liabilities: current.portfolio.liabilities,
+                valuations: valuations
+            )
+            let (resultRevision, overflow) = current.revision
+                .addingReportingOverflow(1)
+            guard !overflow else {
+                throw AppStoreError.revisionOverflow
+            }
+            let workflow = try current
+                .reconciliationWorkflowHistory.markingUndone(
+                    recordID: record.id,
+                    sourceLedgerRevision: current.revision,
+                    resultLedgerRevision: resultRevision,
+                    occurredAt: self.clock.now()
+                )
+            return try self.replacingSnapshot(
+                in: current,
+                portfolio: portfolio,
+                reconciliationWorkflowHistory: workflow
+            )
+        }
+    }
+
+    private func workflowAfterConfirmation(
+        _ confirmation:
+            ReconciliationWorkflowEvent,
+        correcting originalRecordID: UUID?,
+        in current: LedgerSnapshot
+    ) throws -> ReconciliationWorkflowHistory {
+        guard confirmation.correctsRecordID
+                == originalRecordID else {
+            throw AppStoreError.invalidReconciliationCorrection(
+                originalRecordID ?? confirmation.recordID
+            )
+        }
+        var workflow =
+            current.reconciliationWorkflowHistory
+        if let originalRecordID {
+            guard originalRecordID != confirmation.recordID,
+                  let original = workflow.latestEvent(
+                      for: originalRecordID
+                  ),
+                  original.targetKind == confirmation.targetKind,
+                  original.targetID == confirmation.targetID,
+                  original.status == .partial
+                    || original.status == .reconciled else {
+                throw AppStoreError
+                    .invalidReconciliationCorrection(
+                        originalRecordID
+                    )
+            }
+        }
+        workflow = try workflow.appending(
+            confirmation,
+            removingDraftID: confirmation.recordID
+        )
+        if let originalRecordID {
+            workflow = try workflow.markingSuperseded(
+                recordID: originalRecordID,
+                replacementRecordID: confirmation.recordID,
+                sourceLedgerRevision:
+                    confirmation.sourceLedgerRevision,
+                resultLedgerRevision:
+                    confirmation.resultLedgerRevision,
+                occurredAt: confirmation.occurredAt
+            )
+        }
+        return workflow
+    }
+
+    private func undoSecuritiesReconciliation(
+        recordID: UUID,
+        in current: LedgerSnapshot
+    ) throws -> LedgerSnapshot {
+        guard let record = current.securitiesReconciliationHistory
+            .records.first(where: { $0.id == recordID }) else {
+            throw AppStoreError
+                .missingReconciliationWorkflowRecord(recordID)
+        }
+        let effectiveStatus =
+            current.reconciliationWorkflowHistory.status(
+                for: record.id
+            ) ?? record.status
+        guard effectiveStatus == .partial
+                || effectiveStatus == .reconciled else {
+            throw AppStoreError
+                .reconciliationUndoHasDependencies(recordID)
+        }
+        let hasLaterReconciliation =
+            current.securitiesReconciliationHistory.records.contains {
+                $0.id != record.id
+                    && $0.accountID == record.accountID
+                    && $0.resultLedgerRevision
+                        > record.resultLedgerRevision
+            }
+            || current.reconciliationHistory.records.contains {
+                $0.accountID == record.accountID
+                    && $0.resultLedgerRevision
+                        > record.resultLedgerRevision
+            }
+        let hasReportDependency =
+            current.reportHistory.reports.contains {
+                $0.sourceLedgerRevision
+                    >= record.resultLedgerRevision
+            }
+        let hasPlanDependency =
+            current.actionPlanHistory.plans.contains {
+                $0.sourceLedgerRevision
+                    >= record.resultLedgerRevision
+            }
+        let hasBaselineDependency =
+            current.monthEndBaselineHistory.baselines.contains {
+                $0.sourceLedgerRevision
+                    >= record.resultLedgerRevision
+            }
+        guard !hasLaterReconciliation,
+              !hasReportDependency,
+              !hasPlanDependency,
+              !hasBaselineDependency else {
+            throw AppStoreError
+                .reconciliationUndoHasDependencies(recordID)
+        }
+
+        let valuationIDs = Set(
+            record.decisions.compactMap(\.valuationID)
+        )
+        guard !valuationIDs.isEmpty
+                ? Set(record.createdValuationSnapshots.map(\.id))
+                    == valuationIDs
+                : record.createdValuationSnapshots.isEmpty,
+              record.createdValuationSnapshots.allSatisfy({
+                  current.portfolio.valuations.contains($0)
+              }) else {
+            throw AppStoreError
+                .reconciliationUndoFactsChanged(recordID)
+        }
+        let createdAssetIDs = Set(
+            record.decisions.compactMap {
+                $0.outcome == .created ? $0.assetID : nil
+            }
+        )
+        guard createdAssetIDs.isEmpty
+                ? record.createdAssetSnapshots.isEmpty
+                : Set(record.createdAssetSnapshots.map(\.id))
+                    == createdAssetIDs else {
+            throw AppStoreError
+                .reconciliationUndoFactsChanged(recordID)
+        }
+        for assetSnapshot in record.createdAssetSnapshots {
+            guard current.portfolio.assets.contains(assetSnapshot),
+                  current.portfolio.valuations.filter({
+                      $0.assetID == assetSnapshot.id
+                  }).allSatisfy({
+                      valuationIDs.contains($0.id)
+                  }),
+                  !current.analysisInputState.transactions.contains(
+                      where: { $0.assetID == assetSnapshot.id }
+                  ) else {
+                throw AppStoreError
+                    .reconciliationUndoFactsChanged(recordID)
+            }
+        }
+
+        let positionAdjustments = current
+            .positionReconciliationAdjustmentHistory
+            .positionAdjustments.filter {
+                $0.reconciliationRecordID == record.id
+            }
+        let costAdjustments = current
+            .positionReconciliationAdjustmentHistory
+            .costBasisAdjustments.filter {
+                $0.reconciliationRecordID == record.id
+            }
+        let positionByAssetID = Dictionary(
+            uniqueKeysWithValues:
+                positionAdjustments.map { ($0.assetID, $0) }
+        )
+        let costByAssetID = Dictionary(
+            uniqueKeysWithValues:
+                costAdjustments.map { ($0.assetID, $0) }
+        )
+        var assets: [Asset] = []
+        for asset in current.portfolio.assets {
+            if createdAssetIDs.contains(asset.id) {
+                continue
+            }
+            let position = positionByAssetID[asset.id]
+            let cost = costByAssetID[asset.id]
+            if let position,
+               asset.quantity != position.afterQuantity {
+                throw AppStoreError
+                    .reconciliationUndoFactsChanged(recordID)
+            }
+            if let cost,
+               asset.costBasis != cost.afterCostBasis {
+                throw AppStoreError
+                    .reconciliationUndoFactsChanged(recordID)
+            }
+            if position != nil || cost != nil {
+                let restoredQuantity: Decimal?
+                if let position {
+                    restoredQuantity = position.beforeQuantity
+                } else {
+                    restoredQuantity = asset.quantity
+                }
+                let restoredCostBasis: Money?
+                if let cost {
+                    restoredCostBasis = cost.beforeCostBasis
+                } else {
+                    restoredCostBasis = asset.costBasis
+                }
+                assets.append(
+                    try Asset(
+                        id: asset.id,
+                        name: asset.name,
+                        category: asset.category,
+                        market: asset.market,
+                        currency: asset.currency,
+                        liquidity: asset.liquidity,
+                        instrumentIdentifier:
+                            asset.instrumentIdentifier,
+                        quantity: restoredQuantity,
+                        costBasis: restoredCostBasis,
+                        maturityDate: asset.maturityDate,
+                        renewalDate: asset.renewalDate,
+                        accountID: asset.accountID,
+                        isArchived: asset.isArchived
+                    )
+                )
+            } else {
+                assets.append(asset)
+            }
+        }
+        let portfolio = try Portfolio(
+            assets: assets,
+            liabilities: current.portfolio.liabilities,
+            valuations: current.portfolio.valuations.filter {
+                !valuationIDs.contains($0.id)
+            }
+        )
+        let (resultRevision, overflow) = current.revision
+            .addingReportingOverflow(1)
+        guard !overflow else {
+            throw AppStoreError.revisionOverflow
+        }
+        let workflow = try current
+            .reconciliationWorkflowHistory.markingUndone(
+                recordID: record.id,
+                sourceLedgerRevision: current.revision,
+                resultLedgerRevision: resultRevision,
+                occurredAt: self.clock.now()
+            )
+        return try self.replacingSnapshot(
+            in: current,
+            portfolio: portfolio,
+            reconciliationWorkflowHistory: workflow
+        )
+    }
+
+    private func undoLiabilityReconciliation(
+        recordID: UUID,
+        in current: LedgerSnapshot
+    ) throws -> LedgerSnapshot {
+        guard let record = current.liabilityBalanceHistory
+            .reconciliationRecords.first(where: {
+                $0.id == recordID
+            }) else {
+            throw AppStoreError
+                .missingReconciliationWorkflowRecord(recordID)
+        }
+        let effectiveStatus =
+            current.reconciliationWorkflowHistory.status(
+                for: record.id
+            ) ?? .reconciled
+        guard effectiveStatus == .reconciled else {
+            throw AppStoreError
+                .reconciliationUndoHasDependencies(recordID)
+        }
+        let hasLaterReconciliation = current
+            .liabilityBalanceHistory.reconciliationRecords.contains {
+                $0.id != record.id
+                    && $0.liabilityID == record.liabilityID
+                    && $0.resultLedgerRevision
+                        > record.resultLedgerRevision
+            }
+        let hasReportDependency =
+            current.reportHistory.reports.contains {
+                $0.sourceLedgerRevision
+                    >= record.resultLedgerRevision
+            }
+        let hasPlanDependency =
+            current.actionPlanHistory.plans.contains {
+                $0.sourceLedgerRevision
+                    >= record.resultLedgerRevision
+            }
+        let hasBaselineDependency =
+            current.monthEndBaselineHistory.baselines.contains {
+                $0.sourceLedgerRevision
+                    >= record.resultLedgerRevision
+            }
+        guard !hasLaterReconciliation,
+              !hasReportDependency,
+              !hasPlanDependency,
+              !hasBaselineDependency,
+              let liabilityIndex = current.portfolio.liabilities
+                .firstIndex(where: {
+                    $0.id == record.liabilityID
+                }),
+              let observation = current.liabilityBalanceHistory
+                .observations.first(where: {
+                    $0.id == record.observationID
+                }),
+              current.liabilityBalanceHistory.effectiveObservation(
+                  for: record.liabilityID,
+                  workflowHistory:
+                      current.reconciliationWorkflowHistory
+              )?.id == observation.id,
+              current.portfolio.liabilities[liabilityIndex]
+                .balance == observation.balance else {
+            throw AppStoreError
+                .reconciliationUndoFactsChanged(recordID)
+        }
+        let previousBalance = record.previousObservationID.flatMap {
+            previousID in
+            current.liabilityBalanceHistory.observations
+                .first(where: { $0.id == previousID })?.balance
+        } ?? Money.zero(currency: observation.balance.currency)
+        let liability = current.portfolio.liabilities[
+            liabilityIndex
+        ]
+        var liabilities = current.portfolio.liabilities
+        liabilities[liabilityIndex] = try Liability(
+            id: liability.id,
+            name: liability.name,
+            kind: liability.kind,
+            balance: previousBalance,
+            annualInterestRate: liability.annualInterestRate,
+            monthlyPayment: liability.monthlyPayment,
+            dueDate: liability.dueDate,
+            isArchived: liability.isArchived
+        )
+        let portfolio = try Portfolio(
+            assets: current.portfolio.assets,
+            liabilities: liabilities,
+            valuations: current.portfolio.valuations
+        )
+        let (resultRevision, overflow) = current.revision
+            .addingReportingOverflow(1)
+        guard !overflow else {
+            throw AppStoreError.revisionOverflow
+        }
+        let workflow = try current
+            .reconciliationWorkflowHistory.markingUndone(
+                recordID: record.id,
+                sourceLedgerRevision: current.revision,
+                resultLedgerRevision: resultRevision,
+                occurredAt: self.clock.now()
+            )
+        return try self.replacingSnapshot(
+            in: current,
+            portfolio: portfolio,
+            reconciliationWorkflowHistory: workflow
+        )
     }
 
     @discardableResult
@@ -637,6 +1842,507 @@ public final class AppStore {
                 in: current,
                 assets: current.portfolio.assets + [asset],
                 valuations: current.portfolio.valuations + [initialValuation]
+            )
+        }
+    }
+
+    public func previewManualCashReconciliation(
+        _ input: ManualCashReconciliationInput
+    ) throws -> ManualCashReconciliationPreview {
+        guard let current = snapshot else {
+            throw AppStoreError.noSnapshot
+        }
+        guard operation == .none else {
+            throw AppStoreError.busy
+        }
+        guard let account = current.accounts.first(where: { $0.id == input.accountID }) else {
+            throw AppStoreError.missingAccount(input.accountID)
+        }
+        guard !account.isArchived else {
+            throw AppStoreError.inactiveAccount(input.accountID)
+        }
+        guard account.type.supportsManualCashReconciliation else {
+            throw AppStoreError.unsupportedCashReconciliationAccountType(account.type)
+        }
+        guard let today = BusinessDateValidator.supportedComponents(
+            for: clock.now(),
+            calendar: BusinessDateValidator.utcGregorianCalendar()
+        ) else {
+            throw AppStoreError.invalidSnapshot
+        }
+        let todayDate = try FinancialDate(
+            year: today.year,
+            month: today.month,
+            day: today.day
+        )
+        guard !input.asOf.isAfter(todayDate) else {
+            throw AppStoreError.futureReconciliationDate
+        }
+
+        let matchingAssets = current.portfolio.activeAssets.filter {
+            $0.accountID == account.id
+                && $0.category == .cash
+                && $0.currency == input.balance.currency
+        }
+        guard matchingAssets.count <= 1 else {
+            throw AppStoreError.ambiguousCashAssets(
+                accountID: account.id,
+                currency: input.balance.currency
+            )
+        }
+
+        let recordID = UUID()
+        let snapshot = try ReconciliationSnapshot(
+            accountID: account.id,
+            asOf: input.asOf,
+            balance: input.balance,
+            sourceType: .manualCash
+        )
+        let asset: Asset
+        let createsAsset: Bool
+        let previousValuation: Valuation?
+        if let existing = matchingAssets.first {
+            asset = existing
+            createsAsset = false
+            previousValuation = current.portfolio.latestValuation(for: existing.id)
+            guard !current.portfolio.valuations.contains(where: {
+                $0.assetID == existing.id && $0.asOf == input.asOf.utcStartDate
+            }) else {
+                throw AppStoreError.valuationDateConflict(
+                    assetID: existing.id,
+                    asOf: input.asOf.utcStartDate
+                )
+            }
+        } else {
+            guard let requestedName = input.newCashAssetName else {
+                throw AppStoreError.cashAssetNameRequired
+            }
+            let name = normalizedLedgerName(requestedName)
+            guard !name.isEmpty else {
+                throw AppStoreError.cashAssetNameRequired
+            }
+            asset = try Asset(
+                name: name,
+                category: .cash,
+                market: .notApplicable,
+                currency: input.balance.currency,
+                liquidity: .high,
+                accountID: account.id
+            )
+            createsAsset = true
+            previousValuation = nil
+        }
+        let valuation = try Valuation(
+            assetID: asset.id,
+            value: input.balance,
+            asOf: input.asOf.utcStartDate,
+            source: "手工对账",
+            method: .manual,
+            note: "Reconciliation \(recordID.uuidString)"
+        )
+        let previousBalance = previousValuation?.value
+        let difference = try input.balance.subtracting(
+            previousBalance ?? Money.zero(currency: input.balance.currency)
+        )
+        let change = try ReconciliationCandidateChange(
+            asset: asset,
+            valuation: valuation,
+            createsAsset: createsAsset,
+            previousBalance: previousBalance,
+            previousEvidenceDate: previousValuation?.asOf,
+            balanceDifference: difference,
+            reconciliationDate: input.asOf
+        )
+        return try ManualCashReconciliationPreview(
+            recordID: recordID,
+            sourceLedgerRevision: current.revision,
+            snapshot: snapshot,
+            change: change
+        )
+    }
+
+    public func previewCSVReconciliation(
+        row: CashReconciliationCSVValidRow,
+        fileFingerprint: String,
+        mappingTemplateVersionID: UUID?,
+        sourceLabel: String?,
+        newCashAssetName: String? = nil
+    ) throws -> ManualCashReconciliationPreview {
+        guard let current = snapshot else {
+            throw AppStoreError.noSnapshot
+        }
+        if let mappingTemplateVersionID,
+           !current.reconciliationMappingTemplateHistory.versions.contains(where: {
+               $0.id == mappingTemplateVersionID
+           }) {
+            throw AppStoreError.missingReconciliationMappingTemplateVersion(
+                mappingTemplateVersionID
+            )
+        }
+        guard current.reconciliationHistory.records.allSatisfy({
+            $0.importAudit?.normalizedSnapshotFingerprint
+                != row.normalizedSnapshotFingerprint
+        }) else {
+            throw AppStoreError.duplicateReconciliationSnapshot(
+                row.normalizedSnapshotFingerprint
+            )
+        }
+        let audit = try ReconciliationImportAudit(
+            fileFingerprint: fileFingerprint,
+            normalizedSnapshotFingerprint: row.normalizedSnapshotFingerprint,
+            mappingTemplateVersionID: mappingTemplateVersionID,
+            sourceLabel: sourceLabel,
+            sourceValue: row.sourceValue
+        )
+        let input = try ManualCashReconciliationInput(
+            accountID: row.input.accountID,
+            asOf: row.input.asOf,
+            balance: row.input.balance,
+            newCashAssetName: newCashAssetName
+        )
+        let manualPreview = try previewManualCashReconciliation(input)
+        let csvSnapshot = try ReconciliationSnapshot(
+            id: manualPreview.snapshot.id,
+            accountID: manualPreview.snapshot.accountID,
+            asOf: manualPreview.snapshot.asOf,
+            balance: manualPreview.snapshot.balance,
+            sourceType: .csvCash
+        )
+        return try ManualCashReconciliationPreview(
+            recordID: manualPreview.recordID,
+            sourceLedgerRevision: manualPreview.sourceLedgerRevision,
+            snapshot: csvSnapshot,
+            change: manualPreview.change,
+            importAudit: audit
+        )
+    }
+
+    @discardableResult
+    public func confirmManualCashReconciliation(
+        _ preview: ManualCashReconciliationPreview,
+        correcting originalRecordID: UUID? = nil
+    ) async -> Bool {
+        await mutate { current in
+            guard current.revision == preview.sourceLedgerRevision else {
+                throw AppStoreError.staleReconciliationPreview(
+                    expected: preview.sourceLedgerRevision,
+                    actual: current.revision
+                )
+            }
+            guard !current.reconciliationHistory.records.contains(where: {
+                $0.id == preview.recordID
+            }) else {
+                throw AppStoreError.duplicateReconciliationRecord(preview.recordID)
+            }
+            guard let account = current.accounts.first(where: {
+                $0.id == preview.snapshot.accountID
+            }) else {
+                throw AppStoreError.missingAccount(preview.snapshot.accountID)
+            }
+            guard !account.isArchived else {
+                throw AppStoreError.inactiveAccount(account.id)
+            }
+
+            var assets = current.portfolio.assets
+            if preview.change.createsAsset {
+                guard !assets.contains(where: { $0.id == preview.change.asset.id }) else {
+                    throw AppStoreError.duplicateAsset(preview.change.asset.id)
+                }
+                assets.append(preview.change.asset)
+            } else {
+                guard assets.contains(preview.change.asset) else {
+                    throw AppStoreError.invalidReconciliation
+                }
+            }
+            guard !current.portfolio.valuations.contains(where: {
+                $0.id == preview.change.valuation.id
+                    || ($0.assetID == preview.change.valuation.assetID
+                        && $0.asOf == preview.change.valuation.asOf)
+            }) else {
+                throw AppStoreError.valuationDateConflict(
+                    assetID: preview.change.valuation.assetID,
+                    asOf: preview.change.valuation.asOf
+                )
+            }
+            let portfolio = try Portfolio(
+                assets: assets,
+                liabilities: current.portfolio.liabilities,
+                valuations: current.portfolio.valuations + [preview.change.valuation]
+            )
+            let (resultRevision, overflow) = current.revision.addingReportingOverflow(1)
+            guard !overflow else {
+                throw AppStoreError.revisionOverflow
+            }
+            let record = try ReconciliationRecord(
+                id: preview.recordID,
+                accountID: account.id,
+                status: .reconciled,
+                snapshot: preview.snapshot,
+                confirmedChange: preview.change,
+                sourceLedgerRevision: current.revision,
+                resultLedgerRevision: resultRevision,
+                createdAt: self.clock.now(),
+                importAudit: preview.importAudit
+            )
+            let history = try ReconciliationHistory(
+                records: current.reconciliationHistory.records + [record]
+            )
+            let workflow = try self
+                .workflowAfterConfirmation(
+                    ReconciliationWorkflowEvent(
+                        recordID: record.id,
+                        targetKind: .cashAccount,
+                        targetID: account.id,
+                        sequence: 1,
+                        status: .reconciled,
+                        blockingScopes: [],
+                        sourceLedgerRevision:
+                            record.sourceLedgerRevision,
+                        resultLedgerRevision:
+                            record.resultLedgerRevision,
+                        occurredAt: record.createdAt,
+                        correctsRecordID: originalRecordID
+                    ),
+                    correcting: originalRecordID,
+                    in: current
+                )
+            return try self.replacingSnapshot(
+                in: current,
+                portfolio: portfolio,
+                reconciliationHistory: history,
+                reconciliationWorkflowHistory: workflow
+            )
+        }
+    }
+
+    public func previewLiabilityReconciliation(
+        _ input: LiabilityReconciliationInput
+    ) throws -> LiabilityReconciliationPreview {
+        guard let current = snapshot else {
+            throw AppStoreError.noSnapshot
+        }
+        guard let liability = current.portfolio.liabilities.first(where: {
+            $0.id == input.liabilityID
+        }) else {
+            throw AppStoreError.missingLiability(input.liabilityID)
+        }
+        guard !liability.isArchived else {
+            throw AppStoreError.inactiveLiability(liability.id)
+        }
+        guard liability.balance.currency == input.balance.currency else {
+            throw AppStoreError.liabilityObservationCurrencyMismatch(
+                expected: liability.balance.currency,
+                actual: input.balance.currency
+            )
+        }
+        let today = try liabilityObservationDate(at: clock.now())
+        guard !input.asOf.isAfter(today) else {
+            throw AppStoreError.futureLiabilityObservationDate
+        }
+        guard !current.liabilityBalanceHistory.observations.contains(where: {
+            $0.liabilityID == liability.id && $0.asOf == input.asOf
+        }) else {
+            throw AppStoreError.liabilityObservationDateConflict(
+                liabilityID: liability.id,
+                asOf: input.asOf
+            )
+        }
+        let previous = current.liabilityBalanceHistory
+            .effectiveObservation(
+                for: liability.id,
+                workflowHistory:
+                    current.reconciliationWorkflowHistory
+            )
+        let observation = try LiabilityBalanceObservation(
+            liabilityID: liability.id,
+            asOf: input.asOf,
+            balance: input.balance,
+            sourceType: .manualReconciliation,
+            sourceLabel: input.sourceLabel,
+            createdAt: clock.now()
+        )
+        let difference = try input.balance.subtracting(
+            previous?.balance ?? Money.zero(currency: input.balance.currency)
+        )
+        return LiabilityReconciliationPreview(
+            recordID: UUID(),
+            sourceLedgerRevision: current.revision,
+            liability: liability,
+            previousObservation: previous,
+            observation: observation,
+            balanceDifference: difference
+        )
+    }
+
+    @discardableResult
+    public func confirmLiabilityReconciliation(
+        _ preview: LiabilityReconciliationPreview,
+        correcting originalRecordID: UUID? = nil
+    ) async -> Bool {
+        await mutate { current in
+            guard current.revision == preview.sourceLedgerRevision else {
+                throw AppStoreError.staleLiabilityReconciliationPreview
+            }
+            guard !current.liabilityBalanceHistory.reconciliationRecords
+                .contains(where: { $0.id == preview.recordID }) else {
+                throw AppStoreError.duplicateLiabilityReconciliationRecord(
+                    preview.recordID
+                )
+            }
+            guard let index = current.portfolio.liabilities.firstIndex(
+                where: { $0.id == preview.liability.id }
+            ) else {
+                throw AppStoreError.missingLiability(preview.liability.id)
+            }
+            let liability = current.portfolio.liabilities[index]
+            guard !liability.isArchived else {
+                throw AppStoreError.inactiveLiability(liability.id)
+            }
+            guard liability == preview.liability,
+                  preview.observation.liabilityID == liability.id,
+                  preview.observation.sourceType == .manualReconciliation,
+                  preview.observation.balance.currency
+                    == liability.balance.currency,
+                  current.liabilityBalanceHistory.effectiveObservation(
+                      for: liability.id,
+                      workflowHistory:
+                          current.reconciliationWorkflowHistory
+                  ) == preview.previousObservation,
+                  !current.liabilityBalanceHistory.observations.contains(
+                      where: {
+                          $0.id == preview.observation.id
+                              || ($0.liabilityID == liability.id
+                                  && $0.asOf == preview.observation.asOf)
+                      }
+                  ),
+                  let expectedDifference = try? preview.observation.balance
+                    .subtracting(
+                        preview.previousObservation?.balance
+                            ?? Money.zero(
+                                currency: preview.observation.balance.currency
+                            )
+                    ),
+                  expectedDifference == preview.balanceDifference else {
+                throw AppStoreError.invalidReconciliation
+            }
+            let (resultRevision, overflow) = current.revision
+                .addingReportingOverflow(1)
+            guard !overflow else {
+                throw AppStoreError.revisionOverflow
+            }
+            let record = try LiabilityReconciliationRecord(
+                id: preview.recordID,
+                liabilityID: liability.id,
+                observationID: preview.observation.id,
+                previousObservationID: preview.previousObservation?.id,
+                balanceDifference: preview.balanceDifference,
+                sourceLedgerRevision: current.revision,
+                resultLedgerRevision: resultRevision,
+                createdAt: self.clock.now()
+            )
+            let history = try LiabilityBalanceHistory(
+                observations:
+                    current.liabilityBalanceHistory.observations
+                        + [preview.observation],
+                reconciliationRecords:
+                    current.liabilityBalanceHistory.reconciliationRecords
+                        + [record]
+            )
+            var liabilities = current.portfolio.liabilities
+            if history.effectiveObservation(
+                for: liability.id,
+                workflowHistory:
+                    current.reconciliationWorkflowHistory
+            )?.id
+                == preview.observation.id {
+                liabilities[index] = try Liability(
+                    id: liability.id,
+                    name: liability.name,
+                    kind: liability.kind,
+                    balance: preview.observation.balance,
+                    annualInterestRate: liability.annualInterestRate,
+                    monthlyPayment: liability.monthlyPayment,
+                    dueDate: liability.dueDate,
+                    isArchived: liability.isArchived
+                )
+            }
+            let portfolio = try Portfolio(
+                assets: current.portfolio.assets,
+                liabilities: liabilities,
+                valuations: current.portfolio.valuations
+            )
+            let workflow = try self
+                .workflowAfterConfirmation(
+                    ReconciliationWorkflowEvent(
+                        recordID: record.id,
+                        targetKind: .liability,
+                        targetID: liability.id,
+                        sequence: 1,
+                        status: .reconciled,
+                        blockingScopes: [],
+                        sourceLedgerRevision:
+                            record.sourceLedgerRevision,
+                        resultLedgerRevision:
+                            record.resultLedgerRevision,
+                        occurredAt: record.createdAt,
+                        correctsRecordID: originalRecordID
+                    ),
+                    correcting: originalRecordID,
+                    in: current
+                )
+            return try self.replacingSnapshot(
+                in: current,
+                portfolio: portfolio,
+                liabilityBalanceHistory: history,
+                reconciliationWorkflowHistory: workflow
+            )
+        }
+    }
+
+    @discardableResult
+    public func saveReconciliationMappingTemplate(
+        _ version: ReconciliationMappingTemplateVersion
+    ) async -> Bool {
+        await mutate { current in
+            let history = try ReconciliationMappingTemplateHistory(
+                versions: current.reconciliationMappingTemplateHistory.versions
+                    + [version]
+            )
+            return try self.replacingSnapshot(
+                in: current,
+                reconciliationMappingTemplateHistory: history
+            )
+        }
+    }
+
+    @discardableResult
+    public func deleteReconciliationMappingTemplate(
+        templateID: UUID
+    ) async -> Bool {
+        await mutate { current in
+            let versions = current.reconciliationMappingTemplateHistory.versions.filter {
+                $0.templateID == templateID
+            }
+            guard !versions.isEmpty else {
+                throw AppStoreError.missingReconciliationMappingTemplate(templateID)
+            }
+            let versionIDs = Set(versions.map(\.id))
+            guard current.reconciliationHistory.records.allSatisfy({
+                guard let importedVersionID = $0.importAudit?.mappingTemplateVersionID else {
+                    return true
+                }
+                return !versionIDs.contains(importedVersionID)
+            }) else {
+                throw AppStoreError.reconciliationMappingTemplateInUse(templateID)
+            }
+            let history = try ReconciliationMappingTemplateHistory(
+                versions: current.reconciliationMappingTemplateHistory.versions.filter {
+                    $0.templateID != templateID
+                }
+            )
+            return try self.replacingSnapshot(
+                in: current,
+                reconciliationMappingTemplateHistory: history
             )
         }
     }
@@ -750,6 +2456,389 @@ public final class AppStore {
         }
     }
 
+    @discardableResult
+    public func confirmSecuritiesReconciliation(
+        _ proposal: SecuritiesReconciliationProposal,
+        correcting originalRecordID: UUID? = nil
+    ) async -> Bool {
+        await mutate { current in
+            guard current.revision == proposal.sourceLedgerRevision else {
+                throw AppStoreError
+                    .staleSecuritiesReconciliationPreview(
+                        expected: proposal.sourceLedgerRevision,
+                        actual: current.revision
+                    )
+            }
+            guard let account = current.accounts.first(where: {
+                $0.id == proposal.accountID
+            }),
+            !account.isArchived,
+            account.type == .securities else {
+                throw AppStoreError
+                    .invalidSecuritiesReconciliationAccount(
+                        proposal.accountID
+                    )
+            }
+            guard !current.securitiesReconciliationHistory.records
+                .contains(where: { $0.id == proposal.recordID }) else {
+                throw AppStoreError
+                    .duplicateSecuritiesReconciliationRecord(
+                        proposal.recordID
+                    )
+            }
+            guard !current.securitiesReconciliationHistory.records
+                .contains(where: {
+                    $0.fileFingerprint == proposal.fileFingerprint
+                }) else {
+                throw AppStoreError
+                    .duplicateSecuritiesReconciliationFile(
+                        proposal.fileFingerprint
+                    )
+            }
+            let existingAssetIDs = Set(
+                current.portfolio.assets.map(\.id)
+            )
+            let newAssetIDs = Set(proposal.newAssets.map(\.id))
+            let newAssetsBelongToAccount =
+                proposal.newAssets.allSatisfy({
+                    !$0.isArchived && $0.accountID == account.id
+                })
+            guard newAssetIDs.count == proposal.newAssets.count,
+                  newAssetIDs.isDisjoint(with: existingAssetIDs),
+                  newAssetsBelongToAccount else {
+                throw AppStoreError
+                    .invalidSecuritiesReconciliationProposal
+            }
+            let resultingAssets =
+                current.portfolio.assets + proposal.newAssets
+            let resultingAssetIDs = Set(resultingAssets.map(\.id))
+            let existingValuationIDs = Set(
+                current.portfolio.valuations.map(\.id)
+            )
+            let newValuationIDs = Set(proposal.valuations.map(\.id))
+            let valuationsBelongToAssets =
+                proposal.valuations.allSatisfy({
+                    resultingAssetIDs.contains($0.assetID)
+                })
+            guard newValuationIDs.count == proposal.valuations.count,
+                  newValuationIDs.isDisjoint(
+                    with: existingValuationIDs
+                  ),
+                  valuationsBelongToAssets else {
+                throw AppStoreError
+                    .invalidSecuritiesReconciliationProposal
+            }
+            let decisionValuationIDs = Set(
+                proposal.decisions.compactMap(\.valuationID)
+            )
+            guard decisionValuationIDs == newValuationIDs,
+                  proposal.decisions.count <= 10_000,
+                  !proposal.decisions.isEmpty else {
+                throw AppStoreError
+                    .invalidSecuritiesReconciliationProposal
+            }
+            let resultRevision = current.revision + 1
+            let confirmationTime = self.clock.now()
+            let record = try SecuritiesReconciliationRecord(
+                id: proposal.recordID,
+                accountID: proposal.accountID,
+                status: proposal.unresolvedRowCount == 0
+                    && proposal.invalidRowCount == 0
+                    ? .reconciled
+                    : .partial,
+                fileFingerprint: proposal.fileFingerprint,
+                sourceLabel: proposal.sourceLabel,
+                decisions: proposal.decisions,
+                createdAssetSnapshots: proposal.newAssets,
+                createdValuationSnapshots: proposal.valuations,
+                invalidRowCount: proposal.invalidRowCount,
+                cashRowCount: proposal.cashRowCount,
+                unresolvedRowCount: proposal.unresolvedRowCount,
+                sourceLedgerRevision: proposal.sourceLedgerRevision,
+                resultLedgerRevision: resultRevision,
+                createdAt: confirmationTime
+            )
+            do {
+                let currentAssetsByID = Dictionary(
+                    uniqueKeysWithValues:
+                        current.portfolio.assets.map { ($0.id, $0) }
+                )
+                guard Set(proposal.positionAdjustments.map(\.assetID))
+                        .count
+                        == proposal.positionAdjustments.count,
+                      Set(proposal.costBasisAdjustments.map(\.assetID))
+                        .count
+                        == proposal.costBasisAdjustments.count else {
+                    throw AppStoreError
+                        .invalidSecuritiesReconciliationProposal
+                }
+                var positionAdjustments:
+                    [PositionReconciliationAdjustment] = []
+                var costAdjustments:
+                    [CostBasisReconciliationAdjustment] = []
+                var quantityByAssetID: [UUID: Decimal] = [:]
+                var costByAssetID: [UUID: Money] = [:]
+                for candidate in proposal.positionAdjustments {
+                    guard let asset = currentAssetsByID[
+                        candidate.assetID
+                    ],
+                    asset.accountID == account.id,
+                    asset.quantity == candidate.beforeQuantity,
+                    candidate.afterQuantity >= .zero,
+                    proposal.decisions.contains(where: {
+                        $0.assetID == candidate.assetID
+                            && $0.snapshot.asOf == candidate.asOf
+                            && $0.snapshot.quantity
+                                == candidate.afterQuantity
+                            && $0.quantityDifference
+                                == candidate.difference
+                    }) else {
+                        throw AppStoreError
+                            .invalidSecuritiesReconciliationProposal
+                    }
+                    quantityByAssetID[asset.id] =
+                        candidate.afterQuantity
+                    positionAdjustments.append(
+                        try PositionReconciliationAdjustment(
+                            assetID: asset.id,
+                            reconciliationRecordID: record.id,
+                            beforeQuantity:
+                                candidate.beforeQuantity,
+                            afterQuantity:
+                                candidate.afterQuantity,
+                            difference: candidate.difference,
+                            asOf: candidate.asOf,
+                            source: proposal.sourceLabel,
+                            createdAt: confirmationTime
+                        )
+                    )
+                }
+                for candidate in proposal.costBasisAdjustments {
+                    guard let asset = currentAssetsByID[
+                        candidate.assetID
+                    ],
+                    asset.accountID == account.id,
+                    asset.costBasis == candidate.beforeCostBasis,
+                    candidate.afterCostBasis.currency
+                        == asset.currency,
+                    proposal.decisions.contains(where: {
+                        $0.assetID == candidate.assetID
+                            && $0.snapshot.asOf == candidate.asOf
+                    }) else {
+                        throw AppStoreError
+                            .invalidSecuritiesReconciliationProposal
+                    }
+                    costByAssetID[asset.id] =
+                        candidate.afterCostBasis
+                    costAdjustments.append(
+                        try CostBasisReconciliationAdjustment(
+                            assetID: asset.id,
+                            reconciliationRecordID: record.id,
+                            beforeCostBasis:
+                                candidate.beforeCostBasis,
+                            afterCostBasis:
+                                candidate.afterCostBasis,
+                            difference: candidate.difference,
+                            kind: candidate.kind,
+                            statedUnitCost:
+                                candidate.statedUnitCost,
+                            asOf: candidate.asOf,
+                            source: proposal.sourceLabel,
+                            createdAt: confirmationTime
+                        )
+                    )
+                }
+                let adjustedAssets = try resultingAssets.map {
+                    asset -> Asset in
+                    guard quantityByAssetID[asset.id] != nil
+                            || costByAssetID[asset.id] != nil else {
+                        return asset
+                    }
+                    return try Asset(
+                        id: asset.id,
+                        name: asset.name,
+                        category: asset.category,
+                        market: asset.market,
+                        currency: asset.currency,
+                        liquidity: asset.liquidity,
+                        instrumentIdentifier:
+                            asset.instrumentIdentifier,
+                        quantity:
+                            quantityByAssetID[asset.id]
+                                ?? asset.quantity,
+                        costBasis:
+                            costByAssetID[asset.id]
+                                ?? asset.costBasis,
+                        maturityDate: asset.maturityDate,
+                        renewalDate: asset.renewalDate,
+                        accountID: asset.accountID,
+                        isArchived: asset.isArchived
+                    )
+                }
+                let portfolio = try Portfolio(
+                    assets: adjustedAssets,
+                    liabilities: current.portfolio.liabilities,
+                    valuations: current.portfolio.valuations
+                        + proposal.valuations
+                )
+                let history = try current
+                    .securitiesReconciliationHistory.appending(record)
+                let adjustmentHistory = try current
+                    .positionReconciliationAdjustmentHistory
+                    .appending(
+                        positions: positionAdjustments,
+                        costs: costAdjustments
+                    )
+                var blockedScopes:
+                    [ReconciliationBlockedScope] = []
+                let unresolvedByCurrency = Dictionary(
+                    grouping: record.decisions.filter {
+                        $0.outcome == .unresolved
+                    },
+                    by: { $0.snapshot.currency }
+                )
+                for (currency, decisions) in
+                    unresolvedByCurrency.sorted(by: {
+                        $0.key.rawValue < $1.key.rawValue
+                    }) {
+                    let total = decisions.reduce(
+                        Decimal.zero
+                    ) {
+                        $0 + $1.snapshot.currentValue.amount
+                    }
+                    blockedScopes.append(
+                        try ReconciliationBlockedScope(
+                            kind: .ambiguousMatch,
+                            itemCount: decisions.count,
+                            value: try Money(
+                                total,
+                                currency: currency
+                            )
+                        )
+                    )
+                }
+                if record.invalidRowCount > 0 {
+                    blockedScopes.append(
+                        try ReconciliationBlockedScope(
+                            kind: .invalidValue,
+                            itemCount: record.invalidRowCount,
+                            value: nil
+                        )
+                    )
+                }
+                let coveredAssetIDs = Set(
+                    record.decisions.compactMap(\.assetID)
+                )
+                let missingPositionAssets = current
+                    .portfolio.activeAssets.filter {
+                        $0.accountID == account.id
+                            && !coveredAssetIDs.contains($0.id)
+                    }
+                for (currency, assets) in Dictionary(
+                    grouping: missingPositionAssets,
+                    by: \.currency
+                ).sorted(by: {
+                    $0.key.rawValue < $1.key.rawValue
+                }) {
+                    let latestValues = assets.compactMap {
+                        asset -> Money? in
+                        current.portfolio.valuations
+                            .filter { $0.assetID == asset.id }
+                            .max(by: { $0.asOf < $1.asOf })?
+                            .value
+                    }
+                    let value = latestValues.count
+                        == assets.count
+                        ? try Money(
+                            latestValues.reduce(
+                                Decimal.zero
+                            ) { $0 + $1.amount },
+                            currency: currency
+                        )
+                        : nil
+                    blockedScopes.append(
+                        try ReconciliationBlockedScope(
+                            kind: .unresolvedDifference,
+                            itemCount: assets.count,
+                            value: value
+                        )
+                    )
+                }
+                let missingRateByCurrency = Dictionary(
+                    grouping: record.decisions.filter {
+                        decision in
+                        guard decision.snapshot.currency
+                                != current.reportingCurrency else {
+                            return false
+                        }
+                        return (try? current.exchangeRateBook
+                            .convert(
+                                decision.snapshot.currentValue,
+                                to: current.reportingCurrency
+                            )) == nil
+                    },
+                    by: { $0.snapshot.currency }
+                )
+                for (currency, decisions) in
+                    missingRateByCurrency.sorted(by: {
+                        $0.key.rawValue < $1.key.rawValue
+                    }) {
+                    blockedScopes.append(
+                        try ReconciliationBlockedScope(
+                            kind: .missingExchangeRate,
+                            itemCount: decisions.count,
+                            value: try Money(
+                                decisions.reduce(
+                                    Decimal.zero
+                                ) {
+                                    $0
+                                        + $1.snapshot
+                                            .currentValue.amount
+                                },
+                                currency: currency
+                            )
+                        )
+                    )
+                }
+                let workflowStatus:
+                    ReconciliationStatus =
+                    blockedScopes.isEmpty
+                        ? .reconciled
+                        : .partial
+                let workflow = try self
+                    .workflowAfterConfirmation(
+                        ReconciliationWorkflowEvent(
+                            recordID: record.id,
+                            targetKind: .securitiesAccount,
+                            targetID: account.id,
+                            sequence: 1,
+                            status: workflowStatus,
+                            blockingScopes: blockedScopes,
+                            sourceLedgerRevision:
+                                record.sourceLedgerRevision,
+                            resultLedgerRevision:
+                                record.resultLedgerRevision,
+                            occurredAt: record.createdAt,
+                            correctsRecordID: originalRecordID
+                        ),
+                        correcting: originalRecordID,
+                        in: current
+                    )
+                return try self.replacingSnapshot(
+                    in: current,
+                    portfolio: portfolio,
+                    securitiesReconciliationHistory: history,
+                    positionReconciliationAdjustmentHistory:
+                        adjustmentHistory,
+                    reconciliationWorkflowHistory: workflow
+                )
+            } catch is SecuritiesReconciliationHistoryError {
+                throw AppStoreError
+                    .invalidSecuritiesReconciliationProposal
+            }
+        }
+    }
+
     public func updateAsset(_ asset: Asset) async {
         await mutate { current in
             guard let index = current.portfolio.assets.firstIndex(where: { $0.id == asset.id }) else {
@@ -855,9 +2944,27 @@ public final class AppStore {
             guard !current.portfolio.liabilities.contains(where: { $0.id == liability.id }) else {
                 throw AppStoreError.duplicateLiability(liability.id)
             }
+            let now = self.clock.now()
+            let asOf = try self.liabilityObservationDate(at: now)
+            let observation = try LiabilityBalanceObservation(
+                liabilityID: liability.id,
+                asOf: asOf,
+                balance: liability.balance,
+                sourceType: .creation,
+                sourceLabel: nil,
+                createdAt: now
+            )
+            let history = try LiabilityBalanceHistory(
+                observations:
+                    current.liabilityBalanceHistory.observations
+                        + [observation],
+                reconciliationRecords:
+                    current.liabilityBalanceHistory.reconciliationRecords
+            )
             return try self.replacingPortfolio(
                 in: current,
-                liabilities: current.portfolio.liabilities + [liability]
+                liabilities: current.portfolio.liabilities + [liability],
+                liabilityBalanceHistory: history
             )
         }
     }
@@ -867,9 +2974,37 @@ public final class AppStore {
             guard let index = current.portfolio.liabilities.firstIndex(where: { $0.id == liability.id }) else {
                 throw AppStoreError.missingLiability(liability.id)
             }
+            let original = current.portfolio.liabilities[index]
+            guard original.balance.currency == liability.balance.currency else {
+                throw AppStoreError.liabilityObservationCurrencyMismatch(
+                    expected: original.balance.currency,
+                    actual: liability.balance.currency
+                )
+            }
+            var history = current.liabilityBalanceHistory
+            if original.balance != liability.balance {
+                let now = self.clock.now()
+                let asOf = try self.liabilityObservationDate(at: now)
+                let observation = try LiabilityBalanceObservation(
+                    liabilityID: liability.id,
+                    asOf: asOf,
+                    balance: liability.balance,
+                    sourceType: .editorUpdate,
+                    sourceLabel: nil,
+                    createdAt: now
+                )
+                history = try LiabilityBalanceHistory(
+                    observations: history.observations + [observation],
+                    reconciliationRecords: history.reconciliationRecords
+                )
+            }
             var liabilities = current.portfolio.liabilities
             liabilities[index] = liability
-            return try self.replacingPortfolio(in: current, liabilities: liabilities)
+            return try self.replacingPortfolio(
+                in: current,
+                liabilities: liabilities,
+                liabilityBalanceHistory: history
+            )
         }
     }
 
@@ -1465,7 +3600,10 @@ public final class AppStore {
                  .missingAssetForImportBatch,
                  .missingValuationForImportBatch:
                 fail(.invalidAnalysisInput)
-            case .invalidRevision, .invalidUpdatedAt, .invalidActionPlanHistory,
+            case .invalidRevision, .invalidUpdatedAt,
+                 .invalidRestoredHistorySourceRevisionCeiling,
+                 .invalidRestoredHistorySourceUpdatedAt,
+                 .invalidActionPlanHistory,
                  .duplicateInstitution, .duplicateAccount, .duplicateTransfer,
                  .duplicateActiveInstitutionName, .duplicateActiveAccountName,
                  .institutionLimitExceeded, .accountLimitExceeded,
@@ -1474,7 +3612,36 @@ public final class AppStore {
                  .missingAccountForAsset, .inactiveAccountForActiveAsset,
                  .missingInstitutionForReferenceHistory,
                  .missingAccountForReferenceHistory,
-                 .missingAccountForTransfer:
+                 .missingAccountForTransfer,
+                 .missingAccountForReconciliation,
+                 .missingAssetForReconciliation,
+                 .missingValuationForReconciliation,
+                 .mismatchedValuationForReconciliation,
+                 .invalidReconciliationRevision,
+                 .invalidReconciliationTimestamp,
+                 .invalidReconciliationTemplateTimestamp,
+                 .missingReconciliationTemplateVersion,
+                 .duplicateReconciliationSnapshotFingerprint,
+                 .missingLiabilityForBalanceObservation,
+                 .liabilityBalanceObservationCurrencyMismatch,
+                 .invalidLiabilityBalanceObservationTimestamp,
+                 .futureLiabilityBalanceObservation,
+                 .liabilityCurrentBalanceMismatch,
+                 .invalidLiabilityReconciliationRecord,
+                 .invalidSecuritiesReconciliationRecord,
+                 .missingAccountForSecuritiesReconciliation,
+                 .missingAssetForSecuritiesDecision,
+                 .missingValuationForSecuritiesDecision,
+                 .mismatchedSecuritiesDecision,
+                 .missingReviewCadenceSubject,
+                 .invalidReviewCadenceTimestamp,
+                 .invalidPositionReconciliationAdjustment,
+                 .invalidReconciliationWorkflow,
+                 .invalidMonthEndBaseline,
+                 .invalidExpectedCashEvent,
+                 .invalidExpectedCashOccurrence,
+                 .invalidCashSafetyForecast,
+                 .invalidLongTermWealth:
                 fail(.invalidSnapshot)
             }
         } catch is AnalysisInputStateError {
@@ -1483,6 +3650,30 @@ public final class AppStore {
             fail(.invalidPeriodicReport)
         } catch is ActionPlanError, is ActionPlanProposalError {
             fail(.invalidActionPlan)
+        } catch is ReconciliationDomainError, is ReconciliationImportAuditError {
+            fail(.invalidReconciliation)
+        } catch is ReconciliationMappingTemplateError {
+            fail(.invalidReconciliation)
+        } catch is LiabilityBalanceHistoryError {
+            fail(.invalidReconciliation)
+        } catch is SecuritiesReconciliationHistoryError {
+            fail(.invalidReconciliation)
+        } catch is ReviewCadenceError {
+            fail(.invalidSnapshot)
+        } catch is PositionReconciliationAdjustmentError {
+            fail(.invalidSnapshot)
+        } catch is ReconciliationWorkflowError {
+            fail(.invalidSnapshot)
+        } catch is MonthEndBaselineError {
+            fail(.invalidSnapshot)
+        } catch is ExpectedCashEventError {
+            fail(.invalidExpectedCashEvent)
+        } catch is ExpectedCashOccurrenceError {
+            fail(.invalidExpectedCashOccurrence)
+        } catch is CashSafetyForecastError {
+            fail(.invalidCashSafetyForecast)
+        } catch is LongTermWealthError {
+            fail(.invalidLongTermWealth)
         } catch {
             fail(mapRepositoryError(error, fallback: .saveFailed))
         }
@@ -1493,14 +3684,19 @@ public final class AppStore {
         in current: LedgerSnapshot,
         assets: [Asset]? = nil,
         liabilities: [Liability]? = nil,
-        valuations: [Valuation]? = nil
+        valuations: [Valuation]? = nil,
+        liabilityBalanceHistory: LiabilityBalanceHistory? = nil
     ) throws -> LedgerSnapshot {
         let portfolio = try Portfolio(
             assets: assets ?? current.portfolio.assets,
             liabilities: liabilities ?? current.portfolio.liabilities,
             valuations: valuations ?? current.portfolio.valuations
         )
-        return try replacingSnapshot(in: current, portfolio: portfolio)
+        return try replacingSnapshot(
+            in: current,
+            portfolio: portfolio,
+            liabilityBalanceHistory: liabilityBalanceHistory
+        )
     }
 
     private func requireAssignableAccount(
@@ -1535,6 +3731,46 @@ public final class AppStore {
         return transferKey <= todayKey
     }
 
+    private func liabilityObservationDate(at instant: Date) throws
+        -> FinancialDate {
+        guard let components = BusinessDateValidator.supportedComponents(
+            for: instant,
+            calendar: BusinessDateValidator.utcGregorianCalendar()
+        ) else {
+            throw AppStoreError.invalidSnapshot
+        }
+        return try FinancialDate(
+            year: components.year,
+            month: components.month,
+            day: components.day
+        )
+    }
+
+    private func cashPlanningDate(
+        addingDays days: Int,
+        to date: FinancialDate
+    ) -> FinancialDate? {
+        let calendar =
+            BusinessDateValidator.utcGregorianCalendar()
+        guard let instant = calendar.date(
+            byAdding: .day,
+            value: days,
+            to: date.utcStartDate
+        ),
+        let components =
+            BusinessDateValidator.supportedComponents(
+                for: instant,
+                calendar: calendar
+            ) else {
+            return nil
+        }
+        return try? FinancialDate(
+            year: components.year,
+            month: components.month,
+            day: components.day
+        )
+    }
+
     private func replacingSnapshot(
         in current: LedgerSnapshot,
         portfolio: Portfolio? = nil,
@@ -1544,11 +3780,33 @@ public final class AppStore {
         importHistory: ImportHistory? = nil,
         reportHistory: PeriodicReportHistory? = nil,
         actionPlanHistory: ActionPlanHistory? = nil,
+        reconciliationHistory: ReconciliationHistory? = nil,
+        reconciliationMappingTemplateHistory: ReconciliationMappingTemplateHistory? = nil,
+        liabilityBalanceHistory: LiabilityBalanceHistory? = nil,
+        securitiesReconciliationHistory:
+            SecuritiesReconciliationHistory? = nil,
+        reviewCadenceHistory: ReviewCadenceHistory? = nil,
+        positionReconciliationAdjustmentHistory:
+            PositionReconciliationAdjustmentHistory? = nil,
+        reconciliationWorkflowHistory:
+            ReconciliationWorkflowHistory? = nil,
+        monthEndBaselineHistory:
+            MonthEndBaselineHistory? = nil,
+        expectedCashEventHistory:
+            ExpectedCashEventHistory? = nil,
+        expectedCashOccurrenceHistory:
+            ExpectedCashOccurrenceHistory? = nil,
+        cashSafetyForecastHistory:
+            CashSafetyForecastHistory? = nil,
+        longTermWealthHistory:
+            LongTermWealthHistory? = nil,
         institutions: [Institution]? = nil,
         accounts: [Account]? = nil,
         transfers: [Transfer]? = nil,
         referencedInstitutionIDs: [UUID]? = nil,
-        referencedAccountIDs: [UUID]? = nil
+        referencedAccountIDs: [UUID]? = nil,
+        restoredHistorySourceRevisionCeiling: Int? = nil,
+        restoredHistorySourceUpdatedAt: Date? = nil
     ) throws -> LedgerSnapshot {
         let (nextRevision, overflow) = current.revision.addingReportingOverflow(1)
         guard !overflow else {
@@ -1562,6 +3820,39 @@ public final class AppStore {
             importHistory: importHistory ?? current.importHistory,
             reportHistory: reportHistory ?? current.reportHistory,
             actionPlanHistory: actionPlanHistory ?? current.actionPlanHistory,
+            reconciliationHistory: reconciliationHistory ?? current.reconciliationHistory,
+            reconciliationMappingTemplateHistory:
+                reconciliationMappingTemplateHistory
+                    ?? current.reconciliationMappingTemplateHistory,
+            liabilityBalanceHistory:
+                liabilityBalanceHistory ?? current.liabilityBalanceHistory,
+            securitiesReconciliationHistory:
+                securitiesReconciliationHistory
+                    ?? current.securitiesReconciliationHistory,
+            reviewCadenceHistory:
+                reviewCadenceHistory ?? current.reviewCadenceHistory,
+            positionReconciliationAdjustmentHistory:
+                positionReconciliationAdjustmentHistory
+                    ?? current
+                        .positionReconciliationAdjustmentHistory,
+            reconciliationWorkflowHistory:
+                reconciliationWorkflowHistory
+                    ?? current.reconciliationWorkflowHistory,
+            monthEndBaselineHistory:
+                monthEndBaselineHistory
+                    ?? current.monthEndBaselineHistory,
+            expectedCashEventHistory:
+                expectedCashEventHistory
+                    ?? current.expectedCashEventHistory,
+            expectedCashOccurrenceHistory:
+                expectedCashOccurrenceHistory
+                    ?? current.expectedCashOccurrenceHistory,
+            cashSafetyForecastHistory:
+                cashSafetyForecastHistory
+                    ?? current.cashSafetyForecastHistory,
+            longTermWealthHistory:
+                longTermWealthHistory
+                    ?? current.longTermWealthHistory,
             institutions: institutions ?? current.institutions,
             accounts: accounts ?? current.accounts,
             transfers: transfers ?? current.transfers,
@@ -1569,7 +3860,13 @@ public final class AppStore {
                 referencedInstitutionIDs ?? current.referencedInstitutionIDs,
             referencedAccountIDs: referencedAccountIDs ?? current.referencedAccountIDs,
             revision: nextRevision,
-            updatedAt: max(clock.now(), current.updatedAt)
+            updatedAt: max(clock.now(), current.updatedAt),
+            restoredHistorySourceRevisionCeiling:
+                restoredHistorySourceRevisionCeiling
+                    ?? current.restoredHistorySourceRevisionCeiling,
+            restoredHistorySourceUpdatedAt:
+                restoredHistorySourceUpdatedAt
+                    ?? current.restoredHistorySourceUpdatedAt
         )
     }
 

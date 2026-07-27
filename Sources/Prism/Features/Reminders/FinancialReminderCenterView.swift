@@ -81,17 +81,17 @@ struct FinancialReminderCenterView: View {
                 ReminderCard(
                     reminder: reminder,
                     isSelected: isSelected,
-                    showsAssetLink: true
+                    showsObjectLink: true
                 )
             }
             .buttonStyle(.plain)
             .accessibilityHint("打开对应资产详情，可返回此提醒")
         } else {
-            ReminderCard(
-                reminder: reminder,
-                isSelected: isSelected,
-                showsAssetLink: false
-            )
+                ReminderCard(
+                    reminder: reminder,
+                    isSelected: isSelected,
+                    showsObjectLink: false
+                )
         }
     }
 
@@ -211,7 +211,7 @@ private struct ReminderSummaryCard: View {
 private struct ReminderCard: View {
     let reminder: FinancialReminder
     let isSelected: Bool
-    let showsAssetLink: Bool
+    let showsObjectLink: Bool
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
@@ -240,8 +240,8 @@ private struct ReminderCard: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if showsAssetLink {
-                    Label("查看资产详情", systemImage: "arrow.right.circle.fill")
+                if showsObjectLink {
+                    Label("查看对象详情", systemImage: "arrow.right.circle.fill")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.tint)
                         .padding(.top, 2)
@@ -281,6 +281,25 @@ private extension FinancialReminderKind {
         case .staleData: "clock.badge.exclamationmark"
         case .actionPlanReview: "checklist.checked"
         case .actionPlanReconfirmation: "arrow.triangle.2.circlepath.circle.fill"
+        case .accountReview: "rectangle.stack.badge.clock"
+        case .liabilityReview: "creditcard.trianglebadge.exclamationmark"
+        case .assetReview: "building.columns.fill"
+        case .cashOverallShortfall:
+            "chart.line.downtrend.xyaxis"
+        case .cashAccountShortfall:
+            "rectangle.stack.badge.exclamationmark"
+        case .expectedCashOccurrenceDue:
+            "calendar.badge.exclamationmark"
+        case .cashForecastStale:
+            "arrow.clockwise.circle"
+        case .longTermBaselineStale:
+            "calendar.badge.exclamationmark"
+        case .longTermScenarioReview:
+            "clock.arrow.circlepath"
+        case .longTermShortfall:
+            "chart.line.downtrend.xyaxis"
+        case .longTermContributionGap:
+            "plus.forwardslash.minus"
         }
     }
 }

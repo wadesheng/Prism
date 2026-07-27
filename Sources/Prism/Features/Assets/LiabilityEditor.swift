@@ -19,8 +19,11 @@ struct LiabilityEditorDraft: Identifiable, Sendable {
     var hasDueDate = false
     var dueDate = Date()
     var isArchived = false
+    let isExisting: Bool
 
-    init() {}
+    init() {
+        isExisting = false
+    }
 
     init(liability: Liability) {
         id = liability.id
@@ -33,6 +36,7 @@ struct LiabilityEditorDraft: Identifiable, Sendable {
         hasDueDate = liability.dueDate != nil
         dueDate = liability.dueDate ?? Date()
         isArchived = liability.isArchived
+        isExisting = true
     }
 
     func build() throws -> Liability {
@@ -108,8 +112,14 @@ struct LiabilityEditor: View {
                         Text($0.isoCode).tag($0)
                     }
                 }
+                .disabled(draft.isExisting)
                 TextField("当前余额", text: $draft.balance)
                     .accessibilityLabel("当前负债余额")
+                if draft.isExisting {
+                    Text("修改余额会按今天追加一条不可变余额记录；如需指定日期和来源，请使用“手工余额对账”。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 TextField("年利率（%）", text: $draft.annualInterestRatePercent)
                     .accessibilityLabel("年利率百分比")
                 TextField("每月还款（可选）", text: $draft.monthlyPayment)

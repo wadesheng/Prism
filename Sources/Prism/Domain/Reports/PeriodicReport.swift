@@ -23,6 +23,192 @@ public enum PeriodicReportDataGap: String, CaseIterable, Codable, Hashable, Send
     case criticalDataQuality
     case changeAttributionUnavailable
     case planExecutionEvidenceMissing
+    case monthEndBaselineMissing
+    case monthEndBaselineIncomplete
+    case cashSafetyForecastMissing
+    case cashSafetyForecastIncomplete
+    case longTermProjectionMissing
+    case longTermProjectionIncomplete
+}
+
+public struct PeriodicLongTermFact:
+    Codable,
+    Equatable,
+    Hashable,
+    Sendable
+{
+    public let projectionID: UUID
+    public let scenarioVersionID: UUID
+    public let baselineID: UUID
+    public let baselineCutoff: FinancialDate
+    public let comparisonMode: LongTermComparisonMode?
+    public let retirementNominalNetWorth: Money
+    public let retirementRealNetWorth: Money
+    public let earliestShortfallYear: Int?
+    public let endingNominalNetWorth: Money
+    public let endingRealNetWorth: Money
+    public let gaps: [LongTermProjectionGap]
+    public let sourceLedgerRevision: Int
+    public let formulaVersion: String
+
+    public init(
+        _ projection: LongTermProjectionResult,
+        comparisonMode: LongTermComparisonMode?
+    ) {
+        projectionID = projection.id
+        scenarioVersionID =
+            projection.scenarioVersionID
+        baselineID = projection.baselineID
+        baselineCutoff = projection.baselineCutoff
+        self.comparisonMode = comparisonMode
+        retirementNominalNetWorth =
+            projection.retirementNominalNetWorth
+        retirementRealNetWorth =
+            projection.retirementRealNetWorth
+        earliestShortfallYear =
+            projection.earliestShortfallYear
+        endingNominalNetWorth =
+            projection.endingNominalNetWorth
+        endingRealNetWorth =
+            projection.endingRealNetWorth
+        gaps = projection.gaps
+        sourceLedgerRevision =
+            projection.sourceLedgerRevision
+        formulaVersion = projection.formulaVersion
+    }
+}
+
+public struct PeriodicCashSafetyFact:
+    Codable,
+    Equatable,
+    Hashable,
+    Sendable
+{
+    public let forecastID: UUID
+    public let analysisDate: FinancialDate
+    public let minimumLowerBalance: Money
+    public let minimumUpperBalance: Money
+    public let minimumBalanceDate: FinancialDate
+    public let earliestShortfallDate: FinancialDate?
+    public let affectedAccountCount: Int
+    public let sourceLedgerRevision: Int
+    public let formulaVersion: String
+
+    public init(_ forecast: CashSafetyForecast) {
+        forecastID = forecast.id
+        analysisDate = forecast.analysisDate
+        minimumLowerBalance =
+            forecast.minimumLowerBalance
+        minimumUpperBalance =
+            forecast.minimumUpperBalance
+        minimumBalanceDate =
+            forecast.minimumBalanceDate
+        earliestShortfallDate =
+            forecast.earliestShortfallDate
+        affectedAccountCount =
+            forecast.accountForecasts.count {
+                $0.earliestShortfallDate != nil
+            }
+        sourceLedgerRevision =
+            forecast.sourceLedgerRevision
+        formulaVersion = forecast.formulaVersion
+    }
+
+    private init(
+        forecastID: UUID,
+        analysisDate: FinancialDate,
+        minimumLowerBalance: Money,
+        minimumUpperBalance: Money,
+        minimumBalanceDate: FinancialDate,
+        earliestShortfallDate: FinancialDate?,
+        affectedAccountCount: Int,
+        sourceLedgerRevision: Int,
+        formulaVersion: String
+    ) throws {
+        guard minimumLowerBalance.currency
+                == minimumUpperBalance.currency,
+              minimumLowerBalance.amount
+                <= minimumUpperBalance.amount,
+              affectedAccountCount >= 0,
+              affectedAccountCount
+                <= LedgerSnapshot.maximumAccountCount,
+              sourceLedgerRevision >= 0,
+              formulaVersion
+                == CashSafetyForecast.formulaVersion else {
+            throw PeriodicReportError.invalidCollection
+        }
+        self.forecastID = forecastID
+        self.analysisDate = analysisDate
+        self.minimumLowerBalance =
+            minimumLowerBalance
+        self.minimumUpperBalance =
+            minimumUpperBalance
+        self.minimumBalanceDate =
+            minimumBalanceDate
+        self.earliestShortfallDate =
+            earliestShortfallDate
+        self.affectedAccountCount =
+            affectedAccountCount
+        self.sourceLedgerRevision =
+            sourceLedgerRevision
+        self.formulaVersion = formulaVersion
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case forecastID, analysisDate
+        case minimumLowerBalance
+        case minimumUpperBalance
+        case minimumBalanceDate
+        case earliestShortfallDate
+        case affectedAccountCount
+        case sourceLedgerRevision, formulaVersion
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(
+            keyedBy: CodingKeys.self
+        )
+        try self.init(
+            forecastID: container.decode(
+                UUID.self,
+                forKey: .forecastID
+            ),
+            analysisDate: container.decode(
+                FinancialDate.self,
+                forKey: .analysisDate
+            ),
+            minimumLowerBalance: container.decode(
+                Money.self,
+                forKey: .minimumLowerBalance
+            ),
+            minimumUpperBalance: container.decode(
+                Money.self,
+                forKey: .minimumUpperBalance
+            ),
+            minimumBalanceDate: container.decode(
+                FinancialDate.self,
+                forKey: .minimumBalanceDate
+            ),
+            earliestShortfallDate:
+                container.decodeIfPresent(
+                    FinancialDate.self,
+                    forKey:
+                        .earliestShortfallDate
+                ),
+            affectedAccountCount: container.decode(
+                Int.self,
+                forKey: .affectedAccountCount
+            ),
+            sourceLedgerRevision: container.decode(
+                Int.self,
+                forKey: .sourceLedgerRevision
+            ),
+            formulaVersion: container.decode(
+                String.self,
+                forKey: .formulaVersion
+            )
+        )
+    }
 }
 
 public enum PeriodicReportError: Error, Equatable, Sendable {
@@ -562,6 +748,11 @@ public struct PeriodicReport: Identifiable, Codable, Equatable, Sendable {
     public let generatedAt: Date
     public let sourceLedgerRevision: Int
     public let reportingCurrency: Currency
+    public let monthEndBaselineID: UUID?
+    public let cashSafetyFact:
+        PeriodicCashSafetyFact?
+    public let longTermFact:
+        PeriodicLongTermFact?
     public let snapshot: PeriodicReportSnapshot
     public let comparison: PeriodicReportComparison?
     public let dataGaps: [PeriodicReportDataGap]
@@ -586,6 +777,9 @@ public struct PeriodicReport: Identifiable, Codable, Equatable, Sendable {
             generatedAt: generatedAt,
             sourceLedgerRevision: sourceLedgerRevision,
             reportingCurrency: reportingCurrency,
+            monthEndBaselineID: monthEndBaselineID,
+            cashSafetyFact: cashSafetyFact,
+            longTermFact: longTermFact,
             snapshot: snapshot,
             comparison: nil,
             dataGaps: gaps.sorted { $0.rawValue < $1.rawValue },
@@ -600,6 +794,11 @@ public struct PeriodicReport: Identifiable, Codable, Equatable, Sendable {
         generatedAt: Date,
         sourceLedgerRevision: Int,
         reportingCurrency: Currency,
+        monthEndBaselineID: UUID? = nil,
+        cashSafetyFact:
+            PeriodicCashSafetyFact? = nil,
+        longTermFact:
+            PeriodicLongTermFact? = nil,
         snapshot: PeriodicReportSnapshot,
         comparison: PeriodicReportComparison?,
         dataGaps: [PeriodicReportDataGap],
@@ -638,6 +837,40 @@ public struct PeriodicReport: Identifiable, Codable, Equatable, Sendable {
             !dataGaps.contains(.baselineMissing)
                 && dataGaps.contains(.changeAttributionUnavailable)
         }
+        let cashSafetyIsValid: Bool
+        if let cashSafetyFact {
+            cashSafetyIsValid =
+                cashSafetyFact.minimumLowerBalance
+                    .currency == reportingCurrency
+                && cashSafetyFact.minimumUpperBalance
+                    .currency == reportingCurrency
+                && cashSafetyFact.minimumLowerBalance
+                    .amount
+                    <= cashSafetyFact
+                        .minimumUpperBalance.amount
+                && cashSafetyFact
+                    .affectedAccountCount >= 0
+                && cashSafetyFact.sourceLedgerRevision
+                    <= sourceLedgerRevision
+        } else {
+            cashSafetyIsValid = true
+        }
+        let longTermIsValid =
+            longTermFact.map {
+                $0.endingNominalNetWorth.currency
+                    == reportingCurrency
+                    && $0.endingRealNetWorth.currency
+                        == reportingCurrency
+                    && $0.retirementNominalNetWorth.currency
+                        == reportingCurrency
+                    && $0.retirementRealNetWorth.currency
+                        == reportingCurrency
+                    && $0.sourceLedgerRevision
+                        <= sourceLedgerRevision
+                    && $0.formulaVersion
+                        == LongTermProjectionResult
+                            .formulaVersion
+            } ?? true
         guard !id.isEmpty, id.utf8.count <= 512,
               totalsAreValid,
               snapshot.netCashFlow?.currency == reportingCurrency
@@ -677,6 +910,10 @@ public struct PeriodicReport: Identifiable, Codable, Equatable, Sendable {
                   snapshot.goals.first(where: { $0.goalID == change.goalID })?
                     .preparedAmount.currency == change.change.currency
               }) ?? true,
+              monthEndBaselineID == nil
+                || kind == .monthly,
+              cashSafetyIsValid,
+              longTermIsValid,
               comparisonAndGapsAreCoherent,
               status == expectedStatus else {
             throw PeriodicReportError.invalidCollection
@@ -687,6 +924,9 @@ public struct PeriodicReport: Identifiable, Codable, Equatable, Sendable {
         self.generatedAt = generatedAt
         self.sourceLedgerRevision = sourceLedgerRevision
         self.reportingCurrency = reportingCurrency
+        self.monthEndBaselineID = monthEndBaselineID
+        self.cashSafetyFact = cashSafetyFact
+        self.longTermFact = longTermFact
         self.snapshot = snapshot
         self.comparison = comparison
         self.dataGaps = dataGaps
@@ -696,6 +936,9 @@ public struct PeriodicReport: Identifiable, Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, kind, period, generatedAt, sourceLedgerRevision, reportingCurrency
+        case monthEndBaselineID
+        case cashSafetyFact
+        case longTermFact
         case snapshot, comparison, dataGaps, status, formulaVersion
     }
 
@@ -720,6 +963,18 @@ public struct PeriodicReport: Identifiable, Codable, Equatable, Sendable {
             generatedAt: container.decode(Date.self, forKey: .generatedAt),
             sourceLedgerRevision: container.decode(Int.self, forKey: .sourceLedgerRevision),
             reportingCurrency: container.decode(Currency.self, forKey: .reportingCurrency),
+            monthEndBaselineID: container.decodeIfPresent(
+                UUID.self,
+                forKey: .monthEndBaselineID
+            ),
+            cashSafetyFact: container.decodeIfPresent(
+                PeriodicCashSafetyFact.self,
+                forKey: .cashSafetyFact
+            ),
+            longTermFact: container.decodeIfPresent(
+                PeriodicLongTermFact.self,
+                forKey: .longTermFact
+            ),
             snapshot: snapshot,
             comparison: container.decodeIfPresent(
                 PeriodicReportComparison.self,

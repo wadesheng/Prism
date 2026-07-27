@@ -80,7 +80,11 @@ struct ReadableLedgerExportService: Sendable {
         "dueDate", "isArchived", "institutionId", "accountId", "purpose",
         "accessibility", "targetCashCeiling", "sourceAccountId",
         "destinationAccountId", "sentCurrency", "sentAmount", "receivedCurrency",
-        "receivedAmount", "isVoided", "detailsJSON"
+        "receivedAmount", "isVoided", "fileFingerprint", "snapshotFingerprint",
+        "mappingTemplateVersionId", "templateId", "templateVersion",
+        "assetId", "liabilityId", "previousObservationId", "sourceRevision",
+        "resultRevision", "targetKind", "targetId",
+        "correctsRecordId", "replacementRecordId", "detailsJSON"
     ]
 
     func json(
@@ -178,6 +182,37 @@ struct ReadableLedgerExportService: Sendable {
                 "isArchived": String(liability.isArchived),
             ]))
         }
+        for observation in snapshot.liabilityBalanceHistory.observations {
+            rows.append(Self.row([
+                "recordType": "liabilityBalanceObservation",
+                "id": observation.id.uuidString,
+                "parentId": observation.liabilityID.uuidString,
+                "name": observation.sourceLabel ?? "",
+                "currency": observation.balance.currency.rawValue,
+                "amount": Self.money(observation.balance),
+                "asOf": Self.financialDate(observation.asOf),
+                "source": observation.sourceType.rawValue,
+                "liabilityId": observation.liabilityID.uuidString,
+            ]))
+        }
+        for record in snapshot.liabilityBalanceHistory.reconciliationRecords {
+            let status = snapshot.reconciliationWorkflowHistory
+                .status(for: record.id) ?? .reconciled
+            rows.append(Self.row([
+                "recordType": "liabilityReconciliation",
+                "id": record.id.uuidString,
+                "parentId": record.observationID.uuidString,
+                "subtype": status.rawValue,
+                "currency": record.balanceDifference.currency.rawValue,
+                "amount": Self.money(record.balanceDifference),
+                "method": "appendBalanceObservation",
+                "liabilityId": record.liabilityID.uuidString,
+                "previousObservationId":
+                    record.previousObservationID?.uuidString ?? "",
+                "sourceRevision": String(record.sourceLedgerRevision),
+                "resultRevision": String(record.resultLedgerRevision),
+            ]))
+        }
         for transfer in snapshot.transfers.sorted(by: Self.sortByID) {
             rows.append(Self.row([
                 "recordType": "transfer",
@@ -192,8 +227,664 @@ struct ReadableLedgerExportService: Sendable {
                 "isVoided": String(transfer.isVoided),
             ]))
         }
+        for record in snapshot.reconciliationHistory.records.sorted(by: Self.sortByID) {
+            let status = snapshot.reconciliationWorkflowHistory
+                .status(for: record.id) ?? record.status
+            rows.append(Self.row([
+                "recordType": "reconciliation",
+                "id": record.id.uuidString,
+                "parentId": record.confirmedChange.asset.id.uuidString,
+                "subtype": status.rawValue,
+                "currency": record.snapshot.balance.currency.rawValue,
+                "amount": Self.money(record.snapshot.balance),
+                "asOf": Self.financialDate(record.snapshot.asOf),
+                "source": record.snapshot.sourceType.rawValue,
+                "method": record.confirmedChange.createsAsset
+                    ? "createCashAsset"
+                    : "updateCashValuation",
+                "accountId": record.accountID.uuidString,
+                "name": record.importAudit?.sourceLabel ?? "",
+                "market": record.importAudit?.sourceValue ?? "",
+                "fileFingerprint": record.importAudit?.fileFingerprint ?? "",
+                "snapshotFingerprint":
+                    record.importAudit?.normalizedSnapshotFingerprint ?? "",
+                "mappingTemplateVersionId":
+                    record.importAudit?.mappingTemplateVersionID?.uuidString ?? "",
+            ]))
+        }
+        for template in snapshot.reconciliationMappingTemplateHistory.versions {
+            rows.append(Self.row([
+                "recordType": "reconciliationMappingTemplate",
+                "id": template.id.uuidString,
+                "parentId": template.templateID.uuidString,
+                "name": template.name,
+                "subtype": template.dateFormat.rawValue,
+                "source": template.sourceLabel ?? "",
+                "method": template.numberFormat.rawValue,
+                "asOf": Self.timestamp(template.createdAt),
+                "templateId": template.templateID.uuidString,
+                "templateVersion": String(template.version),
+            ]))
+        }
+        for setting in snapshot.reviewCadenceHistory.settings {
+            rows.append(Self.row([
+                "recordType": "reviewCadence",
+                "id": setting.id.uuidString,
+                "parentId": setting.subjectID.uuidString,
+                "subtype": setting.subjectKind.rawValue,
+                "method": setting.cadence.rawValue,
+                "asOf": Self.timestamp(setting.configuredAt),
+                "templateVersion": String(setting.version),
+            ]))
+        }
         let detailsEncoder = Self.jsonEncoder()
         detailsEncoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        for record in snapshot.securitiesReconciliationHistory.records.sorted(
+            by: Self.sortByID
+        ) {
+            let status = snapshot.reconciliationWorkflowHistory
+                .status(for: record.id) ?? record.status
+            let summary = [
+                "invalidRowCount": record.invalidRowCount,
+                "cashRowCount": record.cashRowCount,
+                "unresolvedRowCount": record.unresolvedRowCount,
+            ]
+            let summaryData = try detailsEncoder.encode(summary)
+            guard let summaryJSON = String(
+                data: summaryData,
+                encoding: .utf8
+            ) else {
+                throw ReadableLedgerExportError.invalidUTF8
+            }
+            rows.append(Self.row([
+                "recordType": "securitiesReconciliation",
+                "id": record.id.uuidString,
+                "name": record.sourceLabel ?? "",
+                "subtype": status.rawValue,
+                "accountId": record.accountID.uuidString,
+                "fileFingerprint": record.fileFingerprint,
+                "sourceRevision": String(record.sourceLedgerRevision),
+                "resultRevision": String(record.resultLedgerRevision),
+                "asOf": Self.timestamp(record.createdAt),
+                "detailsJSON": summaryJSON,
+            ]))
+            for decision in record.decisions.sorted(by: {
+                $0.sourceRow < $1.sourceRow
+            }) {
+                let decisionData = try detailsEncoder.encode(decision)
+                guard let decisionJSON = String(
+                    data: decisionData,
+                    encoding: .utf8
+                ) else {
+                    throw ReadableLedgerExportError.invalidUTF8
+                }
+                rows.append(Self.row([
+                    "recordType": "securitiesPositionDecision",
+                    "id": "\(record.id.uuidString):\(decision.sourceRow)",
+                    "parentId": record.id.uuidString,
+                    "name": decision.snapshot.name,
+                    "subtype": decision.outcome.rawValue,
+                    "market":
+                        decision.snapshot.marketNamespace ?? "",
+                    "currency": decision.snapshot.currency.rawValue,
+                    "amount": Self.money(
+                        decision.snapshot.currentValue
+                    ),
+                    "quantity": decision.snapshot.quantity.map(
+                        Self.decimal
+                    ) ?? "",
+                    "costBasis": decision.snapshot.totalCost.map(
+                        Self.money
+                    ) ?? "",
+                    "asOf": Self.financialDate(
+                        decision.snapshot.asOf
+                    ),
+                    "source":
+                        decision.snapshot.instrumentIdentifier?.canonical
+                            ?? decision.snapshot.code
+                            ?? "",
+                    "method": decision.matchRule?.rawValue ?? "",
+                    "accountId": record.accountID.uuidString,
+                    "detailsJSON": decisionJSON,
+                ]))
+            }
+        }
+        for draft in snapshot.reconciliationWorkflowHistory.drafts {
+            let details = try detailsEncoder.encode(
+                draft.retainedFields
+            )
+            guard let detailsJSON = String(
+                data: details,
+                encoding: .utf8
+            ) else {
+                throw ReadableLedgerExportError.invalidUTF8
+            }
+            rows.append(Self.row([
+                "recordType": "reconciliationDraft",
+                "id": draft.id.uuidString,
+                "subtype": ReconciliationStatus.draft.rawValue,
+                "targetKind": draft.targetKind.rawValue,
+                "targetId": draft.targetID.uuidString,
+                "sourceRevision":
+                    String(draft.sourceLedgerRevision),
+                "asOf": Self.timestamp(draft.updatedAt),
+                "detailsJSON": detailsJSON,
+            ]))
+        }
+        for event in snapshot.reconciliationWorkflowHistory.events {
+            let details = try detailsEncoder.encode(
+                event.blockingScopes
+            )
+            guard let detailsJSON = String(
+                data: details,
+                encoding: .utf8
+            ) else {
+                throw ReadableLedgerExportError.invalidUTF8
+            }
+            rows.append(Self.row([
+                "recordType": "reconciliationWorkflowEvent",
+                "id": event.id.uuidString,
+                "parentId": event.recordID.uuidString,
+                "subtype": event.status.rawValue,
+                "targetKind": event.targetKind.rawValue,
+                "targetId": event.targetID.uuidString,
+                "sourceRevision":
+                    String(event.sourceLedgerRevision),
+                "resultRevision":
+                    String(event.resultLedgerRevision),
+                "asOf": Self.timestamp(event.occurredAt),
+                "correctsRecordId":
+                    event.correctsRecordID?.uuidString ?? "",
+                "replacementRecordId":
+                    event.replacementRecordID?.uuidString ?? "",
+                "detailsJSON": detailsJSON,
+            ]))
+        }
+        for baseline in
+            snapshot.monthEndBaselineHistory.baselines {
+            rows.append(Self.row([
+                "recordType": "monthEndBaseline",
+                "id": baseline.id.uuidString,
+                "parentId":
+                    baseline.correctsBaselineID?
+                        .uuidString ?? "",
+                "subtype":
+                    snapshot.monthEndBaselineHistory
+                        .isSuperseded(baseline.id)
+                        ? "superseded"
+                        : baseline.status.rawValue,
+                "currency":
+                    baseline.reportingCurrency.rawValue,
+                "amount":
+                    Self.money(baseline.coverage.netWorth),
+                "asOf":
+                    Self.financialDate(baseline.cutoff),
+                "method": baseline.formulaVersion,
+                "sourceRevision":
+                    String(baseline.sourceLedgerRevision),
+                "templateVersion":
+                    String(baseline.version),
+                "quantity": Self.decimal(
+                    baseline.coverage.coverageRatio
+                ),
+            ]))
+            for fact in baseline.assets {
+                rows.append(Self.row([
+                    "recordType":
+                        "monthEndBaselineAsset",
+                    "id":
+                        "\(baseline.id.uuidString):\(fact.id.uuidString)",
+                    "parentId": baseline.id.uuidString,
+                    "name": fact.asset.name,
+                    "subtype": fact.status.rawValue,
+                    "currency":
+                        fact.valuation?.value.currency
+                            .rawValue ?? "",
+                    "amount": fact.valuation.map {
+                        Self.money($0.value)
+                    } ?? "",
+                    "asOf": fact.evidenceDate.map(
+                        Self.financialDate
+                    ) ?? "",
+                    "method":
+                        fact.reviewCadence.rawValue,
+                    "assetId": fact.id.uuidString,
+                    "accountId":
+                        fact.ownership.accountID?
+                            .uuidString ?? "",
+                    "institutionId":
+                        fact.ownership.institutionID?
+                            .uuidString ?? "",
+                ]))
+            }
+            for fact in baseline.liabilities {
+                rows.append(Self.row([
+                    "recordType":
+                        "monthEndBaselineLiability",
+                    "id":
+                        "\(baseline.id.uuidString):\(fact.id.uuidString)",
+                    "parentId": baseline.id.uuidString,
+                    "name": fact.liability.name,
+                    "subtype": fact.status.rawValue,
+                    "currency":
+                        fact.observation?.balance.currency
+                            .rawValue ?? "",
+                    "amount": fact.observation.map {
+                        Self.money($0.balance)
+                    } ?? "",
+                    "asOf": fact.evidenceDate.map(
+                        Self.financialDate
+                    ) ?? "",
+                    "method":
+                        fact.reviewCadence.rawValue,
+                    "liabilityId":
+                        fact.id.uuidString,
+                ]))
+            }
+        }
+        for report in snapshot.reportHistory.reports {
+            let reportDetailsData =
+                report.cashSafetyFact == nil
+                    && report.longTermFact == nil
+                ? nil
+                : try detailsEncoder.encode(
+                    PeriodicReportReadableDetails(
+                        cashSafety:
+                            report.cashSafetyFact,
+                        longTerm:
+                            report.longTermFact
+                    )
+                )
+            let reportDetailsJSON = try reportDetailsData.map {
+                data in
+                guard let value = String(
+                    data: data,
+                    encoding: .utf8
+                ) else {
+                    throw ReadableLedgerExportError
+                        .invalidUTF8
+                }
+                return value
+            } ?? ""
+            rows.append(Self.row([
+                "recordType": "periodicReport",
+                "id": report.id,
+                "parentId":
+                    report.monthEndBaselineID?
+                        .uuidString ?? "",
+                "subtype": report.status.rawValue,
+                "currency":
+                    report.reportingCurrency.rawValue,
+                "amount": report.snapshot.netWorth.map(
+                    Self.money
+                ) ?? "",
+                "asOf":
+                    Self.financialDate(report.period.end),
+                "method": report.formulaVersion,
+                "sourceRevision":
+                    String(report.sourceLedgerRevision),
+                "detailsJSON": reportDetailsJSON,
+            ]))
+        }
+        for event in snapshot.expectedCashEventHistory.versions {
+            let details = try detailsEncoder.encode(
+                event
+            )
+            guard let detailsJSON = String(
+                data: details,
+                encoding: .utf8
+            ) else {
+                throw ReadableLedgerExportError.invalidUTF8
+            }
+            rows.append(Self.row([
+                "recordType": "expectedCashEventVersion",
+                "id": event.id.uuidString,
+                "parentId": event.eventID.uuidString,
+                "name": event.name,
+                "subtype":
+                    "\(event.direction.rawValue):\(event.necessity.rawValue)",
+                "currency":
+                    event.amount.minimum.currency.rawValue,
+                "amount": Self.money(
+                    event.amount.minimum
+                ),
+                "asOf":
+                    Self.financialDate(
+                        event.occurrenceDate
+                    ),
+                "templateVersion":
+                    String(event.version),
+                "accountId":
+                    event.accountID?.uuidString ?? "",
+                "detailsJSON": detailsJSON,
+            ]))
+        }
+        for occurrence in snapshot
+            .expectedCashOccurrenceHistory.occurrences {
+            let status = snapshot
+                .expectedCashOccurrenceHistory.status(
+                    for: occurrence,
+                    on: snapshot.updatedAtFinancialDate
+                )
+            rows.append(Self.row([
+                "recordType": "expectedCashOccurrence",
+                "id": occurrence.id.uuidString,
+                "parentId":
+                    occurrence.eventVersionID.uuidString,
+                "subtype": status.rawValue,
+                "asOf":
+                    Self.financialDate(
+                        occurrence.scheduledDate
+                    ),
+                "accountId":
+                    occurrence.accountID?.uuidString ?? "",
+                "replacementRecordId":
+                    occurrence.reschedulesOccurrenceID?
+                        .uuidString ?? "",
+            ]))
+        }
+        for transition in snapshot
+            .expectedCashOccurrenceHistory.transitions {
+            rows.append(Self.row([
+                "recordType":
+                    "expectedCashOccurrenceTransition",
+                "id": transition.id.uuidString,
+                "parentId":
+                    transition.occurrenceID.uuidString,
+                "subtype": transition.status.rawValue,
+                "asOf":
+                    Self.timestamp(
+                        transition.occurredAt
+                    ),
+                "replacementRecordId":
+                    transition.replacementOccurrenceID?
+                        .uuidString ?? "",
+            ]))
+        }
+        for forecast in
+            snapshot.cashSafetyForecastHistory.forecasts {
+            let details = try detailsEncoder.encode(
+                CashSafetyReadableDetails(
+                    gaps: forecast.gaps,
+                    occurrenceIDs:
+                        forecast.occurrenceIDs,
+                    unassignedOccurrenceCount:
+                        forecast.unassignedOccurrenceCount,
+                    unassignedNetLowerAmount:
+                        forecast.unassignedNetLowerAmount,
+                    unassignedNetUpperAmount:
+                        forecast.unassignedNetUpperAmount
+                )
+            )
+            guard let detailsJSON = String(
+                data: details,
+                encoding: .utf8
+            ) else {
+                throw ReadableLedgerExportError.invalidUTF8
+            }
+            rows.append(Self.row([
+                "recordType": "cashSafetyForecast",
+                "id": forecast.id.uuidString,
+                "parentId":
+                    forecast.baselineID?.uuidString ?? "",
+                "subtype":
+                    forecast.earliestShortfallDate == nil
+                        ? "noShortfall"
+                        : "shortfall",
+                "currency":
+                    forecast.reportingCurrency.rawValue,
+                "amount": Self.money(
+                    forecast.minimumLowerBalance
+                ),
+                "asOf":
+                    Self.financialDate(
+                        forecast.analysisDate
+                    ),
+                "method": forecast.formulaVersion,
+                "sourceRevision":
+                    String(forecast.sourceLedgerRevision),
+                "detailsJSON": detailsJSON,
+            ]))
+            for point in forecast.points {
+                rows.append(Self.row([
+                    "recordType": "cashSafetyForecastPoint",
+                    "id":
+                        "\(forecast.id.uuidString):\(Self.financialDate(point.date))",
+                    "parentId":
+                        forecast.id.uuidString,
+                    "currency":
+                        forecast.reportingCurrency.rawValue,
+                    "amount":
+                        Self.money(point.lowerBalance),
+                    "costBasis":
+                        Self.money(point.upperBalance),
+                    "asOf":
+                        Self.financialDate(point.date),
+                ]))
+            }
+            for account in forecast.accountForecasts {
+                rows.append(Self.row([
+                    "recordType":
+                        "accountCashSafetyForecast",
+                    "id":
+                        "\(forecast.id.uuidString):\(account.accountID.uuidString)",
+                    "parentId":
+                        forecast.id.uuidString,
+                    "subtype":
+                        account.isComplete
+                            ? "complete"
+                            : "incomplete",
+                    "currency":
+                        forecast.reportingCurrency.rawValue,
+                    "amount":
+                        Self.money(
+                            account.minimumLowerBalance
+                        ),
+                    "costBasis":
+                        Self.money(
+                            account.minimumUpperBalance
+                        ),
+                    "asOf":
+                        Self.financialDate(
+                            account.minimumBalanceDate
+                        ),
+                    "accountId":
+                        account.accountID.uuidString,
+                ]))
+            }
+        }
+        for scenario in
+            snapshot.longTermWealthHistory.scenarios {
+            let details = try detailsEncoder.encode(
+                scenario.assumptions
+            )
+            guard let detailsJSON = String(
+                data: details,
+                encoding: .utf8
+            ) else {
+                throw ReadableLedgerExportError.invalidUTF8
+            }
+            rows.append(Self.row([
+                "recordType": "longTermScenario",
+                "id": scenario.id.uuidString,
+                "parentId":
+                    scenario.parentVersionID?
+                        .uuidString
+                        ?? scenario.baselineID.uuidString,
+                "name": scenario.name,
+                "subtype":
+                    snapshot.longTermWealthHistory
+                        .archivedFamilyIDs.contains(
+                            scenario.familyID
+                        )
+                        ? "\(scenario.kind.rawValue):archived"
+                        : scenario.kind.rawValue,
+                "currency":
+                    scenario.reportingCurrency.rawValue,
+                "asOf":
+                    Self.timestamp(scenario.createdAt),
+                "sourceRevision":
+                    String(scenario.sourceLedgerRevision),
+                "templateId":
+                    scenario.familyID.uuidString,
+                "templateVersion":
+                    String(scenario.version),
+                "detailsJSON": detailsJSON,
+            ]))
+        }
+        for projection in
+            snapshot.longTermWealthHistory.projections {
+            let summary = try detailsEncoder.encode(
+                LongTermProjectionReadableDetails(
+                    baselineID: projection.baselineID,
+                    baselineStatus:
+                        projection.baselineStatus,
+                    retirementNominalNetWorth:
+                        projection
+                            .retirementNominalNetWorth,
+                    retirementRealNetWorth:
+                        projection
+                            .retirementRealNetWorth,
+                    earliestShortfallYear:
+                        projection.earliestShortfallYear,
+                    endingRealNetWorth:
+                        projection.endingRealNetWorth,
+                    gaps: projection.gaps
+                )
+            )
+            guard let detailsJSON = String(
+                data: summary,
+                encoding: .utf8
+            ) else {
+                throw ReadableLedgerExportError.invalidUTF8
+            }
+            rows.append(Self.row([
+                "recordType": "longTermProjection",
+                "id": projection.id.uuidString,
+                "parentId":
+                    projection.scenarioVersionID.uuidString,
+                "subtype":
+                    projection.earliestShortfallYear == nil
+                        ? "covered"
+                        : "shortfall",
+                "currency": projection
+                    .endingNominalNetWorth.currency.rawValue,
+                "amount": Self.money(
+                    projection.endingNominalNetWorth
+                ),
+                "asOf":
+                    Self.timestamp(projection.generatedAt),
+                "dueDate": Self.financialDate(
+                    projection.baselineCutoff
+                ),
+                "method": projection.formulaVersion,
+                "sourceRevision":
+                    String(projection.sourceLedgerRevision),
+                "detailsJSON": detailsJSON,
+            ]))
+            for point in projection.annual {
+                let balances = try detailsEncoder.encode(
+                    point.categoryBalances
+                )
+                guard let balancesJSON = String(
+                    data: balances,
+                    encoding: .utf8
+                ) else {
+                    throw ReadableLedgerExportError
+                        .invalidUTF8
+                }
+                rows.append(Self.row([
+                    "recordType":
+                        "longTermProjectionAnnual",
+                    "id":
+                        "\(projection.id.uuidString):\(point.calendarYear)",
+                    "parentId": projection.id.uuidString,
+                    "subtype":
+                        point.simulatedRebalance
+                            ? "simulatedRebalance"
+                            : "naturalEvolution",
+                    "currency":
+                        point.nominalNetWorth.currency
+                            .rawValue,
+                    "amount":
+                        Self.money(point.nominalNetWorth),
+                    "costBasis":
+                        Self.money(point.realNetWorth),
+                    "asOf": String(point.calendarYear),
+                    "quantity": String(point.age),
+                    "monthlyPayment":
+                        Self.money(
+                            point.annualContribution
+                        ),
+                    "detailsJSON": balancesJSON,
+                ]))
+            }
+        }
+        for coverage in
+            snapshot.longTermWealthHistory.fundingCoverage {
+            let details = try detailsEncoder.encode(coverage)
+            guard let detailsJSON = String(
+                data: details,
+                encoding: .utf8
+            ) else {
+                throw ReadableLedgerExportError.invalidUTF8
+            }
+            rows.append(Self.row([
+                "recordType":
+                    "longTermFundingCoverage",
+                "id": coverage.id.uuidString,
+                "parentId":
+                    coverage.scenarioVersionID.uuidString,
+                "subtype": coverage.status.rawValue,
+                "currency":
+                    coverage.currentMonthlyContribution
+                        .currency.rawValue,
+                "amount": coverage
+                    .requiredMonthlyUpperBound.map(
+                        Self.money
+                    ) ?? "",
+                "asOf":
+                    Self.timestamp(coverage.generatedAt),
+                "method": coverage.formulaVersion,
+                "detailsJSON": detailsJSON,
+            ]))
+        }
+        for adjustment in snapshot
+            .positionReconciliationAdjustmentHistory
+            .positionAdjustments {
+            rows.append(Self.row([
+                "recordType": "positionReconciliationAdjustment",
+                "id": adjustment.id.uuidString,
+                "parentId":
+                    adjustment.reconciliationRecordID.uuidString,
+                "source": adjustment.source ?? "",
+                "quantity": Self.decimal(
+                    adjustment.afterQuantity
+                ),
+                "amount": Self.decimal(adjustment.difference),
+                "asOf": Self.financialDate(adjustment.asOf),
+                "assetId": adjustment.assetID.uuidString,
+            ]))
+        }
+        for adjustment in snapshot
+            .positionReconciliationAdjustmentHistory
+            .costBasisAdjustments {
+            rows.append(Self.row([
+                "recordType": "costBasisReconciliationAdjustment",
+                "id": adjustment.id.uuidString,
+                "parentId":
+                    adjustment.reconciliationRecordID.uuidString,
+                "subtype": adjustment.kind.rawValue,
+                "source": adjustment.source ?? "",
+                "currency":
+                    adjustment.afterCostBasis.currency.rawValue,
+                "amount": Self.money(adjustment.difference),
+                "costBasis":
+                    Self.money(adjustment.afterCostBasis),
+                "asOf": Self.financialDate(adjustment.asOf),
+                "assetId": adjustment.assetID.uuidString,
+            ]))
+        }
         let snapshotDetailsData = try detailsEncoder.encode(snapshot)
         guard let snapshotDetails = String(data: snapshotDetailsData, encoding: .utf8) else {
             throw ReadableLedgerExportError.invalidUTF8
@@ -301,3 +992,47 @@ extension Institution: LedgerIdentifiable {}
 extension Account: LedgerIdentifiable {}
 extension Transfer: LedgerIdentifiable {}
 extension Liability: LedgerIdentifiable {}
+extension ReconciliationRecord: LedgerIdentifiable {}
+extension SecuritiesReconciliationRecord: LedgerIdentifiable {}
+
+private struct CashSafetyReadableDetails: Codable {
+    let gaps: [CashSafetyForecastGap]
+    let occurrenceIDs: [UUID]
+    let unassignedOccurrenceCount: Int
+    let unassignedNetLowerAmount: Money
+    let unassignedNetUpperAmount: Money
+}
+
+private struct LongTermProjectionReadableDetails:
+    Codable
+{
+    let baselineID: UUID
+    let baselineStatus: MonthEndBaselineStatus
+    let retirementNominalNetWorth: Money
+    let retirementRealNetWorth: Money
+    let earliestShortfallYear: Int?
+    let endingRealNetWorth: Money
+    let gaps: [LongTermProjectionGap]
+}
+
+private struct PeriodicReportReadableDetails: Codable {
+    let cashSafety: PeriodicCashSafetyFact?
+    let longTerm: PeriodicLongTermFact?
+}
+
+private extension LedgerSnapshot {
+    var updatedAtFinancialDate: FinancialDate {
+        let calendar =
+            BusinessDateValidator.utcGregorianCalendar()
+        let components =
+            BusinessDateValidator.supportedComponents(
+                for: updatedAt,
+                calendar: calendar
+            )!
+        return try! FinancialDate(
+            year: components.year,
+            month: components.month,
+            day: components.day
+        )
+    }
+}

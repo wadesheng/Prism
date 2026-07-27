@@ -89,6 +89,8 @@ enum PlansWorkspaceNavigator {
                 currentQuery: currentQuery,
                 items: actionPlanItems
             )
+        case .longTermScenario, .longTermProjection:
+            nil
         case .asset, .account, .liability, .periodicReport, .newsEvent,
              .dataQualityIssue:
             nil

@@ -18,6 +18,8 @@ Prism 是 macOS 个人财务决策支持工具。应用不要求创建 Prism 账
 - 设置：macOS `UserDefaults` 中的非秘密偏好。
 - 提醒：从本地账本即时推导，不建立云端提醒账户；可选系统通知只包含待复核事项数量。
 
+快照对账、月末财务基线、预期现金事项及其账户关联、90 天现金安全预测、长期财富情景和长期资金覆盖结果均由本地确定性引擎处理。它们随账本进入本地加密存储、用户主动创建的备份和完整可读导出，但不进入 OpenAI 或 DeepSeek 顾问请求，也不写入本地诊断或 macOS 统一日志。
+
 账本、行情缓存、持仓情报、云端顾问报告和本地诊断使用不同密钥。密钥与用户配置的 Provider API key 保存在 macOS Data Protection Keychain，使用仅限本机、解锁时可用且不通过 iCloud 同步的访问策略；OpenAI 顾问 API Key 使用独立 service `com.wadesheng.Prism.openai-advisor-api-key` 与固定 account `openai.responses`，DeepSeek 顾问 API Key 使用独立 service `com.wadesheng.Prism.deepseek-advisor-api-key` 与固定 account `deepseek.chat-completions`，两者互相独立且不与行情 Provider Key 混用。Prism 不在界面、日志或导出文件中显示完整密钥。Keychain 查询在后台执行且禁止隐式认证界面，无法访问时会显示明确错误，不无限阻塞主窗口。
 
 本地诊断不记录金额、持仓、账户名称、证券代码、交易、新闻正文、模型提示词、自由文本、完整路径、密钥或原始错误描述。设置中的“诊断”页只读展示固定中文映射，不提供复制、分享或导出。用户可单独清除诊断历史；成功清除会删除加密文件并轮换独立密钥，不影响财务账本或缓存。Apple 统一日志只写固定事件码、结果和失败分类，由 macOS 管理保留周期；Prism 不读取或导出系统日志。
@@ -64,9 +66,9 @@ Prism 不接受审核目录之外的 RSS/Atom 端点，不发现局域网新闻�
 
 账本数据在用户删除或清除应用数据前保留。行情和持仓情报使用独立保留策略；用户可以清除情报缓存而不影响账本。
 
-用户可以主动创建带独立口令的 `.prismbackup`。完整 Advisor Report History 随财务账本进入该协调备份；文件还包含 Institution、Account、Asset 归属、Transfer、汇率、分析输入、导入审计、周期报告历史和行动计划历史，不包含行情/资讯缓存、本地诊断、Provider API Key、每日自动分析授权/设置/执行日志或其他应用偏好。文件由 PBKDF2-HMAC-SHA256 派生密钥并使用 ChaChaPoly 加密。Prism 不保存或上传备份口令，遗失后无法恢复。备份只写入用户在系统文件面板中选择的位置；恢复会先解密验证并展示摘要，显式确认后才将账本和顾问历史整体替换，不自动合并。
+用户可以主动创建带独立口令的 `.prismbackup`。完整 Advisor Report History 随财务账本进入该协调备份；文件还包含 Institution、Account、Asset 归属、Transfer、汇率、分析输入、导入审计、对账历史、月末基线、现金事项与预测、长期情景与投影、周期报告历史和行动计划历史，不包含行情/资讯缓存、本地诊断、Provider API Key、每日自动分析授权/设置/执行日志或其他应用偏好。文件由 PBKDF2-HMAC-SHA256 派生密钥并使用 ChaChaPoly 加密。Prism 不保存或上传备份口令，遗失后无法恢复。备份只写入用户在系统文件面板中选择的位置；恢复会先解密验证并展示摘要，显式确认后才将账本和顾问历史整体替换，不自动合并。
 
-用户也可以主动导出完整 JSON 或 CSV，以便在不依赖 Prism 的情况下查看和迁移数据。完整 JSON 包含版本化顾问报告历史；CSV 只包含 Institution、Account、Asset、估值、Transfer 和财务账本快照，不包含顾问报告。两个格式都不包含缓存、本地诊断、Provider API Key、顾问自动化状态、应用偏好或完整本地路径；但文件本身不加密，可能包含敏感财务信息。Prism 只写入用户在系统文件面板中选择的位置，不上传或自动共享导出文件。
+用户也可以主动导出完整 JSON 或 CSV，以便在不依赖 Prism 的情况下查看和迁移数据。完整 JSON 包含版本化顾问报告历史；CSV 包含 Institution、Account、Asset、估值、Transfer、对账、现金规划、长期财富规划和其他财务账本快照，但不包含顾问报告正文。两个格式都不包含缓存、本地诊断、Provider API Key、顾问自动化状态、应用偏好或完整本地路径；但文件本身不加密，可能包含敏感财务信息。Prism 只写入用户在系统文件面板中选择的位置，不上传或自动共享导出文件。
 
 单份顾问报告可分别导出为 Markdown 或 HTML；完整顾问历史还可独立导出为版本化 JSON。HTML 是无脚本、无外部资源的离线文件。三种导出包含报告内容、生成时间、引用、Account 名称快照和审计信息，但不包含 API Key、HTTP 请求体、原始响应、未验证 Candidate 或未获准资讯。导出文件均不加密，Prism 只写入用户选择的位置，不上传或自动共享。
 

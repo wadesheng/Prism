@@ -61,6 +61,7 @@ enum LedgerWorkspaceMode: String, CaseIterable, Hashable, Sendable {
 enum PlansWorkspaceMode: String, CaseIterable, Hashable, Sendable {
     case goals = "财务目标"
     case actions = "行动计划"
+    case wealth = "长期财富"
 }
 
 enum IntelligenceWorkspaceSelection: Hashable, Sendable {
@@ -92,6 +93,8 @@ enum WorkspaceTarget: Equatable, Sendable {
     case liability(UUID)
     case financialGoal(UUID)
     case actionPlan(UUID)
+    case longTermScenario(UUID)
+    case longTermProjection(UUID)
     case periodicReport(PeriodicReportTargetID)
     case newsEvent(NewsEventTargetID)
     case dataQualityIssue(DataQualityIssueTargetID)
@@ -99,7 +102,8 @@ enum WorkspaceTarget: Equatable, Sendable {
     var section: AppSection {
         switch self {
         case .asset, .account, .liability: .assets
-        case .financialGoal, .actionPlan: .plans
+        case .financialGoal, .actionPlan,
+             .longTermScenario, .longTermProjection: .plans
         case .periodicReport: .reports
         case .newsEvent: .intelligence
         case .dataQualityIssue: .dataQuality
@@ -111,7 +115,8 @@ enum WorkspaceTarget: Equatable, Sendable {
         case .asset: .assets
         case .account: .accounts
         case .liability: .liabilities
-        case .financialGoal, .actionPlan, .periodicReport, .newsEvent,
+        case .financialGoal, .actionPlan, .longTermScenario,
+             .longTermProjection, .periodicReport, .newsEvent,
              .dataQualityIssue: nil
         }
     }
@@ -120,6 +125,8 @@ enum WorkspaceTarget: Equatable, Sendable {
         switch self {
         case .financialGoal: .goals
         case .actionPlan: .actions
+        case .longTermScenario, .longTermProjection:
+            .wealth
         case .asset, .account, .liability, .periodicReport, .newsEvent,
              .dataQualityIssue: nil
         }
@@ -127,7 +134,11 @@ enum WorkspaceTarget: Equatable, Sendable {
 
     var plansItemID: UUID? {
         switch self {
-        case let .financialGoal(id), let .actionPlan(id): id
+        case let .financialGoal(id),
+             let .actionPlan(id),
+             let .longTermScenario(id),
+             let .longTermProjection(id):
+            id
         case .asset, .account, .liability, .periodicReport, .newsEvent,
              .dataQualityIssue: nil
         }

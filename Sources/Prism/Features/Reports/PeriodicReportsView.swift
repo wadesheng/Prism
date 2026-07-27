@@ -11,7 +11,11 @@ enum PeriodicReportSearch {
             report.period.displayText,
             report.status.title,
             currencyLabel(for: report),
-            "修订 \(report.sourceLedgerRevision)"
+            "修订 \(report.sourceLedgerRevision)",
+            report.monthEndBaselineID?.uuidString ?? "",
+            report.monthEndBaselineID == nil
+                ? "月末基线不可用"
+                : "月末财务基线"
         ]
     }
 
@@ -40,6 +44,7 @@ struct PeriodicReportsView: View {
     @State private var statusMessage: String?
     @State private var exportDocument: PeriodicReportMarkdownDocument?
     @State private var showExporter = false
+    @State private var showsBaselines = false
 
     private var allReports: [PeriodicReport] {
         snapshot.reportHistory.reports.reversed()
@@ -73,7 +78,19 @@ struct PeriodicReportsView: View {
                     reportList
                         .frame(minWidth: 240, idealWidth: 280, maxWidth: 330)
                     if let selectedReport {
-                        PeriodicReportDetailView(report: selectedReport)
+                        PeriodicReportDetailView(
+                            report: selectedReport,
+                            monthEndBaseline:
+                                selectedReport
+                                    .monthEndBaselineID.flatMap {
+                                        id in
+                                        snapshot
+                                            .monthEndBaselineHistory
+                                            .baselines.first {
+                                                $0.id == id
+                                            }
+                                    }
+                        )
                             .frame(minWidth: 560)
                     }
                 }
@@ -103,6 +120,13 @@ struct PeriodicReportsView: View {
                 }
             }
         }
+        .sheet(isPresented: $showsBaselines) {
+            MonthEndBaselineManagerView(
+                store: store,
+                query: query
+            )
+            .frame(minWidth: 920, minHeight: 620)
+        }
     }
 
     private var reportToolbar: some View {
@@ -121,6 +145,15 @@ struct PeriodicReportsView: View {
                 }
             }
             .frame(width: 150)
+            Button {
+                showsBaselines = true
+            } label: {
+                Label(
+                    "月末基线…",
+                    systemImage:
+                        "calendar.badge.checkmark"
+                )
+            }
             Button {
                 generateReport()
             } label: {
@@ -296,12 +329,17 @@ struct PeriodicReportsView: View {
 
 private struct PeriodicReportDetailView: View {
     let report: PeriodicReport
+    let monthEndBaseline:
+        MonthEndFinancialBaseline?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 reportHeader
                 metricGrid
+                monthEndBaselineSection
+                cashSafetySection
+                longTermSection
                 if let comparison = report.comparison {
                     comparisonSection(comparison)
                 }
@@ -325,6 +363,156 @@ private struct PeriodicReportDetailView: View {
             .frame(maxWidth: .infinity, alignment: .top)
         }
         .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    @ViewBuilder private var monthEndBaselineSection:
+        some View {
+        if let baseline = monthEndBaseline {
+            ReportSection(
+                title: "月末财务基线",
+                symbol: "calendar.badge.checkmark"
+            ) {
+                VStack(alignment: .leading, spacing: 8) {
+                    LabeledContent(
+                        "版本",
+                        value: "v\(baseline.version)"
+                    )
+                    LabeledContent(
+                        "状态",
+                        value:
+                            baseline.status == .complete
+                            ? "完整"
+                            : "覆盖不足"
+                    )
+                    LabeledContent(
+                        "覆盖率",
+                        value:
+                            "\(NSDecimalNumber(decimal: baseline.coverage.coverageRatio * 100).stringValue)%"
+                    )
+                    LabeledContent(
+                        "对象",
+                        value:
+                            "\(baseline.coverage.convertedObjectCount) / \(baseline.coverage.objectCount)"
+                    )
+                    Text(
+                        "基线 \(baseline.id.uuidString) · 截止 \(baseline.cutoff.year)-\(String(format: "%02d", baseline.cutoff.month))-\(String(format: "%02d", baseline.cutoff.day)) · 来源 revision \(baseline.sourceLedgerRevision)"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+            }
+        } else if report.kind == .monthly {
+            ReportSection(
+                title: "月末财务基线",
+                symbol: "calendar.badge.exclamationmark"
+            ) {
+                Text("没有兼容基线；本报告不能作为可追溯的月末比较依据。")
+                    .foregroundStyle(.orange)
+            }
+        }
+    }
+
+    @ViewBuilder private var cashSafetySection:
+        some View {
+        if let cash = report.cashSafetyFact {
+            ReportSection(
+                title: "90 天现金安全",
+                symbol: "chart.line.uptrend.xyaxis"
+            ) {
+                VStack(alignment: .leading, spacing: 8) {
+                    LabeledContent(
+                        "最低余额区间",
+                        value:
+                            "\(money(cash.minimumLowerBalance)) – \(money(cash.minimumUpperBalance))"
+                    )
+                    LabeledContent(
+                        "最低余额日",
+                        value:
+                            cash.minimumBalanceDate
+                                .displayText
+                    )
+                    LabeledContent(
+                        "最早总体不足",
+                        value:
+                            cash.earliestShortfallDate?
+                                .displayText ?? "未识别"
+                    )
+                    LabeledContent(
+                        "受影响账户",
+                        value:
+                            "\(cash.affectedAccountCount)"
+                    )
+                    Text(
+                        "预测 \(cash.forecastID.uuidString) · 来源 revision \(cash.sourceLedgerRevision) · \(cash.formulaVersion)"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    Text(
+                        "账户不足仅表示资金位置需要复核，不等同于总体资金不足；报告不假设会执行转账。"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var longTermSection:
+        some View {
+        if let wealth = report.longTermFact {
+            ReportSection(
+                title: "长期财富覆盖",
+                symbol: "chart.xyaxis.line"
+            ) {
+                VStack(alignment: .leading, spacing: 8) {
+                    LabeledContent(
+                        "退休时名义净资产",
+                        value:
+                            money(
+                                wealth
+                                    .retirementNominalNetWorth
+                            )
+                    )
+                    LabeledContent(
+                        "退休时实际购买力",
+                        value:
+                            money(
+                                wealth
+                                    .retirementRealNetWorth
+                            )
+                    )
+                    LabeledContent(
+                        "最早资金不足",
+                        value: wealth
+                            .earliestShortfallYear
+                            .map(String.init) ?? "未识别"
+                    )
+                    LabeledContent(
+                        "终点名义 / 实际余额",
+                        value:
+                            "\(money(wealth.endingNominalNetWorth)) / \(money(wealth.endingRealNetWorth))"
+                    )
+                    LabeledContent(
+                        "变化来源",
+                        value: wealth.comparisonMode.map {
+                            $0 == .assumptionChange
+                                ? "假设变化"
+                                : "财务事实变化"
+                        } ?? "无兼容对照"
+                    )
+                    Text(
+                        "投影 \(wealth.projectionID.uuidString) · 情景 \(wealth.scenarioVersionID.uuidString) · 基线 \(wealth.baselineID.uuidString)"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    Text(
+                        "报告冻结引用已有投影，不重新计算，也不对差异作市场、执行或行为归因。"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 
     private var reportHeader: some View {
@@ -532,6 +720,318 @@ private struct PeriodicReportDetailView: View {
     }
 }
 
+private struct MonthEndBaselineManagerView: View {
+    let store: AppStore
+    let query: String
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedMonth = Date()
+    @State private var reportingCurrency: Currency = .cny
+    @State private var selection: UUID?
+    @State private var isSaving = false
+    @State private var message: String?
+
+    private var baselines: [MonthEndFinancialBaseline] {
+        let values = store.snapshot?
+            .monthEndBaselineHistory.baselines.reversed()
+            ?? []
+        return values.filter {
+            WorkspaceSearch.matches(
+                query: query,
+                fields: [
+                    $0.id.uuidString,
+                    "\($0.cutoff.year)-\(String(format: "%02d", $0.cutoff.month))",
+                    $0.reportingCurrency.isoCode,
+                    $0.status == .complete
+                        ? "完整"
+                        : "覆盖不足",
+                    "v\($0.version)",
+                ] + $0.assets.map(\.asset.name)
+                    + $0.liabilities.map(\.liability.name)
+            )
+        }
+    }
+
+    private var selected:
+        MonthEndFinancialBaseline? {
+        baselines.first { $0.id == selection }
+            ?? baselines.first
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("月末财务基线")
+                        .font(.title2.weight(.semibold))
+                    Text("选择月份与报告币种；系统自动使用该月最后一天。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                DatePicker(
+                    "截止月份",
+                    selection: $selectedMonth,
+                    displayedComponents: [.date]
+                )
+                .frame(width: 210)
+                Picker(
+                    "报告币种",
+                    selection: $reportingCurrency
+                ) {
+                    ForEach(Currency.allCases, id: \.self) {
+                        Text($0.isoCode).tag($0)
+                    }
+                }
+                .frame(width: 120)
+                Button("冻结新基线") {
+                    freeze(correcting: nil)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(isSaving)
+                Button("关闭") { dismiss() }
+            }
+            .padding()
+            Divider()
+            HSplitView {
+                List(selection: $selection) {
+                    ForEach(baselines) { baseline in
+                        VStack(
+                            alignment: .leading,
+                            spacing: 4
+                        ) {
+                            Text(
+                                "\(baseline.cutoff.year)-\(String(format: "%02d", baseline.cutoff.month)) · \(baseline.reportingCurrency.isoCode) · v\(baseline.version)"
+                            )
+                            .font(.headline)
+                            Text(
+                                "\(baseline.status == .complete ? "完整" : "覆盖不足") · 覆盖 \(NSDecimalNumber(decimal: baseline.coverage.coverageRatio * 100).stringValue)%"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(
+                                baseline.status == .complete
+                                    ? .green : .orange
+                            )
+                            if store.snapshot?
+                                .monthEndBaselineHistory
+                                .isSuperseded(
+                                    baseline.id
+                                ) == true {
+                                Text("已被更正版取代")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                        .tag(baseline.id)
+                    }
+                }
+                .frame(minWidth: 300)
+                if let selected {
+                    baselineDetail(selected)
+                        .frame(minWidth: 500)
+                } else {
+                    ContentUnavailableView(
+                        "尚无月末基线",
+                        systemImage:
+                            "calendar.badge.plus"
+                    )
+                }
+            }
+            if let message {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(8)
+            }
+        }
+        .onAppear {
+            reportingCurrency =
+                store.snapshot?.reportingCurrency ?? .cny
+            selection = baselines.first?.id
+        }
+    }
+
+    private func baselineDetail(
+        _ baseline: MonthEndFinancialBaseline
+    ) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(
+                    "\(baseline.cutoff.year)-\(String(format: "%02d", baseline.cutoff.month)) 月末基线"
+                )
+                .font(.title2.weight(.bold))
+                LabeledContent(
+                    "净资产",
+                    value: MoneyFormatter().string(
+                        from: baseline.coverage.netWorth
+                    )
+                )
+                LabeledContent(
+                    "对象覆盖",
+                    value:
+                        "\(baseline.coverage.convertedObjectCount) / \(baseline.coverage.objectCount)"
+                )
+                LabeledContent(
+                    "来源修订",
+                    value:
+                        "\(baseline.sourceLedgerRevision)"
+                )
+                LabeledContent(
+                    "公式",
+                    value: baseline.formulaVersion
+                )
+                if store.snapshot?
+                    .monthEndBaselineHistory
+                    .isSuperseded(baseline.id) != true {
+                    Button("基于当前账本创建更正版") {
+                        selectedMonth =
+                            baseline.cutoff.utcStartDate
+                        reportingCurrency =
+                            baseline.reportingCurrency
+                        freeze(correcting: baseline.id)
+                    }
+                    .disabled(isSaving)
+                }
+                Divider()
+                Text("对象证据").font(.headline)
+                ForEach(baseline.assets) { fact in
+                    baselineFact(
+                        name: fact.asset.name,
+                        status: fact.status,
+                        evidenceDate: fact.evidenceDate,
+                        value: fact.valuation?.value
+                    )
+                }
+                ForEach(baseline.liabilities) { fact in
+                    baselineFact(
+                        name: fact.liability.name,
+                        status: fact.status,
+                        evidenceDate: fact.evidenceDate,
+                        value: fact.observation?.balance
+                    )
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+    }
+
+    private func baselineFact(
+        name: String,
+        status: MonthEndObjectStatus,
+        evidenceDate: FinancialDate?,
+        value: Money?
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(name)
+                Spacer()
+                Text(objectStatus(status))
+                    .foregroundStyle(
+                        status == .reconciled
+                            || status == .notDue
+                            ? .green : .orange
+                    )
+            }
+            Text(
+                "\(evidenceDate.map { "\($0.year)-\(String(format: "%02d", $0.month))-\(String(format: "%02d", $0.day))" } ?? "无证据日期") · \(value.map { MoneyFormatter().string(from: $0) } ?? "无可用金额")"
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    private func freeze(correcting baselineID: UUID?) {
+        guard !isSaving else { return }
+        do {
+            let cutoff = try monthEnd(for: selectedMonth)
+            guard cutoff.utcStartDate <= Date() else {
+                message = "不能冻结未来月份。"
+                return
+            }
+            isSaving = true
+            message = nil
+            Task { @MainActor in
+                defer { isSaving = false }
+                let saved = await store
+                    .freezeMonthEndBaseline(
+                        cutoff: cutoff,
+                        reportingCurrency:
+                            reportingCurrency,
+                        correcting: baselineID,
+                        at: max(
+                            Date(),
+                            store.snapshot?.updatedAt
+                                ?? Date()
+                        )
+                    )
+                if saved {
+                    selection = store.snapshot?
+                        .monthEndBaselineHistory.baselines
+                        .last?.id
+                    message = baselineID == nil
+                        ? "月末基线已冻结。"
+                        : "更正版月末基线已冻结。"
+                } else {
+                    message = store.lastError?
+                        .userFacingDescription
+                        ?? "月末基线未保存。"
+                }
+            }
+        } catch {
+            message = "无法确定所选月份的月末日期。"
+        }
+    }
+
+    private func monthEnd(
+        for date: Date
+    ) throws -> FinancialDate {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let components = calendar.dateComponents(
+            [.year, .month],
+            from: date
+        )
+        guard let start = calendar.date(from: components),
+              let next = calendar.date(
+                  byAdding: .month,
+                  value: 1,
+                  to: start
+              ),
+              let end = calendar.date(
+                  byAdding: .day,
+                  value: -1,
+                  to: next
+              ),
+              let result =
+                BusinessDateValidator.supportedComponents(
+                    for: end,
+                    calendar: calendar
+                ) else {
+            throw MonthEndBaselineError.invalidCutoff
+        }
+        return try FinancialDate(
+            year: result.year,
+            month: result.month,
+            day: result.day
+        )
+    }
+
+    private func objectStatus(
+        _ status: MonthEndObjectStatus
+    ) -> String {
+        switch status {
+        case .due: "本期到期"
+        case .reconciled: "已对账"
+        case .partial: "部分对账"
+        case .notDue: "未到期／频率内沿用"
+        case .overdue: "已过期"
+        case .missing: "缺失"
+        }
+    }
+}
+
 private struct ReportMetricCard: View {
     let title: String
     let value: String
@@ -645,13 +1145,29 @@ private extension PeriodicReportDataGap {
         case .criticalDataQuality: "存在严重数据质量问题，应先补数。"
         case .changeAttributionUnavailable: "证据不足，不能区分市场、现金流与用户操作影响。"
         case .planExecutionEvidenceMissing: "没有手工计划执行记录，无法评估执行效果。"
+        case .monthEndBaselineMissing:
+            "缺少兼容的月末财务基线，月末事实不可比较。"
+        case .monthEndBaselineIncomplete:
+            "月末财务基线覆盖不足，结果仅反映已覆盖事实。"
+        case .cashSafetyForecastMissing:
+            "已有现金事项，但缺少兼容的 90 天现金安全预测。"
+        case .cashSafetyForecastIncomplete:
+            "现金安全预测存在基线、估值或汇率缺口。"
+        case .longTermProjectionMissing:
+            "主要长期情景缺少兼容投影。"
+        case .longTermProjectionIncomplete:
+            "长期投影存在基线或换算证据缺口。"
         }
     }
 
     var systemImage: String {
         switch self {
         case .criticalDataQuality, .netWorthUnavailable: "xmark.octagon.fill"
-        case .baselineMissing: "clock.arrow.circlepath"
+        case .baselineMissing,
+             .monthEndBaselineMissing,
+             .cashSafetyForecastMissing,
+             .longTermProjectionMissing:
+            "clock.arrow.circlepath"
         default: "exclamationmark.triangle"
         }
     }

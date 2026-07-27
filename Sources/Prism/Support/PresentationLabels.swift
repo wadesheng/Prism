@@ -128,6 +128,29 @@ extension AccountAccessibility {
     }
 }
 
+extension ReviewCadence {
+    var displayName: String {
+        switch self {
+        case .monthly: "每月"
+        case .quarterly: "每季度"
+        case .annual: "每年"
+        case .onDemand: "按需"
+        }
+    }
+}
+
+extension ReconciliationStatus {
+    var displayName: String {
+        switch self {
+        case .draft: "草稿"
+        case .partial: "部分对账"
+        case .reconciled: "已对账"
+        case .undone: "已撤销"
+        case .superseded: "已取代"
+        }
+    }
+}
+
 extension DataQualitySeverity {
     var displayName: String {
         switch self {

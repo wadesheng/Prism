@@ -2,145 +2,344 @@
 
 Prism 是一款面向 macOS 的本地优先个人财务分析、持仓情报与投资决策支持工具。
 
-项目使用原生 SwiftUI 与 SwiftPM，财务账本、行情缓存和持仓情报分别使用独立的本地加密存储。
+当前定位是**个人 Beta**：由本人维护、编译并在自己的 Apple Silicon Mac 上使用。项目不连接银行或券商，不执行交易，也不提供具体证券推荐、税务申报或多人协作。
 
-## 已实现能力
+## 快速开始
 
-- 首次启动解释本地存储与外部数据边界，并以一次账本修订保存报告币种与五维风险画像；
-- 手工记录存款、股票、基金、理财、债券、不动产等资产，以及负债、估值和交易历史；资产估值的方式、来源和可选备注均可编辑；
-- 在资产条目之上手工建立 Institution 与 Account 容器，按机构、账户类型、币种、用途和流动性查看资产；只支持现金资金 Transfer，并分别记录转出和转入金额；
-- 选择资产可查看完整的只读估值历史，包括日期、金额、方式、来源和备注；
-- 工具栏搜索覆盖资产、经审核的官方资讯、周期报告、财务目标和行动计划；
-- 多币种汇总、数据质量、盈亏、收益、风险、压力测试、资产配置与目标计划分析；
-- 从经过许可复核的官方 RSS/Atom 来源获取资讯，并按当前持仓类别、币种和宏观主题建立确定性关系；
-- 生成每日事实简报，保留来源、原始链接、许可说明和“为什么与你有关”的证据；
-- 从 CSV 导入资产快照，支持编码识别、显式列映射、逐行校验、重复提示、错误清单和安全整批撤销；
-- 创建带独立口令的 `.prismbackup` 加密账本备份，恢复前显示内容摘要并以单次本地修订原子替换；
-- 将完整账本导出为无需 Prism 即可读取的 JSON 或 CSV，保证用户可取回自己的数据；
-- 手动生成月报、季报与年度回顾，保存紧凑历史快照并只基于真实归档基线比较；
-- 从确定性类别配置偏差创建行动计划，手动更新任务状态，并保存不做执行归因的复盘记录；
-- 本地提醒中心覆盖理财到期、保险续期、目标复核、应急金不足、配置越界和数据过期；可选 macOS 通知只显示待复核数量；
-- 可显式启用 macOS 登录项，让 Prism 在登录后运行并更新日报与提醒；
-- 经审核的官方来源、保留期与独立资讯缓存管理；Beta 不接受任意自定义 RSS/Atom 地址。
-- 显式选择 OpenAI 或 DeepSeek，使用各自独立保存的个人 API Key 手动生成脱敏财务顾问报告；也可显式开启仅在应用活动期间运行的北京时间每日自动顾问分析；资讯失败不阻塞纯财务分析；
-- 在当前 Mac 的 `advisor-history.enc` 中完整保存最多 5,000 份不可编辑且绝不自动淘汰的顾问报告，支持搜索、备份、恢复，以及单份 Markdown、HTML 和版本化 JSON 历史导出。
+### 环境要求
 
-Prism 永远不提供银行或券商直连、自动交易、具体证券推荐、税务申报或家庭多成员协作。
+- Apple Silicon Mac（arm64）
+- macOS 15 或更高版本
+- Xcode 26 或兼容的 Swift 6.2+ 工具链
+- 首次编译需要接受 Xcode License，并确保 `swift --version` 可用
 
-## GitHub CI 与内部 Release
-
-以 `master` 为目标的 Pull Request 和 `master` push 会运行 CI。稳定 job 名是 `arm64-release`（Release 测试与 arm64 构建检查）和仅在主分支 push 后审计 PR 关联的 `master-pr-association`。Private + GitHub Free 下，PR-only 只是团队约定，无法作为服务器端强制保护。具体贡献流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
-
-内部 Release 只从 GitHub Actions 对 `master` 手工触发 `workflow_dispatch`。输入的版本必须与 `Distribution/Info.plist` 一致且不带 `v`；工作流会创建 `v<version>` tag，并生成 arm64 内部测试包 ZIP。该 ZIP 使用 ad-hoc 签名，是非 Developer ID、未公证的内部验证产物，不代表商业发行。可复现的远端验收命令与当前开放状态见 [测试与发布门禁](docs/TESTING.md)。
-
-## 云端财务顾问状态
-
-当前 Beta 已实现显式选择的 BYOK 云端财务顾问。初始不选择 Provider；用户可在“设置 → 云分析”选择固定的 `openai.responses` / `gpt-5.6-sol` 或 `deepseek.chat-completions` / `deepseek-v4-pro`，分别保存和测试自己的 API Key，再在“分析”页手动生成报告。Prism 不开放自定义模型、Base URL 或兼容代理，也不在失败时自动回退到另一 Provider。两个 API Key 使用独立 Data Protection Keychain 项，切换时保留；API 用量和费用计入用户选择的 Provider 账户。
-
-每个 Provider 首次手动使用前都需要单独确认其版本化数据处理和费用披露。用户还可另行显式开启每日自动顾问分析；该功能默认关闭，只在 Prism 活动期间按北京时间调度，不创建常驻后台进程或系统定时任务，不自动重试或发通知。Provider 只能在分析、连接测试和凭证操作均空闲时切换；切换或取消选择会关闭每日自动分析并要求针对新 Provider 重新测试、预览和授权，但不删除 API Key 或历史报告。
-
-发送内容是由受信 Builder 生成的脱敏结构化聚合输入：根版本/修订/公式/报告币种/生成时间/规范摘要/字段清单，白名单匿名指标，匿名 Account 聚合证据，类别配置，匿名目标，确定性类别计划引用，数据缺口、经过 Cloud-Eligible News 三项权限审核的最小资讯事实和置信上限。Prism 不发送资产、Account 或 Institution 名称、金融账号、证券代码、逐账户余额、Transfer 明细、备注、本地路径、API Key 或其他凭据；资讯 URL 与作者也只在本地渲染。当前内置资讯来源的三项云权限全部关闭，因此默认生成纯财务报告。完整发送结构可在应用的顾问说明中展开查看。
-
-OpenAI Responses 请求明确设置 `store:false`、`background:false`、`stream:false` 和空工具列表；这不等同于保证 OpenAI 的所有数据保留均关闭。DeepSeek Chat Completions 请求固定开启 `high` 思考和 JSON Object，既不保存也不展示 `reasoning_content`，且 DeepSeek 稳定接口没有与 `store:false` 等价的数据控制保证。两者都拒绝全部 HTTP 重定向、工具调用和未经本地严格校验的候选；无效响应不保存也不自动重试，全部中文文案和数值由 Prism 在本地确定性渲染。
-
-全部验证后报告以独立加密历史 `Application Support/Prism/advisor-history.enc` 保存在当前 Mac，最多 5,000 份且绝不自动淘汰；达到上限后拒绝新增。完整历史随账本进入协调加密备份及完整可读 JSON，不进入 CSV。单份报告可分别导出为未加密 Markdown 或无脚本、无外部资源的 HTML，完整历史可另行导出为版本化 JSON。首次打开新历史仓库时会把旧 `advisor-latest.enc` 自动迁移一次；损坏迁移失败关闭且保留旧文件。本地模型、Ollama 和资讯 narrative 路径已移除。
-
-## 隐私与数据边界
-
-- 财务账本：`Application Support/Prism/prism.sqlite3`，本地加密 SQLite；
-- 行情缓存：`Application Support/Prism/market-cache.enc`，独立密钥；
-- 资讯缓存：`Application Support/Prism/intelligence-cache.enc`，独立密钥与 ChaChaPoly；
-- 云端顾问报告历史：`Application Support/Prism/advisor-history.enc`，最多 5,000 份、独立密钥与逐记录 ChaChaPoly；
-- 正式签名发行包的密钥保存在 macOS Data Protection Keychain 且不通过 iCloud 同步。
-
-数据来源许可记录见 [行情来源](docs/DATA_PROVIDER_LICENSES.md) 与 [资讯来源](docs/compliance/intelligence-sources.md)。
-
-## 首次启动
-
-全新空账本会显示三步引导：确认本地优先与有限网络边界、选择报告币种，以及填写财务承受能力/风险意愿/投资期限/流动性需求/最大可接受回撤。币种和带版本、生效时间的风险画像以一个账本修订原子保存；失败时不会标记完成。任何市场或资讯运行时都在引导完成后才开始准备。已有非空账本会自动迁移完成状态，不会被引导打断。
-
-## 加密备份
-
-在“设置 → 数据”中创建或恢复 `.prismbackup`。备份包含完整财务账本（含 Institution、Account、Asset 归属、Transfer、估值方式、来源和备注）、汇率、分析输入、导入审计、周期报告历史、行动计划历史和完整顾问报告历史；不包含可重建的行情/资讯缓存、本地诊断、Provider API Key、顾问自动化授权/日程/执行日志或应用偏好。口令至少 12 个 UTF-8 字节；Prism 不保存口令，遗失后无法恢复。恢复会先验证并显示摘要，只有再次确认后才将账本与顾问历史整体替换，不自动合并。
-
-## 可读账本导出
-
-“设置 → 数据 → 可读数据导出”提供两个不依赖 Prism 的数据所有权格式：
-
-- 完整 JSON：版本化、排序且带毫秒级 ISO 8601 时间，包含财务账本、Institution、Account、Asset 归属、Transfer、估值方式/来源/备注、汇率、分析输入、导入历史、周期报告、行动计划和完整顾问报告历史；
-- 完整 CSV：包含便于电子表格查看的 Institution、Account、Asset、全部估值、Transfer 和负债行，并在 `completeSnapshot` 行的 `detailsJSON` 字段中精确保留完整财务账本；顾问报告历史不进入 CSV。
-
-两个格式都不包含行情/资讯缓存、本地诊断、Provider API Key、顾问自动化状态或应用偏好。它们是未加密明文文件，适合数据检查和迁移，但不能替代可恢复的加密 `.prismbackup`；请只保存到可信位置。CSV 使用 UTF-8、RFC 4180 和 CRLF，并对可能被电子表格解释为公式的文本添加安全前缀。
-
-## 周期报告中心
-
-侧边栏“报告”可手动生成月报、季报和年度回顾。报告会把生成时的净资产、现金流、应急金、目标、资产类别配置、数据质量和风险画像保存为有界的版本化事实，最多保留 120 份，并随加密账本、备份和完整可读导出保存。
-
-第一份同类报告只建立基线；之后才比较两份归档事实。Prism 不会从当前账本反推过去，也不会在没有执行记录时把变化归因于市场、现金流或用户操作。缺少估值、汇率、风险画像、计划执行证据或新鲜数据时，报告会明确显示缺口和“需要补充数据/部分可用”状态。Beta 只在应用运行且用户操作时生成，不承诺关闭后的后台月报。单份报告可导出为未加密 Markdown，文件可能包含敏感财务信息。
-
-## 行动计划与复盘
-
-“分析”只在资产类别超出你设定的配置区间时提供“创建行动计划”。确认页展示创建时占比、区间、类别级差额、优先级、复盘日和目标日；不会推荐具体证券。计划任务状态完全由用户手动标记，最多保留 100 个计划，每个计划最多 24 次复盘；历史进入本地加密账本。
-
-复盘会重新运行相同的确定性分析并比较创建时与当前类别事实。由于 Prism 永远不连接银行或券商，也不读取交易执行证据，复盘明确标示“不能归因”，不会把变化解释为计划效果、市场影响或用户操作。报告币种或配置策略变化后，旧计划保留为历史并要求重新确认。应用运行时可生成复盘提醒；系统通知仍只显示待复核数量。
-
-### 彻底删除本地数据
-
-在“设置 → 数据 → 删除 Prism 本地数据”中输入“永久删除”，可移除当前构建管理的加密账本与报告、行情/资讯缓存、应用偏好，以及 Prism 的账本、缓存和 Provider API Key 钥匙串项目。Prism 会先停止后台刷新并释放本地存储；全部删除成功后应用退出，避免运行时重新创建数据。任一组件失败时会明确显示未完成范围并允许重试，不会宣称删除成功。
-
-该操作不会删除你主动保存到其他目录的 `.prismbackup`、JSON 或 CSV；这些文件不再由 Prism 管理，需要你自行删除。
-
-## 本地提醒与系统通知
-
-侧边栏“提醒”工作区基于本地账本和确定性引擎生成提醒。资产编辑器可为适用类别记录到期日，并为保险现金价值记录续期日；目标、应急金、配置区间和数据新鲜度复用现有分析证据。输出最多 500 项，顺序稳定，不会因短期价格涨跌生成交易导向通知。
-
-应用内提醒始终可用且不需要系统权限。“设置 → 提醒”可由用户显式请求 macOS 通知权限并选择每日时间；锁屏内容只显示待复核事项数量，不包含资产名称、金额或具体状况。Prism 只在运行时重新计算并替换下一次通知，退出后不承诺后台更新。可在“设置 → 常规”启用真实 macOS 登录项。彻底删除本地数据时也会移除 Prism 的待发送/已投递摘要通知和登录项。
-
-## CSV 资产快照导入
-
-在“资产与负债 → 资产”中选择“导入 → 导入资产快照…”，或按 `⌘⇧I`。支持 UTF-8（可带 BOM）以及带 BOM 的 UTF-16 LE/BE；文件必须是普通非符号链接文件，最大 25 MiB。原始文件不会复制进数据库。
-
-必填目标列为 `name`、`category`、`market`、`currency`、`liquidity`、`currentValue`、`valuationDate`；可选列为 `costBasis`、`quantity`、`externalId`。列名不同时可在界面手动映射。字段值约定：
-
-- `category`：`cash`、`deposit`、`stock`、`fund`、`wealthManagement`、`bond`、`realEstate`、`insuranceCashValue`、`pension`、`other`；
-- `market`：`mainlandChina`、`hongKong`、`unitedStates`、`notApplicable`；
-- `currency`：`CNY`、`HKD`、`USD`；`liquidity`：`high`、`medium`、`low`、`illiquid`；
-- 金额和数量使用非负十进制数及英文句点，不使用千位分隔符；`valuationDate` 使用带时区的 ISO 8601，例如 `2026-07-09T12:30:00+08:00`；
-- `externalId` 应是同一来源内稳定且唯一的标识。存在时确定重复会跳过；不存在时相同候选指纹会标为“可能重复”，默认不勾选。
-
-解析器最多检查 100,000 条记录，单批最多写入 10,000 个有效资产。错误行不阻止其他有效行导入，并可另存为 UTF-8 CSV。整批写入只增加一个账本修订；撤销也只增加一个修订，但资产被修改，或已增加估值、交易/历史状态后会拒绝撤销。该功能导入的是当前资产与估值快照，不是券商交易流水。
-
-## 开发环境
-
-- Apple Silicon Mac（arm64），macOS 15+
-- Swift 6.2+
-- Xcode 26+
-
-## 验证
-
-```bash
-swift test
-swift build -c release
-```
-
-当前发布门包含 100 个 Institution、500 个 Account、10,000 条 Transfer 和 5,000 份顾问报告历史的最大负载验证。可复现命令、最新实测和仍开放的人工门禁以 [测试与发布门禁](docs/TESTING.md) 为准；自动化通过不等于 Developer ID、公证、法律或商业发布验收完成。
-
-## 运行
+### 开发运行
 
 ```bash
 ./script/build_and_run.sh
-./script/build_and_run.sh --verify
 ```
 
-## 本地发行包验证
+脚本会停止旧的 Prism 进程、执行 SwiftPM Debug 构建、组装 `dist/Prism.app`，再以前台 macOS 应用方式启动。不要用 `swift run Prism` 作为日常 GUI 启动方式，否则可能缺少完整的应用包元数据、Dock 激活和文件类型注册。
+
+常用模式：
 
 ```bash
-./script/generate_app_icon.sh
-./script/package_release.sh --local
-./script/verify_release_bundle.sh --local dist/release/Prism.app
-./script/build_and_run.sh --release
+./script/build_and_run.sh --verify       # 构建、启动并确认只有一个 Prism 进程
+./script/build_and_run.sh --debug        # 使用 LLDB 启动
+./script/build_and_run.sh --logs         # 启动后查看进程日志
+./script/build_and_run.sh --telemetry    # 查看 Prism 子系统遥测
+./script/build_and_run.sh --seed-analysis # 载入完整分析开发样例
 ```
 
-`--local` 生成带版本、图标和 Hardened Runtime 的 ad-hoc 签名包。为避免无 provisioning profile 的构建阻塞或误用正式数据，它把账本与缓存隔离到 `Application Support/Prism Development`，并使用仅供开发验证的 owner-only 本地密钥文件；它不能对外分发，也不能替代真实 Data Protection Keychain 验收。Developer ID 签名、公证和干净 Mac 验收流程见 [发行手册](docs/release/developer-id-runbook.md)。隐私政策与 EULA 草案位于 [docs/legal](docs/legal)，正式发布前仍需发行方法律审阅。
+Codex 工作区已通过 `.codex/environments/environment.toml` 将 Run 操作连接到同一脚本。
 
-详细产品需求见 [Prism 个人财务决策系统需求设计](docs/superpowers/specs/2026-07-10-prism-personal-finance-design.md)。Phase D 发布状态见 [持仓情报与 OpenAI 云端顾问发布门禁](docs/release/phase-d-intelligence-gate.md)。
+### 个人日常使用：推荐方案
+
+不向其他人分发时，不需要 Apple Developer Program、Developer ID 或公证。直接生成本机 Release 包：
+
+```bash
+./script/package_release.sh --local
+./script/verify_release_bundle.sh --local dist/release/Prism.app
+open dist/release/Prism.app
+```
+
+产物位于：
+
+- `dist/release/Prism.app`
+- `dist/release/Prism-<版本>-<构建号>.zip`
+
+只有修改 `Distribution/AppIcon.svg` 后才需要先运行 `./script/generate_app_icon.sh` 重新生成图标。
+
+可以在 Finder 中把 `Prism.app` 拖入“应用程序”目录。以后更新代码时，先创建 `.prismbackup`，重新运行以上命令，再替换旧应用即可；只替换应用包不会主动删除账本。
+
+`--local` 产物使用 ad-hoc 签名和 Hardened Runtime，适合本人在生成它的 Mac 上使用，但不适合上传给其他人。该构建使用隔离的 `Application Support/Prism Development` 数据目录；账本、行情缓存、资讯缓存、顾问报告和诊断记录仍加密，但其存储密钥是 owner-only 的本地开发密钥文件。Provider API Key 始终保存在 macOS 钥匙串。
+
+> 普通开发包、本机 Release 包和 Developer ID 正式发行包的数据空间不同，不会自动互相迁移。更换构建类型前应先导出加密备份。
+
+## 功能与能力
+
+### 总览与首次设置
+
+- 首次启动说明本地存储和有限网络访问边界；
+- 设置报告币种，目前支持 CNY、HKD 和 USD；
+- 保存财务承受能力、风险意愿、投资期限、流动性需求和最大可接受回撤；
+- 展示总资产、总负债、净资产、账户数量、未归属资产、资产配置和数据质量摘要；
+- 只在存在口径兼容的归档周期报告时显示可比净资产变化，不把差值解释为收益。
+
+### 资产、账户、机构与负债
+
+- 手工维护现金、存款、股票、基金、理财、债券、不动产、保险现金价值、养老金和其他资产；
+- 记录市场、币种、流动性、数量、成本基础、行情标识、到期日、续期日和当前估值；
+- 为估值保存日期、方式、来源和备注，并查看完整只读估值历史；
+- 维护共享 Institution，以及银行、证券、现金、电子钱包、退休金和其他 Account；
+- 为 Account 设置主币种、主要用途、资金可访问性和可选目标现金上限；
+- 展示 Account 派生总额、资产归属、机构/类型/用途分布、集中度事实和现金目标事实；
+- 资产可以保持为未归属资产，不要求强制创建 Account；
+- 记录信用卡、消费贷、房贷和其他负债，包括余额、利率、月供与到期日；
+- 使用归档保留已经参与历史的资产、负债、Account 和 Institution；只有从未被引用的空容器才允许永久删除。
+
+### 现金转账
+
+- 在两个活跃 Account 之间记录已经发生的现金 Transfer；
+- 同币种要求转出与转入金额一致，跨币种分别记录两端实际金额；
+- Transfer 不绑定具体资产，不改写估值，也不计为收入、支出、收益或净资产变化；
+- 已保存记录不可覆盖编辑；更正时作废原记录并新建，审计历史始终保留；
+- 支持按日期、来源 Account 和目标 Account 查看历史。
+
+### 对账、复核频率与月末财务基线
+
+- 为现金账户手工录入带日期的余额快照，或通过 CSV 导入现金快照并预览差异；
+- 通过证券持仓 CSV 对比数量、成本基础与当前价值，保留逐行匹配、忽略和调整决定；
+- 为负债保存不可变的日期余额历史，并以更正记录替代覆盖编辑；
+- 所有对账统一经过草稿、确认、部分完成、完成、更正和替代工作流；未解决项不会被静默视为完成；
+- 为 Account、负债和未归属资产设置月度、季度、年度或按需复核频率；
+- 冻结独立的 Month-End Financial Baseline，保存截止日可用的资产、负债、汇率、覆盖率、来源账本修订和公式版本；
+- 不完整或过期基线仍可作为有边界的证据使用，但 Dashboard、预测和报告会持续披露缺口。
+
+### CSV 资产快照导入
+
+- 支持 UTF-8，以及带 BOM 的 UTF-16 LE/BE 文件，单文件最大 25 MiB；
+- 支持显式列映射、逐行校验、确定重复跳过、可能重复提示和错误 CSV 导出；
+- 必填字段：`name`、`category`、`market`、`currency`、`liquidity`、`currentValue`、`valuationDate`；
+- 可选字段：`costBasis`、`quantity`、`externalId`、`accountName`；
+- 单批最多写入 10,000 个有效资产，可在导入历史中安全整批撤销；
+- 导入的是资产与当前估值快照，不是券商交易流水。
+
+详细字段值和示例约束见导入界面的列映射与预览步骤。
+
+### 本地确定性分析
+
+- 财务健康：应急金月数、负债率、偿债压力和储蓄率；
+- 逐资产已实现/未实现盈亏；
+- 时间加权收益、资金加权收益、波动率、最大回撤和风险贡献；
+- 资产类别集中度，以及基于用户目标区间的配置偏差；
+- 用户自定义压力情景：资产价格、汇率、收入、支出、债务利率和一次性开支；
+- 数据完整性检查，明确区分阻止计算的必填数据和只影响深度的选填数据；
+- 所有结论绑定账本修订、分析日期、报告币种和公式版本。
+
+分析不会把缺失数据猜成零，也不会把集中度、配置差异或压力测试结果自动转化为交易建议。公式说明见 [docs/ANALYSIS_FORMULAS.md](docs/ANALYSIS_FORMULAS.md)。
+
+### 财务目标、行动计划与复盘
+
+- 创建应急金、住房、教育、退休、大额消费和自定义目标；
+- 记录目标金额、已准备金额、目标日期、优先级和可接受延期；
+- 基于本地事实计算目标进度、里程碑和风险覆盖；
+- 只在用户设置的资产类别区间发生偏差时创建行动计划；
+- 手工维护计划任务状态，并按当前账本重新复盘；
+- 因为 Prism 没有交易执行证据，复盘只比较事实，不把变化归因于计划、市场或用户操作。
+
+### 90 天现金安全
+
+- 在“计划”中记录一次性或周期性的预期现金流入/流出，金额可为确定值或上下界；
+- 可为事项关联具体 Account，并将到期事项明确确认为已发生、跳过或改期；系统不会自动把到期视为发生；
+- 基于立即可用的高流动现金、明示事项、汇率证据和最近月末基线生成未来 90 天确定性余额区间；
+- 分别展示总体现金安全、逐 Account 资金位置、未分配事项和 Data Completeness；
+- 总体充足不掩盖单一 Account 的资金位置不足，Prism 也不会自动创建 Transfer、融资或交易；
+- Dashboard、Reminder 和 Periodic Report 只引用已保存的预测事实，不在后台静默改写旧结果。
+
+### 长期财富与退休覆盖
+
+- 选择一个 Month-End Financial Baseline，逐项确认当前年龄、退休日期、终点年龄、退休前月投入及增长、退休支出、养老金/长期收入、类别名义收益和独立通胀率；
+- 不把当前 CashFlow Profile、90 天现金结余或历史收益自动外推几十年，也不提供隐藏的市场默认值；
+- 显式选择资产类别自然漂移，或按已有 Allocation Policy 和固定周期模拟再平衡；模拟不修改真实资产、策略、交易或行动计划；
+- 逐项选择要纳入的活跃 Financial Goal；只使用冻结时的未准备缺口，退休目标不会作为第二笔支出；
+- 确认后创建不可编辑的 Long-Term Scenario Version；修改必须复制成新版本，并保存父版本与结构化变化字段；
+- 本地 Decimal 引擎输出逐年名义/实际净资产、类别构成、投入/收入/支出/目标事件、退休时余额、最早不足年份和终点余额；
+- 可在明确上限和 0.01 币种单位收敛规则下，求解终点实际余额不低于 0 所需的月投入区间；无解、已满足、证据不足或非单调都会返回明确状态；
+- 比较严格分为“固定基线看假设变化”和“固定情景看财务事实变化”，不把两种原因混成趋势，也不做市场或执行归因；
+- 用户显式选择一个主要情景进入 Dashboard；Analysis 展示完整年度结果和限制，提醒与周期报告冻结引用已有 Projection；
+- 不输出 Monte Carlo 成功率、财务自由分数、税务结论、证券建议或保证性文案。
+
+### 行情与汇率
+
+- 使用 ECB 参考汇率进行多币种换算；
+- 可用个人 Twelve Data API Key 获取支持市场的报价；
+- API Key 只保存在 macOS 钥匙串；
+- 报价、汇率、时间、来源和缓存状态都作为证据展示；
+- 缺少授权、凭据、汇率或新鲜数据时 fail closed，并明确说明哪些计算仍在使用历史账本估值。
+
+Twelve Data 还要求在“设置 → 行情”中保存许可/合同信息、获准市场和展示授权确认。来源边界见 [docs/DATA_PROVIDER_LICENSES.md](docs/DATA_PROVIDER_LICENSES.md)。
+
+### 持仓情报与每日简报
+
+- 只从内置且经过许可复核的官方 RSS/Atom 来源获取资讯；
+- 按资产类别、币种、市场和宏观主题建立本地确定性关系；
+- 去重并保存来源、原始链接、许可说明、已读状态和“为什么与你有关”；
+- 生成有界的每日事实简报，区分来源事实、资产关系和情景推断；
+- 支持按标题、来源和关联原因搜索；
+- 可配置保留期并单独清除资讯缓存、已读状态与简报；
+- 当前 Beta 不接受任意自定义 RSS/Atom 地址。
+
+来源与许可状态见 [docs/compliance/intelligence-sources.md](docs/compliance/intelligence-sources.md)。
+
+### BYOK 云端财务顾问
+
+- 初始不选择任何云端 Provider，完全可只使用本地分析；
+- 可显式选择 OpenAI Responses / `gpt-5.6-sol` 或 DeepSeek Chat Completions / `deepseek-v4-pro`；
+- 两个 Provider 的个人 API Key 分开保存在钥匙串，失败时不会自动切换；
+- 首次使用每个 Provider 前分别确认数据发送边界和个人 API 费用；
+- 手动生成报告，或另行授权仅在 Prism 活动期间运行的北京时间每日自动分析；
+- 发送内容由受信 Builder 生成，只包含脱敏、匿名、聚合的财务证据；
+- 不发送资产、Account 或 Institution 名称、金融账号、证券代码、逐 Account 余额、Transfer 明细、备注、本地路径或凭据；
+- 资讯只有在针对当前 Provider 的云端使用、长期证据保存和导出权限全部通过时才会发送；否则降级为纯财务分析；
+- 响应必须通过本地严格结构校验，无效响应不保存、不自动重试；
+- 报告历史最多 5,000 份，不可编辑且绝不自动淘汰；达到上限后停止生成，直到用户明确删除。
+
+OpenAI 请求固定使用 `store: false`、`background: false`、`stream: false` 和空工具列表；这不等同于承诺 Provider 完全不保留数据。DeepSeek 稳定接口没有与 `store: false` 等价的控制。实际数据处理仍受所选 Provider 当时的条款约束。
+
+完整顾问报告历史支持备份、恢复、搜索，以及单份 Markdown、HTML 和版本化 JSON 导出。每日自动顾问分析默认关闭，且只有 Prism 正在活动时才会检查当天任务。
+
+### 周期报告、提醒、搜索与诊断
+
+- 手动生成月报、季报和年度回顾，最多保留 120 份；
+- 单份周期报告可导出 Markdown；
+- 本地提醒覆盖到期/续期、目标复核、应急金、配置越界、对账频率、现金事项确认、现金不足、长期基线过期、情景复核和长期投入缺口；
+- 可选 macOS 通知只显示待复核数量，不显示资产名称或金额；
+- 可显式启用登录项；Prism 退出后不承诺继续刷新、生成报告或重排通知；
+- 工具栏搜索覆盖资产、Account、Institution、对账历史、现金事项、长期情景、顾问报告、官方资讯、目标、行动计划和周期报告；
+- 本地诊断只保存固定事件、结果和失败分类，不保存金额、持仓、名称、路径或原始错误。
+
+## 数据、备份与隐私
+
+### 本地存储
+
+| 数据 | 本机 Release / Debug 位置 | 说明 |
+| --- | --- | --- |
+| 财务账本 | `~/Library/Application Support/Prism Development/prism.sqlite3` | 本地加密 SQLite |
+| 行情缓存 | `~/Library/Application Support/Prism Development/market-cache.enc` | 独立密钥 |
+| 资讯缓存 | `~/Library/Application Support/Prism Development/intelligence-cache.enc` | 独立密钥与 ChaChaPoly |
+| 顾问报告历史 | `~/Library/Application Support/Prism Development/advisor-history.enc` | 独立密钥与逐记录 ChaChaPoly |
+| 本地诊断 | `~/Library/Application Support/Prism Development/diagnostics.enc` | 最近 100 条最小化事件 |
+
+Developer ID 正式发行构建改用 `~/Library/Application Support/Prism` 和 Data Protection Keychain。应用偏好保存在 macOS 用户偏好系统中；Provider API Key 不写入账本、缓存、备份或日志。
+
+### 加密备份
+
+在“设置 → 数据”创建 `.prismbackup`：
+
+- 使用至少 12 个 UTF-8 字节的独立口令；
+- 包含完整账本、Account/Institution/Transfer、对账与更正历史、复核频率、月末基线、现金事项/展开/预测、长期情景/投影/求解、分析输入、导入审计、周期报告、行动计划和完整顾问报告历史；
+- 不包含行情/资讯缓存、本地诊断、Provider API Key、自动分析授权和应用偏好；
+- 恢复前先验证并显示摘要，确认后原子替换当前账本和顾问历史，不自动合并；
+- Prism 不保存备份口令，遗失后无法恢复。
+
+### 可读导出
+
+“设置 → 数据”还可导出：
+
+- 完整 JSON：版本化、可重新解析，包含完整账本和顾问报告历史；
+- 完整 CSV：适合电子表格查看，包含 Institution、Account、Asset、估值、Transfer、负债、对账、月末基线、现金事项/预测和长期情景/逐年投影/资金求解；不包含顾问报告历史；
+- 顾问报告：单份 Markdown、无脚本/无外部资源的 HTML，或完整版本化 JSON 历史。
+
+这些导出是未加密明文，只应保存到可信位置，不能替代 `.prismbackup`。
+
+“删除 Prism 本地数据”会删除当前构建管理的数据、偏好、通知、登录项和钥匙串项目，然后退出应用；不会删除已经保存到其他目录的备份或导出文件。
+
+## 编译与验证
+
+### SwiftPM 产品
+
+`Package.swift` 定义一个 macOS 15+ 可执行产品：
+
+```text
+Prism
+├── executable target: Prism
+└── test target: PrismTests
+```
+
+依赖均为系统框架/库：SwiftUI、SQLite、Security、ServiceManagement 和 UserNotifications；项目没有第三方 Swift Package 依赖。
+
+### 基础命令
+
+```bash
+swift build
+swift test
+swift build -c release --arch arm64
+```
+
+正式合入与发行前建议：
+
+```bash
+swift test -c release --no-parallel
+./script/run_performance_gates.sh
+git diff --check
+```
+
+当前容量与性能门包含 100 个 Institution、500 个 Account、10,000 条 Transfer、10,000 项资产分析输入、20 年月末基线、1,000 个现金事项的 90 天展开、100 年长期投影、1,000 份长期投影和 5,000 份顾问报告历史。
+
+更完整的专项门禁、Sanitizer、性能基线和历史证据见 [docs/TESTING.md](docs/TESTING.md)。
+
+## 打包与发布
+
+### 三种本地打包状态
+
+| 目标 | 命令 | 适用范围 |
+| --- | --- | --- |
+| 本人本机使用 | `./script/package_release.sh --local` | 推荐；ad-hoc 签名，不需要开发者证书 |
+| Developer ID 签名检查 | `./script/package_release.sh --sign "$IDENTITY" "$PROVISIONING_PROFILE"` | 尚未公证，不应对外发布 |
+| 签名并公证 | `./script/package_release.sh --notarize "$IDENTITY" "$PROVISIONING_PROFILE" "$NOTARY_PROFILE"` | 仍需干净 Mac 验收后才能公开分发 |
+
+所有模式都会：
+
+1. 读取 `Distribution/Info.plist` 中的版本和构建号；
+2. 以 Release + arm64 编译；
+3. 组装标准 `Prism.app`、图标和 `.prismbackup` 文件类型声明；
+4. 启用 Hardened Runtime 并完成对应签名；
+5. 校验包结构、架构、权限、签名与 entitlement；
+6. 生成带版本号的 ZIP。
+
+### 个人使用的版本发布流程
+
+1. 在“设置 → 数据”创建新的 `.prismbackup`；
+2. 更新 `Distribution/Info.plist` 的 `CFBundleShortVersionString` 和 `CFBundleVersion`；
+3. 运行 `swift test -c release --no-parallel`；
+4. 运行 `./script/package_release.sh --local`；
+5. 运行 `./script/verify_release_bundle.sh --local dist/release/Prism.app`；
+6. 启动新包并检查账本打开、备份创建/恢复预览、行情/资讯降级和所用云端 Provider；
+7. 用新 `Prism.app` 替换“应用程序”目录中的旧版本，并保留 ZIP 作为本版本归档。
+
+这已经覆盖当前“仅本人使用”的发布需求。Developer ID、公证、法律审阅和干净 Mac 验收可以继续延后。
+
+### GitHub 内部 Release
+
+`.github/workflows/release.yml` 支持从 `master` 手工触发 `workflow_dispatch`：
+
+- 输入版本必须与 `Distribution/Info.plist` 一致，且不带 `v`；
+- 要求目标提交已有成功的 `master` CI；
+- 创建 `v<版本>` tag 和 GitHub Release；
+- 上传 arm64、ad-hoc 签名的内部测试 ZIP。
+
+这个 GitHub 产物仍未使用 Developer ID，也未公证。它适合作为个人远端构建归档，不等于可公开下载的 macOS 正式发行版；浏览器下载后还可能触发 Gatekeeper 限制。
+
+以 `master` 为目标的 Pull Request 和 `master` push 会运行 CI。稳定 job 名是 `arm64-release`（Release 测试与 arm64 构建检查）和 `master-pr-association`（仅在主分支 push 后审计 PR 关联）。Private + GitHub Free 下，PR-only 只是团队约定，无法作为服务器端强制保护。
+
+内部 Release 只从 GitHub Actions 对 `master` 手工触发 `workflow_dispatch`。该 ZIP 使用 ad-hoc 签名，是非 Developer ID、未公证的内部验证产物，不代表商业发行。贡献与分支策略见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+准备向其他 Mac 或其他用户分发时，再按 [Developer ID 发行手册](docs/release/developer-id-runbook.md) 完成签名、公证、stapling、Gatekeeper 和干净 Mac 验收。
+
+## 使用建议
+
+1. 先完成首次引导并选择长期使用的报告币种；
+2. 建立 Institution 和 Account，再录入或导入资产；确实无法归属的资产可以留空；
+3. 为重要 Account、负债和未归属资产设置复核频率，完成首次对账并冻结最近月末财务基线；
+4. 在“计划”录入未来 90 天的明确现金事项，在“分析”生成现金安全预测；
+5. 需要退休规划时，在“计划 → 长期财富”逐项确认假设、冻结情景、生成投影并选择主要情景；
+6. 补齐估值、汇率、现金流、交易历史和配置区间后再解读分析；
+7. 至少保留一份可恢复的 `.prismbackup`，并把备份口令放在独立的密码管理器中；
+8. 云端顾问保持关闭，直到确实需要且已理解 Provider 数据与费用边界；对账、现金与长期规划数据不会进入当前云端请求；
+9. 每次升级前备份，升级后先做恢复预览和关键数据抽查；
+10. 不把明文 JSON、CSV、Markdown 或 HTML 导出同步到不可信位置。
+
+## 项目边界
+
+Prism 明确不提供：
+
+- 银行、电子钱包或券商账号直连与自动同步；
+- 自动交易、调仓执行或具体证券买卖建议；
+- 对市场走势、收益或风险的保证；
+- 税务计算、报税或法律意见；
+- 家庭账本、多用户权限或云端协作；
+- 应用退出后的常驻后台调度保证；
+- 对不完整、过期或无法验证的数据进行静默推断。
+
+详细产品设计见 [Prism 个人财务决策系统需求设计](docs/superpowers/specs/2026-07-10-prism-personal-finance-design.md)。隐私政策与 EULA 草案位于 [docs/legal](docs/legal)；在当前个人使用阶段仅作为产品边界记录，不代表已经完成商业发行法律审阅。

@@ -6,6 +6,9 @@ struct DashboardView: View {
     let onOpenAssets: () -> Void
     let onOpenReports: () -> Void
     let onOpenDataQuality: () -> Void
+    let onOpenCashSafety: () -> Void
+    let onOpenLongTerm: (UUID) -> Void
+    let onOpenReviewTarget: (WorkspaceTarget) -> Void
     private let formatter = MoneyFormatter()
 
     init(
@@ -13,13 +16,21 @@ struct DashboardView: View {
         referenceDate: Date,
         onOpenAssets: @escaping () -> Void = {},
         onOpenReports: @escaping () -> Void = {},
-        onOpenDataQuality: @escaping () -> Void = {}
+        onOpenDataQuality: @escaping () -> Void = {},
+        onOpenCashSafety: @escaping () -> Void = {},
+        onOpenLongTerm: @escaping (UUID) -> Void = {
+            _ in
+        },
+        onOpenReviewTarget: @escaping (WorkspaceTarget) -> Void = { _ in }
     ) {
         self.snapshot = snapshot
         self.referenceDate = referenceDate
         self.onOpenAssets = onOpenAssets
         self.onOpenReports = onOpenReports
         self.onOpenDataQuality = onOpenDataQuality
+        self.onOpenCashSafety = onOpenCashSafety
+        self.onOpenLongTerm = onOpenLongTerm
+        self.onOpenReviewTarget = onOpenReviewTarget
     }
 
     var body: some View {
@@ -198,9 +209,200 @@ struct DashboardView: View {
             columns: [GridItem(.adaptive(minimum: 300), spacing: 12)],
             spacing: 12
         ) {
+            cashSafetyCard(dashboard.cashSafety)
+            longTermCard(dashboard.longTerm)
             comparisonCard(dashboard.comparableChange)
+            reviewDueCard(dashboard.reviewDue)
             nextStepCard(dashboard)
         }
+    }
+
+    private func cashSafetyCard(
+        _ summary: DashboardCashSafetySummary?
+    ) -> some View {
+        GroupBox("未来 90 天现金安全") {
+            VStack(alignment: .leading, spacing: 10) {
+                if let summary {
+                    Text(
+                        summary.minimumLowerBalance
+                            == summary.minimumUpperBalance
+                            ? formatter.string(
+                                from:
+                                    summary.minimumLowerBalance
+                            )
+                            : "\(formatter.string(from: summary.minimumLowerBalance)) – \(formatter.string(from: summary.minimumUpperBalance))"
+                    )
+                    .font(.title2.weight(.semibold))
+                    .monospacedDigit()
+                    Text(
+                        summary.earliestShortfallDate.map {
+                            "最早总体不足：\(financialDateText($0))"
+                        } ?? "总体区间下界未低于 0"
+                    )
+                    .foregroundStyle(
+                        summary.earliestShortfallDate == nil
+                            ? Color.secondary
+                            : Color.orange
+                    )
+                    Text(
+                        "\(summary.affectedAccountCount) 个账户出现资金位置不足"
+                    )
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    Button(
+                        "查看预测证据",
+                        action: onOpenCashSafety
+                    )
+                } else {
+                    Label(
+                        "尚无现金安全预测",
+                        systemImage: "chart.line.uptrend.xyaxis"
+                    )
+                    .font(.headline)
+                    Text(
+                        "前往分析生成确定性 90 天预测。"
+                    )
+                    .foregroundStyle(.secondary)
+                    Button(
+                        "前往分析",
+                        action: onOpenCashSafety
+                    )
+                }
+                Text(
+                    "账户不足是资金位置事实，不代表总体破产，也不会触发自动转账。"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            .frame(
+                maxWidth: .infinity,
+                minHeight: 142,
+                alignment: .topLeading
+            )
+            .padding(.vertical, 4)
+        }
+    }
+
+    private func longTermCard(
+        _ summary: DashboardLongTermSummary?
+    ) -> some View {
+        GroupBox("主要长期情景") {
+            VStack(alignment: .leading, spacing: 10) {
+                if let summary {
+                    Text(summary.scenarioName)
+                        .font(.headline)
+                    Text(
+                        longTermStatusText(summary.status)
+                    )
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(
+                        longTermStatusColor(summary.status)
+                    )
+                    Text(
+                        "来源月末基线 \(financialDateText(summary.baselineCutoff))"
+                    )
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    Button("查看情景与下一步") {
+                        onOpenLongTerm(
+                            summary.scenarioVersionID
+                        )
+                    }
+                } else {
+                    Label(
+                        "尚未选择主要情景",
+                        systemImage: "chart.xyaxis.line"
+                    )
+                    .font(.headline)
+                    Text(
+                        "在计划工作区创建并明确选择一个主要长期情景。"
+                    )
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                }
+                Text(
+                    "仅展示确定性覆盖状态；不显示成功率、综合分数或保证性结论。"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            .frame(
+                maxWidth: .infinity,
+                minHeight: 142,
+                alignment: .topLeading
+            )
+            .padding(.vertical, 4)
+        }
+    }
+
+    private func longTermStatusText(
+        _ status: DashboardLongTermCoverageStatus
+    ) -> String {
+        switch status {
+        case .covered:
+            "当前情景覆盖到规划终点"
+        case .shortfall(let year):
+            "最早 \(year) 年出现不足"
+        case .contributionGap(let value):
+            "月投入仍差 \(formatter.string(from: value))"
+        case .incomplete:
+            "关键基线证据不完整"
+        case .notGenerated:
+            "尚未生成投影"
+        }
+    }
+
+    private func longTermStatusColor(
+        _ status: DashboardLongTermCoverageStatus
+    ) -> Color {
+        switch status {
+        case .covered: .green
+        case .shortfall, .contributionGap: .orange
+        case .incomplete, .notGenerated: .secondary
+        }
+    }
+
+    private func reviewDueCard(_ summary: DashboardReviewDueSummary) -> some View {
+        GroupBox("到期复核") {
+            VStack(alignment: .leading, spacing: 10) {
+                if let earliest = summary.earliest {
+                    Label(
+                        "\(summary.count) 项财务对象待复核",
+                        systemImage: "calendar.badge.exclamationmark"
+                    )
+                    .font(.headline)
+                    Text(
+                        "最早：\(earliest.subjectName) · \(financialDateText(earliest.dueDate))"
+                    )
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    Button("前往复核") {
+                        onOpenReviewTarget(
+                            DashboardReviewNavigation.target(for: earliest)
+                        )
+                    }
+                    .help("定位到对应财务对象及其对账入口")
+                } else {
+                    Label(
+                        "当前没有按频率到期的复核",
+                        systemImage: "checkmark.circle"
+                    )
+                    .font(.headline)
+                    Text("按需复核不会仅因时间经过而生成提醒。")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                Text("仅显示本地账本中的对象名称与日期，不会发送到云端。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 142, alignment: .topLeading)
+            .padding(.vertical, 4)
+        }
+    }
+
+    private func financialDateText(_ value: FinancialDate) -> String {
+        String(format: "%04d-%02d-%02d", value.year, value.month, value.day)
     }
 
     private func comparisonCard(_ comparison: DashboardComparableChangePresentation) -> some View {

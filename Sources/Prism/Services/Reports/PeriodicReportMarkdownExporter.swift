@@ -15,6 +15,13 @@ struct PeriodicReportMarkdownExporter: Sendable {
         lines.append("- 生成时间：\(report.generatedAt.formatted(.iso8601))")
         lines.append("- 来源账本修订：\(report.sourceLedgerRevision)")
         lines.append("- 公式版本：`\(safe(report.formulaVersion))`")
+        if let baselineID = report.monthEndBaselineID {
+            lines.append(
+                "- 月末财务基线：`\(baselineID.uuidString)`"
+            )
+        } else if report.kind == .monthly {
+            lines.append("- 月末财务基线：不可用")
+        }
         lines.append("- 状态：\(statusTitle(report.status))")
         lines.append("")
         lines.append("## 核心指标")
@@ -24,6 +31,57 @@ struct PeriodicReportMarkdownExporter: Sendable {
         lines.append("- 净资产：\(money(report.snapshot.netWorth))")
         lines.append("- 月度净现金流：\(money(report.snapshot.netCashFlow))")
         lines.append("- 应急资金覆盖：\(decimal(report.snapshot.emergencyFundMonths, suffix: " 个月"))")
+        if let cash = report.cashSafetyFact {
+            lines.append("")
+            lines.append("## 90 天现金安全")
+            lines.append("")
+            lines.append(
+                "- 最低余额区间：\(money(cash.minimumLowerBalance)) – \(money(cash.minimumUpperBalance))"
+            )
+            lines.append(
+                "- 最低余额日期：\(date(cash.minimumBalanceDate))"
+            )
+            lines.append(
+                "- 最早总体不足：\(cash.earliestShortfallDate.map(date) ?? "未识别")"
+            )
+            lines.append(
+                "- 受影响账户：\(cash.affectedAccountCount)"
+            )
+            lines.append(
+                "- 预测引用：`\(cash.forecastID.uuidString)` · 来源修订 \(cash.sourceLedgerRevision) · `\(safe(cash.formulaVersion))`"
+            )
+            lines.append("")
+            lines.append(
+                "> 逐账户不足只表示资金位置需要复核，不等同于总体破产，也不假设会执行账户间转账。"
+            )
+        }
+        if let wealth = report.longTermFact {
+            lines.append("")
+            lines.append("## 长期财富覆盖")
+            lines.append("")
+            lines.append(
+                "- 退休时名义净资产：\(money(wealth.retirementNominalNetWorth))"
+            )
+            lines.append(
+                "- 退休时实际购买力：\(money(wealth.retirementRealNetWorth))"
+            )
+            lines.append(
+                "- 最早资金不足：\(wealth.earliestShortfallYear.map(String.init) ?? "未识别")"
+            )
+            lines.append(
+                "- 终点名义 / 实际余额：\(money(wealth.endingNominalNetWorth)) / \(money(wealth.endingRealNetWorth))"
+            )
+            lines.append(
+                "- 变化来源：\(wealth.comparisonMode.map { $0 == .assumptionChange ? "假设变化" : "财务事实变化" } ?? "无兼容对照")"
+            )
+            lines.append(
+                "- 投影引用：`\(wealth.projectionID.uuidString)` · 情景 `\(wealth.scenarioVersionID.uuidString)` · 基线 `\(wealth.baselineID.uuidString)` · `\(safe(wealth.formulaVersion))`"
+            )
+            lines.append("")
+            lines.append(
+                "> 本节冻结引用生成时已有 Projection Result，不重新计算，也不对差异作市场、执行或行为归因。"
+            )
+        }
 
         if let comparison = report.comparison {
             lines.append("")
@@ -173,6 +231,18 @@ struct PeriodicReportMarkdownExporter: Sendable {
         case .criticalDataQuality: "存在严重数据质量问题。"
         case .changeAttributionUnavailable: "没有足够证据区分市场、现金流与用户操作影响。"
         case .planExecutionEvidenceMissing: "没有手工计划执行记录，无法评估执行效果。"
+        case .monthEndBaselineMissing:
+            "缺少兼容的月末财务基线，月末事实不可比较。"
+        case .monthEndBaselineIncomplete:
+            "月末财务基线覆盖不足，结果仅反映已覆盖事实。"
+        case .cashSafetyForecastMissing:
+            "已有现金事项，但缺少兼容的 90 天现金安全预测。"
+        case .cashSafetyForecastIncomplete:
+            "现金安全预测存在基线、估值或汇率缺口。"
+        case .longTermProjectionMissing:
+            "主要长期情景缺少兼容投影。"
+        case .longTermProjectionIncomplete:
+            "长期投影存在基线或换算证据缺口。"
         }
     }
 }

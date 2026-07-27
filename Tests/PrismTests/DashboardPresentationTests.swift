@@ -47,6 +47,12 @@ struct DashboardPresentationTests {
         #expect(dashboard.liabilities.activeLiabilityCount == 1)
         #expect(dashboard.unassignedAssetCount == 2)
         #expect(dashboard.quality == .available(criticalCount: 0, warningCount: 0))
+        #expect(dashboard.reviewDue.count == 2)
+        let earliest = try #require(dashboard.reviewDue.earliest)
+        #expect(
+            DashboardReviewNavigation.target(for: earliest)
+                == .account(account.id)
+        )
     }
 
     @Test("Sparse ledger keeps a single unassigned asset authoritative")

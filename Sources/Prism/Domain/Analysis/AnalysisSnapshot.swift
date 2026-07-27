@@ -343,7 +343,27 @@ public struct AnalysisSnapshot: Codable, Equatable, Sendable {
             analysisInputState: ledger.analysisInputState,
             reportingCurrency: ledger.reportingCurrency,
             exchangeRateBook: ledger.exchangeRateBook,
-            asOf: referenceDate
+            asOf: referenceDate,
+            reconciliationAdjustedAssetIDs: Set(
+                ledger.positionReconciliationAdjustmentHistory
+                    .positionAdjustments.filter {
+                        let status = ledger
+                            .reconciliationWorkflowHistory.status(
+                                for: $0.reconciliationRecordID
+                            )
+                        return status != .undone
+                            && status != .superseded
+                    }.map(\.assetID)
+                    + ledger.positionReconciliationAdjustmentHistory
+                        .costBasisAdjustments.filter {
+                            let status = ledger
+                                .reconciliationWorkflowHistory.status(
+                                    for: $0.reconciliationRecordID
+                                )
+                            return status != .undone
+                                && status != .superseded
+                        }.map(\.assetID)
+            )
         )
         let qualityIssues = try DataQualityEvaluator(
             referenceDate: referenceDate,

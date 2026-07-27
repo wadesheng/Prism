@@ -36,9 +36,25 @@ enum FinancialReminderNavigation {
         switch kind {
         case .assetMaturity, .insuranceRenewal, .staleData:
             .asset(entityID)
+        case .accountReview:
+            .account(entityID)
+        case .cashAccountShortfall:
+            .account(entityID)
+        case .liabilityReview:
+            .liability(entityID)
+        case .assetReview:
+            .asset(entityID)
         case .goalReview, .emergencyFund, .allocationBoundary,
-             .actionPlanReview, .actionPlanReconfirmation:
+             .actionPlanReview, .actionPlanReconfirmation,
+             .cashOverallShortfall,
+             .expectedCashOccurrenceDue,
+             .cashForecastStale:
             nil
+        case .longTermBaselineStale,
+             .longTermScenarioReview,
+             .longTermShortfall,
+             .longTermContributionGap:
+            .longTermScenario(entityID)
         }
     }
 }

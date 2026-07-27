@@ -9,6 +9,17 @@ public enum FinancialReminderKind: String, CaseIterable, Codable, Hashable, Send
     case staleData
     case actionPlanReview
     case actionPlanReconfirmation
+    case accountReview
+    case liabilityReview
+    case assetReview
+    case cashOverallShortfall
+    case cashAccountShortfall
+    case expectedCashOccurrenceDue
+    case cashForecastStale
+    case longTermBaselineStale
+    case longTermScenarioReview
+    case longTermShortfall
+    case longTermContributionGap
 }
 
 public enum FinancialReminderSeverity: String, CaseIterable, Codable, Hashable, Sendable {
@@ -144,6 +155,23 @@ public struct FinancialReminderEngine: Sendable {
             timeZone: timeZone,
             to: &reminders
         )
+        appendReviewCadenceReminders(
+            ledger: ledger,
+            referenceDate: referenceDate,
+            timeZone: timeZone,
+            to: &reminders
+        )
+        appendCashSafetyReminders(
+            ledger: ledger,
+            referenceDate: referenceDate,
+            timeZone: timeZone,
+            to: &reminders
+        )
+        appendLongTermReminders(
+            ledger: ledger,
+            referenceDate: referenceDate,
+            to: &reminders
+        )
 
         if let evaluator = try? DataQualityEvaluator(
             referenceDate: referenceDate,
@@ -174,6 +202,273 @@ public struct FinancialReminderEngine: Sendable {
         )
 
         return Array(reminders.sorted(by: Self.precedes).prefix(Self.maximumReminderCount))
+    }
+
+    private func appendCashSafetyReminders(
+        ledger: LedgerSnapshot,
+        referenceDate: Date,
+        timeZone: TimeZone,
+        to reminders: inout [FinancialReminder]
+    ) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        guard let components =
+                BusinessDateValidator.supportedComponents(
+                    for: referenceDate,
+                    calendar: calendar
+                ),
+              let today = try? FinancialDate(
+                  year: components.year,
+                  month: components.month,
+                  day: components.day
+              ) else {
+            return
+        }
+        for occurrence in ledger
+            .expectedCashOccurrenceHistory.occurrences
+        where ledger.expectedCashOccurrenceHistory
+            .status(for: occurrence, on: today)
+                == .dueConfirmation {
+            reminders.append(
+                FinancialReminder(
+                    discriminator: "due",
+                    kind: .expectedCashOccurrenceDue,
+                    severity: .warning,
+                    title: "现金事项到期待确认",
+                    detail:
+                        "计划日期为 \(format(occurrence.scheduledDate))；请确认已发生、跳过或改期。Prism 不会自动记为已发生，也不会修改现金余额。",
+                    entityID: occurrence.id,
+                    dueDate:
+                        occurrence.scheduledDate
+                )
+            )
+        }
+        guard let forecast = ledger
+            .cashSafetyForecastHistory.forecasts
+            .reversed().first(where: {
+                $0.reportingCurrency
+                    == ledger.reportingCurrency
+                    && $0.createdAt <= referenceDate
+            }) else {
+            if !ledger.expectedCashEventHistory
+                .latest.isEmpty {
+                reminders.append(
+                    FinancialReminder(
+                        discriminator: "missing",
+                        kind: .cashForecastStale,
+                        severity: .warning,
+                        title: "现金安全预测待生成",
+                        detail:
+                            "已有明确现金事项，但没有兼容的 90 天预测。请在分析中生成；Prism 不会猜测未来现金流。",
+                        entityID:
+                            Self.portfolioEntityID
+                    )
+                )
+            }
+            return
+        }
+        let isOutdated =
+            ledger.revision
+                - forecast.sourceLedgerRevision > 1
+                || !forecast.gaps.isEmpty
+        if isOutdated {
+            reminders.append(
+                FinancialReminder(
+                    discriminator:
+                        forecast.id.uuidString,
+                    kind: .cashForecastStale,
+                    severity: .warning,
+                    title: "现金安全预测需要复核",
+                    detail:
+                        "预测输入或证据已变化/不完整，请重新生成。旧结果仍保留为历史事实，不会静默重算。",
+                    entityID: forecast.id
+                )
+            )
+        }
+        if forecast.gaps.isEmpty,
+           let date =
+            forecast.earliestShortfallDate {
+            reminders.append(
+                FinancialReminder(
+                    discriminator: "overall",
+                    kind: .cashOverallShortfall,
+                    severity: .critical,
+                    title: "未来 90 天总体现金可能不足",
+                    detail:
+                        "保守区间最早在 \(format(date)) 低于 0；请复核明确事项与可访问现金。此事实不假设转账或融资。",
+                    entityID: forecast.id,
+                    dueDate: date
+                )
+            )
+        }
+        for account in forecast.accountForecasts
+        where account.isComplete {
+            guard let date =
+                    account.earliestShortfallDate else {
+                continue
+            }
+            let name = ledger.accounts.first {
+                $0.id == account.accountID
+            }?.name ?? "历史账户"
+            reminders.append(
+                FinancialReminder(
+                    discriminator:
+                        forecast.id.uuidString,
+                    kind: .cashAccountShortfall,
+                    severity: .warning,
+                    title: "账户资金位置需要复核：\(name)",
+                    detail:
+                        "该账户保守余额最早在 \(format(date)) 低于 0；总体现金可能仍充足，Prism 不会自动创建 Transfer。",
+                    entityID: account.accountID,
+                    dueDate: date
+                )
+            )
+        }
+    }
+
+    private func appendLongTermReminders(
+        ledger: LedgerSnapshot,
+        referenceDate: Date,
+        to reminders: inout [FinancialReminder]
+    ) {
+        guard let primaryID = ledger
+                .longTermWealthHistory
+                .primaryScenarioVersionID,
+              let scenario = ledger
+                .longTermWealthHistory.scenarios.first(
+                    where: { $0.id == primaryID }
+              ) else {
+            return
+        }
+        if referenceDate.timeIntervalSince(
+            scenario.baselineCutoff.utcStartDate
+        ) > 93 * 86_400 {
+            reminders.append(
+                FinancialReminder(
+                    discriminator: "baseline",
+                    kind: .longTermBaselineStale,
+                    severity: .warning,
+                    title: "长期情景来源基线已过期",
+                    detail:
+                        "主要情景仍引用 \(format(scenario.baselineCutoff)) 月末事实；请在兼容的新基线上重算并明确比较为“财务事实变化”。",
+                    entityID: scenario.id
+                )
+            )
+        }
+        if referenceDate.timeIntervalSince(
+            scenario.createdAt
+        ) > 365 * 86_400 {
+            reminders.append(
+                FinancialReminder(
+                    discriminator: "assumptions",
+                    kind: .longTermScenarioReview,
+                    severity: .info,
+                    title: "长期情景假设待复核",
+                    detail:
+                        "主要情景的冻结假设已超过一年；如需修改，请复制成新版本，旧版本与投影不会被覆盖。",
+                    entityID: scenario.id
+                )
+            )
+        }
+        guard let projection = ledger
+            .longTermWealthHistory.projections.reversed()
+            .first(where: {
+                $0.scenarioVersionID == scenario.id
+            }),
+            !projection.gaps.contains(
+                .baselineIncomplete
+            ),
+            !projection.gaps.contains(
+                .unconvertedBaselineFacts
+            ) else {
+            return
+        }
+        if let year = projection.earliestShortfallYear {
+            reminders.append(
+                FinancialReminder(
+                    discriminator:
+                        projection.id.uuidString,
+                    kind: .longTermShortfall,
+                    severity: .warning,
+                    title: "长期情景出现资金不足",
+                    detail:
+                        "当前确定性假设最早在 \(year) 年出现负余额；请复核假设、事实和投入方案。该结果不是概率或保证。",
+                    entityID: scenario.id
+                )
+            )
+        }
+        if let coverage = ledger
+            .longTermWealthHistory.fundingCoverage.last(
+                where: {
+                    $0.projectionID == projection.id
+                }
+            ),
+            coverage.status == .solved,
+            let gap = coverage.additionalMonthlyUpperBound,
+            gap.amount > .zero {
+            reminders.append(
+                FinancialReminder(
+                    discriminator:
+                        coverage.id.uuidString,
+                    kind: .longTermContributionGap,
+                    severity: .warning,
+                    title: "长期月投入存在缺口",
+                    detail:
+                        "在已确认假设下，月投入上界仍需增加 \(gap.amount) \(gap.currency.rawValue.uppercased()) 才达到终点非负实际余额；请自行复核，不会自动创建交易。",
+                    entityID: scenario.id
+                )
+            )
+        }
+    }
+
+    private func appendReviewCadenceReminders(
+        ledger: LedgerSnapshot,
+        referenceDate: Date,
+        timeZone: TimeZone,
+        to reminders: inout [FinancialReminder]
+    ) {
+        let facts = ReviewCadenceEvaluator().dueReviews(
+            ledger: ledger,
+            referenceDate: referenceDate,
+            timeZone: timeZone
+        )
+        for fact in facts {
+            let kind: FinancialReminderKind
+            let noun: String
+            switch fact.subjectKind {
+            case .account:
+                kind = .accountReview
+                noun = "账户"
+            case .liability:
+                kind = .liabilityReview
+                noun = "负债"
+            case .unassignedAsset:
+                kind = .assetReview
+                noun = "未归属资产"
+            }
+            let evidence: String
+            switch fact.reason {
+            case .missingEvidence:
+                evidence = "尚无有效复核记录"
+            case .partialReconciliation:
+                evidence = "最近一次对账仍有未解决项"
+            case .cadenceElapsed:
+                if let evidenceDate = fact.evidenceDate {
+                    evidence = "最近有效复核为 \(format(evidenceDate))"
+                } else {
+                    evidence = "复核周期已到"
+                }
+            }
+            reminders.append(FinancialReminder(
+                discriminator: "cadence",
+                kind: kind,
+                severity: fact.reason == .cadenceElapsed ? .critical : .warning,
+                title: "复核\(noun)：\(fact.subjectName)",
+                detail: "\(evidence)，\(fact.cadence.displayName)复核日为 \(format(fact.dueDate))。此提醒仅由本地账本事实派生；Prism 不会自动同步、交易或写入服务商。",
+                entityID: fact.subjectID,
+                dueDate: fact.dueDate
+            ))
+        }
     }
 
     private func appendActionPlanReminders(

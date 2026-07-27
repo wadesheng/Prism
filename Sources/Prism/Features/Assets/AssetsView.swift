@@ -8,6 +8,7 @@ struct AssetsView: View {
     let onImport: () -> Void
     @State private var editorDraft: AssetEditorDraft?
     @State private var liabilityEditorDraft: LiabilityEditorDraft?
+    @State private var liabilityReconciliation: Liability?
     @State private var archiveAsset: Asset?
     @State private var archiveLiability: Liability?
     @State private var historyAsset: Asset?
@@ -116,7 +117,9 @@ struct AssetsView: View {
             if mode != .accounts,
                let globalSearchResults,
                !globalSearchResults.accounts.isEmpty
-                    || !globalSearchResults.institutions.isEmpty {
+                    || !globalSearchResults.institutions.isEmpty
+                    || !globalSearchResults.reconciliationRecords.isEmpty
+                    || !globalSearchResults.reconciliationMappingTemplates.isEmpty {
                 containerSearchResults(globalSearchResults)
                 Divider()
             }
@@ -140,7 +143,24 @@ struct AssetsView: View {
                     selection: liabilitySelection,
                     onAdd: { liabilityEditorDraft = LiabilityEditorDraft() },
                     onEdit: edit,
-                    onArchive: { archiveLiability = $0 }
+                    onArchive: { archiveLiability = $0 },
+                    onReconcile: { liabilityReconciliation = $0 },
+                    onUndoReconciliation: { recordID in
+                        Task {
+                            _ = await store.undoReconciliation(
+                                recordID: recordID
+                            )
+                        }
+                    },
+                    onReviewCadenceChange: { liability, cadence in
+                        Task {
+                            await store.setReviewCadence(
+                                cadence,
+                                subjectKind: .liability,
+                                subjectID: liability.id
+                            )
+                        }
+                    }
                 )
             }
         }
@@ -187,6 +207,12 @@ struct AssetsView: View {
                 }
                 return store.lastError?.userFacingDescription
             }
+        }
+        .sheet(item: $liabilityReconciliation) { liability in
+            LiabilityReconciliationView(
+                store: store,
+                liability: liability
+            )
         }
         .sheet(item: $historyAsset) { asset in
             AssetValuationHistoryView(
@@ -326,8 +352,12 @@ struct AssetsView: View {
         }
         if let globalSearchResults,
            !globalSearchResults.accounts.isEmpty
-                || !globalSearchResults.institutions.isEmpty {
-            return "匹配的账户或机构显示在上方；也可尝试更短的名称、类别或清空搜索。"
+                || !globalSearchResults.institutions.isEmpty
+                || !globalSearchResults.reconciliationRecords.isEmpty
+                || !globalSearchResults
+                    .securitiesReconciliationRecords.isEmpty
+                || !globalSearchResults.reconciliationMappingTemplates.isEmpty {
+            return "匹配的账户、机构或对账记录显示在上方；也可尝试更短的名称、类别或清空搜索。"
         }
         return "尝试更短的名称、类别、账户、机构或清空搜索。"
     }
@@ -361,12 +391,52 @@ struct AssetsView: View {
                         }
                         .buttonStyle(.bordered)
                     }
+                    ForEach(results.reconciliationRecords) { record in
+                        Button {
+                            openSearchTarget(.account(record.accountID))
+                        } label: {
+                            Label(
+                                "对账 · \(reconciliationDate(record.snapshot.asOf)) · \(formatter.string(from: record.snapshot.balance))",
+                                systemImage: "checkmark.seal"
+                            )
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    ForEach(
+                        results.securitiesReconciliationRecords
+                    ) { record in
+                        Button {
+                            openSearchTarget(
+                                .account(record.accountID)
+                            )
+                        } label: {
+                            Label(
+                                "证券对账 · \(record.status.rawValue) · \(record.decisions.count) 行",
+                                systemImage:
+                                    "checkmark.seal.text.page"
+                            )
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    ForEach(results.reconciliationMappingTemplates) { template in
+                        Label(
+                            "对账模板 · \(template.name) · v\(template.version)",
+                            systemImage: "tablecells"
+                        )
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
+                    }
                 }
             }
             .scrollIndicators(.hidden)
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
+    }
+
+    private func reconciliationDate(_ date: FinancialDate) -> String {
+        String(format: "%04d-%02d-%02d", date.year, date.month, date.day)
     }
 
     @ViewBuilder private var assetInspector: some View {
@@ -396,6 +466,59 @@ struct AssetsView: View {
                             ) ?? "不可用"
                         )
                     }
+                    let positionAdjustments = snapshot?
+                        .positionReconciliationAdjustmentHistory
+                        .positionAdjustments.filter {
+                            $0.assetID == asset.id
+                        } ?? []
+                    let costAdjustments = snapshot?
+                        .positionReconciliationAdjustmentHistory
+                        .costBasisAdjustments.filter {
+                            $0.assetID == asset.id
+                        } ?? []
+                    if !positionAdjustments.isEmpty
+                        || !costAdjustments.isEmpty {
+                        Section("证券校准历史（只读）") {
+                            ForEach(positionAdjustments) {
+                                adjustment in
+                                LabeledContent(
+                                    reconciliationDate(
+                                        adjustment.asOf
+                                    ),
+                                    value:
+                                        "\(decimal(adjustment.beforeQuantity ?? .zero)) → \(decimal(adjustment.afterQuantity))"
+                                )
+                            }
+                            ForEach(costAdjustments) {
+                                adjustment in
+                                LabeledContent(
+                                    "\(reconciliationDate(adjustment.asOf)) · \(adjustment.kind == .total ? "总成本" : "单位成本")",
+                                    value: formatter.string(
+                                        from:
+                                            adjustment.afterCostBasis
+                                    )
+                                )
+                            }
+                            Text("校准只恢复当前持仓事实；不会补造买卖、转账、费用、税或外部现金流，校准前收益覆盖仍为不足。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    if asset.accountID == nil {
+                        Section("复核频率") {
+                            Picker(
+                                "频率",
+                                selection: reviewCadenceBinding(for: asset)
+                            ) {
+                                ForEach(ReviewCadence.allCases, id: \.self) {
+                                    Text($0.displayName).tag($0)
+                                }
+                            }
+                            Text("仅适用于未归属资产，并只派生本地提醒；不会自动同步或更新估值。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 .formStyle(.grouped)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -416,6 +539,23 @@ struct AssetsView: View {
         } else {
             ContentUnavailableView("选择一项资产", systemImage: "sidebar.right", description: Text("详情和编辑操作会显示在这里。"))
         }
+    }
+
+    private func reviewCadenceBinding(
+        for asset: Asset
+    ) -> Binding<ReviewCadence> {
+        Binding(
+            get: { snapshot?.reviewCadence(for: asset) ?? .onDemand },
+            set: { cadence in
+                Task {
+                    await store.setReviewCadence(
+                        cadence,
+                        subjectKind: .unassignedAsset,
+                        subjectID: asset.id
+                    )
+                }
+            }
+        )
     }
 
     private func edit(_ asset: Asset) {
@@ -441,6 +581,10 @@ struct AssetsView: View {
             in: snapshot,
             referenceDate: referenceDate
         )
+    }
+
+    private func decimal(_ value: Decimal) -> String {
+        NSDecimalNumber(decimal: value).stringValue
     }
 
     private var visibleLedgerItemIDs: [UUID] {

@@ -53,10 +53,85 @@ extension AppStoreError {
             "转账只能记录北京时间今天或更早的已发生事实。"
         case .transferLimitReached:
             "个人版最多保存 10,000 条转账；作废记录也会保留并计入上限。"
+        case .inactiveLiability:
+            "已归档负债不能追加余额记录。"
+        case .liabilityObservationCurrencyMismatch:
+            "余额币种必须与负债原币种一致。"
+        case .liabilityObservationDateConflict:
+            "该对账日已经有一条余额事实，不能静默覆盖。"
+        case .futureLiabilityObservationDate:
+            "负债对账日不能晚于 UTC 今天。"
+        case .staleLiabilityReconciliationPreview:
+            "账本在预览后已经变化，请重新生成负债差异预览。"
+        case .duplicateLiabilityReconciliationRecord:
+            "这次负债对账已经确认，不能重复写入。"
         case .valuationAssetMismatch:
             "估值与资产或币种不匹配，请检查输入。"
         case .valuationDateConflict:
             "该日期已有另一条估值记录，请选择其他日期。"
+        case .invalidReconciliation:
+            "对账候选与当前账本不一致，没有写入任何数据。"
+        case .ambiguousCashAssets:
+            "该账户存在多个同币种现金 Asset，暂时无法确定目标；请先整理资产。"
+        case .cashAssetNameRequired:
+            "请输入新增现金 Asset 的名称，再重新生成预览。"
+        case .unsupportedCashReconciliationAccountType:
+            "该账户类型不支持现金余额对账。"
+        case .futureReconciliationDate:
+            "对账日不能晚于 UTC 今天。"
+        case .staleReconciliationPreview:
+            "账本在预览后已经变化，请重新生成差异预览。"
+        case .duplicateReconciliationRecord:
+            "这次对账已经确认，不能重复写入。"
+        case .missingReconciliationMappingTemplate:
+            "找不到这份 CSV 映射模板，请刷新后重试。"
+        case .reconciliationMappingTemplateInUse:
+            "这份映射模板已有对账记录引用，不能删除；可以新增版本或改名。"
+        case .missingReconciliationMappingTemplateVersion:
+            "所选映射模板版本已不存在，请重新选择并生成预览。"
+        case .duplicateReconciliationSnapshot:
+            "相同账户、日期、币种和余额的快照已经确认，默认不重复写入。"
+        case .staleSecuritiesReconciliationPreview:
+            "账本在证券持仓预览后已经变化，请重新生成匹配预览。"
+        case .invalidSecuritiesReconciliationAccount:
+            "证券持仓对账只能写入预先选定的活跃证券账户。"
+        case .duplicateSecuritiesReconciliationRecord,
+             .duplicateSecuritiesReconciliationFile:
+            "这份证券持仓快照已经确认，不能重复写入。"
+        case .invalidSecuritiesReconciliationProposal:
+            "证券持仓决策与当前账本冲突，整批没有写入任何数据。"
+        case .staleReconciliationDraft:
+            "账本在草稿形成后已经变化，请重新生成对账预览。"
+        case .invalidReconciliationDraft:
+            "对账草稿的目标、时间或保留字段无效，没有写入财务事实。"
+        case .missingReconciliationWorkflowRecord:
+            "找不到对应的对账记录，请刷新后重试。"
+        case .invalidReconciliationCorrection:
+            "更正记录必须指向同一目标下仍生效的对账，未写入任何数据。"
+        case .reconciliationUndoHasDependencies:
+            "该对账已有后续对账、报告、计划或财务事实引用，不能整批撤销；请创建更正对账。"
+        case .reconciliationUndoFactsChanged:
+            "对账写入的事实后来已被修改，旧批次不能覆盖这些更新；请创建更正对账。"
+        case .missingMonthEndBaseline:
+            "找不到可更正的月末基线，或该版本已经被取代。"
+        case .missingExpectedCashEvent:
+            "找不到要修改的现金事项，请刷新后重试。"
+        case .expectedCashEventNotFuture:
+            "现金事项及其被编辑版本必须发生在分析日之后。"
+        case .expectedCashEventTooFar:
+            "现金事项首次发生日期最多可安排在未来五年内。"
+        case .invalidExpectedCashEvent:
+            "现金事项的名称、金额区间、币种或版本无效，账本未被更改。"
+        case .missingExpectedCashOccurrence:
+            "找不到要处理的现金事项实例，请刷新后重试。"
+        case .invalidExpectedCashOccurrence:
+            "事项实例的周期、状态或改期关系无效，账本未被更改。"
+        case .invalidCashSafetyForecast:
+            "当前证据无法形成有效的 90 天现金安全预测，账本未被更改。"
+        case .missingLongTermScenario:
+            "找不到所选长期情景版本，请刷新后重试。"
+        case .invalidLongTermWealth:
+            "长期情景的基线、假设、版本或投影结果无效，账本未被更改。"
         case .duplicateImportFile:
             "这份文件已导入且仍然生效，无需重复导入。"
         case .duplicateImportBatch, .invalidImportProposal:
@@ -77,6 +152,8 @@ extension AppStoreError {
             "找不到对应的行动计划或任务，账本未被更改。"
         case .invalidActionPlan:
             "当前证据无法安全保存行动计划，账本未被更改。"
+        case .invalidReviewCadenceSubject:
+            "只能为活跃账户、活跃负债或未归属的活跃资产设置复核频率。"
         default:
             "账本数据无法安全处理。"
         }

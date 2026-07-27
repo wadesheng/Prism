@@ -105,7 +105,8 @@ struct ReadableLedgerExportTests {
 
         #expect(records.first?.fields == ReadableLedgerExportService.csvHeaders)
         #expect(records.dropFirst().map { $0.fields[0] } == [
-            "asset", "valuation", "valuation", "liability", "completeSnapshot"
+            "asset", "valuation", "valuation", "liability",
+            "liabilityBalanceObservation", "completeSnapshot"
         ])
         #expect(records[1].fields[3] == "资产, \"安全\"")
         #expect(records[2].fields[7] == "100.00")
@@ -114,7 +115,7 @@ struct ReadableLedgerExportTests {
         let detailsIndex = try #require(
             records.first?.fields.firstIndex(of: "detailsJSON")
         )
-        let details = Data(records[5].fields[detailsIndex].utf8)
+        let details = Data(records[6].fields[detailsIndex].utf8)
         let decodedSnapshot = try ReadableLedgerExportService().decodeSnapshotJSON(details)
         #expect(decodedSnapshot == snapshot)
         let exportedValuation = try #require(decodedSnapshot.portfolio.valuations.first)

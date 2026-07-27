@@ -14,6 +14,10 @@ FILTERS=(
   "PhaseDIntelligenceBenchmarkTests"
   "AccountTransferBenchmarkTests"
   "AdvisorReportHistoryBenchmarkTests"
+  "MonthEndBaselineTests.twentyYearHistoryPerformance"
+  "ExpectedCashOccurrenceTests.thousandEventPerformance"
+  "LongTermWealthProjectionTests.maximumHistoryPerformance"
+  "LongTermWealthProjectionTests.extremesAndPerformance"
 )
 
 for filter in "${FILTERS[@]}"; do

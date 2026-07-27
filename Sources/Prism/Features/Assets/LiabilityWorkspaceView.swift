@@ -7,6 +7,9 @@ struct LiabilityWorkspaceView: View {
     let onAdd: () -> Void
     let onEdit: (Liability) -> Void
     let onArchive: (Liability) -> Void
+    let onReconcile: (Liability) -> Void
+    let onUndoReconciliation: (UUID) -> Void
+    let onReviewCadenceChange: (Liability, ReviewCadence) -> Void
 
     private let formatter = MoneyFormatter()
     private var liabilities: [Liability] { presentation.visibleLiabilities }
@@ -110,6 +113,94 @@ struct LiabilityWorkspaceView: View {
                             )
                         }
                     }
+                    Section("余额历史") {
+                        let observations = presentation
+                            .observationsByLiabilityID[liability.id, default: []]
+                        if observations.isEmpty {
+                            Text("暂无余额事实")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(observations) { observation in
+                                VStack(alignment: .leading, spacing: 3) {
+                                    LabeledContent(
+                                        LiabilityReconciliationView.date(
+                                            observation.asOf
+                                        ),
+                                        value: formatter.string(
+                                            from: observation.balance
+                                        )
+                                    )
+                                    Text(
+                                        observation.id
+                                            == presentation
+                                                .effectiveObservationIDByLiabilityID[
+                                                    liability.id
+                                                ]
+                                            ? "当前有效记录"
+                                            : observation.sourceLabel
+                                                ?? observation.sourceType.displayName
+                                    )
+                                    .font(.caption)
+                                    .foregroundStyle(
+                                        observation.id
+                                            == presentation
+                                                .effectiveObservationIDByLiabilityID[
+                                                    liability.id
+                                                ]
+                                            ? .green
+                                            : .secondary
+                                    )
+                                }
+                            }
+                        }
+                        Button("手工余额对账…") {
+                            onReconcile(liability)
+                        }
+                        let records = presentation
+                            .reconciliationRecordsByLiabilityID[
+                                liability.id,
+                                default: []
+                            ]
+                        ForEach(records) { record in
+                            let status = presentation
+                                .reconciliationStatusByRecordID[
+                                    record.id,
+                                    default: .reconciled
+                                ]
+                            VStack(
+                                alignment: .leading,
+                                spacing: 3
+                            ) {
+                                Text(
+                                    "\(status.displayName) · revision \(record.sourceLedgerRevision) → \(record.resultLedgerRevision)"
+                                )
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                if status == .partial
+                                    || status == .reconciled {
+                                    Button("安全撤销此对账") {
+                                        onUndoReconciliation(
+                                            record.id
+                                        )
+                                    }
+                                    .buttonStyle(.link)
+                                }
+                            }
+                        }
+                    }
+                    Section("复核频率") {
+                        Picker(
+                            "频率",
+                            selection: reviewCadenceBinding(for: liability)
+                        ) {
+                            ForEach(ReviewCadence.allCases, id: \.self) {
+                                Text($0.displayName).tag($0)
+                            }
+                        }
+                        Text("仅派生本地到期提醒；不会自动同步、还款或改写余额。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .formStyle(.grouped)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -145,10 +236,35 @@ struct LiabilityWorkspaceView: View {
         }
     }
 
+    private func reviewCadenceBinding(
+        for liability: Liability
+    ) -> Binding<ReviewCadence> {
+        Binding(
+            get: {
+                presentation.reviewCadenceByLiabilityID[
+                    liability.id,
+                    default: .onDemand
+                ]
+            },
+            set: { onReviewCadenceChange(liability, $0) }
+        )
+    }
+
     private func interestRateLabel(_ liability: Liability) -> String {
         NSDecimalNumber(decimal: liability.annualInterestRate)
             .multiplying(by: 100)
             .stringValue + "%"
+    }
+}
+
+private extension LiabilityBalanceObservationSourceType {
+    var displayName: String {
+        switch self {
+        case .legacyMigration: "旧账本初始记录"
+        case .creation: "创建负债"
+        case .editorUpdate: "编辑器更新"
+        case .manualReconciliation: "手工对账"
+        }
     }
 }
 

@@ -133,12 +133,54 @@ public enum DashboardQualityPresentation: Equatable, Sendable {
     case unavailable
 }
 
+public struct DashboardReviewDueSummary: Equatable, Sendable {
+    public let count: Int
+    public let earliest: ReviewDueFact?
+}
+
+public struct DashboardCashSafetySummary:
+    Equatable,
+    Sendable
+{
+    public let forecastID: UUID
+    public let minimumLowerBalance: Money
+    public let minimumUpperBalance: Money
+    public let earliestShortfallDate: FinancialDate?
+    public let affectedAccountCount: Int
+}
+
+public enum DashboardLongTermCoverageStatus:
+    Equatable,
+    Sendable
+{
+    case covered
+    case shortfall(Int)
+    case contributionGap(Money)
+    case incomplete
+    case notGenerated
+}
+
+public struct DashboardLongTermSummary:
+    Equatable,
+    Sendable
+{
+    public let scenarioVersionID: UUID
+    public let scenarioName: String
+    public let baselineCutoff: FinancialDate
+    public let status:
+        DashboardLongTermCoverageStatus
+}
+
 public struct DashboardPresentation: Equatable, Sendable {
     public let assets: DashboardAssetCoverage
     public let liabilities: DashboardLiabilityCoverage
     public let netWorth: DashboardNetWorthPresentation
     public let comparableChange: DashboardComparableChangePresentation
     public let quality: DashboardQualityPresentation
+    public let reviewDue: DashboardReviewDueSummary
+    public let cashSafety:
+        DashboardCashSafetySummary?
+    public let longTerm: DashboardLongTermSummary?
     public let allocation: DashboardAllocationPresentation
     public let activeAccountCount: Int
     public let unassignedAssetCount: Int
@@ -183,6 +225,11 @@ public struct DashboardPresenter: Sendable {
             referenceDate: referenceDate,
             exchangeRateBook: exchangeRateBook
         )
+        let dueReviews = ReviewCadenceEvaluator().dueReviews(
+            ledger: snapshot,
+            referenceDate: referenceDate,
+            timeZone: .current
+        )
         let allocation: DashboardAllocationPresentation = if assetResult.coverage.isComplete {
             .available(assetResult.categoryTotals.map(DashboardAllocation.init(category:value:)).sorted {
                 if $0.value.amount != $1.value.amount { return $0.value.amount > $1.value.amount }
@@ -198,12 +245,101 @@ public struct DashboardPresenter: Sendable {
             netWorth: netWorth,
             comparableChange: comparableChange(snapshot: snapshot, netWorth: netWorth),
             quality: quality,
+            reviewDue: DashboardReviewDueSummary(
+                count: dueReviews.count,
+                earliest: dueReviews.first
+            ),
+            cashSafety: cashSafety(snapshot),
+            longTerm: longTerm(snapshot),
             allocation: allocation,
             activeAccountCount: snapshot.accounts.count { !$0.isArchived },
             unassignedAssetCount: snapshot.portfolio.activeAssets.count { $0.accountID == nil },
             updatedAt: snapshot.updatedAt,
             isEmpty: snapshot.portfolio.activeAssets.isEmpty
                 && snapshot.portfolio.activeLiabilities.isEmpty
+        )
+    }
+
+    private func cashSafety(
+        _ snapshot: LedgerSnapshot
+    ) -> DashboardCashSafetySummary? {
+        guard let forecast = snapshot
+            .cashSafetyForecastHistory.forecasts
+            .reversed().first(where: {
+                $0.reportingCurrency
+                    == snapshot.reportingCurrency
+            }) else {
+            return nil
+        }
+        return DashboardCashSafetySummary(
+            forecastID: forecast.id,
+            minimumLowerBalance:
+                forecast.minimumLowerBalance,
+            minimumUpperBalance:
+                forecast.minimumUpperBalance,
+            earliestShortfallDate:
+                forecast.earliestShortfallDate,
+            affectedAccountCount:
+                forecast.accountForecasts.count {
+                    $0.earliestShortfallDate != nil
+                }
+        )
+    }
+
+    private func longTerm(
+        _ snapshot: LedgerSnapshot
+    ) -> DashboardLongTermSummary? {
+        guard let primaryID = snapshot
+                .longTermWealthHistory
+                .primaryScenarioVersionID,
+              let scenario = snapshot
+                .longTermWealthHistory.scenarios.first(
+                    where: { $0.id == primaryID }
+              ) else {
+            return nil
+        }
+        guard let projection = snapshot
+            .longTermWealthHistory.projections.reversed()
+            .first(where: {
+                $0.scenarioVersionID == primaryID
+            }) else {
+            return DashboardLongTermSummary(
+                scenarioVersionID: primaryID,
+                scenarioName: scenario.name,
+                baselineCutoff:
+                    scenario.baselineCutoff,
+                status: .notGenerated
+            )
+        }
+        let status: DashboardLongTermCoverageStatus
+        if projection.gaps.contains(.baselineIncomplete)
+            || projection.gaps.contains(
+                .unconvertedBaselineFacts
+            ) {
+            status = .incomplete
+        } else if let coverage = snapshot
+            .longTermWealthHistory.fundingCoverage.last(
+                where: {
+                    $0.projectionID == projection.id
+                }
+            ),
+            coverage.status == .solved,
+            let additional =
+                coverage.additionalMonthlyUpperBound,
+            additional.amount > .zero {
+            status = .contributionGap(additional)
+        } else if let year =
+            projection.earliestShortfallYear {
+            status = .shortfall(year)
+        } else {
+            status = .covered
+        }
+        return DashboardLongTermSummary(
+            scenarioVersionID: primaryID,
+            scenarioName: scenario.name,
+            baselineCutoff:
+                projection.baselineCutoff,
+            status: status
         )
     }
 
@@ -372,6 +508,19 @@ public struct DashboardPresenter: Sendable {
             throw ExchangeRateBookError.invalidSnapshotDate
         }
         return try exchangeRateBook.convert(money, to: currency)
+    }
+}
+
+enum DashboardReviewNavigation {
+    static func target(for fact: ReviewDueFact) -> WorkspaceTarget {
+        switch fact.subjectKind {
+        case .account:
+            .account(fact.subjectID)
+        case .liability:
+            .liability(fact.subjectID)
+        case .unassignedAsset:
+            .asset(fact.subjectID)
+        }
     }
 }
 

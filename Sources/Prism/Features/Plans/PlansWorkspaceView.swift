@@ -6,6 +6,7 @@ struct PlansWorkspaceView: View {
     let referenceDate: Date
     let diagnostics: LocalDiagnosticsController?
     let session: WorkspaceSession
+    @State private var showCashEvents = false
 
     private var presentation: PlansWorkspacePresentation {
         PlansWorkspacePresenter().present(
@@ -56,12 +57,40 @@ struct PlansWorkspaceView: View {
                         session.selectSection(.analysis)
                     }
                 )
+            case .wealth:
+                LongTermWealthView(
+                    store: store,
+                    snapshot: snapshot,
+                    query:
+                        session.plansQuery(
+                            for: .wealth
+                        ),
+                    selection: Binding(
+                        get: {
+                            session.selectedPlansItemID(
+                                for: .wealth
+                            )
+                        },
+                        set: {
+                            session.selectPlansItem(
+                                id: $0,
+                                in: .wealth
+                            )
+                        }
+                    )
+                )
             }
         }
         .navigationTitle("计划")
         .onAppear { applyPendingTarget() }
         .onChange(of: session.pendingTarget) { _, _ in applyPendingTarget() }
         .onChange(of: snapshot.revision) { _, _ in applyPendingTarget() }
+        .sheet(isPresented: $showCashEvents) {
+            ExpectedCashEventsView(
+                store: store,
+                snapshot: snapshot
+            )
+        }
     }
 
     private var workspaceHeader: some View {
@@ -82,7 +111,17 @@ struct PlansWorkspaceView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 320)
+                .frame(width: 420)
+                Button {
+                    showCashEvents = true
+                } label: {
+                    Label(
+                        "现金事项",
+                        systemImage:
+                            "calendar.badge.plus"
+                    )
+                }
+                .buttonStyle(.borderedProminent)
             }
 
             LazyVGrid(
@@ -196,6 +235,30 @@ struct PlansWorkspaceView: View {
 
     @discardableResult
     private func openTarget(_ target: WorkspaceTarget) -> Bool {
+        switch target {
+        case let .longTermScenario(id):
+            session.selectPlansMode(.wealth)
+            session.selectPlansItem(
+                id: id,
+                in: .wealth
+            )
+            return true
+        case let .longTermProjection(id):
+            guard let projection = snapshot
+                .longTermWealthHistory.projections.first(
+                    where: { $0.id == id }
+                ) else {
+                return false
+            }
+            session.selectPlansMode(.wealth)
+            session.selectPlansItem(
+                id: projection.scenarioVersionID,
+                in: .wealth
+            )
+            return true
+        default:
+            break
+        }
         let actionRows = ActionPlanPresenter().listRows(
             history: snapshot.actionPlanHistory,
             ledger: snapshot,

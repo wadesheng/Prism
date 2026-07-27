@@ -50,13 +50,15 @@ public struct PortfolioAnalysisInput: Codable, Equatable, Sendable {
     public let reportingCurrency: Currency
     public let exchangeRateBook: ExchangeRateBook
     public let asOf: Date
+    public let reconciliationAdjustedAssetIDs: Set<UUID>
 
     public init(
         portfolio: Portfolio,
         analysisInputState: AnalysisInputState,
         reportingCurrency: Currency,
         exchangeRateBook: ExchangeRateBook,
-        asOf: Date
+        asOf: Date,
+        reconciliationAdjustedAssetIDs: Set<UUID> = []
     ) throws {
         guard portfolio.assets.count <= Self.maximumAssetCount else {
             throw PortfolioAnalysisInputError.tooManyAssets(
@@ -117,6 +119,15 @@ public struct PortfolioAnalysisInput: Codable, Equatable, Sendable {
         where assetsByID[assetID] == nil {
             throw PortfolioAnalysisInputError.missingAssetForHistoryCoverage(assetID)
         }
+        guard reconciliationAdjustedAssetIDs.isSubset(
+            of: Set(assetsByID.keys)
+        ) else {
+            throw PortfolioAnalysisInputError
+                .missingAssetForHistoryCoverage(
+                    reconciliationAdjustedAssetIDs
+                        .subtracting(assetsByID.keys).first!
+                )
+        }
 
         self.portfolio = try Portfolio(
             assets: portfolio.assets.sorted(by: portfolioAnalysisAssetPrecedes),
@@ -144,6 +155,8 @@ public struct PortfolioAnalysisInput: Codable, Equatable, Sendable {
             snapshotDate: exchangeRateBook.snapshotDate
         )
         self.asOf = asOf
+        self.reconciliationAdjustedAssetIDs =
+            reconciliationAdjustedAssetIDs
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -152,6 +165,7 @@ public struct PortfolioAnalysisInput: Codable, Equatable, Sendable {
         case reportingCurrency
         case exchangeRateBook
         case asOf
+        case reconciliationAdjustedAssetIDs
     }
 
     public init(from decoder: Decoder) throws {
@@ -204,8 +218,39 @@ public struct PortfolioAnalysisInput: Codable, Equatable, Sendable {
                 forKey: .reportingCurrency
             ),
             exchangeRateBook: exchangeRateBook,
-            asOf: container.decode(Date.self, forKey: .asOf)
+            asOf: container.decode(Date.self, forKey: .asOf),
+            reconciliationAdjustedAssetIDs:
+                try container.decodeIfPresent(
+                    Set<UUID>.self,
+                    forKey: .reconciliationAdjustedAssetIDs
+                ) ?? []
         )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(
+            keyedBy: CodingKeys.self
+        )
+        try container.encode(portfolio, forKey: .portfolio)
+        try container.encode(
+            analysisInputState,
+            forKey: .analysisInputState
+        )
+        try container.encode(
+            reportingCurrency,
+            forKey: .reportingCurrency
+        )
+        try container.encode(
+            exchangeRateBook,
+            forKey: .exchangeRateBook
+        )
+        try container.encode(asOf, forKey: .asOf)
+        if !reconciliationAdjustedAssetIDs.isEmpty {
+            try container.encode(
+                reconciliationAdjustedAssetIDs,
+                forKey: .reconciliationAdjustedAssetIDs
+            )
+        }
     }
 }
 
@@ -479,7 +524,12 @@ public struct PortfolioAnalysisEngine: Sendable {
         let results = input.portfolio.assets.map { asset in
             ProfitLossEngine().analyze(
                 asset: asset,
-                historyCoverage: input.analysisInputState.historyCoverage(for: asset.id),
+                historyCoverage: input
+                    .reconciliationAdjustedAssetIDs
+                    .contains(asset.id)
+                        ? .incomplete
+                        : input.analysisInputState
+                            .historyCoverage(for: asset.id),
                 transactions: transactionsByAssetID[asset.id] ?? [],
                 currentValuation: eligibleValuationsByAssetID[asset.id]?
                     .max { $0.asOf < $1.asOf }
