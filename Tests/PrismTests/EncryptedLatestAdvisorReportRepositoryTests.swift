@@ -54,7 +54,7 @@ struct EncryptedLatestAdvisorReportRepositoryTests {
         let recognizable = [
             firstReport.conclusion.text, secondReport.conclusion.text,
             firstInput.canonicalDigest, secondInput.canonicalDigest,
-            firstInput.formulaVersion, "gpt-5.6-terra", "openai.responses",
+            firstInput.formulaVersion, "gpt-5.6-sol", "openai.responses",
             "sourceLedgerRevision", "reportData", "metadata"
         ]
         #expect(recognizable.allSatisfy { !text.contains($0) })

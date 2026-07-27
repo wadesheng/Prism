@@ -522,7 +522,14 @@ struct AdvisorDailyAutomationTests {
         let object: [String: Any] = [
             "schemaVersion": 1,
             "conclusion": ["templateID": "overallBalance", "metricIDs": ["balance.netWorth"], "allocationIDs": [], "goalIDs": []],
-            "support": [], "counterevidence": [], "advantages": [], "risks": [],
+            "support": [], "counterevidence": [],
+            "advantages": [[
+                "templateID": "portfolioAdvantage",
+                "metricIDs": ["balance.netWorth"],
+                "allocationIDs": [],
+                "goalIDs": [],
+            ]],
+            "risks": [],
             "dataGaps": [], "scenarios": [], "plans": [], "triggers": [],
             "reviewConditions": [], "confidence": 0.5
         ]
@@ -571,7 +578,7 @@ private enum DailyJournalWriteFailure: Error {
     case expected
 }
 
-private final class DailyCredentialStore: OpenAIAdvisorCredentialManaging, @unchecked Sendable {
+private final class DailyCredentialStore: AdvisorCredentialManaging, @unchecked Sendable {
     func apiKey() throws -> String { "configured" }
     func save(_ apiKey: String) throws {}
     func delete() throws {}

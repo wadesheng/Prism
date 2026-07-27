@@ -182,6 +182,11 @@ struct AdvisorAnalysisPresentationTests {
         #expect(!privacy.contains("完全不保留"))
         #expect(AdvisorAnalysisPresentation.billingDisclosure.contains("OpenAI 账户"))
         #expect(AdvisorAnalysisPresentation.billingDisclosure.contains("费用"))
+        let deepSeek = AdvisorAnalysisPresentation.analysisDisclosure(
+            for: .deepSeekChatCompletions
+        )
+        #expect(deepSeek.contains("不追加 API 调用"))
+        #expect(deepSeek.contains("本地安全报告"))
     }
 
     @Test("Report presentation exposes local labels and values, never internal citation IDs")
@@ -200,18 +205,16 @@ struct AdvisorAnalysisPresentationTests {
         #expect(value.confidenceText.contains("置信度"))
     }
 
-    @Test("Report sections preserve every semantic collection without merging")
+    @Test("Report sections preserve every non-empty semantic collection without merging")
     func semanticSections() throws {
         let value = AdvisorReportPresentation(report: try makeRichReport())
 
         #expect(value.sections.map(\.kind) == [
-            .sourceFacts, .assetRelationships, .scenarioInferences,
-            .support, .counterevidence, .advantages, .risks, .dataGaps,
+            .support, .counterevidence, .advantages,
             .scenarios, .categoryPlans, .triggers, .reviewConditions,
         ])
         #expect(value.sections.map(\.title) == [
-            "来源事实", "资产关系", "情景推断（可能性）",
-            "支持证据", "反证", "优势", "风险", "数据缺口",
+            "支持证据", "反证", "优势",
             "情景", "类别计划", "触发条件", "复核条件",
         ])
         #expect(value.sections.first(where: { $0.kind == .support })?.items.count == 1)
@@ -222,6 +225,53 @@ struct AdvisorAnalysisPresentationTests {
         #expect(plan.proposalTaskID?.hasPrefix("proposal:") == true)
         #expect(value.sections.first(where: { $0.kind == .triggers })?.items.count == 1)
         #expect(value.sections.first(where: { $0.kind == .reviewConditions })?.items.count == 1)
+        #expect(value.decisionEvidence.count == 2)
+        #expect(value.risksAndLimitations.count == 2)
+        #expect(value.nextSteps.count == 3)
+    }
+
+    @Test("A completed analysis leads with concrete facts and omits empty modules")
+    func completedAnalysisIsImmediatelyUseful() throws {
+        let value = AdvisorReportPresentation(report: try makeRichReport())
+
+        #expect(value.conclusion.summary.contains("净资产"))
+        #expect(value.conclusion.summary.contains("¥"))
+        #expect(value.sections.allSatisfy { !$0.items.isEmpty })
+        #expect(value.sections.count >= 4)
+
+        let visibleText = ([value.conclusion] + value.sections.flatMap(\.items))
+            .flatMap { [$0.summary] + $0.evidence }
+            .joined(separator: " ")
+        for wireIdentifier in [
+            "balance.netWorth", "cashFlow.netCashFlow", "health.debtRatio",
+            "allocation:cash", "overallBalance", "cashFlowSupport",
+        ] {
+            #expect(!visibleText.contains(wireIdentifier))
+        }
+    }
+
+    @Test("DeepSeek fallback presents a useful set of named financial indicators")
+    func deepSeekFallbackIndicatorsAreUseful() throws {
+        let value = AdvisorReportPresentation(report: try makeDeepSeekFallbackReport())
+        let evidence = ([value.conclusion] + value.sections.flatMap(\.items))
+            .flatMap(\.evidence)
+        let visibleText = evidence.joined(separator: " ")
+
+        #expect(value.keyMetrics.count >= 5)
+        #expect(value.keyMetrics.contains { $0.contains("月度净现金流") })
+        #expect(value.keyMetrics.contains { $0.contains("负债率") })
+
+        for required in [
+            "净资产", "月度净现金流", "负债率", "偿债压力",
+            "现金当前占比", "缺少成本数据",
+        ] {
+            #expect(visibleText.contains(required))
+        }
+        for placeholder in [
+            "财务指标", "匿名账户事实", "数据问题数量", "notDepleting",
+        ] {
+            #expect(!visibleText.contains(placeholder))
+        }
     }
 
     @Test("Key draft clearing policy removes the complete secret on disappearance")
@@ -259,8 +309,8 @@ struct AdvisorAnalysisPresentationTests {
         let guarded = try AdvisorCandidateValidator().validate(candidate: candidate, against: input)
         let audit = try AdvisorAuditMetadata(
             providerID: "openai.responses",
-            requestModelID: "gpt-5.6-terra",
-            responseModelID: "gpt-5.6-terra",
+            requestModelID: "gpt-5.6-sol",
+            responseModelID: "gpt-5.6-sol",
             promptVersion: 1,
             generatedAt: input.generatedAt,
             validationStatus: .validated,
@@ -318,6 +368,28 @@ struct AdvisorAnalysisPresentationTests {
         return try AdvisorReport.finalize(guarded: guarded, audit: audit)
     }
 
+    private func makeDeepSeekFallbackReport() throws -> AdvisorReport {
+        let input = try AdvisorTestSupport.completeInput()
+        let candidate = try DeepSeekAdvisorRequestFactory().locallyValidatedFallback(
+            for: input
+        )
+        let guarded = try AdvisorCandidateValidator().validate(
+            candidate: candidate,
+            against: input
+        )
+        let audit = try AdvisorAuditMetadata(
+            providerID: DeepSeekAdvisorConfiguration.providerID,
+            requestModelID: DeepSeekAdvisorConfiguration.requestModelID,
+            responseModelID: DeepSeekAdvisorConfiguration.requestModelID,
+            promptVersion: DeepSeekAdvisorRequestFactory.promptVersion,
+            generatedAt: input.generatedAt,
+            validationStatus: .validated,
+            inputDigest: input.canonicalDigest,
+            generationSource: .localValidatedFallback
+        )
+        return try AdvisorReport.finalize(guarded: guarded, audit: audit)
+    }
+
     private func ledger(revision: Int) throws -> LedgerSnapshot {
         let base = try PreviewData.sampleSnapshot()
         return try LedgerSnapshot(
@@ -343,5 +415,5 @@ struct AdvisorAnalysisPresentationTests {
         ]
     }
 
-    private static let candidateJSON = #"{"schemaVersion":1,"conclusion":{"templateID":"overallBalance","metricIDs":["balance.netWorth"],"allocationIDs":[],"goalIDs":[]},"support":[],"counterevidence":[],"advantages":[],"risks":[],"dataGaps":[],"scenarios":[],"plans":[],"triggers":[],"reviewConditions":[],"confidence":0.4}"#
+    private static let candidateJSON = #"{"schemaVersion":1,"conclusion":{"templateID":"overallBalance","metricIDs":["balance.netWorth"],"allocationIDs":[],"goalIDs":[]},"support":[],"counterevidence":[],"advantages":[{"templateID":"portfolioAdvantage","metricIDs":["balance.netWorth"],"allocationIDs":[],"goalIDs":[]}],"risks":[],"dataGaps":[],"scenarios":[],"plans":[],"triggers":[],"reviewConditions":[],"confidence":0.4}"#
 }

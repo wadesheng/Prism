@@ -39,6 +39,29 @@ struct StressScenarioView: View {
             Text(presentation.detail)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            if !presentation.assumptions.isEmpty {
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("情景假设")
+                        .font(.headline)
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 210), spacing: 8)],
+                        alignment: .leading,
+                        spacing: 8
+                    ) {
+                        ForEach(presentation.assumptions, id: \.self) { assumption in
+                            Label(assumption, systemImage: "arrow.down.right.circle")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .padding(10)
+                    .background(
+                        .quaternary.opacity(0.45),
+                        in: RoundedRectangle(cornerRadius: 10)
+                    )
+                }
+            }
             if !presentation.metrics.isEmpty {
                 LazyVGrid(
                     columns: [GridItem(.adaptive(minimum: 180), spacing: 10)],

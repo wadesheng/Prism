@@ -121,6 +121,8 @@ private struct BootstrapView: View {
                     await store.load()
                 }
                 guard case .loaded = store.loadState else { return }
+                await DevelopmentAnalysisFixture.resetLedgerIfRequested(in: store)
+                guard case .loaded = store.loadState else { return }
                 guard canStartAfterOnboarding(store) else { return }
                 await prepareExternalServices()
             }

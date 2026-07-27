@@ -18,7 +18,7 @@ Prism 是 macOS 个人财务决策支持工具。应用不要求创建 Prism 账
 - 设置：macOS `UserDefaults` 中的非秘密偏好。
 - 提醒：从本地账本即时推导，不建立云端提醒账户；可选系统通知只包含待复核事项数量。
 
-账本、行情缓存、持仓情报、云端顾问报告和本地诊断使用不同密钥。密钥与用户配置的 Provider API key 保存在 macOS Data Protection Keychain，使用仅限本机、解锁时可用且不通过 iCloud 同步的访问策略；OpenAI 顾问 API Key 使用独立 service `com.wadesheng.Prism.openai-advisor-api-key` 与固定 account `openai.responses`，不与行情 Provider Key 混用。Prism 不在界面、日志或导出文件中显示完整密钥。Keychain 查询在后台执行且禁止隐式认证界面，无法访问时会显示明确错误，不无限阻塞主窗口。
+账本、行情缓存、持仓情报、云端顾问报告和本地诊断使用不同密钥。密钥与用户配置的 Provider API key 保存在 macOS Data Protection Keychain，使用仅限本机、解锁时可用且不通过 iCloud 同步的访问策略；OpenAI 顾问 API Key 使用独立 service `com.wadesheng.Prism.openai-advisor-api-key` 与固定 account `openai.responses`，DeepSeek 顾问 API Key 使用独立 service `com.wadesheng.Prism.deepseek-advisor-api-key` 与固定 account `deepseek.chat-completions`，两者互相独立且不与行情 Provider Key 混用。Prism 不在界面、日志或导出文件中显示完整密钥。Keychain 查询在后台执行且禁止隐式认证界面，无法访问时会显示明确错误，不无限阻塞主窗口。
 
 本地诊断不记录金额、持仓、账户名称、证券代码、交易、新闻正文、模型提示词、自由文本、完整路径、密钥或原始错误描述。设置中的“诊断”页只读展示固定中文映射，不提供复制、分享或导出。用户可单独清除诊断历史；成功清除会删除加密文件并轮换独立密钥，不影响财务账本或缓存。Apple 统一日志只写固定事件码、结果和失败分类，由 macOS 管理保留周期；Prism 不读取或导出系统日志。
 
@@ -35,9 +35,9 @@ Prism 不接受审核目录之外的 RSS/Atom 端点，不发现局域网新闻�
 
 ## 3. 财务分析与提醒
 
-资讯功能先在本地生成并展示确定性事实简报。云端财务分析可在用户手动请求时运行；用户也可在完成引导、成功测试 API Key、查看最新发送预览并确认自付 API 费用后，显式开启每日自动分析。自动分析只复用北京时间当天 Daily Brief 中经过许可复核的有界事实；资讯刷新失败不阻止纯财务报告。它只在 Prism 运行且处于活动状态时调度，不创建常驻后台进程或系统定时任务，不自动重试，也不发送系统通知。授权、北京时间设置和最近 30 天最小执行状态仅保存在当前 Mac，不进入备份或可读导出；删除 API Key 会撤销授权。
+资讯功能先在本地生成并展示确定性事实简报。云端财务分析初始不选择 Provider；用户必须显式选择 OpenAI 或 DeepSeek，并在首次手动生成前确认该 Provider 的版本化数据处理与费用披露。Provider 只能在分析、连接测试和凭证操作均空闲时切换或取消选择；切换会保留两边 API Key 和历史报告，但撤销每日自动分析授权。用户可在完成引导、成功测试当前 API Key、完成 Provider 使用确认、查看最新发送预览并确认自付 API 费用后，另行显式开启每日自动分析。自动分析只复用北京时间当天 Daily Brief 中针对当前 Provider 经过许可复核的有界事实；资讯刷新失败不阻止纯财务报告。它只在 Prism 运行且处于活动状态时调度，不创建常驻后台进程或系统定时任务，不自动重试，也不发送系统通知。授权、北京时间设置和最近 30 天最小执行状态仅保存在当前 Mac，不进入备份或可读导出；删除当前 Provider 的 API Key 会撤销授权。
 
-用户自备 OpenAI API Key，并负责其 OpenAI 账户产生的用量与费用。当前固定请求 Provider/模型为 `openai.responses` / `gpt-5.6-terra`。Prism 向 OpenAI 发送以下结构化字段及其对应的脱敏数值、日期、布尔值和枚举状态，不只是项目数量：
+用户自备所选 Provider 的 API Key，并负责对应账户产生的用量与费用。Prism 固定支持 `openai.responses` / `gpt-5.6-sol` 与 `deepseek.chat-completions` / `deepseek-v4-pro`；不开放自定义模型、Base URL 或兼容代理，也不在请求失败时自动改用另一 Provider。Prism 向当前 Provider 发送以下结构化字段及其对应的脱敏数值、日期、布尔值和枚举状态，不只是项目数量：
 
 - 根元数据与审计：Schema 版本、来源账本修订、公式版本、报告币种、生成时间、规范摘要和发送字段清单；
 - 匿名聚合指标：净资产/现金流/财务健康/收益风险/集中度/压力测试/数据质量的白名单指标 ID、值和单位；
@@ -48,9 +48,9 @@ Prism 不接受审核目录之外的 RSS/Atom 端点，不发现局域网新闻�
 
 匿名 Account 聚合证据只允许活跃 Account/Institution/空账户数量、未归属资产占比、最大单一 Account 与 Institution 占比及不透明证据 ID、按 Account 类型和主要用途的聚合占比、超出用户现金目标的账户数量与聚合金额、疑似重复账户对数量，以及估值/汇率覆盖度和数据缺口。Prism 不发送资产、Account 与 Institution 名称、金融账号、证券代码、逐 Account 余额、用户设置的目标现金上限、Transfer 明细及其转入/转出金额、备注、本地路径、API Key、Authorization header、数据库内容、原始请求/响应正文或其他登录凭证。
 
-只有资讯来源同时获得云端处理、长期证据保留和导出署名三项独立许可，且资讯已进入北京时间当天 Daily Brief，最小事实才可参与顾问请求。发送字段仅限不透明资讯 ID、审核后的来源 ID、有界标题与截断摘要、发布时间，以及本地确定的关系类型、强度和匿名敞口引用；摘要最多 1,024 UTF-8 字节，全部资讯字段受 20 条和 24 KiB 上限约束。资讯原始 URL、作者、来源自由文本名称、许可文本、抓取元数据和未获准资讯不发送。当前内置来源的三项权限全部为关闭，所以默认请求不携带资讯；将来只有经过独立合规变更、测试与用户可见披露的 Cloud-Eligible News 才可能进入。
+只有资讯来源针对当前 Provider 同时获得云端处理、长期证据保留和导出署名三项独立许可，且资讯已进入北京时间当天 Daily Brief，最小事实才可参与顾问请求；一个 Provider 的复核不适用于另一个 Provider。发送字段仅限不透明资讯 ID、审核后的来源 ID、有界标题与截断摘要、发布时间，以及本地确定的关系类型、强度和匿名敞口引用；摘要最多 1,024 UTF-8 字节，全部资讯字段受 20 条和 24 KiB 上限约束。资讯原始 URL、作者、来源自由文本名称、许可文本、抓取元数据和未获准资讯不发送。当前内置来源的三项权限全部关闭，DeepSeek 初始没有任何合格来源，所以默认请求不携带资讯；将来只有经过 Provider 专属合规变更、测试与用户可见披露的 Cloud-Eligible News 才可能进入。
 
-云端只返回由应用模板枚举和受信证据 ID 组成的严格结构化候选；展示文案、Account 名称快照、资讯 URL、作者和数值在本地确定性渲染。请求明确设置 `store:false`、`background:false`、`stream:false` 和空工具列表，并拒绝全部 HTTP 重定向。`store:false` 是 Prism 的请求设置，不代表 OpenAI 的所有数据保留均关闭；OpenAI 的滥用监控、组织配置、条款和隐私政策仍可能适用。
+云端只返回由应用模板枚举和受信证据 ID 组成的结构化候选；展示文案、Account 名称快照、资讯 URL、作者和数值在本地确定性渲染。OpenAI Responses 请求明确设置 `store:false`、`background:false`、`stream:false` 和空工具列表；`store:false` 不代表 OpenAI 的所有数据保留均关闭。DeepSeek Chat Completions 请求固定开启 `high` 思考、JSON Object、非流式和空工具列表；Prism 只解析最终 `content`，不保存或展示 `reasoning_content`，且不声称 DeepSeek 提供与 `store:false` 等价的数据控制。两者都拒绝全部 HTTP 重定向，并在本地执行字段白名单、严格解码、引用与候选校验；空内容、非 JSON、模型身份不符或无效候选均不保存，也不自动发起第二次收费请求。对应 Provider 的条款和隐私政策仍可能适用。
 
 应用内“具体会发送什么”列表与实际 Builder allowlist 共用同一个版本化字段/指标注册表，并展示完整字段路径、字段值类型和全部允许的匿名指标 ID；它说明会发送相应的脱敏数值、日期、布尔值和枚举状态，但不展示本次请求的当前 exact 数值预览。若注册表变化，必须同时改变编码边界、披露和测试，避免实际请求与说明漂移。
 
@@ -74,7 +74,7 @@ Prism 不接受审核目录之外的 RSS/Atom 端点，不发现局域网新闻�
 
 行动计划只保存类别级事实和用户手动选择的任务状态。复盘比较前后账本快照，但在没有银行、券商或其他执行证据时不会推断交易是否发生，也不会把资产变化归因于计划、市场或用户操作。完整备份与 JSON/CSV 导出会包含这些历史；彻底删除本地数据会删除账本中的行动计划，但不会删除用户已另存的导出文件。
 
-卸载应用不会自动删除 `Application Support`、`UserDefaults` 或 Keychain 数据。需要彻底删除时，可在“设置 → 数据 → 删除 Prism 本地数据”输入“永久删除”。Prism 会停止刷新、每日自动调度和在途顾问任务并释放存储，然后尝试删除当前构建的完整 Application Support 数据目录、Prism 应用偏好域、账本/行情缓存/资讯缓存/完整云端顾问报告历史/本地诊断的加密密钥及 Provider API Key Data Protection Keychain 项目，以及 Prism 摘要通知和登录项；全部成功后应用退出。任一部分失败时，界面会显示仍需重试的范围，不会把部分完成描述为成功。仅删除 OpenAI API Key 会取消在途生成、撤销自动分析授权，但保留已加密报告历史；彻底删除才移除历史。
+卸载应用不会自动删除 `Application Support`、`UserDefaults` 或 Keychain 数据。需要彻底删除时，可在“设置 → 数据 → 删除 Prism 本地数据”输入“永久删除”。Prism 会停止刷新、每日自动调度和在途顾问任务并释放存储，然后尝试删除当前构建的完整 Application Support 数据目录、Prism 应用偏好域、账本/行情缓存/资讯缓存/完整云端顾问报告历史/本地诊断的加密密钥及两个顾问 Provider API Key Data Protection Keychain 项目，以及 Prism 摘要通知和登录项；全部成功后应用退出。任一部分失败时，界面会显示仍需重试的范围，不会把部分完成描述为成功。仅删除当前 Provider 的 API Key 会取消在途生成、撤销自动分析授权，但保留另一 Provider 的 API Key 和全部已加密报告历史；彻底删除才移除历史与两把 Key。
 
 用户主动导出到其他位置的 `.prismbackup`、JSON 或 CSV 不在 Prism 管理范围内，应用内删除不会移除它们。macOS 统一日志也由系统管理；Prism 的日志策略禁止记录财务数据、密钥或完整本地路径。
 

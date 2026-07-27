@@ -25,7 +25,7 @@ Prism 不替用户做交易，也不把短期新闻包装成投资指令。产�
 3. 覆盖中国大陆、香港和美国市场，支持 CNY、HKD、USD。
 4. 建议深入到资产类别目标比例、再平衡金额和分步执行计划，不推荐具体证券。
 5. 分析范围是个人完整净资产，而非仅证券账户。
-6. AI 分析采用 cloud API-only；默认且当前唯一 Provider 为 OpenAI Responses API，固定模型为 `gpt-5.6-terra`。
+6. AI 分析采用 cloud API-only；默认且当前唯一 Provider 为 OpenAI Responses API，固定模型为 `gpt-5.6-sol`。
 7. 用户自备 OpenAI API Key 并承担自己的 OpenAI API 用量费用；密钥仅保存在当前 Mac 的独立 Data Protection Keychain 项目。
 8. 行情和资讯采用免费源优先、Provider 可替换的策略，并预留付费数据源接入能力。
 9. 目标设备为 Apple Silicon；当前基准设备为 M4、48 GB 内存。
@@ -146,7 +146,7 @@ Beta 实现约束：当前原生工作流导入资产与当前估值快照，不
 ### 7.8 AI 顾问
 
 - `FR-AI-001` 顾问采用 cloud API-only；默认且当前唯一实现为 OpenAI Responses API，不提供 Ollama、本地模型、局域网模型发现或自动 Provider 回退。
-- `FR-AI-002` 固定请求模型为 `gpt-5.6-terra`；响应 envelope 的模型必须精确匹配，否则 fail closed。
+- `FR-AI-002` 固定请求模型为 `gpt-5.6-sol`；响应 envelope 的模型必须精确匹配，否则 fail closed。
 - `FR-AI-003` 用户自备 OpenAI API Key 并承担其 OpenAI 账户产生的用量费用；密钥使用独立 Keychain service/account，仅限当前 Mac 且不通过 iCloud 同步。
 - `FR-AI-004` 顾问输入只能由受信 Builder 从确定性分析构造，不授予数据库、文件系统、资讯、工具或交易能力。
 - `FR-AI-005` 发送值只限版本/修订/公式/币种/日期/摘要等根元数据，白名单匿名聚合指标，类别配置，匿名目标，确定性类别计划引用，数据缺口与置信上限。

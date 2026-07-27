@@ -372,7 +372,8 @@ public struct AdvisorNewsEvidenceBuilder: Sendable {
         ledger: LedgerSnapshot,
         generatedAt: Date,
         timeZone: TimeZone,
-        reviewedSources: [NewsSourceDescriptor]
+        reviewedSources: [NewsSourceDescriptor],
+        providerID: String = "openai.responses"
     ) throws -> AdvisorNewsSelection {
         guard let state, let snapshot = state.snapshot else { return .noBrief }
         guard let date = Self.financialDate(generatedAt, timeZone: timeZone) else {
@@ -402,7 +403,7 @@ public struct AdvisorNewsEvidenceBuilder: Sendable {
             guard let fact = factsByID[itemID],
                   let stateSource = stateSources[fact.sourceID],
                   let trustedSource = trustedSources[fact.sourceID],
-                  trustedSource.cloudPermissions.isEligible,
+                  trustedSource.cloudPermissions.isEligible(for: providerID),
                   stateSource.hasSameReviewedIdentity(as: trustedSource)
             else {
                 permissionExcluded += 1
@@ -554,6 +555,30 @@ public protocol AdvisorNewsEvidenceLoading: Sendable {
         generatedAt: Date,
         timeZone: TimeZone
     ) async throws -> AdvisorNewsSelection
+    func selection(
+        for ledger: LedgerSnapshot,
+        generatedAt: Date,
+        timeZone: TimeZone,
+        providerID: String
+    ) async throws -> AdvisorNewsSelection
+}
+
+public extension AdvisorNewsEvidenceLoading {
+    func selection(
+        for ledger: LedgerSnapshot,
+        generatedAt: Date,
+        timeZone: TimeZone,
+        providerID: String
+    ) async throws -> AdvisorNewsSelection {
+        guard providerID == CloudAdvisorProviderID.openAIResponses.rawValue else {
+            return .noBrief
+        }
+        return try await selection(
+            for: ledger,
+            generatedAt: generatedAt,
+            timeZone: timeZone
+        )
+    }
 }
 
 public struct FinanceOnlyAdvisorNewsEvidenceLoader: AdvisorNewsEvidenceLoading, Sendable {
@@ -595,6 +620,23 @@ public struct RepositoryAdvisorNewsEvidenceLoader: AdvisorNewsEvidenceLoading, S
             generatedAt: generatedAt,
             timeZone: timeZone,
             reviewedSources: reviewedSources
+        )
+    }
+
+    public func selection(
+        for ledger: LedgerSnapshot,
+        generatedAt: Date,
+        timeZone: TimeZone,
+        providerID: String
+    ) async throws -> AdvisorNewsSelection {
+        let state = try await repository.load()
+        return try AdvisorNewsEvidenceBuilder().build(
+            state: state,
+            ledger: ledger,
+            generatedAt: generatedAt,
+            timeZone: timeZone,
+            reviewedSources: reviewedSources,
+            providerID: providerID
         )
     }
 }

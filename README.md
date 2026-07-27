@@ -22,7 +22,7 @@ Prism 是一款面向 macOS 的本地优先个人财务分析、持仓情报与�
 - 本地提醒中心覆盖理财到期、保险续期、目标复核、应急金不足、配置越界和数据过期；可选 macOS 通知只显示待复核数量；
 - 可显式启用 macOS 登录项，让 Prism 在登录后运行并更新日报与提醒；
 - 经审核的官方来源、保留期与独立资讯缓存管理；Beta 不接受任意自定义 RSS/Atom 地址。
-- 使用个人 OpenAI API Key 手动生成脱敏财务顾问报告；也可显式开启仅在应用活动期间运行的北京时间每日自动顾问分析；资讯失败不阻塞纯财务分析；
+- 显式选择 OpenAI 或 DeepSeek，使用各自独立保存的个人 API Key 手动生成脱敏财务顾问报告；也可显式开启仅在应用活动期间运行的北京时间每日自动顾问分析；资讯失败不阻塞纯财务分析；
 - 在当前 Mac 的 `advisor-history.enc` 中完整保存最多 5,000 份不可编辑且绝不自动淘汰的顾问报告，支持搜索、备份、恢复，以及单份 Markdown、HTML 和版本化 JSON 历史导出。
 
 Prism 永远不提供银行或券商直连、自动交易、具体证券推荐、税务申报或家庭多成员协作。
@@ -35,11 +35,13 @@ Prism 永远不提供银行或券商直连、自动交易、具体证券推荐�
 
 ## 云端财务顾问状态
 
-当前 Beta 已实现 OpenAI Responses API-only 财务顾问：在“设置 → 云分析”保存用户自己的 OpenAI API Key、测试连接；在“分析”页手动生成并查看报告。用户还可在完成版本化授权后显式开启每日自动顾问分析；该功能默认关闭，只在 Prism 活动期间按北京时间调度，不创建常驻后台进程或系统定时任务，不自动重试或发通知。固定 Provider 为 `openai.responses`，固定模型为 `gpt-5.6-terra`。API 用量和费用计入用户自己的 OpenAI 账户；API Key 使用独立 Data Protection Keychain 项目，仅留在当前 Mac 且不通过 iCloud 同步。
+当前 Beta 已实现显式选择的 BYOK 云端财务顾问。初始不选择 Provider；用户可在“设置 → 云分析”选择固定的 `openai.responses` / `gpt-5.6-sol` 或 `deepseek.chat-completions` / `deepseek-v4-pro`，分别保存和测试自己的 API Key，再在“分析”页手动生成报告。Prism 不开放自定义模型、Base URL 或兼容代理，也不在失败时自动回退到另一 Provider。两个 API Key 使用独立 Data Protection Keychain 项，切换时保留；API 用量和费用计入用户选择的 Provider 账户。
+
+每个 Provider 首次手动使用前都需要单独确认其版本化数据处理和费用披露。用户还可另行显式开启每日自动顾问分析；该功能默认关闭，只在 Prism 活动期间按北京时间调度，不创建常驻后台进程或系统定时任务，不自动重试或发通知。Provider 只能在分析、连接测试和凭证操作均空闲时切换；切换或取消选择会关闭每日自动分析并要求针对新 Provider 重新测试、预览和授权，但不删除 API Key 或历史报告。
 
 发送内容是由受信 Builder 生成的脱敏结构化聚合输入：根版本/修订/公式/报告币种/生成时间/规范摘要/字段清单，白名单匿名指标，匿名 Account 聚合证据，类别配置，匿名目标，确定性类别计划引用，数据缺口、经过 Cloud-Eligible News 三项权限审核的最小资讯事实和置信上限。Prism 不发送资产、Account 或 Institution 名称、金融账号、证券代码、逐账户余额、Transfer 明细、备注、本地路径、API Key 或其他凭据；资讯 URL 与作者也只在本地渲染。当前内置资讯来源的三项云权限全部关闭，因此默认生成纯财务报告。完整发送结构可在应用的顾问说明中展开查看。
 
-请求明确设置 `store:false`、`background:false`、`stream:false` 和空工具列表，并拒绝全部重定向；这不等同于保证 OpenAI 的所有数据保留均关闭，仍适用 OpenAI 的滥用监控和组织数据策略。云端只返回严格结构化的模板/证据候选，全部中文文案和数值由 Prism 在本地确定性渲染并再次验证。
+OpenAI Responses 请求明确设置 `store:false`、`background:false`、`stream:false` 和空工具列表；这不等同于保证 OpenAI 的所有数据保留均关闭。DeepSeek Chat Completions 请求固定开启 `high` 思考和 JSON Object，既不保存也不展示 `reasoning_content`，且 DeepSeek 稳定接口没有与 `store:false` 等价的数据控制保证。两者都拒绝全部 HTTP 重定向、工具调用和未经本地严格校验的候选；无效响应不保存也不自动重试，全部中文文案和数值由 Prism 在本地确定性渲染。
 
 全部验证后报告以独立加密历史 `Application Support/Prism/advisor-history.enc` 保存在当前 Mac，最多 5,000 份且绝不自动淘汰；达到上限后拒绝新增。完整历史随账本进入协调加密备份及完整可读 JSON，不进入 CSV。单份报告可分别导出为未加密 Markdown 或无脚本、无外部资源的 HTML，完整历史可另行导出为版本化 JSON。首次打开新历史仓库时会把旧 `advisor-latest.enc` 自动迁移一次；损坏迁移失败关闭且保留旧文件。本地模型、Ollama 和资讯 narrative 路径已移除。
 

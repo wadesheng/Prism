@@ -146,7 +146,15 @@ public extension AdvisorAnalysisInputBuilding {
 }
 
 public struct DefaultAdvisorAnalysisInputBuilder: AdvisorAnalysisInputBuilding, Sendable {
-    public init() {}
+    private let analysisEvidenceState: AdvisorAnalysisEvidenceState?
+
+    public init() {
+        analysisEvidenceState = nil
+    }
+
+    init(analysisEvidenceState: AdvisorAnalysisEvidenceState) {
+        self.analysisEvidenceState = analysisEvidenceState
+    }
 
     public func build(
         ledger: LedgerSnapshot,
@@ -167,11 +175,18 @@ public struct DefaultAdvisorAnalysisInputBuilder: AdvisorAnalysisInputBuilding, 
         timeZone: TimeZone,
         officialNewsFacts: [AdvisorOfficialNewsFact]
     ) throws -> AdvisorAnalysisInput {
+        let selection = analysisEvidenceState?.selection(
+            for: ledger,
+            generatedAt: generatedAt
+        ) ?? AdvisorAnalysisEvidenceState.Selection(
+            evidence: .empty,
+            referenceDate: generatedAt
+        )
         let report = try AnalysisPipeline().run(
             ledger: ledger,
-            referenceDate: generatedAt,
+            referenceDate: selection.referenceDate,
             staleAfterDays: 30,
-            evidence: .empty
+            evidence: selection.evidence
         )
         let proposal = try? ActionPlanProposalBuilder(timeZone: timeZone).build(
             ledger: ledger,
@@ -377,7 +392,8 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
             newsEvidenceLoader,
             ledger: ledger,
             generatedAt: clock.now(),
-            timeZone: timeZone
+            timeZone: timeZone,
+            providerID: provider.providerID
         )
         return AdvisorAnalysisPreview(
             newsItemCount: selection.cloudFacts.count,
@@ -461,6 +477,9 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
         historyIDGenerator: @Sendable () -> UUID
     ) async throws -> AdvisorReport {
         try Task.checkCancellation()
+        guard let expectedProvider = CloudAdvisorProviderID(rawValue: provider.providerID) else {
+            throw AdvisorAnalysisServiceError.invalidProviderIdentity
+        }
         let initialLedger = await currentLedger()
         try Task.checkCancellation()
         guard let ledger = initialLedger else {
@@ -471,7 +490,8 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
             newsEvidenceLoader,
             ledger: ledger,
             generatedAt: generatedAt,
-            timeZone: timeZone
+            timeZone: timeZone,
+            providerID: expectedProvider.rawValue
         )
         do {
             input = try inputBuilder.build(
@@ -521,9 +541,10 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
         guard currentInput == input else {
             throw AdvisorAnalysisServiceError.staleInput
         }
-        guard result.requestModelID == OpenAIAdvisorConfiguration.requestModelID,
-              result.responseModelID == OpenAIAdvisorConfiguration.requestModelID,
-              result.promptVersion == OpenAIAdvisorRequestFactory.promptVersion else {
+        guard result.providerID == expectedProvider.rawValue,
+              result.requestModelID == expectedProvider.modelID,
+              result.responseModelID == expectedProvider.modelID,
+              result.promptVersion == expectedProvider.promptVersion else {
             throw AdvisorAnalysisServiceError.invalidProviderIdentity
         }
 
@@ -542,13 +563,14 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
         let report: AdvisorReport
         do {
             audit = try AdvisorAuditMetadata(
-                providerID: "openai.responses",
+                providerID: result.providerID,
                 requestModelID: result.requestModelID,
                 responseModelID: result.responseModelID,
                 promptVersion: result.promptVersion,
                 generatedAt: generatedAt,
                 validationStatus: .validated,
-                inputDigest: input.canonicalDigest
+                inputDigest: input.canonicalDigest,
+                generationSource: result.generationSource
             )
             report = try AdvisorReport.finalize(
                 guarded: guarded,
@@ -641,13 +663,15 @@ public actor AdvisorAnalysisService: AdvisorAnalysisServicing {
         _ loader: any AdvisorNewsEvidenceLoading,
         ledger: LedgerSnapshot,
         generatedAt: Date,
-        timeZone: TimeZone
+        timeZone: TimeZone,
+        providerID: String
     ) async -> AdvisorNewsSelection {
         do {
             return try await loader.selection(
                 for: ledger,
                 generatedAt: generatedAt,
-                timeZone: timeZone
+                timeZone: timeZone,
+                providerID: providerID
             )
         } catch {
             return .unavailable

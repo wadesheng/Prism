@@ -51,9 +51,9 @@
 - [x] 官方资讯边界 Task 4 在当时树运行 `./script/package_release.sh --local`；Release 构建和包内校验通过，产物为 arm64-only Mach-O，严格深度签名校验退出 0。
 - [x] 官方资讯边界 Task 4 在当时树完成最终 `git diff --check`。
 
-### OpenAI BYOK 云端顾问 MVP 当前批次
+### 多 Provider BYOK 云端顾问当前批次
 
-当前实现采用 OpenAI Responses API-only，固定 `openai.responses` / `gpt-5.6-terra`。用户自备 API Key 并承担其 OpenAI 账户费用；Key 使用独立 Data Protection Keychain 项目，仅留当前 Mac。除手动生成外，用户可在完成版本化显式授权后开启仅限 Prism 活动期间的北京时间每日调度；自动任务先尝试刷新 Daily Brief，失败时降级为纯财务报告，不创建后台进程、不自动重试或发送系统通知。
+当前实现初始不选择 Provider，用户显式选择固定 `openai.responses` / `gpt-5.6-sol` 或 `deepseek.chat-completions` / `deepseek-v4-pro`。两把 BYOK 凭据使用独立 Data Protection Keychain 项，仅留当前 Mac；切换时不删除另一把 Key。除手动生成外，用户可在完成所选 Provider 的版本化显式授权后开启仅限 Prism 活动期间的北京时间每日调度；自动任务先尝试刷新该 Provider 合格的 Daily Brief，失败时降级为纯财务报告，不创建后台进程、不自动重试、自动回退或发送系统通知。
 
 发送输入的完整字段路径、类型、允许匿名 metric ID、禁止字段、`store:false` 边界与信任链见 `docs/TESTING.md` 和应用内可展开披露。UI 明确会发送相应脱敏值类别，但不展示本次请求的当前 exact 数值预览。请求拒绝全部重定向，云端 Candidate 只能选择闭集模板与受信证据 ID；中文展示文本和数值由本地确定性渲染。所有验证后报告以独立密钥加密保存在 `advisor-history.enc`，最多 5,000 份且不自动淘汰；完整历史进入协调加密备份，只有用户明确导出时才产生未加密 Markdown、HTML 或 JSON 副本。
 

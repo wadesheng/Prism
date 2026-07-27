@@ -14,7 +14,7 @@ struct OpenAIAdvisorRequestFactoryTests {
         let body = try #require(request.httpBody)
         let root = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
         #expect(Set(root.keys) == ["model", "reasoning", "store", "stream", "background", "tools", "max_output_tokens", "instructions", "input", "text"])
-        #expect(root["model"] as? String == "gpt-5.6-terra")
+        #expect(root["model"] as? String == "gpt-5.6-sol")
         #expect(root["store"] as? Bool == false)
         #expect(root["background"] as? Bool == false)
         #expect(root["stream"] as? Bool == false)

@@ -31,7 +31,7 @@ struct AdvisorReportHistoryBenchmarkTests {
         let queryStarted = ContinuousClock.now
         let firstPage = try await repository.page(offset: 0, limit: 100)
         let filtered = try await repository.page(
-            query: AdvisorReportHistoryQuery(text: "gpt-5.6-terra"),
+            query: AdvisorReportHistoryQuery(text: "gpt-5.6-sol"),
             offset: 0,
             limit: 100
         )

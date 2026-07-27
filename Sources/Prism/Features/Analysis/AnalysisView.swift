@@ -139,7 +139,7 @@ struct AnalysisView: View {
                 StressScenarioView(presentation: presentation.stress) {
                     showStressEditor = true
                 }
-                gapSection(presentation.gaps)
+                completenessSection(presentation.completeness)
             }
             .padding(24)
             .frame(maxWidth: 1180, alignment: .leading)
@@ -236,66 +236,15 @@ struct AnalysisView: View {
             if presentation.concentration.isEmpty {
                 unavailableBlock("集中度暂不可用", detail: "请先补齐当前估值与换算汇率。")
             } else {
-                HStack(alignment: .top, spacing: 24) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Chart(presentation.concentration) { point in
-                            SectorMark(
-                                angle: .value("占比", point.value),
-                                innerRadius: .ratio(0.62),
-                                angularInset: 1.5
-                            )
-                            .foregroundStyle(concentrationColor(for: point.id))
-                        }
-                        .chartLegend(.hidden)
-                        .frame(width: 190, height: 190)
-                        .accessibilityLabel("资产集中度环形图")
-                        .accessibilityValue(concentrationAccessibility(presentation.concentration))
-
-                        ForEach(Array(presentation.concentration.prefix(5))) { point in
-                            HStack(spacing: 7) {
-                                Circle()
-                                    .fill(concentrationColor(for: point.id))
-                                    .frame(width: 7, height: 7)
-                                Text(point.label)
-                                    .lineLimit(1)
-                                Spacer(minLength: 6)
-                                Text(
-                                    point.value,
-                                    format: .percent.precision(.fractionLength(1))
-                                )
-                                .monospacedDigit()
-                            }
-                            .font(.caption)
-                        }
-                        if presentation.concentration.count > 5 {
-                            Text("其余 \(presentation.concentration.count - 5) 项资产")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 28) {
+                        allocationChart(presentation.concentration)
+                            .frame(width: 260)
+                        allocationInsights(presentation)
                     }
-                    .frame(width: 220)
-
-                    VStack(alignment: .leading, spacing: 7) {
-                        ForEach(presentation.rebalancing) { item in
-                            HStack(spacing: 10) {
-                                Circle()
-                                    .fill(item.severity.color)
-                                    .frame(width: 7, height: 7)
-                                Text(item.title)
-                                    .frame(width: 90, alignment: .leading)
-                                Text(item.currentWeight, format: .percent.precision(.fractionLength(1)))
-                                    .monospacedDigit()
-                                Image(systemName: "arrow.right")
-                                    .foregroundStyle(.tertiary)
-                                Text(item.targetWeight, format: .percent.precision(.fractionLength(1)))
-                                    .monospacedDigit()
-                                Spacer()
-                                Text(moneyFormatter.string(from: item.adjustmentToTarget))
-                                    .monospacedDigit()
-                                    .foregroundStyle(.secondary)
-                            }
-                            .font(.caption)
-                        }
+                    VStack(alignment: .leading, spacing: 18) {
+                        allocationChart(presentation.concentration)
+                        allocationInsights(presentation)
                     }
                 }
             }
@@ -314,29 +263,58 @@ struct AnalysisView: View {
         return proposal
     }
 
-    private func gapSection(_ gaps: [AnalysisGapPresentation]) -> some View {
-        Group {
-            if !gaps.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    Label("数据缺口", systemImage: "square.stack.3d.up.trianglebadge.exclamationmark")
-                        .font(.title3.weight(.semibold))
-                    ForEach(gaps) { gap in
-                        HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: "circle.dashed")
-                                .foregroundStyle(.orange)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(gap.title).font(.callout.weight(.medium))
-                                Text(gap.explanation)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+    private func completenessSection(
+        _ groups: [AnalysisCompletenessPresentation]
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("数据完整性", systemImage: "checkmark.shield")
+                .font(.title3.weight(.semibold))
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 310), spacing: 12)],
+                alignment: .leading,
+                spacing: 12
+            ) {
+                ForEach(groups) { group in
+                    VStack(alignment: .leading, spacing: 9) {
+                        HStack {
+                            Text(group.title)
+                                .font(.headline)
+                            Spacer()
+                            Label(
+                                group.isComplete ? "已完整" : "缺少 \(group.missingItems.count) 项",
+                                systemImage: group.isComplete
+                                    ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+                            )
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(group.isComplete ? .green : .orange)
+                        }
+                        Text(group.detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        ForEach(group.missingItems) { gap in
+                            HStack(alignment: .top, spacing: 8) {
+                                Image(systemName: "circle.dashed")
+                                    .foregroundStyle(.orange)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(gap.title).font(.callout.weight(.medium))
+                                    Text(gap.explanation)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                         }
                     }
+                    .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
+                    .padding(13)
+                    .background(
+                        .quaternary.opacity(0.45),
+                        in: RoundedRectangle(cornerRadius: 12)
+                    )
                 }
-                .padding(18)
-                .analysisSurface()
             }
         }
+        .padding(18)
+        .analysisSurface()
     }
 
     private func unavailableBlock(_ title: String, detail: String) -> some View {
@@ -355,22 +333,159 @@ struct AnalysisView: View {
             .lineLimit(2)
     }
 
-    private func concentrationColor(for id: UUID) -> Color {
+    private func concentrationColor(for category: AssetCategory) -> Color {
         let palette: [Color] = [.blue, .mint, .orange, .purple, .pink, .cyan, .green, .indigo]
-        let index = id.uuidString.utf8.reduce(0) { ($0 + Int($1)) % palette.count }
+        let index = category.rawValue.utf8.reduce(0) { ($0 + Int($1)) % palette.count }
         return palette[index]
     }
 
     private func concentrationAccessibility(
-        _ points: [AnalysisChartPointPresentation]
+        _ points: [AssetAllocationPointPresentation]
     ) -> String {
-        points.prefix(5).map {
+        points.map {
             "\($0.label) \($0.value.formatted(.percent.precision(.fractionLength(1))))"
         }.joined(separator: "，")
     }
 
+    private func allocationChart(
+        _ points: [AssetAllocationPointPresentation]
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Chart(points) { point in
+                SectorMark(
+                    angle: .value("占比", point.value),
+                    innerRadius: .ratio(0.62),
+                    angularInset: 1.5
+                )
+                .foregroundStyle(concentrationColor(for: point.category))
+            }
+            .chartLegend(.hidden)
+            .frame(height: 190)
+            .accessibilityLabel("资产类别集中度环形图")
+            .accessibilityValue(concentrationAccessibility(points))
+
+            ForEach(points) { point in
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(concentrationColor(for: point.category))
+                        .frame(width: 7, height: 7)
+                    Text(point.label)
+                    Spacer(minLength: 6)
+                    Text(point.value, format: .percent.precision(.fractionLength(1)))
+                        .monospacedDigit()
+                }
+                .font(.caption)
+            }
+        }
+    }
+
+    private func allocationInsights(_ presentation: AnalysisPresentation) -> some View {
+        let largest = presentation.concentration.first
+        let topThree = presentation.concentration.prefix(3).reduce(Decimal.zero) {
+            $0 + $1.value
+        }
+        let deviations = presentation.rebalancing.filter { $0.severity != .neutral }
+        return VStack(alignment: .leading, spacing: 14) {
+            Text("配置结论")
+                .font(.headline)
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 170), spacing: 10)],
+                spacing: 10
+            ) {
+                insightMetric(
+                    title: "最大类别",
+                    value: largest.map {
+                        "\($0.label) · \($0.value.formatted(.percent.precision(.fractionLength(1))))"
+                    } ?? "不可用"
+                )
+                insightMetric(
+                    title: "前三类合计",
+                    value: topThree.formatted(.percent.precision(.fractionLength(1)))
+                )
+                insightMetric(
+                    title: "目标区间",
+                    value: presentation.rebalancing.isEmpty
+                        ? "尚未设置" : "已覆盖 \(presentation.rebalancing.count) 类"
+                )
+            }
+
+            if presentation.rebalancing.isEmpty {
+                Label(
+                    "尚未设置类别目标区间；当前只陈述资产类别分布，不判断配置偏差。",
+                    systemImage: "info.circle"
+                )
+                .foregroundStyle(.secondary)
+            } else if deviations.isEmpty {
+                Label("当前配置均在目标区间内。", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            } else {
+                Label(
+                    "有 \(deviations.count) 个类别偏离目标区间，请逐项复核。",
+                    systemImage: "exclamationmark.triangle.fill"
+                )
+                .foregroundStyle(.orange)
+            }
+
+            if !presentation.rebalancing.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(presentation.rebalancing) { item in
+                        HStack(spacing: 10) {
+                            Circle()
+                                .fill(item.severity.color)
+                                .frame(width: 7, height: 7)
+                            Text(item.title)
+                                .frame(width: 72, alignment: .leading)
+                            Text(item.currentWeight, format: .percent.precision(.fractionLength(1)))
+                                .monospacedDigit()
+                            Image(systemName: "arrow.right")
+                                .foregroundStyle(.tertiary)
+                            Text(item.targetWeight, format: .percent.precision(.fractionLength(1)))
+                                .monospacedDigit()
+                            Spacer()
+                            Text(moneyFormatter.string(from: item.adjustmentToTarget))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                        .font(.caption)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    private func insightMetric(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.callout.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, minHeight: 54, alignment: .topLeading)
+        .padding(10)
+        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 9))
+    }
+
     @MainActor
     private func recompute() async {
+        if evidence == .empty,
+           DevelopmentAnalysisFixture.isEnabled,
+           let completeEvidence = try? PreviewData.completeAnalysisEvidence(
+               snapshot: snapshot,
+               referenceDate: referenceDate
+           ) {
+            evidence = completeEvidence
+            evidenceRevision += 1
+            return
+        }
+        advisorController?.updateLocalAnalysisEvidence(
+            evidence,
+            ledgerRevision: snapshot.revision,
+            referenceDate: referenceDate
+        )
         let ledger = snapshot
         let date = referenceDate
         let currentEvidence = evidence

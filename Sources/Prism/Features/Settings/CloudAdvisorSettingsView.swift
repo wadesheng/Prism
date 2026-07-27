@@ -18,24 +18,34 @@ struct CloudAdvisorSettingsView: View {
     @State private var isKeyOperationInFlight = false
     @State private var hasViewedLatestPreview = false
     @State private var showsAutomaticConfirmation = false
+    @State private var showsProviderChangeConfirmation = false
+    @State private var showsProviderUseConfirmation = false
+    @State private var pendingProviderSelection: CloudAdvisorProviderID?
+    @State private var hasPendingProviderSelection = false
 
     var body: some View {
         Form {
             Section("云分析服务") {
-                LabeledContent("Provider", value: "OpenAI Responses API")
+                Picker("Provider", selection: providerSelectionBinding) {
+                    Text("未选择").tag(Optional<CloudAdvisorProviderID>.none)
+                    ForEach(CloudAdvisorProviderID.allCases) { provider in
+                        Text(provider.displayName).tag(Optional(provider))
+                    }
+                }
+                .disabled(!canChangeProvider)
                 LabeledContent(
                     "固定模型",
-                    value: OpenAIAdvisorConfiguration.requestModelID
+                    value: selectedProvider?.modelID ?? "—"
                 )
                 LabeledContent("凭证状态") {
                     Label(keyStatusText, systemImage: keyStatusSymbol)
                         .foregroundStyle(keyStatusColor)
                 }
 
-                SecureField("OpenAI API Key", text: $apiKeyDraft)
+                SecureField(selectedProvider?.apiKeyFieldLabel ?? "请先选择 Provider", text: $apiKeyDraft)
                     .textContentType(.password)
                     .onSubmit { saveKey() }
-                    .disabled(isKeyOperationInFlight)
+                    .disabled(isKeyOperationInFlight || selectedProvider == nil)
 
                 HStack(spacing: 10) {
                     Button("保存 API Key") { saveKey() }
@@ -56,6 +66,7 @@ struct CloudAdvisorSettingsView: View {
                     .disabled(
                         isKeyOperationInFlight
                             || controller == nil
+                            || selectedProvider == nil
                             || controller?.keyStatus == .loading
                     )
 
@@ -79,24 +90,47 @@ struct CloudAdvisorSettingsView: View {
             }
 
             Section("隐私边界") {
-                Label(AdvisorAnalysisPresentation.privacyDisclosure, systemImage: "hand.raised.fill")
+                if let selectedProvider {
+                    Label(
+                        AdvisorAnalysisPresentation.privacyDisclosure(for: selectedProvider),
+                        systemImage: "hand.raised.fill"
+                    )
                     .fixedSize(horizontal: false, vertical: true)
-                Text("只发送脱敏结构化财务指标与匿名 Account 聚合证据；Account/Institution 名称、逐 Account 余额、Transfer 明细和内部 UUID 均留在本地。请求明确设置 store:false，但不保证 OpenAI 的所有数据保留均关闭。")
-                    .font(.callout)
-                Text(AdvisorAnalysisPresentation.billingDisclosure)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    Text(selectedProvider.billingDisclosure)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    LabeledContent("Provider 使用确认") {
+                        Label(
+                            controller?.hasCurrentProviderUseConfirmation == true
+                                ? "已确认" : "尚未确认",
+                            systemImage: controller?.hasCurrentProviderUseConfirmation == true
+                                ? "checkmark.circle.fill" : "exclamationmark.circle"
+                        )
+                        .foregroundStyle(
+                            controller?.hasCurrentProviderUseConfirmation == true
+                                ? .green : .orange
+                        )
+                    }
+                    if controller?.hasCurrentProviderUseConfirmation != true {
+                        Button("确认使用 \(selectedProvider.shortName)") {
+                            showsProviderUseConfirmation = true
+                        }
+                    }
+                } else {
+                    Label("选择 Provider 后可查看并确认对应的数据处理说明。", systemImage: "hand.raised")
+                        .foregroundStyle(.secondary)
+                }
                 Label(
                     "完整报告历史仅在当前 Mac 加密保存，不同步到其他设备。",
                     systemImage: "lock.doc"
                 )
                 .font(.callout)
-                Link(
-                    "查看 OpenAI 数据控制",
-                    destination: URL(
-                        string: "https://developers.openai.com/api/docs/guides/your-data"
-                    )!
-                )
+                if let selectedProvider {
+                    Link("查看 \(selectedProvider.shortName) 隐私说明", destination: selectedProvider.privacyURL)
+                    if let termsURL = selectedProvider.termsURL {
+                        Link("查看 DeepSeek 开放平台条款", destination: termsURL)
+                    }
+                }
                 Text("Prism 使用结构化模板约束响应，并在本地进行安全校验与确定性渲染。")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
@@ -224,12 +258,54 @@ struct CloudAdvisorSettingsView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("Prism 将每天自动向 OpenAI 发送刚刚预览的脱敏结构化财务数据和合格资讯事实。API 用量与费用由你的 OpenAI 账户承担。")
+            Text(
+                "Prism 将每天自动向 \(selectedProvider?.shortName ?? "当前 Provider") "
+                    + "发送刚刚预览的脱敏结构化财务数据和合格资讯事实。"
+                    + "API 用量与费用由你的 "
+                    + "\(selectedProvider?.shortName ?? "Provider") 账户承担。"
+            )
+        }
+        .confirmationDialog(
+            "切换云端顾问 Provider？",
+            isPresented: $showsProviderChangeConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("切换并关闭每日自动分析", role: .destructive) {
+                guard hasPendingProviderSelection else { return }
+                applyProviderSelection(pendingProviderSelection)
+                hasPendingProviderSelection = false
+                pendingProviderSelection = nil
+            }
+            Button("取消", role: .cancel) {
+                hasPendingProviderSelection = false
+                pendingProviderSelection = nil
+            }
+        } message: {
+            Text("切换会关闭每日自动分析，但不会删除任何 API Key、Provider 使用确认或历史报告。")
+        }
+        .confirmationDialog(
+            "确认使用 \(selectedProvider?.shortName ?? "当前 Provider")？",
+            isPresented: $showsProviderUseConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("确认数据处理说明并承担 API 费用") {
+                _ = controller?.confirmCurrentProviderUse()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            if let selectedProvider {
+                Text(
+                    AdvisorAnalysisPresentation.privacyDisclosure(for: selectedProvider)
+                        + " "
+                        + selectedProvider.billingDisclosure
+                )
+            }
         }
     }
 
     private var canSave: Bool {
         controller != nil
+            && selectedProvider != nil
             && !isKeyOperationInFlight
             && controller?.keyStatus != .loading
             && !apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -249,6 +325,7 @@ struct CloudAdvisorSettingsView: View {
         hasCompletedOnboarding
             && controller?.keyStatus == .configured
             && controller?.connectionStatus == .succeeded
+            && controller?.hasCurrentProviderUseConfirmation == true
             && hasViewedLatestPreview
     }
 
@@ -257,6 +334,7 @@ struct CloudAdvisorSettingsView: View {
         if !hasCompletedOnboarding { requirements.append("完成首次引导") }
         if controller?.keyStatus != .configured { requirements.append("配置 API Key") }
         if controller?.connectionStatus != .succeeded { requirements.append("成功测试连接") }
+        if controller?.hasCurrentProviderUseConfirmation != true { requirements.append("确认 Provider 使用说明") }
         if !hasViewedLatestPreview { requirements.append("查看最新发送预览") }
         return "开启前需要：\(requirements.joined(separator: "、"))。"
     }
@@ -318,7 +396,12 @@ struct CloudAdvisorSettingsView: View {
         guard let status = controller?.connectionStatus else { return nil }
         return switch status {
         case .idle: nil
-        case .testing: ("正在验证 OpenAI 连接…", "arrow.triangle.2.circlepath", .secondary)
+        case .testing:
+            (
+                "正在验证 \(selectedProvider?.shortName ?? "Provider") 连接…",
+                "arrow.triangle.2.circlepath",
+                .secondary
+            )
         case .succeeded: ("连接成功，凭证与模型访问可用。", "checkmark.circle.fill", .green)
         case .failed(let error): (
             AdvisorAnalysisPresentation.message(for: error),
@@ -337,5 +420,34 @@ struct CloudAdvisorSettingsView: View {
             defer { isKeyOperationInFlight = false }
             await controller?.saveKey(operation.captured)
         }
+    }
+
+    private var selectedProvider: CloudAdvisorProviderID? { controller?.selectedProvider }
+
+    private var canChangeProvider: Bool {
+        controller?.isProviderSelectionAvailable == true && !isKeyOperationInFlight
+    }
+
+    private var providerSelectionBinding: Binding<CloudAdvisorProviderID?> {
+        Binding(
+            get: { selectedProvider },
+            set: { requested in
+                guard requested != selectedProvider else { return }
+                if dailyPreferences?.isEnabled == true {
+                    pendingProviderSelection = requested
+                    hasPendingProviderSelection = true
+                    showsProviderChangeConfirmation = true
+                } else {
+                    applyProviderSelection(requested)
+                }
+            }
+        )
+    }
+
+    private func applyProviderSelection(_ provider: CloudAdvisorProviderID?) {
+        apiKeyDraft = AdvisorKeyDraftPolicy.clearedOnDisappear(apiKeyDraft)
+        hasViewedLatestPreview = false
+        guard controller?.selectProvider(provider) == true else { return }
+        Task { await controller?.refreshKeyStatus() }
     }
 }

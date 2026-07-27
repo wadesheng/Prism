@@ -27,6 +27,30 @@ struct ProviderAPIKeyStoreTests {
         #expect(add[kSecAttrAccessible] as? String == kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String)
     }
 
+    @Test("Explicit E2E policy keeps local-only attributes without Data Protection routing")
+    func isolatedE2EQueryPolicy() {
+        let read = SecurityProviderAPIKeychainClient.readQuery(
+            service: "com.example.e2e",
+            account: "provider",
+            usesDataProtectionKeychain: false
+        )
+        let add = SecurityProviderAPIKeychainClient.addAttributes(
+            data: Data("secret".utf8),
+            service: "com.example.e2e",
+            account: "provider",
+            usesDataProtectionKeychain: false
+        )
+
+        #expect(read[kSecUseDataProtectionKeychain] == nil)
+        #expect(add[kSecUseDataProtectionKeychain] == nil)
+        #expect(read[kSecAttrSynchronizable] as? Bool == false)
+        #expect(add[kSecAttrSynchronizable] as? Bool == false)
+        #expect(
+            add[kSecAttrAccessible] as? String
+                == kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String
+        )
+    }
+
     @Test("UI-facing API key operations leave the main thread")
     @MainActor
     func backgroundAccess() async throws {

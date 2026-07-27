@@ -6,68 +6,127 @@ struct AdvisorReportView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 10) {
-                Label("概览", systemImage: "sparkles")
-                    .font(.headline)
-                reportItem(report.conclusion)
+            narrativeSection("结论", symbol: "sparkles", emphasis: true) {
+                reportItem(report.conclusion, showsEvidence: false)
             }
-            .reportSurface(emphasis: true)
 
-            Label(report.accountEvidenceText, systemImage: "building.columns")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .reportSurface()
-
-            Label(report.newsCoverageText, systemImage: "newspaper")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .reportSurface()
-
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 300), spacing: 12)],
-                alignment: .leading,
-                spacing: 12
-            ) {
-                ForEach(report.sections) { section in
-                    VStack(alignment: .leading, spacing: 10) {
-                        Label(section.title, systemImage: section.symbolName)
-                            .font(.headline)
-                        if section.items.isEmpty {
-                            Text("本次分析没有可验证内容。")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                        } else {
-                            ForEach(section.items) { item in
-                                reportItem(item)
-                                if item.id != section.items.last?.id {
-                                    Divider()
-                                }
-                            }
+            narrativeSection("依据", symbol: "checkmark.seal") {
+                if !report.keyMetrics.isEmpty {
+                    Label("关键指标", systemImage: "chart.bar.xaxis")
+                        .font(.subheadline.weight(.semibold))
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 180), spacing: 10)],
+                        alignment: .leading,
+                        spacing: 10
+                    ) {
+                        ForEach(report.keyMetrics, id: \.self) { fact in
+                            keyMetric(fact)
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .reportSurface()
                 }
+                itemSummaries(
+                    report.decisionEvidence,
+                    emptyText: "本次结论主要由上方关键指标支持。"
+                )
             }
 
-            HStack(spacing: 8) {
-                metadata(report.confidenceText, symbol: "gauge.with.dots.needle.50percent")
-                metadata(report.generatedAtText, symbol: "clock")
-                metadata(report.ledgerRevisionText, symbol: "books.vertical")
-                metadata(report.modelText, symbol: "cpu")
+            narrativeSection("风险与缺口", symbol: "exclamationmark.triangle") {
+                itemSummaries(
+                    report.risksAndLimitations,
+                    emptyText: "本次报告没有提供额外风险或数据限制；仍应结合本地指标独立复核。"
+                )
             }
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
+
+            narrativeSection("下一步", symbol: "arrow.right.circle") {
+                itemSummaries(
+                    report.nextSteps,
+                    emptyText: "当前没有可验证的后续任务；账本变化后可重新生成报告。"
+                )
+            }
+
+            DisclosureGroup("查看报告依据") {
+                VStack(alignment: .leading, spacing: 14) {
+                    Label(report.accountEvidenceText, systemImage: "building.columns")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Label(report.newsCoverageText, systemImage: "newspaper")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    ForEach(report.sections) { section in
+                        VStack(alignment: .leading, spacing: 10) {
+                            Label(section.title, systemImage: section.symbolName)
+                                .font(.headline)
+                            ForEach(section.items) { item in
+                                reportItem(item)
+                                if item.id != section.items.last?.id { Divider() }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                        .reportSurface()
+                    }
+
+                    metadataRow
+                }
+                .padding(.top, 10)
+            }
+            .font(.headline)
+            .padding(14)
+            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
         }
     }
 
-    private func reportItem(_ item: AdvisorReportItemPresentation) -> some View {
+    @ViewBuilder
+    private func narrativeSection<Content: View>(
+        _ title: String,
+        symbol: String,
+        emphasis: Bool = false,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(title, systemImage: symbol)
+                .font(.headline)
+            content()
+        }
+        .reportSurface(emphasis: emphasis)
+    }
+
+    @ViewBuilder
+    private func itemSummaries(
+        _ items: [AdvisorReportItemPresentation],
+        emptyText: String
+    ) -> some View {
+        if items.isEmpty {
+            Text(emptyText)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            VStack(alignment: .leading, spacing: 9) {
+                ForEach(items) { item in
+                    HStack(alignment: .top, spacing: 8) {
+                        Circle()
+                            .fill(.secondary)
+                            .frame(width: 5, height: 5)
+                            .padding(.top, 7)
+                        reportItem(item, showsEvidence: false)
+                    }
+                }
+            }
+        }
+    }
+
+    private func reportItem(
+        _ item: AdvisorReportItemPresentation,
+        showsEvidence: Bool = true
+    ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(item.summary)
                 .fixedSize(horizontal: false, vertical: true)
-            if !item.evidence.isEmpty {
+            if showsEvidence, !item.evidence.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("本地依据")
                         .font(.caption.weight(.semibold))
@@ -85,7 +144,7 @@ struct AdvisorReportView: View {
                     }
                 }
             }
-            if !item.newsCitations.isEmpty {
+            if showsEvidence, !item.newsCitations.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("本地资讯引用")
                         .font(.caption.weight(.semibold))
@@ -120,6 +179,17 @@ struct AdvisorReportView: View {
         }
     }
 
+    private var metadataRow: some View {
+        HStack(spacing: 8) {
+            metadata(report.confidenceText, symbol: "gauge.with.dots.needle.50percent")
+            metadata(report.generatedAtText, symbol: "clock")
+            metadata(report.ledgerRevisionText, symbol: "books.vertical")
+            metadata(report.modelText, symbol: "cpu")
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+    }
+
     private func metadata(_ text: String, symbol: String) -> some View {
         Label(text, systemImage: symbol)
             .font(.caption)
@@ -127,6 +197,23 @@ struct AdvisorReportView: View {
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
             .background(.quaternary, in: Capsule())
+    }
+
+    private func keyMetric(_ fact: String) -> some View {
+        let parts = fact.split(separator: "：", maxSplits: 1).map(String.init)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(parts.first ?? fact)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if parts.count == 2 {
+                Text(parts[1])
+                    .font(.callout.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 54, alignment: .topLeading)
+        .padding(10)
+        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 9))
     }
 }
 

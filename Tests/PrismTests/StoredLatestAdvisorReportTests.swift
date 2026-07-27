@@ -304,8 +304,8 @@ func latestAdvisorFixture(
     let guarded = try AdvisorCandidateValidator().validate(candidate: candidate, against: input)
     let audit = try AdvisorAuditMetadata(
         providerID: "openai.responses",
-        requestModelID: "gpt-5.6-terra",
-        responseModelID: "gpt-5.6-terra",
+        requestModelID: "gpt-5.6-sol",
+        responseModelID: "gpt-5.6-sol",
         promptVersion: 1,
         generatedAt: generatedAt,
         validationStatus: .validated,

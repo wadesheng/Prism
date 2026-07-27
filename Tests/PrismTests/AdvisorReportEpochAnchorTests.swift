@@ -81,6 +81,29 @@ struct AdvisorReportEpochAnchorTests {
         #expect(client.mutationCount == 1)
     }
 
+    @Test("Supports an explicit isolated history service")
+    func isolatedHistoryService() throws {
+        let client = RecordingEpochKeychainClient()
+        let anchor = KeychainAdvisorReportEpochAnchor(
+            historyClient: client,
+            service: "com.wadesheng.Prism.advisor-report-epoch-anchor.e2e-test"
+        )
+        let state = try AdvisorReportEpochState(
+            current: first,
+            previous: nil,
+            commitPhase: .stable,
+            pending: nil
+        )
+
+        try anchor.store(state)
+
+        #expect(
+            client.lastService
+                == "com.wadesheng.Prism.advisor-report-epoch-anchor.e2e-test"
+        )
+        #expect(client.lastAccount == "history-primary")
+    }
+
     @Test("Keychain item is current-Mac-only non-synchronizing and noninteractive")
     func keychainPolicy() {
         let read = SecurityAdvisorReportEpochKeychainClient.readQuery(
@@ -104,6 +127,26 @@ struct AdvisorReportEpochAnchorTests {
         #expect(add[kSecAttrSynchronizable] as? Bool == false)
         #expect(add[kSecUseDataProtectionKeychain] as? Bool == true)
         #expect(KeychainAdvisorReportEpochAnchor.service != KeychainAdvisorReportKeyProvider.defaultService)
+    }
+
+    @Test("Explicit E2E history policy omits Data Protection routing")
+    func isolatedE2EHistoryPolicy() {
+        let read = SecurityAdvisorReportEpochKeychainClient.readQuery(
+            service: "com.example.e2e",
+            account: "history-primary",
+            usesDataProtectionKeychain: false
+        )
+        let add = SecurityAdvisorReportEpochKeychainClient.addAttributes(
+            data: Data(),
+            service: "com.example.e2e",
+            account: "history-primary",
+            usesDataProtectionKeychain: false
+        )
+
+        #expect(read[kSecUseDataProtectionKeychain] == nil)
+        #expect(add[kSecUseDataProtectionKeychain] == nil)
+        #expect(read[kSecAttrSynchronizable] as? Bool == false)
+        #expect(add[kSecAttrSynchronizable] as? Bool == false)
     }
 
     @Test("Malformed state and Keychain failures are typed")

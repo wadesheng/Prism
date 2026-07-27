@@ -10,8 +10,8 @@ struct OpenAIResponsesAdvisorProviderTests {
         let client = RecordingAdvisorHTTPClient(response: HTTPResponse(statusCode: 200, headers: jsonHeaders, body: responseBody(candidate: candidateJSON(input))))
         let provider = OpenAIResponsesAdvisorProvider(credentials: FixedCredential("secret"), httpClient: client)
         let result = try await provider.generateCandidate(for: input)
-        #expect(result.requestModelID == "gpt-5.6-terra")
-        #expect(result.responseModelID == "gpt-5.6-terra")
+        #expect(result.requestModelID == "gpt-5.6-sol")
+        #expect(result.responseModelID == "gpt-5.6-sol")
         #expect(result.promptVersion == 3)
         let requests = await client.requests
         #expect(requests.count == 1)
@@ -29,7 +29,7 @@ struct OpenAIResponsesAdvisorProviderTests {
         let body = json([
             "id":"resp_safe", "object":"response", "created_at":1_700_000_000,
             "completed_at":1_700_000_001, "status":"completed", "error":NSNull(),
-            "incomplete_details":NSNull(), "model":"gpt-5.6-terra",
+            "incomplete_details":NSNull(), "model":"gpt-5.6-sol",
             "output":[officialMessage], "store":false, "background":false,
             "previous_response_id":NSNull(), "tools":[]
         ])
@@ -42,13 +42,13 @@ struct OpenAIResponsesAdvisorProviderTests {
         let input = try AdvisorTestSupport.input(officialNewsItemIDs: [])
         let candidate = candidateJSON(input)
         let bodies: [Data] = [
-            responseBody(candidate: candidate, model: "gpt-5.6-terra-latest"),
-            json(["status":"completed", "model":"gpt-5.6-terra", "output":[["type":"message", "status":"completed", "role":"assistant", "content":[["type":"refusal", "refusal":"no"]]]]]),
-            json(["status":"incomplete", "model":"gpt-5.6-terra", "output":[]]),
-            json(["status":"completed", "model":"gpt-5.6-terra", "output":[message(candidate), message(candidate)]]),
-            json(["status":"completed", "model":"gpt-5.6-terra", "output":[["type":"web_search_call"]]]),
-            json(["status":"completed", "model":"gpt-5.6-terra", "output":[message(candidate)], "unexpected":true]),
-            Data(#"{"status":"completed","status":"completed","model":"gpt-5.6-terra","output":[]}"#.utf8),
+            responseBody(candidate: candidate, model: "gpt-5.6-sol-latest"),
+            json(["status":"completed", "model":"gpt-5.6-sol", "output":[["type":"message", "status":"completed", "role":"assistant", "content":[["type":"refusal", "refusal":"no"]]]]]),
+            json(["status":"incomplete", "model":"gpt-5.6-sol", "output":[]]),
+            json(["status":"completed", "model":"gpt-5.6-sol", "output":[message(candidate), message(candidate)]]),
+            json(["status":"completed", "model":"gpt-5.6-sol", "output":[["type":"web_search_call"]]]),
+            json(["status":"completed", "model":"gpt-5.6-sol", "output":[message(candidate)], "unexpected":true]),
+            Data(#"{"status":"completed","status":"completed","model":"gpt-5.6-sol","output":[]}"#.utf8),
             responseBody(candidate: candidate.replacingOccurrences(of: "balance.netWorth", with: "forged.metric"))
         ]
         for body in bodies {
@@ -62,7 +62,7 @@ struct OpenAIResponsesAdvisorProviderTests {
         let input = try AdvisorTestSupport.input(officialNewsItemIDs: [])
         let candidate = candidateJSON(input)
         let base: [String: Any] = [
-            "object":"response", "status":"completed", "model":"gpt-5.6-terra",
+            "object":"response", "status":"completed", "model":"gpt-5.6-sol",
             "store":false, "background":false, "previous_response_id":NSNull(),
             "tools":[], "error":NSNull(), "incomplete_details":NSNull(),
             "output":[message(candidate)]
@@ -92,7 +92,7 @@ struct OpenAIResponsesAdvisorProviderTests {
             "summary":[["type":"summary_text", "text":"bounded summary"]],
             "encrypted_content":NSNull()
         ]
-        let validBody = json(["status":"completed", "model":"gpt-5.6-terra", "output":[validReasoning, message(candidate)]])
+        let validBody = json(["status":"completed", "model":"gpt-5.6-sol", "output":[validReasoning, message(candidate)]])
         _ = try await OpenAIResponsesAdvisorProvider(credentials: FixedCredential("secret"), httpClient: RecordingAdvisorHTTPClient(response: HTTPResponse(statusCode: 200, headers: jsonHeaders, body: validBody))).generateCandidate(for: input)
 
         let invalidReasoning: [[String: Any]] = [
@@ -103,7 +103,7 @@ struct OpenAIResponsesAdvisorProviderTests {
             ["type":"reasoning", "id":"rs_safe", "summary":[], "encrypted_content":"unexpected"]
         ]
         for reasoning in invalidReasoning {
-            let body = json(["status":"completed", "model":"gpt-5.6-terra", "output":[reasoning, message(candidate)]])
+            let body = json(["status":"completed", "model":"gpt-5.6-sol", "output":[reasoning, message(candidate)]])
             let provider = OpenAIResponsesAdvisorProvider(credentials: FixedCredential("secret"), httpClient: RecordingAdvisorHTTPClient(response: HTTPResponse(statusCode: 200, headers: jsonHeaders, body: body)))
             await #expect(throws: AdvisorProviderError.malformedEnvelope) {
                 try await provider.generateCandidate(for: input)
@@ -118,7 +118,7 @@ struct OpenAIResponsesAdvisorProviderTests {
         for (field, value) in [("annotations", [["type":"url_citation"]] as Any), ("logprobs", [["token":"secret"]] as Any)] {
             let part: [String: Any] = ["type":"output_text", "text":candidate, field:value]
             let message: [String: Any] = ["type":"message", "status":"completed", "role":"assistant", "content":[part]]
-            let body = json(["status":"completed", "model":"gpt-5.6-terra", "output":[message]])
+            let body = json(["status":"completed", "model":"gpt-5.6-sol", "output":[message]])
             let provider = OpenAIResponsesAdvisorProvider(credentials: FixedCredential("secret"), httpClient: RecordingAdvisorHTTPClient(response: HTTPResponse(statusCode: 200, headers: jsonHeaders, body: body)))
             await #expect(throws: AdvisorProviderError.malformedEnvelope) {
                 try await provider.generateCandidate(for: input)
@@ -129,7 +129,7 @@ struct OpenAIResponsesAdvisorProviderTests {
     @Test("accepts reasoning before the sole final message")
     func reasoningItem() async throws {
         let input = try AdvisorTestSupport.input(officialNewsItemIDs: [])
-        let body = json(["status":"completed", "model":"gpt-5.6-terra", "output":[["type":"reasoning", "id":"r_1", "status":"completed", "summary":[]], message(candidateJSON(input))]])
+        let body = json(["status":"completed", "model":"gpt-5.6-sol", "output":[["type":"reasoning", "id":"r_1", "status":"completed", "summary":[]], message(candidateJSON(input))]])
         let provider = OpenAIResponsesAdvisorProvider(credentials: FixedCredential("secret"), httpClient: RecordingAdvisorHTTPClient(response: HTTPResponse(statusCode: 200, headers: jsonHeaders, body: body)))
         _ = try await provider.generateCandidate(for: input)
     }
@@ -244,7 +244,7 @@ struct OpenAIResponsesAdvisorProviderTests {
 
     @Test("connection test sends no body and requires exact model identity")
     func connection() async throws {
-        let body = json(["id":"gpt-5.6-terra", "object":"model"])
+        let body = json(["id":"gpt-5.6-sol", "object":"model"])
         let client = RecordingAdvisorHTTPClient(response: HTTPResponse(statusCode: 200, headers: jsonHeaders, body: body))
         try await OpenAIResponsesAdvisorProvider(credentials: FixedCredential("secret"), httpClient: client).testConnection()
         let request = try #require(await client.requests.first?.request)
@@ -259,10 +259,24 @@ struct OpenAIResponsesAdvisorProviderTests {
     }
 
     private func candidateJSON(_ input: AdvisorAnalysisInput) -> String {
-        let object: [String: Any] = ["schemaVersion":1, "conclusion":["templateID":"overallBalance", "metricIDs":[input.metrics[0].id], "allocationIDs":[], "goalIDs":[]], "support":[], "counterevidence":[], "advantages":[], "risks":[], "dataGaps":[], "scenarios":[], "plans":[], "triggers":[], "reviewConditions":[], "confidence":0.4]
+        let metricID = input.metrics[0].id
+        let object: [String: Any] = [
+            "schemaVersion": 1,
+            "conclusion": ["templateID": "overallBalance", "metricIDs": [metricID],
+                           "allocationIDs": [], "goalIDs": []],
+            "support": [], "counterevidence": [],
+            "advantages": [["templateID": "portfolioAdvantage", "metricIDs": [metricID],
+                            "allocationIDs": [], "goalIDs": []]],
+            "risks": [], "dataGaps": [], "scenarios": [], "plans": [],
+            "triggers": [["templateID": "reviewTrigger", "metricIDs": [metricID],
+                          "allocationIDs": [], "goalIDs": []]],
+            "reviewConditions": [["templateID": "reviewCondition", "metricIDs": [metricID],
+                                  "allocationIDs": [], "goalIDs": []]],
+            "confidence": 0.4,
+        ]
         return String(decoding: Self.json(object), as: UTF8.self)
     }
-    private func responseBody(candidate: String, model: String = "gpt-5.6-terra") -> Data { Self.json(["status":"completed", "model":model, "output":[message(candidate)]]) }
+    private func responseBody(candidate: String, model: String = "gpt-5.6-sol") -> Data { Self.json(["status":"completed", "model":model, "output":[message(candidate)]]) }
     private var jsonHeaders: [String: String] { ["Content-Type":"application/json"] }
     private func message(_ candidate: String) -> [String: Any] { ["type":"message", "status":"completed", "role":"assistant", "content":[["type":"output_text", "text":candidate]]] }
     private func json(_ object: Any) -> Data { Self.json(object) }
@@ -275,7 +289,7 @@ struct OpenAIResponsesAdvisorProviderTests {
     ) -> HTTPResponse {
         let body = switch operation {
         case .generate: responseBody(candidate: candidateJSON(input))
-        case .connection: json(["id":"gpt-5.6-terra", "object":"model"])
+        case .connection: json(["id":"gpt-5.6-sol", "object":"model"])
         }
         return HTTPResponse(statusCode: 200, headers: headers, body: body)
     }
@@ -291,20 +305,20 @@ private enum CancellationOperation: CaseIterable {
     }
 }
 
-private struct FixedCredential: OpenAIAdvisorCredentialManaging {
+private struct FixedCredential: AdvisorCredentialManaging {
     let value: String
     init(_ value: String) { self.value = value }
     func apiKey() throws -> String { value }
     func save(_ apiKey: String) throws {}
     func delete() throws {}
 }
-private final class CountingCredential: OpenAIAdvisorCredentialManaging, @unchecked Sendable {
+private final class CountingCredential: AdvisorCredentialManaging, @unchecked Sendable {
     private let lock = NSLock(); private var count = 0
     var readCount: Int { lock.withLock { count } }
     func apiKey() throws -> String { lock.withLock { count += 1 }; return "secret" }
     func save(_ apiKey: String) throws {}; func delete() throws {}
 }
-private final class BlockingCredential: OpenAIAdvisorCredentialManaging, @unchecked Sendable {
+private final class BlockingCredential: AdvisorCredentialManaging, @unchecked Sendable {
     private let lock = NSLock()
     private let gate = DispatchSemaphore(value: 0)
     private var started = false

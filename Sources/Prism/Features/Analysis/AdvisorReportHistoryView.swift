@@ -50,7 +50,7 @@ struct AdvisorReportHistoryView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(Self.dateFormatter.string(from: summary.generatedAt))
                                         .font(.callout.weight(.medium))
-                                    Text("\(originText(summary.origin)) · 账本修订 \(summary.sourceLedgerRevision) · \(summary.modelID) · 资讯 \(summary.newsItemCount) 条")
+                                    Text(summaryMetadata(summary))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -105,7 +105,7 @@ struct AdvisorReportHistoryView: View {
                         Text("迁移的历史报告")
                             .font(.headline)
                         Text("生成于 \(Self.dateFormatter.string(from: selected.summary.generatedAt))")
-                        Text("账本修订 \(selected.summary.sourceLedgerRevision) · \(selected.summary.modelID)")
+                        Text(reportIdentityMetadata(selected.summary))
                         Text("旧版报告内容已完整保存在加密历史中；此版本不重新执行或改写旧报告。")
                     }
                     .font(.callout)
@@ -251,11 +251,28 @@ struct AdvisorReportHistoryView: View {
         return formatter
     }()
 
+    private func summaryMetadata(_ summary: AdvisorReportHistorySummary) -> String {
+        "\(originText(summary.origin)) · "
+            + reportIdentityMetadata(summary)
+            + " · "
+            + "资讯 \(summary.newsItemCount) 条"
+    }
+
+    private func reportIdentityMetadata(_ summary: AdvisorReportHistorySummary) -> String {
+        "账本修订 \(summary.sourceLedgerRevision) · "
+            + "\(providerText(summary.providerID)) · "
+            + summary.modelID
+    }
+
     private func originText(_ origin: AdvisorReportOrigin) -> String {
         switch origin {
         case .manual: "手动生成"
         case .automatic: "每日自动"
         }
+    }
+
+    private func providerText(_ providerID: String) -> String {
+        CloudAdvisorProviderID(rawValue: providerID)?.shortName ?? providerID
     }
 }
 

@@ -8,6 +8,7 @@ struct AdvisorAnalysisCard: View {
     let historySearchText: String
     let retryInitialization: () async -> Void
     let openDeterministicProposal: (ActionPlanProposal) -> Void
+    @State private var showsProviderUseConfirmation = false
 
     var body: some View {
         let presentation = makePresentation()
@@ -15,21 +16,84 @@ struct AdvisorAnalysisCard: View {
     }
 
     private func content(_ presentation: AdvisorAnalysisPresentation) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 18) {
+            controlPanel(presentation)
+
+            if presentation.phase == .report, let report = presentation.report {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Label("最新分析报告", systemImage: "doc.text.magnifyingglass")
+                            .font(.title3.weight(.semibold))
+                        Spacer()
+                        Label("已验证", systemImage: "checkmark.shield.fill")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.green)
+                    }
+                    AdvisorReportView(
+                        report: report,
+                        openDeterministicProposal: openDeterministicProposal
+                    )
+                }
+                .padding(18)
+                .analysisSurface()
+            }
+
+            if let controller {
+                VStack(alignment: .leading, spacing: 10) {
+                    AdvisorReportHistoryView(
+                        controller: controller,
+                        searchText: historySearchText,
+                        openDeterministicProposal: openDeterministicProposal
+                    )
+                }
+                .padding(18)
+                .analysisSurface()
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "info.circle")
+                Text("仅供财务规划参考，不构成投资、法律或税务建议。所有行动都应由你独立复核和决定。")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .task(id: ledgerSnapshot.revision) {
+            await controller?.refreshPreview()
+        }
+        .confirmationDialog(
+            "确认使用 \(controller?.selectedProvider?.shortName ?? "当前 Provider")？",
+            isPresented: $showsProviderUseConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("确认发送并承担 API 费用") {
+                guard controller?.confirmCurrentProviderUse() == true else { return }
+                startManualGeneration()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            if let provider = controller?.selectedProvider {
+                Text("\(AdvisorAnalysisPresentation.privacyDisclosure(for: provider)) \(provider.billingDisclosure)")
+            }
+        }
+    }
+
+    private func controlPanel(_ presentation: AdvisorAnalysisPresentation) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Label("OpenAI 财务分析", systemImage: "wand.and.stars")
+                    Label("云端顾问控制", systemImage: "wand.and.stars")
                         .font(.title3.weight(.semibold))
-                    Text("手动请求与每日任务 · 结构化校验 · 本地确定性展示")
+                    Text(controller?.selectedProvider.map {
+                        "\($0.shortName) · \($0.modelID)"
+                    } ?? "尚未选择 Provider")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                if presentation.phase == .report {
-                    Label("已验证", systemImage: "checkmark.shield.fill")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.green)
-                }
+                Text("手动请求 · 每日任务")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
             }
 
             if let message = presentation.statusMessage {
@@ -49,32 +113,10 @@ struct AdvisorAnalysisCard: View {
             }
 
             dailyAutomationStatus
-
             phaseContent(presentation)
-
-            if let controller {
-                Divider()
-                AdvisorReportHistoryView(
-                    controller: controller,
-                    searchText: historySearchText,
-                    openDeterministicProposal: openDeterministicProposal
-                )
-            }
-
-            Divider()
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: "info.circle")
-                Text("仅供财务规划参考，不构成投资、法律或税务建议。所有行动都应由你独立复核和决定。")
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
         }
         .padding(18)
         .analysisSurface()
-        .task(id: ledgerSnapshot.revision) {
-            await controller?.refreshPreview()
-        }
     }
 
     @ViewBuilder private var dailyAutomationStatus: some View {
@@ -131,7 +173,7 @@ struct AdvisorAnalysisCard: View {
         case .failed:
             let reason = switch record.errorCode {
             case .credentialUnavailable: "API Key 不可用"
-            case .providerUnavailable: "OpenAI 或网络暂时不可用"
+            case .providerUnavailable: "当前 Provider 或网络暂时不可用"
             case .storageUnavailable: "本地执行状态或报告历史不可用"
             case .cancelled: "当天请求已取消"
             case .interrupted: "上次运行在完成前中断"
@@ -156,17 +198,11 @@ struct AdvisorAnalysisCard: View {
                     .foregroundStyle(.secondary)
             }
         case .report:
-            if let report = presentation.report {
-                actionRow(
-                    primaryTitle: "重新生成",
-                    showsSettings: presentation.showsSettings,
-                    presentation: presentation
-                )
-                AdvisorReportView(
-                    report: report,
-                    openDeterministicProposal: openDeterministicProposal
-                )
-            }
+            actionRow(
+                primaryTitle: "重新生成",
+                showsSettings: presentation.showsSettings,
+                presentation: presentation
+            )
         case .generating:
             HStack(spacing: 12) {
                 ProgressView()
@@ -198,7 +234,9 @@ struct AdvisorAnalysisCard: View {
                     Label("打开设置", systemImage: "gearshape")
                 }
                 .buttonStyle(.borderedProminent)
-                Text("保存 API Key 后返回此处手动生成。")
+                Text(controller?.selectedProvider == nil
+                    ? "选择 Provider 并保存 API Key 后返回此处手动生成。"
+                    : "保存 API Key 后返回此处手动生成。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -227,7 +265,7 @@ struct AdvisorAnalysisCard: View {
                 }
                 if showsSettings {
                     SettingsLink {
-                        Text("检查 OpenAI 设置")
+                        Text("检查云分析设置")
                     }
                 }
                 if controller == nil && !isPreparing {
@@ -235,7 +273,9 @@ struct AdvisorAnalysisCard: View {
                 }
                 Spacer()
             }
-            Text(AdvisorAnalysisPresentation.analysisDisclosure)
+            Text(controller?.selectedProvider.map {
+                AdvisorAnalysisPresentation.analysisDisclosure(for: $0)
+            } ?? "先在设置中选择云端顾问 Provider。")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             if presentation.canCancel {
@@ -258,18 +298,12 @@ struct AdvisorAnalysisCard: View {
             Text(scope.releaseBoundaryDisclosure)
             Text(newsPreviewText)
                 .fontWeight(.semibold)
-            ForEach(scope.groups) { group in
-                DisclosureGroup(group.title) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(group.fieldPaths.joined(separator: " · "))
-                        if !group.approvedIdentifiers.isEmpty {
-                            Text("允许的匿名指标 ID：\(group.approvedIdentifiers.joined(separator: " · "))")
-                        }
-                    }
+            Text("包含的数据类别：\(scope.groups.map(\.title).joined(separator: "、"))。")
+                .fixedSize(horizontal: false, vertical: true)
+            DisclosureGroup("查看隐私边界") {
+                Text(scope.privacyText)
                     .padding(.top, 3)
-                }
             }
-            Text(scope.privacyText)
         }
         .font(.caption2)
         .foregroundStyle(.secondary)
@@ -326,6 +360,15 @@ struct AdvisorAnalysisCard: View {
     }
 
     private func runManualGeneration() {
+        guard let controller else { return }
+        guard controller.hasCurrentProviderUseConfirmation else {
+            showsProviderUseConfirmation = true
+            return
+        }
+        startManualGeneration()
+    }
+
+    private func startManualGeneration() {
         Task { await controller?.generate() }
     }
 
@@ -349,6 +392,7 @@ struct AdvisorAnalysisCard: View {
                 staleMetadata: nil,
                 initializationFailure: initializationFailureMessage,
                 isPreparing: isPreparing,
+                selectedProvider: nil,
                 ledgerSnapshot: ledgerSnapshot
             )
         }
@@ -360,6 +404,7 @@ struct AdvisorAnalysisCard: View {
             staleMetadata: controller.staleMetadata,
             initializationFailure: initializationFailureMessage,
             isPreparing: isPreparing,
+            selectedProvider: controller.selectedProvider,
             ledgerSnapshot: ledgerSnapshot
         )
     }

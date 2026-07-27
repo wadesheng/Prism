@@ -8,13 +8,13 @@ struct CloudAdvisorUISourceShapeTests {
         let source = try source("Sources/Prism/Features/Settings/CloudAdvisorSettingsView.swift")
         #expect(source.contains("SecureField("))
         #expect(source.contains("@State private var apiKeyDraft = \"\""))
-        #expect(!source.contains("TextField(\"OpenAI API Key"))
+        #expect(!source.contains("TextField("))
         #expect(!source.contains("@AppStorage"))
         #expect(source.contains("apiKeyDraft = \"\""))
         #expect(source.contains(".onDisappear"))
         #expect(source.contains("AdvisorKeyDraftPolicy.clearedOnDisappear"))
         #expect(source.contains("isKeyOperationInFlight"))
-        #expect(source.contains(".disabled(isKeyOperationInFlight)"))
+        #expect(source.contains(".disabled(isKeyOperationInFlight || selectedProvider == nil)"))
         #expect(source.contains("AdvisorKeyDraftPolicy.beginOperation"))
         #expect(source.contains("保存 API Key"))
         #expect(source.contains("删除 API Key"))
@@ -35,25 +35,76 @@ struct CloudAdvisorUISourceShapeTests {
         #expect(!card.contains("本次发送范围"))
     }
 
+    @Test("Analysis card never renders wire field paths or identifier enums as report content")
+    func reportSurfaceHidesWireIdentifiers() throws {
+        let card = try source("Sources/Prism/Features/Analysis/AdvisorAnalysisCard.swift")
+        #expect(!card.contains("fieldPaths.joined"))
+        #expect(!card.contains("approvedIdentifiers.joined"))
+    }
+
+    @Test("Completed reports expose a dedicated key-indicator summary")
+    func reportHasKeyIndicatorSummary() throws {
+        let report = try source("Sources/Prism/Features/Analysis/AdvisorReportView.swift")
+        #expect(report.contains("Label(\"关键指标\""))
+        #expect(report.contains("report.keyMetrics"))
+    }
+
+    @Test("Cloud advisor separates control, latest report, and history surfaces")
+    func advisorInformationHierarchy() throws {
+        let card = try source("Sources/Prism/Features/Analysis/AdvisorAnalysisCard.swift")
+        #expect(card.contains("云端顾问控制"))
+        #expect(card.contains("最新分析报告"))
+        #expect(card.contains("AdvisorReportHistoryView("))
+        #expect(card.contains("controlPanel(presentation)"))
+    }
+
+    @Test("Advisor summary follows the four decision questions")
+    func advisorDecisionNarrative() throws {
+        let report = try source("Sources/Prism/Features/Analysis/AdvisorReportView.swift")
+        for title in ["结论", "依据", "风险与缺口", "下一步", "查看报告依据"] {
+            #expect(report.contains("\"\(title)\""))
+        }
+        #expect(report.contains("report.decisionEvidence"))
+        #expect(report.contains("report.risksAndLimitations"))
+        #expect(report.contains("report.nextSteps"))
+    }
+
+    @Test("Local analysis always explains required and optional completeness")
+    func localCompletenessAndAllocationLayout() throws {
+        let analysis = try source("Sources/Prism/Features/Analysis/AnalysisView.swift")
+        #expect(analysis.contains("Label(\"数据完整性\""))
+        #expect(analysis.contains("选填（增强分析）") == false)
+        #expect(analysis.contains("ViewThatFits(in: .horizontal)"))
+        #expect(analysis.contains("当前配置均在目标区间内"))
+        let presentation = try source(
+            "Sources/Prism/Features/Analysis/AnalysisPresentation.swift"
+        )
+        #expect(presentation.contains("title: \"必填\""))
+        #expect(presentation.contains("title: \"选填（增强分析）\""))
+    }
+
     @Test("Settings and analysis disclose the complete reviewed cloud boundary")
     func disclosures() throws {
         let settings = try source("Sources/Prism/Features/Settings/CloudAdvisorSettingsView.swift")
+            + (try source("Sources/Prism/Domain/Advisor/CloudAdvisorProvider.swift"))
         let tabs = try source("Sources/Prism/Views/SettingsView.swift")
         let analysis = try source("Sources/Prism/Features/Analysis/AdvisorAnalysisCard.swift")
             + (try source("Sources/Prism/Features/Analysis/AdvisorAnalysisPresentation.swift"))
 
         #expect(tabs.contains("Label(\"云分析\""))
         for required in [
-            "OpenAI Responses API", "OpenAIAdvisorConfiguration.requestModelID",
-            "匿名 Account 聚合证据", "Account/Institution 名称", "Transfer 明细",
-            "内部 UUID", "store:false", "当前 Mac", "加密保存",
-            "OpenAI 数据控制", "https://developers.openai.com/api/docs/guides/your-data",
+            "OpenAI Responses API", "DeepSeek Chat Completions API",
+            "OpenAIAdvisorConfiguration.requestModelID", "DeepSeekAdvisorConfiguration.requestModelID",
+            "store:false", "当前 Mac", "加密保存",
+            "https://developers.openai.com/api/docs/guides/your-data",
+            "https://cdn.deepseek.com/policies/zh-CN/deepseek-privacy-policy.html",
         ] {
             #expect(settings.contains(required))
         }
         #expect(analysis.contains("匿名 Account 聚合证据"))
         #expect(analysis.contains("逐 Account 余额"))
         #expect(analysis.contains("Transfer 明细"))
+        #expect(analysis.contains("内部 UUID"))
         #expect(analysis.contains("store:false"))
         #expect(analysis.contains("请求已接收仍可能产生 API 用量"))
         #expect(!settings.contains("OpenAI 完全不保留"))

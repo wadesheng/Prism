@@ -296,7 +296,7 @@ struct ContentView: View {
         guard let presentation = marketDataController?.presentation,
               presentation.overallStatus != .available else { return nil }
         return MarketReliabilityWarning(
-            message: presentation.summary + " " + historicalMessage,
+            message: "实时行情状态：" + presentation.summary + " " + historicalMessage,
             systemImage: presentation.overallStatus.systemImage,
             color: presentation.overallStatus.color
         )

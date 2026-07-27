@@ -30,6 +30,34 @@ struct OpenAIAdvisorCredentialStoreTests {
         #expect(!String(describing: store).contains("replacement-key"))
     }
 
+    @Test("Supports an explicit isolated service without changing the default")
+    func explicitService() throws {
+        let client = RecordingOpenAIKeychainClient(result: .missing)
+        let store = KeychainOpenAIAdvisorCredentialStore(
+            service: "com.wadesheng.Prism.openai-advisor-api-key.e2e-test",
+            client: client
+        )
+
+        try store.save("isolated-key")
+        try store.delete()
+
+        #expect(client.operations == [
+            .upsert(
+                data: Data("isolated-key".utf8),
+                service: "com.wadesheng.Prism.openai-advisor-api-key.e2e-test",
+                account: "openai.responses"
+            ),
+            .delete(
+                service: "com.wadesheng.Prism.openai-advisor-api-key.e2e-test",
+                account: "openai.responses"
+            )
+        ])
+        #expect(
+            KeychainOpenAIAdvisorCredentialStore.service
+                == "com.wadesheng.Prism.openai-advisor-api-key"
+        )
+    }
+
     @Test("Reuses current-Mac non-synchronizing and noninteractive Keychain policy")
     func keychainPolicy() {
         let read = SecurityProviderAPIKeychainClient.readQuery(
@@ -97,17 +125,17 @@ struct OpenAIAdvisorCredentialStoreTests {
     func backgroundAccess() async throws {
         let store = ThreadRecordingOpenAICredentialStore()
 
-        #expect(try await OpenAIAdvisorCredentialBackgroundAccess.apiKey(in: store) == "secret")
-        try await OpenAIAdvisorCredentialBackgroundAccess.save("replacement", in: store)
-        #expect(await OpenAIAdvisorCredentialBackgroundAccess.status(in: store) == .configured)
-        try await OpenAIAdvisorCredentialBackgroundAccess.delete(in: store)
+        #expect(try await AdvisorCredentialBackgroundAccess.apiKey(in: store) == "secret")
+        try await AdvisorCredentialBackgroundAccess.save("replacement", in: store)
+        #expect(await AdvisorCredentialBackgroundAccess.status(in: store) == .configured)
+        try await AdvisorCredentialBackgroundAccess.delete(in: store)
 
         #expect(store.allOperationsWereOffMainThread)
     }
 
     @Test("Status probe never returns credential material")
     func statusProbe() async {
-        let cases: [(ProviderAPIKeychainRead, OpenAIAdvisorCredentialStatus)] = [
+        let cases: [(ProviderAPIKeychainRead, AdvisorCredentialStatus)] = [
             (.found(Data("never-return-this".utf8)), .configured),
             (.missing, .missing),
             (.failure(errSecInteractionNotAllowed), .locked),
@@ -117,7 +145,7 @@ struct OpenAIAdvisorCredentialStoreTests {
             let store = KeychainOpenAIAdvisorCredentialStore(
                 client: RecordingOpenAIKeychainClient(result: result)
             )
-            #expect(await OpenAIAdvisorCredentialBackgroundAccess.status(in: store) == expected)
+            #expect(await AdvisorCredentialBackgroundAccess.status(in: store) == expected)
             #expect(!String(describing: expected).contains("never-return-this"))
         }
     }
@@ -162,7 +190,7 @@ private final class RecordingOpenAIKeychainClient: ProviderAPIKeychainClient, @u
     }
 }
 
-private final class ThreadRecordingOpenAICredentialStore: OpenAIAdvisorCredentialManaging, @unchecked Sendable {
+private final class ThreadRecordingOpenAICredentialStore: AdvisorCredentialManaging, @unchecked Sendable {
     private let lock = NSLock()
     private var mainThreadResults: [Bool] = []
 

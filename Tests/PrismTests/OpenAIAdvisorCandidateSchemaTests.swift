@@ -34,6 +34,15 @@ struct OpenAIAdvisorCandidateSchemaTests {
         }
         #expect(Set(statementValues) == Set(financeOnlyTemplates.map(\.rawValue)))
         #expect(statementValues.count == financeOnlyTemplates.count)
+        let properties = try #require(schema["properties"] as? [String: Any])
+        let triggers = try #require(properties["triggers"] as? [String: Any])
+        let reviewConditions = try #require(
+            properties["reviewConditions"] as? [String: Any]
+        )
+        let confidence = try #require(properties["confidence"] as? [String: Any])
+        #expect(triggers["minItems"] as? Int == 1)
+        #expect(reviewConditions["minItems"] as? Int == 1)
+        #expect(confidence["exclusiveMinimum"] as? Int == 0)
         try assertClosedObjects(schema)
     }
 

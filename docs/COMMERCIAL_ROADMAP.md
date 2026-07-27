@@ -38,16 +38,16 @@
 ## Phase D — OpenAI BYOK 云端分析与安全守卫
 
 - 产品采用 cloud API-only，不提供 Ollama、本地模型、局域网模型发现或自动 Provider 回退
-- 默认 Provider 为 OpenAI Responses API；用户自备 API Key，密钥仅保存在当前 Mac 的 Data Protection Keychain
+- 初始不选择 Provider；用户显式选择固定 OpenAI Responses API 或 DeepSeek Chat Completions API 并自备对应 API Key，两把密钥分别保存在当前 Mac 的独立 Data Protection Keychain 项
 - 只在用户手动请求或完成版本化显式授权的每日任务中发送脱敏、结构化的确定性分析输入；不发送资产名称、证券代码、交易明细、Account/Institution 名称、备注或本地路径
 - 使用严格 Structured Outputs、引用/数值/策略守卫与本地确定性模板渲染；云端候选不直接提供展示文案
 - 首个可用版本优先交付 API Key 保存、手动财务分析、报告展示、基础错误处理和当前 Mac 加密保存
 
-发布门：禁止内容攻击集、脱敏边界、Keychain 隔离、`store:false` 请求、重定向拒绝、模型输出契约和加密报告恢复测试通过。
+发布门：禁止内容攻击集、脱敏边界、双 Keychain 隔离、Provider 专属数据控制披露、重定向拒绝、模型输出契约和加密报告恢复测试通过。
 
 Account 模型、完整历史与导出、资讯联合分析和每日自动生成已在后续独立 Issue 中完成；自动分析默认关闭，只在 Prism 活动期间运行，不引入常驻后台进程、系统定时任务、自动重试或系统通知。本轮没有新增负债能力；商业发布最终验收仍独立开放。
 
-截至 2026-07-14，Phase D 已从首个手动分析版本演进为固定 OpenAI Provider、独立 Keychain、严格 Provider、加密报告历史、资讯联合分析、手动/自动 single-flight、版本化授权、北京时间应用内调度、生命周期/彻底删除以及设置和分析 UI。历史测试与打包数字只代表各自记录时的基线；本轮以后续验证记录为准。截图按用户决定跳过，最终独立审查、Developer ID、公证、法律和干净 Mac 验收仍开放，因此状态是个人 Beta，尚非商业发布完成。
+截至 2026-07-15，Phase D 已从首个手动分析版本演进为显式选择 OpenAI/DeepSeek、双独立 Keychain、严格 Provider 路由、加密统一报告历史、Provider 级资讯联合分析、手动/自动 single-flight、版本化 Provider 授权、北京时间应用内调度、生命周期/彻底删除以及设置和分析 UI。历史测试与打包数字只代表各自记录时的基线；本轮以后续验证记录为准。截图按用户决定跳过，最终独立审查、Developer ID、公证、法律和干净 Mac 验收仍开放，因此状态是个人 Beta，尚非商业发布完成。
 
 银行/券商直连、自动交易、具体证券推荐、税务申报和家庭多成员协作是永久非目标，不属于任何后续 Phase。VoiceOver 不在产品范围；发行二进制仅支持 Apple Silicon arm64，不计划 x86_64。
 
@@ -57,7 +57,7 @@ Account 模型、完整历史与导出、资讯联合分析和每日自动生成
 - 加密备份、恢复、CSV/JSON 导出和彻底删除
 - 崩溃诊断、性能、国际化基础和用户支持材料
 - Developer ID、Hardened Runtime、签名、公证、图标、版本和隐私政策
-- 第三方依赖、数据源许可、OpenAI API 数据边界和免责声明审查
+- 第三方依赖、数据源许可、OpenAI/DeepSeek API 数据边界和免责声明审查
 
 发布门：完整验收矩阵、迁移演练、备份恢复演练、签名/公证验证和干净设备安装测试通过。
 

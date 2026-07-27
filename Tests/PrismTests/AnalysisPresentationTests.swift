@@ -121,6 +121,11 @@ struct AnalysisPresentationTests {
             }
         )
         #expect(presentation.stress.display.isAvailable == false)
+        #expect(presentation.completeness.map(\.title) == [
+            "必填", "选填（增强分析）",
+        ])
+        #expect(presentation.completeness.first?.isComplete == true)
+        #expect(presentation.completeness.last?.missingItems.count == 7)
     }
 
     @Test("Health metrics preserve formula order and explain unavailable values")
@@ -147,7 +152,7 @@ struct AnalysisPresentationTests {
     func deterministicCharts() throws {
         let presentation = AnalysisPresenter().present(try presentationReport())
 
-        #expect(presentation.concentration.map(\.label) == ["全球指数基金", "日常现金"])
+        #expect(presentation.concentration.map(\.label) == ["基金", "现金"])
         #expect(
             presentation.concentration.map(\.value)
                 == presentation.concentration.map(\.value).sorted(by: >)
@@ -209,5 +214,37 @@ struct AnalysisPresentationTests {
             "debtServicePressure"
         ])
         #expect(stress.metrics.allSatisfy { !$0.display.text.isEmpty })
+        #expect(stress.assumptions.contains { $0.contains("持续时间") })
+        #expect(stress.assumptions.contains { $0.contains("价格下降") })
+    }
+
+    @Test("Complete validation fixture fills every local analysis module")
+    func completeValidationFixture() throws {
+        let ledger = try PreviewData.completeAnalysisSnapshot()
+        let evidence = try PreviewData.completeAnalysisEvidence(
+            snapshot: ledger,
+            referenceDate: PreviewData.completeAnalysisReferenceDate
+        )
+        let report = try AnalysisPipeline().run(
+            ledger: ledger,
+            referenceDate: PreviewData.completeAnalysisReferenceDate,
+            staleAfterDays: 30,
+            evidence: evidence
+        )
+        let presentation = AnalysisPresenter().present(report)
+        #expect(report.status == .complete)
+        #expect(report.dataGaps.isEmpty)
+        #expect(presentation.completeness.allSatisfy { $0.isComplete })
+        #expect(presentation.returnsAndRisk.metrics.allSatisfy {
+            $0.display.isAvailable
+        })
+        #expect(presentation.returnsAndRisk.riskContributions.count == 2)
+        #expect(presentation.profitLoss.count == 3)
+        #expect(presentation.profitLoss.allSatisfy { $0.total.isAvailable })
+        #expect(presentation.concentration.map(\.category) == [.bond, .fund, .cash])
+        #expect(!presentation.rebalancing.isEmpty)
+        #expect(presentation.stress.display.isAvailable)
+        #expect(presentation.stress.dataGapCount == 0)
+        #expect(presentation.stress.assumptions.count >= 5)
     }
 }

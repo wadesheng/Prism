@@ -5,6 +5,68 @@ import Testing
 
 @Suite("Advisor analysis input")
 struct AdvisorAnalysisInputTests {
+    @Test("Cloud input reuses complete local analysis evidence for the same ledger revision")
+    func reusesLocalAnalysisEvidence() throws {
+        let ledger = try PreviewData.completeAnalysisSnapshot()
+        let referenceDate = PreviewData.completeAnalysisReferenceDate
+        let evidence = try PreviewData.completeAnalysisEvidence(
+            snapshot: ledger,
+            referenceDate: referenceDate
+        )
+        let state = AdvisorAnalysisEvidenceState()
+        state.replace(
+            evidence: evidence,
+            ledgerRevision: ledger.revision,
+            referenceDate: referenceDate
+        )
+        let input = try DefaultAdvisorAnalysisInputBuilder(
+            analysisEvidenceState: state
+        ).build(
+            ledger: ledger,
+            generatedAt: referenceDate.addingTimeInterval(60),
+            timeZone: TimeZone(identifier: "Asia/Shanghai")!
+        )
+        let ids = Set(input.metrics.map(\.id))
+
+        for required in [
+            "return.timeWeighted", "return.moneyWeighted",
+            "risk.volatility.annualized", "risk.drawdown.maximum",
+            "risk.contribution.portfolioVolatility", "stress.baseline.netWorth",
+            "account.active.count", "institution.active.count",
+        ] {
+            #expect(ids.contains(required))
+        }
+        #expect(input.dataGapIDs.isEmpty)
+    }
+
+    @Test("Cloud input rejects local evidence from a different ledger revision")
+    func rejectsStaleLocalAnalysisEvidence() throws {
+        let ledger = try PreviewData.completeAnalysisSnapshot()
+        let referenceDate = PreviewData.completeAnalysisReferenceDate
+        let state = AdvisorAnalysisEvidenceState()
+        state.replace(
+            evidence: try PreviewData.completeAnalysisEvidence(
+                snapshot: ledger,
+                referenceDate: referenceDate
+            ),
+            ledgerRevision: ledger.revision + 1,
+            referenceDate: referenceDate
+        )
+        let input = try DefaultAdvisorAnalysisInputBuilder(
+            analysisEvidenceState: state
+        ).build(
+            ledger: ledger,
+            generatedAt: referenceDate.addingTimeInterval(60),
+            timeZone: TimeZone(identifier: "Asia/Shanghai")!
+        )
+        let ids = Set(input.metrics.map(\.id))
+
+        #expect(!ids.contains("return.timeWeighted"))
+        #expect(!ids.contains("stress.baseline.netWorth"))
+        #expect(input.dataGapIDs.contains("report.timeWeightedReturn.notProvided"))
+        #expect(input.dataGapIDs.contains("report.stressTest.notProvided"))
+    }
+
     @Test("Joint-news coverage becomes bounded data gaps and a stricter confidence ceiling")
     func newsCoverageConstraints() throws {
         let ledger = try PreviewData.sampleSnapshot()

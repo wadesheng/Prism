@@ -14,6 +14,7 @@ enum AdvisorGenerationStatus: Equatable, Sendable {
 }
 
 enum AdvisorUserError: Equatable, Sendable {
+    case providerNotSelected, providerConfirmationRequired
     case missingKey, invalidKey, permissionDenied, rateLimitedOrQuota
     case timeout, networkUnavailable, serviceUnavailable, refusal
     case incompleteResponse, invalidResponse, staleData, secureStorage, cancelled
@@ -56,9 +57,11 @@ final class AdvisorAnalysisController {
     private(set) var isDeletingHistory = false
     private(set) var dailyExecutionStatus: AdvisorDailyExecutionRecord?
 
-    @ObservationIgnored private let credentials: any OpenAIAdvisorCredentialManaging
+    @ObservationIgnored private let credentialsByProvider: [CloudAdvisorProviderID: any AdvisorCredentialManaging]
+    @ObservationIgnored private let providerPreferences: CloudAdvisorProviderPreferences?
     @ObservationIgnored private let provider: any AdvisorCandidateProviding
     @ObservationIgnored private let service: any AdvisorAnalysisServicing
+    @ObservationIgnored private let analysisEvidenceState: AdvisorAnalysisEvidenceState?
     @ObservationIgnored private let dailyPreferences: AdvisorDailyAnalysisPreferences?
     @ObservationIgnored private let dailyJournal: AdvisorDailyExecutionJournal?
     @ObservationIgnored private let clock: any AppClock
@@ -83,16 +86,19 @@ final class AdvisorAnalysisController {
     @ObservationIgnored private var shutdownTask: Task<Void, Never>?
 
     init(
-        credentials: any OpenAIAdvisorCredentialManaging,
+        credentials: any AdvisorCredentialManaging,
         provider: any AdvisorCandidateProviding,
         service: any AdvisorAnalysisServicing,
         dailyPreferences: AdvisorDailyAnalysisPreferences? = nil,
         dailyJournal: AdvisorDailyExecutionJournal? = nil,
+        analysisEvidenceState: AdvisorAnalysisEvidenceState? = nil,
         clock: any AppClock = SystemAppClock()
     ) {
-        self.credentials = credentials
+        credentialsByProvider = [.openAIResponses: credentials]
+        providerPreferences = nil
         self.provider = provider
         self.service = service
+        self.analysisEvidenceState = analysisEvidenceState
         self.dailyPreferences = dailyPreferences
         self.dailyJournal = dailyJournal
         self.clock = clock
@@ -103,18 +109,104 @@ final class AdvisorAnalysisController {
         }
     }
 
+    init(
+        credentialsByProvider: [CloudAdvisorProviderID: any AdvisorCredentialManaging],
+        providerPreferences: CloudAdvisorProviderPreferences,
+        provider: any AdvisorCandidateProviding,
+        service: any AdvisorAnalysisServicing,
+        dailyPreferences: AdvisorDailyAnalysisPreferences? = nil,
+        dailyJournal: AdvisorDailyExecutionJournal? = nil,
+        analysisEvidenceState: AdvisorAnalysisEvidenceState? = nil,
+        clock: any AppClock = SystemAppClock()
+    ) {
+        self.credentialsByProvider = credentialsByProvider
+        self.providerPreferences = providerPreferences
+        self.provider = provider
+        self.service = service
+        self.analysisEvidenceState = analysisEvidenceState
+        self.dailyPreferences = dailyPreferences
+        self.dailyJournal = dailyJournal
+        self.clock = clock
+        dailyPreferences?.updateRequiredProvider(providerPreferences.selectedProvider?.rawValue)
+        if let dailyPreferences, let dailyJournal {
+            dailyExecutionStatus = dailyJournal.record(
+                for: dailyPreferences.schedule.beijingDay(at: clock.now())
+            )
+        }
+    }
+
+    var selectedProvider: CloudAdvisorProviderID? {
+        if let providerPreferences { return providerPreferences.selectedProvider }
+        return .openAIResponses
+    }
+
+    func updateLocalAnalysisEvidence(
+        _ evidence: AnalysisEvidenceInput,
+        ledgerRevision: Int,
+        referenceDate: Date
+    ) {
+        analysisEvidenceState?.replace(
+            evidence: evidence,
+            ledgerRevision: ledgerRevision,
+            referenceDate: referenceDate
+        )
+    }
+
+    var isProviderSelectionAvailable: Bool {
+        providerPreferences != nil
+            && generation == nil
+            && connectionTest == nil
+            && credentialMutationTail == nil
+            && keyStatus != .loading
+            && !isDeletingKey
+            && !isPreparingAutomaticAnalysis
+            && !isCreatingBackup
+            && !isShutdown
+    }
+
+    var hasCurrentProviderUseConfirmation: Bool {
+        guard let providerPreferences else { return true }
+        guard let selectedProvider else { return false }
+        return providerPreferences.hasCurrentUseConfirmation(for: selectedProvider)
+    }
+
+    func confirmCurrentProviderUse(at date: Date = Date()) -> Bool {
+        guard let providerPreferences, let selectedProvider else { return false }
+        providerPreferences.confirmUse(of: selectedProvider, at: date)
+        return providerPreferences.hasCurrentUseConfirmation(for: selectedProvider)
+    }
+
+    @discardableResult
+    func selectProvider(_ providerID: CloudAdvisorProviderID?) -> Bool {
+        guard isProviderSelectionAvailable, let providerPreferences else { return false }
+        guard providerPreferences.selectedProvider != providerID else { return true }
+        disableDailyAnalysis()
+        providerPreferences.select(providerID)
+        dailyPreferences?.updateRequiredProvider(providerID?.rawValue)
+        connectionPublicationID = makeOperationID()
+        connectionStatus = .idle
+        keyPublicationID = makeOperationID()
+        keyStatus = providerID == nil ? .missing : .loading
+        return true
+    }
+
     func refreshKeyStatus() async {
         guard !isShutdown, !isDeletingKey else { return }
+        guard let credentials = activeCredentials else {
+            keyStatus = .missing
+            connectionStatus = .idle
+            disableDailyAnalysis()
+            return
+        }
         let id = makeOperationID()
         keyPublicationID = id
         connectionPublicationID = id
         connectionStatus = .idle
         keyStatus = .loading
         let previous = credentialMutationTail
-        let credentials = credentials
         let operation = Task<AdvisorKeyStatus, Never> {
             await previous?.value
-            switch await OpenAIAdvisorCredentialBackgroundAccess.status(in: credentials) {
+            switch await AdvisorCredentialBackgroundAccess.status(in: credentials) {
             case .configured: return .configured
             case .missing: return .missing
             case .locked: return .locked
@@ -132,17 +224,20 @@ final class AdvisorAnalysisController {
 
     func saveKey(_ draft: String) async {
         guard !isShutdown, !isDeletingKey else { return }
+        guard let credentials = activeCredentials else {
+            keyStatus = .missing
+            return
+        }
         let id = makeOperationID()
         keyPublicationID = id
         connectionPublicationID = id
         connectionStatus = .idle
         keyStatus = .loading
         let previous = credentialMutationTail
-        let credentials = credentials
         let operation = Task<AdvisorKeyStatus, Never> {
             await previous?.value
             do {
-                try await OpenAIAdvisorCredentialBackgroundAccess.save(draft, in: credentials)
+                try await AdvisorCredentialBackgroundAccess.save(draft, in: credentials)
                 return .configured
             } catch {
                 return Self.keyStatus(for: error)
@@ -163,6 +258,10 @@ final class AdvisorAnalysisController {
 
     func deleteKey() async {
         guard !isShutdown, !isDeletingKey else { return }
+        guard let credentials = activeCredentials else {
+            keyStatus = .missing
+            return
+        }
         isDeletingKey = true
         defer { isDeletingKey = false }
         let id = makeOperationID()
@@ -171,7 +270,6 @@ final class AdvisorAnalysisController {
         connectionStatus = .idle
         keyStatus = .loading
         let previous = credentialMutationTail
-        let credentials = credentials
         let prerequisites = Task { @MainActor [weak self] in
             guard let self else { return }
             await self.cancelGenerationForLifecycle()
@@ -181,7 +279,7 @@ final class AdvisorAnalysisController {
             await previous?.value
             await prerequisites.value
             do {
-                try await OpenAIAdvisorCredentialBackgroundAccess.delete(in: credentials)
+                try await AdvisorCredentialBackgroundAccess.delete(in: credentials)
                 return .missing
             } catch {
                 return Self.keyStatus(for: error)
@@ -237,6 +335,14 @@ final class AdvisorAnalysisController {
     private func generate(origin: AdvisorReportOrigin) async {
         guard !isShutdown, !isDeletingKey, !isDeletingHistory,
               !isCreatingBackup else { return }
+        guard selectedProvider != nil else {
+            generationStatus = .failed(.providerNotSelected)
+            return
+        }
+        guard origin == .automatic || hasCurrentProviderUseConfirmation else {
+            generationStatus = .failed(.providerConfirmationRequired)
+            return
+        }
         guard origin == .automatic || !isPreparingAutomaticAnalysis else { return }
         let operation: Generation
         if let generation {
@@ -295,12 +401,14 @@ final class AdvisorAnalysisController {
         guard let dailyPreferences else { throw AdvisorDailyAutomationError.storageFailure }
         guard hasCompletedOnboarding, hasViewedLatestPreview,
               confirmsAutomaticSendingAndBilling,
+              hasCurrentProviderUseConfirmation,
+              let selectedProvider,
               keyStatus == .configured,
               connectionStatus == .succeeded else {
             throw AdvisorDailyAutomationError.invalidAuthorization
         }
         try dailyPreferences.enable(
-            providerID: OpenAIAdvisorConfiguration.providerID,
+            providerID: selectedProvider.rawValue,
             disclosureVersion: AdvisorAutomaticAuthorization.currentDisclosureVersion,
             privacyVersion: AdvisorAutomaticAuthorization.currentPrivacyVersion,
             enabledAt: enabledAt
@@ -812,6 +920,7 @@ final class AdvisorAnalysisController {
         if error is CancellationError { return .cancelled }
         if let error = error as? AdvisorProviderError {
             switch error {
+            case .providerNotSelected: return .providerNotSelected
             case .missingKey: return .missingKey
             case .invalidKey: return .invalidKey
             case .permissionDenied: return .permissionDenied
@@ -847,6 +956,11 @@ final class AdvisorAnalysisController {
             }
         }
         return .serviceUnavailable
+    }
+
+    private var activeCredentials: (any AdvisorCredentialManaging)? {
+        guard let selectedProvider else { return nil }
+        return credentialsByProvider[selectedProvider]
     }
 
     private func cancelConnectionTest() async {

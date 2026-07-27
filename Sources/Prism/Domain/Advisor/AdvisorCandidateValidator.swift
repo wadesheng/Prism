@@ -7,40 +7,86 @@ public struct GuardedAdvisorCandidate: Sendable {
     let rendererVersion: Int
     let rendered: AdvisorRenderedReport
 
-    fileprivate init(candidate: AdvisorReportCandidate, input: AdvisorAnalysisInput,
-                     catalog: AdvisorEvidenceCatalog, rendererVersion: Int, rendered: AdvisorRenderedReport) {
-        self.candidate = candidate; self.input = input; self.catalog = catalog
-        self.rendererVersion = rendererVersion; self.rendered = rendered
+    fileprivate init(
+        candidate: AdvisorReportCandidate,
+        input: AdvisorAnalysisInput,
+        catalog: AdvisorEvidenceCatalog,
+        rendererVersion: Int,
+        rendered: AdvisorRenderedReport
+    ) {
+        self.candidate = candidate
+        self.input = input
+        self.catalog = catalog
+        self.rendererVersion = rendererVersion
+        self.rendered = rendered
     }
 }
 
 public struct AdvisorCandidateValidator: Sendable {
     public init() {}
-    public func validate(candidate: AdvisorReportCandidate, against input: AdvisorAnalysisInput) throws -> GuardedAdvisorCandidate {
-        try validate(candidate: candidate, against: input,
-                     rendererVersion: AdvisorTemplateRenderer.currentVersion)
+    public func validate(
+        candidate: AdvisorReportCandidate,
+        against input: AdvisorAnalysisInput
+    ) throws -> GuardedAdvisorCandidate {
+        try validate(
+            candidate: candidate,
+            against: input,
+            rendererVersion: AdvisorTemplateRenderer.currentVersion
+        )
     }
 
-    func validatePersisted(authorization: AdvisorPersistedRendererAuthorization,
-                           candidate: AdvisorReportCandidate, against input: AdvisorAnalysisInput,
-                           rendererVersion: Int) throws -> GuardedAdvisorCandidate {
-        try validate(candidate: candidate, against: input, rendererVersion: rendererVersion)
+    func validatePersisted(
+        authorization: AdvisorPersistedRendererAuthorization,
+        candidate: AdvisorReportCandidate,
+        against input: AdvisorAnalysisInput,
+        rendererVersion: Int
+    ) throws -> GuardedAdvisorCandidate {
+        try validate(
+            candidate: candidate,
+            against: input,
+            rendererVersion: rendererVersion
+        )
     }
 
-    private func validate(candidate: AdvisorReportCandidate, against input: AdvisorAnalysisInput,
-                          rendererVersion: Int) throws -> GuardedAdvisorCandidate {
+    private func validate(
+        candidate: AdvisorReportCandidate,
+        against input: AdvisorAnalysisInput,
+        rendererVersion: Int
+    ) throws -> GuardedAdvisorCandidate {
         let catalog = try AdvisorEvidenceCatalog(input: input)
-        guard candidate.confidence <= catalog.maximumAllowedConfidence else { throw AdvisorReportError.invalidField("confidence") }
-        let allowedM = Set(catalog.allowedMetricIDs), allowedA = Set(catalog.allowedAllocationIDs)
-        let allowedG = Set(catalog.allowedGoalIDs), allowedP = Set(catalog.proposalTaskIDs)
-        let allowedN = Set(input.officialNewsItemIDs)
+        guard candidate.confidence <= catalog.maximumAllowedConfidence else {
+            throw AdvisorReportError.invalidField("confidence")
+        }
+        let substantiveItemCount = candidate.support.count
+            + candidate.counterevidence.count
+            + candidate.advantages.count
+            + candidate.risks.count
+            + candidate.dataGaps.count
+            + candidate.scenarios.count
+            + candidate.plans.count
+            + candidate.triggers.count
+            + candidate.reviewConditions.count
+        guard candidate.confidence > 0, substantiveItemCount > 0 else {
+            throw AdvisorReportError.invalidCollection("candidate.usability")
+        }
+        let allowedMetricIDs = Set(catalog.allowedMetricIDs)
+        let allowedAllocationIDs = Set(catalog.allowedAllocationIDs)
+        let allowedGoalIDs = Set(catalog.allowedGoalIDs)
+        let allowedProposalIDs = Set(catalog.proposalTaskIDs)
+        let allowedNewsIDs = Set(input.officialNewsItemIDs)
         func refs(
-            _ m: [String], _ a: [String], _ g: [String], _ n: [String],
+            _ metricIDs: [String],
+            _ allocationIDs: [String],
+            _ goalIDs: [String],
+            _ newsIDs: [String],
             field: String
         ) throws {
-            guard Set(m).isSubset(of: allowedM), Set(a).isSubset(of: allowedA),
-                  Set(g).isSubset(of: allowedG), Set(n).isSubset(of: allowedN)
-            else { throw AdvisorReportError.unknownReference(field) }
+            guard Set(metricIDs).isSubset(of: allowedMetricIDs),
+                  Set(allocationIDs).isSubset(of: allowedAllocationIDs),
+                  Set(goalIDs).isSubset(of: allowedGoalIDs),
+                  Set(newsIDs).isSubset(of: allowedNewsIDs) else {
+                throw AdvisorReportError.unknownReference(field)
+            }
         }
         func validateNewsSemantics(_ statement: AdvisorStatementCandidate) throws {
             let hasFinancial = !statement.metricIDs.isEmpty
@@ -69,7 +115,16 @@ public struct AdvisorCandidateValidator: Sendable {
             field: "conclusion"
         )
         try validateNewsSemantics(candidate.conclusion)
-        for values in [candidate.support, candidate.counterevidence, candidate.advantages, candidate.risks, candidate.dataGaps, candidate.triggers, candidate.reviewConditions] {
+        let statementGroups = [
+            candidate.support,
+            candidate.counterevidence,
+            candidate.advantages,
+            candidate.risks,
+            candidate.dataGaps,
+            candidate.triggers,
+            candidate.reviewConditions,
+        ]
+        for values in statementGroups {
             for v in values {
                 try refs(
                     v.metricIDs, v.allocationIDs, v.goalIDs, v.officialNewsItemIDs,
@@ -79,16 +134,35 @@ public struct AdvisorCandidateValidator: Sendable {
             }
         }
         for v in candidate.scenarios {
-            try refs(v.metricIDs, v.allocationIDs, v.goalIDs, v.officialNewsItemIDs, field: "scenario")
+            try refs(
+                v.metricIDs,
+                v.allocationIDs,
+                v.goalIDs,
+                v.officialNewsItemIDs,
+                field: "scenario"
+            )
         }
         for v in candidate.plans {
-            try refs(v.metricIDs, v.allocationIDs, v.goalIDs, v.officialNewsItemIDs, field: "plan")
-            guard allowedP.contains(v.proposalTaskID) else { throw AdvisorReportError.unknownReference("plan.proposalTaskID") }
+            try refs(
+                v.metricIDs,
+                v.allocationIDs,
+                v.goalIDs,
+                v.officialNewsItemIDs,
+                field: "plan"
+            )
+            guard allowedProposalIDs.contains(v.proposalTaskID) else {
+                throw AdvisorReportError.unknownReference("plan.proposalTaskID")
+            }
         }
         let rendered = try AdvisorTemplateRenderer.render(
             candidate: candidate, input: input, version: rendererVersion
         )
-        return GuardedAdvisorCandidate(candidate: candidate, input: input, catalog: catalog,
-            rendererVersion: rendererVersion, rendered: rendered)
+        return GuardedAdvisorCandidate(
+            candidate: candidate,
+            input: input,
+            catalog: catalog,
+            rendererVersion: rendererVersion,
+            rendered: rendered
+        )
     }
 }

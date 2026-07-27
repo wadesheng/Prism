@@ -25,7 +25,7 @@ struct AdvisorAutomaticAuthorization: Codable, Equatable, Sendable {
         privacyVersion: Int,
         enabledAt: Date
     ) throws {
-        guard providerID == OpenAIAdvisorConfiguration.providerID,
+        guard CloudAdvisorProviderID(rawValue: providerID) != nil,
               disclosureVersion > 0,
               privacyVersion > 0,
               BusinessDateValidator.isSupportedUTCInstant(enabledAt) else {
@@ -161,13 +161,13 @@ final class AdvisorDailyAnalysisPreferences {
     var isEnabled: Bool { authorization != nil }
 
     @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private let providerID: String
+    @ObservationIgnored private var providerID: String?
     @ObservationIgnored private let requiredDisclosureVersion: Int
     @ObservationIgnored private let requiredPrivacyVersion: Int
 
     init(
         defaults: UserDefaults = .standard,
-        providerID: String = OpenAIAdvisorConfiguration.providerID,
+        providerID: String? = OpenAIAdvisorConfiguration.providerID,
         requiredDisclosureVersion: Int = AdvisorAutomaticAuthorization.currentDisclosureVersion,
         requiredPrivacyVersion: Int = AdvisorAutomaticAuthorization.currentPrivacyVersion
     ) {
@@ -193,6 +193,7 @@ final class AdvisorDailyAnalysisPreferences {
                 AdvisorAutomaticAuthorization.self,
                 from: data
            ),
+           let providerID,
            restored.isCurrent(
                 providerID: providerID,
                 disclosureVersion: requiredDisclosureVersion,
@@ -217,8 +218,9 @@ final class AdvisorDailyAnalysisPreferences {
             privacyVersion: privacyVersion,
             enabledAt: enabledAt
         )
-        guard value.isCurrent(
-            providerID: self.providerID,
+        guard let requiredProviderID = self.providerID,
+              value.isCurrent(
+            providerID: requiredProviderID,
             disclosureVersion: requiredDisclosureVersion,
             privacyVersion: requiredPrivacyVersion
         ) else { throw AdvisorDailyAutomationError.invalidAuthorization }
@@ -233,6 +235,20 @@ final class AdvisorDailyAnalysisPreferences {
     func disable() {
         authorization = nil
         defaults.removeObject(forKey: StorageKey.authorization)
+    }
+
+    func updateRequiredProvider(_ providerID: String?) {
+        self.providerID = providerID
+        guard let authorization else { return }
+        guard let providerID,
+              authorization.isCurrent(
+                providerID: providerID,
+                disclosureVersion: requiredDisclosureVersion,
+                privacyVersion: requiredPrivacyVersion
+              ) else {
+            disable()
+            return
+        }
     }
 
     func setSchedule(hour: Int, minute: Int) throws {

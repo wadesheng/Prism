@@ -33,8 +33,18 @@ protocol ProviderAPIKeychainClient: Sendable {
 }
 
 struct SecurityProviderAPIKeychainClient: ProviderAPIKeychainClient {
+    private let usesDataProtectionKeychain: Bool
+
+    init(usesDataProtectionKeychain: Bool = true) {
+        self.usesDataProtectionKeychain = usesDataProtectionKeychain
+    }
+
     func read(service: String, account: String) -> ProviderAPIKeychainRead {
-        let query = Self.readQuery(service: service, account: account)
+        let query = Self.readQuery(
+            service: service,
+            account: account,
+            usesDataProtectionKeychain: usesDataProtectionKeychain
+        )
         var value: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &value)
         switch status {
@@ -48,14 +58,26 @@ struct SecurityProviderAPIKeychainClient: ProviderAPIKeychainClient {
         }
     }
 
-    static func readQuery(service: String, account: String) -> [CFString: Any] {
-        var query = matchingQuery(service: service, account: account)
+    static func readQuery(
+        service: String,
+        account: String,
+        usesDataProtectionKeychain: Bool = true
+    ) -> [CFString: Any] {
+        var query = matchingQuery(
+            service: service,
+            account: account,
+            usesDataProtectionKeychain: usesDataProtectionKeychain
+        )
         query[kSecReturnData] = true
         query[kSecMatchLimit] = kSecMatchLimitOne
         return query
     }
 
-    private static func matchingQuery(service: String, account: String) -> [CFString: Any] {
+    private static func matchingQuery(
+        service: String,
+        account: String,
+        usesDataProtectionKeychain: Bool
+    ) -> [CFString: Any] {
         let authenticationContext = LAContext()
         authenticationContext.interactionNotAllowed = true
         var query: [CFString: Any] = [
@@ -65,17 +87,28 @@ struct SecurityProviderAPIKeychainClient: ProviderAPIKeychainClient {
             kSecAttrSynchronizable: false,
             kSecUseAuthenticationContext: authenticationContext
         ]
-        query[kSecUseDataProtectionKeychain] = true
+        if usesDataProtectionKeychain {
+            query[kSecUseDataProtectionKeychain] = true
+        }
         return query
     }
 
     func upsert(data: Data, service: String, account: String) -> OSStatus {
-        let query = Self.matchingQuery(service: service, account: account)
+        let query = Self.matchingQuery(
+            service: service,
+            account: account,
+            usesDataProtectionKeychain: usesDataProtectionKeychain
+        )
         let update: [CFString: Any] = [kSecValueData: data]
         let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
         guard status == errSecItemNotFound else { return status }
         return SecItemAdd(
-            Self.addAttributes(data: data, service: service, account: account) as CFDictionary,
+            Self.addAttributes(
+                data: data,
+                service: service,
+                account: account,
+                usesDataProtectionKeychain: usesDataProtectionKeychain
+            ) as CFDictionary,
             nil
         )
     }
@@ -83,7 +116,8 @@ struct SecurityProviderAPIKeychainClient: ProviderAPIKeychainClient {
     static func addAttributes(
         data: Data,
         service: String,
-        account: String
+        account: String,
+        usesDataProtectionKeychain: Bool = true
     ) -> [CFString: Any] {
         var attributes: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
@@ -93,12 +127,18 @@ struct SecurityProviderAPIKeychainClient: ProviderAPIKeychainClient {
             kSecAttrSynchronizable: false,
             kSecValueData: data
         ]
-        attributes[kSecUseDataProtectionKeychain] = true
+        if usesDataProtectionKeychain {
+            attributes[kSecUseDataProtectionKeychain] = true
+        }
         return attributes
     }
 
     func delete(service: String, account: String) -> OSStatus {
-        let query = Self.matchingQuery(service: service, account: account)
+        let query = Self.matchingQuery(
+            service: service,
+            account: account,
+            usesDataProtectionKeychain: usesDataProtectionKeychain
+        )
         return SecItemDelete(query as CFDictionary)
     }
 }

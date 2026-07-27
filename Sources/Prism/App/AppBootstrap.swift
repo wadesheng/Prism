@@ -96,7 +96,7 @@ enum AppBootstrap {
     }
 
     struct AdvisorRuntime: Sendable {
-        let credentials: any OpenAIAdvisorCredentialManaging
+        let credentials: any AdvisorCredentialManaging
         let provider: any AdvisorCandidateProviding
         let repository: (any LatestAdvisorReportRepository)?
         let historyRepository: (any AdvisorReportHistoryRepository)?
@@ -104,7 +104,7 @@ enum AppBootstrap {
         let controller: AdvisorAnalysisController
 
         init(
-            credentials: any OpenAIAdvisorCredentialManaging,
+            credentials: any AdvisorCredentialManaging,
             provider: any AdvisorCandidateProviding,
             repository: any LatestAdvisorReportRepository,
             service: any AdvisorAnalysisServicing,
@@ -119,7 +119,7 @@ enum AppBootstrap {
         }
 
         init(
-            credentials: any OpenAIAdvisorCredentialManaging,
+            credentials: any AdvisorCredentialManaging,
             provider: any AdvisorCandidateProviding,
             historyRepository: any AdvisorReportHistoryRepository,
             service: any AdvisorAnalysisServicing,
@@ -316,9 +316,47 @@ enum AppBootstrap {
         ).first else {
             throw CocoaError(.fileNoSuchFile)
         }
+        let keychainNamespace = try AdvisorKeychainNamespace()
+        let credentialService = keychainNamespace.service(
+            base: KeychainOpenAIAdvisorCredentialStore.service
+        )
+        let deepSeekCredentialService = keychainNamespace.service(
+            base: KeychainDeepSeekAdvisorCredentialStore.service
+        )
+        let epochService = keychainNamespace.service(
+            base: KeychainAdvisorReportEpochAnchor.service
+        )
+#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
+        let usesDataProtectionKeychain = true
+#else
+        let usesDataProtectionKeychain = !keychainNamespace.isIsolated
+#endif
+        let credentialClient = SecurityProviderAPIKeychainClient(
+            usesDataProtectionKeychain: usesDataProtectionKeychain
+        )
+        let epochClient = SecurityAdvisorReportEpochKeychainClient(
+            usesDataProtectionKeychain: usesDataProtectionKeychain
+        )
         return try await makeAdvisorRuntime(
             applicationSupportURL: applicationSupportURL,
-            store: store
+            store: store,
+            credentials: KeychainOpenAIAdvisorCredentialStore(
+                service: credentialService,
+                client: credentialClient
+            ),
+            deepSeekCredentials: KeychainDeepSeekAdvisorCredentialStore(
+                service: deepSeekCredentialService,
+                client: credentialClient
+            ),
+            providerPreferences: CloudAdvisorProviderPreferences(),
+            epochAnchor: KeychainAdvisorReportEpochAnchor(
+                client: epochClient,
+                service: epochService
+            ),
+            historyEpochAnchor: KeychainAdvisorReportEpochAnchor(
+                historyClient: epochClient,
+                service: epochService
+            )
         )
     }
 
@@ -326,7 +364,9 @@ enum AppBootstrap {
     static func makeAdvisorRuntime(
         applicationSupportURL: URL,
         store: AppStore,
-        credentials: any OpenAIAdvisorCredentialManaging = KeychainOpenAIAdvisorCredentialStore(),
+        credentials: any AdvisorCredentialManaging = KeychainOpenAIAdvisorCredentialStore(),
+        deepSeekCredentials: any AdvisorCredentialManaging = KeychainDeepSeekAdvisorCredentialStore(),
+        providerPreferences: CloudAdvisorProviderPreferences = CloudAdvisorProviderPreferences(),
         httpClient: any HTTPClient = URLSessionHTTPClient(redirectPolicy: .rejectAll),
         keyProvider: (any AdvisorReportKeyProvider)? = nil,
         epochAnchor: (any AdvisorReportEpochAnchor)? = nil,
@@ -378,10 +418,23 @@ enum AppBootstrap {
                 legacyFileURL: reportURL
             )
         }
-        let provider = OpenAIResponsesAdvisorProvider(
+        if DevelopmentAnalysisFixture.consumeHistoryReset() {
+            try await historyRepository.replaceAll(with: [])
+        }
+        let openAIProvider = OpenAIResponsesAdvisorProvider(
             credentials: credentials,
             httpClient: httpClient
         )
+        let deepSeekProvider = DeepSeekChatAdvisorProvider(
+            credentials: deepSeekCredentials,
+            httpClient: httpClient
+        )
+        let provider = SelectedAdvisorCandidateProvider(
+            selection: providerPreferences.selectionState,
+            openAI: openAIProvider,
+            deepSeek: deepSeekProvider
+        )
+        let analysisEvidenceState = AdvisorAnalysisEvidenceState()
         let resolvedNewsEvidenceLoader: any AdvisorNewsEvidenceLoading
         if let newsEvidenceLoader {
             resolvedNewsEvidenceLoader = newsEvidenceLoader
@@ -398,18 +451,28 @@ enum AppBootstrap {
             provider: provider,
             historyRepository: historyRepository,
             currentLedger: { @MainActor [weak store] in store?.snapshot },
+            inputBuilder: DefaultAdvisorAnalysisInputBuilder(
+                analysisEvidenceState: analysisEvidenceState
+            ),
             newsEvidenceLoader: resolvedNewsEvidenceLoader,
             clock: clock,
             timeZone: timeZone
         )
-        let dailyPreferences = AdvisorDailyAnalysisPreferences()
+        let dailyPreferences = AdvisorDailyAnalysisPreferences(
+            providerID: providerPreferences.selectedProvider?.rawValue
+        )
         let dailyJournal = AdvisorDailyExecutionJournal(clock: clock)
         let controller = AdvisorAnalysisController(
-            credentials: credentials,
+            credentialsByProvider: [
+                .openAIResponses: credentials,
+                .deepSeekChatCompletions: deepSeekCredentials,
+            ],
+            providerPreferences: providerPreferences,
             provider: provider,
             service: service,
             dailyPreferences: dailyPreferences,
             dailyJournal: dailyJournal,
+            analysisEvidenceState: analysisEvidenceState,
             clock: clock
         )
         return AdvisorRuntime(
@@ -1001,8 +1064,28 @@ final class SharedAppContext {
                 advisorRuntime = nil
                 advisorController = nil
                 advisorFailureMessage = "云端财务分析初始化失败；本地账本仍可正常使用。"
+                let category = Self.advisorInitializationFailureCategory(error)
+                Self.logger.error(
+                    "Advisor initialization failed: \(category, privacy: .public)"
+                )
             }
         }
+    }
+
+    private static func advisorInitializationFailureCategory(_ error: any Error) -> String {
+        if let error = error as? AdvisorReportHistoryRepositoryError {
+            return "history.\(String(describing: error))"
+        }
+        if let error = error as? AdvisorReportEpochAnchorError {
+            return "epoch-anchor.\(String(describing: error))"
+        }
+        if let error = error as? AdvisorReportKeyProviderError {
+            return "report-key.\(String(describing: error))"
+        }
+        if error is AdvisorKeychainNamespaceError {
+            return "keychain-namespace.invalid"
+        }
+        return "other.\(String(reflecting: type(of: error)))"
     }
 
     func makeCoordinatedBackupPayload(

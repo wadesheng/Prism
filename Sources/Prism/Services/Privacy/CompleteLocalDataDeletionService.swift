@@ -141,6 +141,7 @@ enum PrismKeychainServices {
     ]
     static let always = [
         KeychainOpenAIAdvisorCredentialStore.service,
+        KeychainDeepSeekAdvisorCredentialStore.service,
         KeychainAdvisorReportEpochAnchor.service
     ]
     static let all = distributionOnly + always

@@ -37,6 +37,21 @@ public struct AnalysisGapPresentation: Identifiable, Equatable, Sendable {
     public let explanation: String
 }
 
+public enum AnalysisDataRequirement: String, Equatable, Sendable {
+    case required
+    case optional
+}
+
+public struct AnalysisCompletenessPresentation: Identifiable, Equatable, Sendable {
+    public var id: AnalysisDataRequirement { requirement }
+    public let requirement: AnalysisDataRequirement
+    public let title: String
+    public let detail: String
+    public let missingItems: [AnalysisGapPresentation]
+
+    public var isComplete: Bool { missingItems.isEmpty }
+}
+
 public struct HealthMetricPresentation: Identifiable, Equatable, Sendable {
     public var id: FinancialHealthMetricID { metricID }
     public let metricID: FinancialHealthMetricID
@@ -48,6 +63,13 @@ public struct HealthMetricPresentation: Identifiable, Equatable, Sendable {
 
 public struct AnalysisChartPointPresentation: Identifiable, Equatable, Sendable {
     public let id: UUID
+    public let label: String
+    public let value: Decimal
+}
+
+public struct AssetAllocationPointPresentation: Identifiable, Equatable, Sendable {
+    public var id: AssetCategory { category }
+    public let category: AssetCategory
     public let label: String
     public let value: Decimal
 }
@@ -79,6 +101,7 @@ public struct StressAnalysisPresentation: Equatable, Sendable {
     public let severity: AnalysisPresentationSeverity
     public let dataGapCount: Int
     public let metrics: [AnalysisMetricCardPresentation]
+    public let assumptions: [String]
 }
 
 public struct RebalancingCategoryPresentation: Identifiable, Equatable, Sendable {
@@ -105,8 +128,9 @@ public struct GoalAnalysisPresentation: Identifiable, Equatable, Sendable {
 public struct AnalysisPresentation: Equatable, Sendable {
     public let status: AnalysisStatusPresentation
     public let gaps: [AnalysisGapPresentation]
+    public let completeness: [AnalysisCompletenessPresentation]
     public let healthMetrics: [HealthMetricPresentation]
-    public let concentration: [AnalysisChartPointPresentation]
+    public let concentration: [AssetAllocationPointPresentation]
     public let rebalancing: [RebalancingCategoryPresentation]
     public let goals: [GoalAnalysisPresentation]
     public let returnsAndRisk: ReturnsAndRiskPresentation
@@ -122,9 +146,11 @@ public struct AnalysisPresenter: Sendable {
     }
 
     public func present(_ report: DeterministicAnalysisReport) -> AnalysisPresentation {
-        AnalysisPresentation(
+        let gaps = report.dataGaps.map(present)
+        return AnalysisPresentation(
             status: status(for: report),
-            gaps: report.dataGaps.map(present),
+            gaps: gaps,
+            completeness: completeness(from: gaps),
             healthMetrics: healthMetrics(from: report.portfolioAnalysis.financialHealth),
             concentration: concentration(from: report),
             rebalancing: rebalancing(from: report.portfolioAnalysis.rebalancing),
@@ -133,6 +159,30 @@ public struct AnalysisPresenter: Sendable {
             profitLoss: profitLoss(from: report),
             stress: stress(from: report.stressTest)
         )
+    }
+
+    private func completeness(
+        from gaps: [AnalysisGapPresentation]
+    ) -> [AnalysisCompletenessPresentation] {
+        let requiredSections: Set<AnalysisReportSectionID> = [
+            .financialHealth, .concentration,
+        ]
+        let required = gaps.filter { requiredSections.contains($0.section) }
+        let optional = gaps.filter { !requiredSections.contains($0.section) }
+        return [
+            AnalysisCompletenessPresentation(
+                requirement: .required,
+                title: "必填",
+                detail: "缺失会阻止对应的基础指标安全计算。",
+                missingItems: required
+            ),
+            AnalysisCompletenessPresentation(
+                requirement: .optional,
+                title: "选填（增强分析）",
+                detail: "缺失不阻止基础分析，但会限制专项分析深度。",
+                missingItems: optional
+            ),
+        ]
     }
 
     private func status(for report: DeterministicAnalysisReport)
@@ -204,24 +254,29 @@ public struct AnalysisPresenter: Sendable {
 
     private func concentration(
         from report: DeterministicAnalysisReport
-    ) -> [AnalysisChartPointPresentation] {
+    ) -> [AssetAllocationPointPresentation] {
         guard case let .available(result) = report.portfolioAnalysis.concentration else {
             return []
         }
-        let names = Dictionary(
+        let categories = Dictionary(
             uniqueKeysWithValues: report.snapshot.portfolioInput.portfolio.assets.map {
-                ($0.id, $0.name)
+                ($0.id, $0.category)
             }
         )
-        return result.weights.map {
-            AnalysisChartPointPresentation(
-                id: $0.exposureID,
-                label: names[$0.exposureID] ?? "未命名资产",
-                value: $0.share
+        var totals: [AssetCategory: Decimal] = [:]
+        for weight in result.weights {
+            guard let category = categories[weight.exposureID] else { continue }
+            totals[category, default: .zero] += weight.share
+        }
+        return totals.map {
+            AssetAllocationPointPresentation(
+                category: $0.key,
+                label: $0.key.displayName,
+                value: $0.value
             )
         }.sorted {
             if $0.value != $1.value { return $0.value > $1.value }
-            return $0.id.uuidString < $1.id.uuidString
+            return $0.category.rawValue < $1.category.rawValue
         }
     }
 
@@ -478,7 +533,8 @@ public struct AnalysisPresenter: Sendable {
                 detail: "可组合市场、外汇、收入、支出、浮动利率和房产冲击。",
                 severity: .warning,
                 dataGapCount: 0,
-                metrics: []
+                metrics: [],
+                assumptions: []
             )
         }
         let display: AnalysisMetricDisplay = switch result.impact.netWorthChange {
@@ -546,8 +602,56 @@ public struct AnalysisPresenter: Sendable {
                     title: "压力后偿债率",
                     value: result.stressed.debtServicePressure
                 )
-            ]
+            ],
+            assumptions: stressAssumptions(result.canonicalInput.scenario)
         )
+    }
+
+    private func stressAssumptions(_ scenario: StressScenario) -> [String] {
+        var values = ["持续时间：\(scenario.durationMonths) 个月"]
+        if let market = scenario.marketShock {
+            let categories = market.scope.categories.map(\.displayName).joined(separator: "、")
+            values.append("\(categories)价格下降 \(formatPercent(market.declineRate))")
+        }
+        for shock in scenario.fxShocks {
+            values.append(
+                "\(shock.currency.isoCode) 折算价值变化 "
+                    + formatSignedPercent(shock.reportingValueChangeRate)
+            )
+        }
+        if let income = scenario.incomeShock {
+            values.append("稳定收入下降 \(formatPercent(income.stableIncomeReductionRate))")
+            values.append("浮动收入下降 \(formatPercent(income.variableIncomeReductionRate))")
+        }
+        if let expenses = scenario.expenseShock {
+            let maximum = [
+                expenses.necessaryFixedIncreaseRate,
+                expenses.discretionaryFixedIncreaseRate,
+                expenses.necessaryVariableIncreaseRate,
+                expenses.discretionaryVariableIncreaseRate,
+            ].max() ?? .zero
+            values.append("月度支出最高增加 \(formatPercent(maximum))")
+        }
+        if let interest = scenario.interestRateShock {
+            values.append("浮动利率变化 \(interest.annualRateDeltaBasisPoints) 个基点")
+        }
+        if let realEstate = scenario.realEstateShock {
+            values.append("不动产估值下降 \(formatPercent(realEstate.declineRate))")
+        }
+        if !scenario.immediateExpenses.isEmpty {
+            let formatter = MoneyFormatter(locale: locale)
+            values.append(
+                "一次性支出："
+                    + scenario.immediateExpenses.map { formatter.string(from: $0) }
+                        .joined(separator: "、")
+            )
+        }
+        return values
+    }
+
+    private func formatSignedPercent(_ value: Decimal) -> String {
+        let sign = value > .zero ? "+" : ""
+        return sign + formatPercent(value)
     }
 
     private func stressMetric(

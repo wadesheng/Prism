@@ -75,7 +75,7 @@ Content-Type: application/json
 固定请求策略：
 
 - Provider ID：`openai.responses`；
-- 默认模型：`gpt-5.6-terra`；
+- 默认模型：`gpt-5.6-sol`；
 - reasoning effort：`medium`；
 - `store: false`；
 - `stream: false`；

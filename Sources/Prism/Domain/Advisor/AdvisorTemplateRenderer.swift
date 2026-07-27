@@ -7,12 +7,13 @@ struct AdvisorRenderedComponentAuthorization: Sendable {
 }
 
 public enum AdvisorTemplateRenderer {
-    public static let currentVersion = 3
-    public static let supportedVersions = [1, 2, 3]
+    public static let currentVersion = 4
+    public static let supportedVersions = [1, 2, 3, 4]
 
     public static let versionOneLiteralCatalog = RendererRegistry.versionOneOrderedLiterals
     public static let versionTwoLiteralCatalog = RendererRegistry.versionTwoOrderedLiterals
     public static let versionThreeLiteralCatalog = RendererRegistry.versionThreeOrderedLiterals
+    public static let versionFourLiteralCatalog = RendererRegistry.versionThreeOrderedLiterals
 
     static func versionOneLiteral(for id: AdvisorStatementTemplateID) -> String {
         RendererRegistry.literal(for: id)
@@ -70,11 +71,11 @@ public enum AdvisorTemplateRenderer {
                 rendererVersion: 2,
                 labelSnapshot: labelSnapshot
             )
-        case 3:
+        case 3, 4:
             return try RendererRegistry.render(
                 candidate: candidate,
                 input: input,
-                rendererVersion: 3,
+                rendererVersion: version,
                 labelSnapshot: labelSnapshot
             )
         default:
@@ -103,7 +104,8 @@ public enum AdvisorTemplateRenderer {
                                      literal: literal(for: value.templateID), metrics: value.metricIDs,
                                      allocations: value.allocationIDs, goals: value.goalIDs,
                                      news: value.officialNewsItemIDs, input: input,
-                                     labelSnapshot: labelSnapshot),
+                                     labelSnapshot: labelSnapshot,
+                                     rendererVersion: rendererVersion),
                     metricIDs: value.metricIDs, allocationIDs: value.allocationIDs,
                     goalIDs: value.goalIDs, officialNewsItemIDs: value.officialNewsItemIDs
                 )
@@ -129,7 +131,8 @@ public enum AdvisorTemplateRenderer {
                     scenarioID: "stress:configured",
                     text: renderText(literal: literal(for: value.templateID), metrics: value.metricIDs,
                                      allocations: [], goals: [], news: [], input: input,
-                                     labelSnapshot: labelSnapshot),
+                                     labelSnapshot: labelSnapshot,
+                                     rendererVersion: rendererVersion),
                     metricIDs: value.metricIDs, allocationIDs: [], goalIDs: []
                 )
             }
@@ -149,7 +152,8 @@ public enum AdvisorTemplateRenderer {
                     templateID: value.templateID, rendererVersion: rendererVersion,
                     text: renderText(literal: literal(for: value.templateID), metrics: [],
                                      allocations: value.allocationIDs, goals: [], news: [], input: input,
-                                     labelSnapshot: labelSnapshot),
+                                     labelSnapshot: labelSnapshot,
+                                     rendererVersion: rendererVersion),
                     proposalTaskID: value.proposalTaskID, metricIDs: [],
                     allocationIDs: value.allocationIDs, goalIDs: []
                 )
@@ -228,7 +232,10 @@ public enum AdvisorTemplateRenderer {
                 let counter = Set(["offTrack", "stalled", "overdue"])
                 valid = selected.count == value.goalIDs.count && selected.allSatisfy { goal in
                     value.templateID == .goalSupport ? support.contains(goal.planStatus)
-                        : counter.contains(goal.planStatus) && goal.fundingGap.flatMap(decimalString).map { $0 > 0 } == true
+                        : counter.contains(goal.planStatus)
+                            && goal.fundingGap.flatMap(decimalString).map {
+                                $0 > 0
+                            } == true
                 }
             case .liquiditySupport, .liquidityCounterevidence,
                  .diversificationSupport, .diversificationCounterevidence:
@@ -280,7 +287,8 @@ public enum AdvisorTemplateRenderer {
         private static func renderText(templateID: AdvisorStatementTemplateID? = nil,
                                        literal: String, metrics: [String], allocations: [String],
                                        goals: [String], news: [String], input: AdvisorAnalysisInput,
-                                       labelSnapshot: AdvisorReportLabelSnapshot) throws -> String {
+                                       labelSnapshot: AdvisorReportLabelSnapshot,
+                                       rendererVersion: Int) throws -> String {
             let metricMap = Dictionary(uniqueKeysWithValues: input.metrics.map { ($0.id, $0) })
             let allocationMap = Dictionary(uniqueKeysWithValues: input.allocations.map { ($0.id, $0) })
             let goalMap = Dictionary(uniqueKeysWithValues: input.goals.map { ($0.id, $0) })
@@ -305,7 +313,8 @@ public enum AdvisorTemplateRenderer {
                 return try metricText(
                     fact,
                     currency: input.reportingCurrency,
-                    label: labelSnapshot.entry(for: id)
+                    label: labelSnapshot.entry(for: id),
+                    rendererVersion: rendererVersion
                 )
             } + allocations.map { id -> String in
                 guard let fact = allocationMap[id] else { throw AdvisorReportError.unknownReference("allocationIDs") }
@@ -375,25 +384,16 @@ public enum AdvisorTemplateRenderer {
         private static func metricText(
             _ fact: AdvisorMetric,
             currency: Currency,
-            label localLabel: AdvisorReportLabelSnapshotEntry?
+            label localLabel: AdvisorReportLabelSnapshotEntry?,
+            rendererVersion: Int
         ) throws -> String {
             let label: String
             if let localLabel {
                 label = try localLabelText(localLabel)
+            } else if rendererVersion < 4 {
+                label = legacyMetricLabel(fact.id)
             } else {
-                label = switch fact.id {
-            case "balance.netWorth": "净资产"
-            case "cashFlow.netCashFlow": "月度净现金流"
-            case "health.debtRatio": "负债率"
-            case "health.debtServicePressure": "偿债压力"
-            case _ where fact.id.hasPrefix("quality."): "数据问题数量"
-            case _ where fact.id.hasPrefix("account.maximum.evidence:"): "最大单一账户占比（匿名证据）"
-            case _ where fact.id.hasPrefix("institution.maximum.evidence:"): "最大单一机构占比（匿名证据）"
-            case _ where fact.id.hasPrefix("account.") || fact.id.hasPrefix("institution."):
-                "匿名账户事实"
-            case _ where fact.id.hasPrefix("stress."): "压力情景指标"
-            default: "财务指标"
-            }
+                label = metricLabel(fact.id)
             }
             let value: String
             switch fact.unit {
@@ -402,9 +402,194 @@ public enum AdvisorTemplateRenderer {
             case .months: value = "\(try fixed(fact.value, digits: 1)) 个月"
             case .count: value = "\(try fixed(fact.value, digits: 0)) 项"
             case .days: value = "\(try fixed(fact.value, digits: 0)) 天"
-            case .text: value = fact.value == "true" ? "是" : fact.value == "false" ? "否" : fact.value
+            case .text:
+                value = rendererVersion < 4
+                    ? legacyTextMetricValue(fact.value)
+                    : textMetricValue(fact.value)
             }
             return "\(label)：\(value)"
+        }
+
+        private static func legacyMetricLabel(_ id: String) -> String {
+            switch id {
+            case "balance.netWorth": "净资产"
+            case "cashFlow.netCashFlow": "月度净现金流"
+            case "health.debtRatio": "负债率"
+            case "health.debtServicePressure": "偿债压力"
+            case _ where id.hasPrefix("quality."): "数据问题数量"
+            case _ where id.hasPrefix("account.maximum.evidence:"):
+                "最大单一账户占比（匿名证据）"
+            case _ where id.hasPrefix("institution.maximum.evidence:"):
+                "最大单一机构占比（匿名证据）"
+            case _ where id.hasPrefix("account.") || id.hasPrefix("institution."):
+                "匿名账户事实"
+            case _ where id.hasPrefix("stress."): "压力情景指标"
+            default: "财务指标"
+            }
+        }
+
+        private static func legacyTextMetricValue(_ value: String) -> String {
+            value == "true" ? "是" : value == "false" ? "否" : value
+        }
+
+        private static func metricLabel(_ id: String) -> String {
+            let labels = [
+                "balance.totalAssets": "总资产",
+                "balance.totalLiabilities": "总负债",
+                "balance.netWorth": "净资产",
+                "cashFlow.stableMonthlyIncome": "稳定月收入",
+                "cashFlow.variableMonthlyIncome": "浮动月收入",
+                "cashFlow.totalIncome": "月总收入",
+                "cashFlow.necessaryExpenses": "月必要支出",
+                "cashFlow.discretionaryExpenses": "月可选支出",
+                "cashFlow.monthlyDebtPayments": "月偿债支出",
+                "cashFlow.totalExpenses": "月总支出",
+                "cashFlow.netCashFlow": "月度净现金流",
+                "health.emergencyFundMonths": "应急资金可覆盖月数",
+                "health.debtRatio": "负债率",
+                "health.debtServicePressure": "偿债压力",
+                "health.savingsRate": "储蓄率",
+                "return.timeWeighted": "时间加权收益率",
+                "return.moneyWeighted": "资金加权收益率",
+                "risk.volatility.annualized": "年化波动率",
+                "risk.volatility.sampleCount": "波动率样本数",
+                "risk.volatility.frequency": "波动率采样频率",
+                "risk.volatility.scope": "波动率覆盖范围",
+                "risk.volatility.windowStart": "波动率观察起始日",
+                "risk.volatility.windowEnd": "波动率观察结束日",
+                "risk.drawdown.maximum": "最大回撤",
+                "risk.drawdown.observationCount": "回撤观察数",
+                "risk.drawdown.scope": "回撤覆盖范围",
+                "risk.drawdown.windowStart": "回撤观察起始日",
+                "risk.drawdown.windowEnd": "回撤观察结束日",
+                "risk.contribution.portfolioVolatility": "组合年化波动率",
+                "risk.contribution.sampleCount": "风险贡献样本数",
+                "concentration.largestShare": "最大单项资产占比",
+                "concentration.hhi": "资产集中度指数",
+                "concentration.positiveExposureCount": "有效资产敞口数",
+                "quality.severity.info.count": "一般数据提示",
+                "quality.severity.warning.count": "数据警告",
+                "quality.severity.critical.count": "严重数据问题",
+                "quality.kind.missingCost.count": "缺少成本数据",
+                "quality.kind.missingValuation.count": "缺少估值数据",
+                "quality.kind.staleValuation.count": "估值过期数据",
+                "quality.kind.missingExchangeRate.count": "缺少汇率数据",
+                "quality.kind.orphanValuation.count": "无对应资产的估值数据",
+                "account.active.count": "活跃账户数",
+                "institution.active.count": "活跃机构数",
+                "account.empty.count": "空账户数",
+                "account.unassignedAsset.share": "未归属资产占比",
+                "account.cashAboveTarget.count": "现金超过目标的账户数",
+                "account.cashAboveTarget.amount": "超过目标的现金总额",
+                "account.possibleDuplicatePair.count": "疑似重复账户组合数",
+                "account.coverage.valuation.share": "账户估值覆盖率",
+                "account.coverage.exchangeRate.share": "账户汇率覆盖率",
+                "account.gap.missingValuation.count": "缺少估值的账户数据",
+                "account.gap.missingExchangeRate.count": "缺少汇率的账户数据",
+                "account.gap.cashAboveTargetEvaluation.count": "无法评估现金目标的账户数",
+                "account.gap.cashAboveTargetExchangeRate.count": "现金目标缺少汇率的账户数",
+            ]
+            if let label = labels[id] { return label }
+            if id.hasPrefix("account.maximum.evidence:") {
+                return "最大单一账户占比（匿名证据）"
+            }
+            if id.hasPrefix("institution.maximum.evidence:") {
+                return "最大单一机构占比（匿名证据）"
+            }
+            if let rawType = valueBetween(
+                prefix: "account.type.",
+                suffix: ".share",
+                in: id
+            ),
+               let type = AccountType(rawValue: rawType) {
+                return "\(accountTypeName(type))账户资产占比"
+            }
+            if let rawPurpose = valueBetween(
+                prefix: "account.purpose.",
+                suffix: ".share",
+                in: id
+            ),
+               let purpose = AccountPurpose(rawValue: rawPurpose) {
+                return "\(accountPurposeName(purpose))用途账户资产占比"
+            }
+            if let stress = stressMetricLabel(id) { return stress }
+            return "其他已验证财务指标"
+        }
+
+        private static func valueBetween(
+            prefix: String,
+            suffix: String,
+            in value: String
+        ) -> String? {
+            guard value.hasPrefix(prefix), value.hasSuffix(suffix) else { return nil }
+            return String(value.dropFirst(prefix.count).dropLast(suffix.count))
+        }
+
+        private static func stressMetricLabel(_ id: String) -> String? {
+            let prefix: String
+            let suffix: String
+            if id.hasPrefix("stress.baseline.") {
+                prefix = "压力前"
+                suffix = String(id.dropFirst("stress.baseline.".count))
+            } else if id.hasPrefix("stress.stressed.") {
+                prefix = "压力后"
+                suffix = String(id.dropFirst("stress.stressed.".count))
+            } else if id.hasPrefix("stress.impact.") {
+                prefix = "压力影响"
+                suffix = String(id.dropFirst("stress.impact.".count))
+            } else {
+                return nil
+            }
+            let names = [
+                "totalAssets": "总资产", "totalLiabilities": "总负债",
+                "netWorth": "净资产", "liquidAssets": "流动资产",
+                "monthlyIncome": "月收入", "necessaryExpenses": "月必要支出",
+                "lifestyleExpenses": "月生活方式支出",
+                "monthlyDebtPayments": "月偿债支出", "debtServicePressure": "偿债压力",
+                "netWorthChange": "净资产变化", "liquidityChange": "流动性变化",
+                "immediateLiquidityShortfall": "即时流动性缺口",
+                "nominalGoalGap": "名义目标缺口",
+                "maximumSustainableDuration": "最长可持续时间",
+                "lifestyleRunway": "生活方式资金可持续时间",
+                "survivesScenarioDuration": "是否可覆盖整个压力期",
+            ]
+            return names[suffix].map { "\(prefix)\($0)" }
+        }
+
+        private static func textMetricValue(_ value: String) -> String {
+            switch value {
+            case "true": "是"
+            case "false": "否"
+            case "notDepleting": "按当前假设不会耗尽"
+            case "tradingDaily": "每个交易日"
+            case "weekly": "每周"
+            case "monthly": "每月"
+            case "marketPricedAssets": "有市场价格的资产"
+            case "wholePortfolioSynchronizedValuations": "全组合的同步估值"
+            default: value
+            }
+        }
+
+        private static func accountTypeName(_ value: AccountType) -> String {
+            switch value {
+            case .bank: "银行"
+            case .securities: "证券"
+            case .cash: "现金"
+            case .electronicWallet: "电子钱包"
+            case .retirement: "退休金"
+            case .other: "其他"
+            }
+        }
+
+        private static func accountPurposeName(_ value: AccountPurpose) -> String {
+            switch value {
+            case .dailySpending: "日常收支"
+            case .emergencyReserve: "应急储备"
+            case .savingsGoal: "储蓄目标"
+            case .investment: "投资"
+            case .retirement: "退休养老"
+            case .other: "其他"
+            }
         }
 
         private static func localLabelText(
@@ -453,9 +638,16 @@ public enum AdvisorTemplateRenderer {
             return format(decimal, digits: digits, keepZeros: true)
         }
         private static func currencyAmount(_ value: String, currency: Currency) throws -> String {
-            guard let decimal = decimalString(value) else { throw AdvisorReportError.invalidField("rendered.number") }
+            guard let decimal = decimalString(value) else {
+                throw AdvisorReportError.invalidField("rendered.number")
+            }
             let sign = decimal < 0 ? "-" : ""
-            return "\(sign)\(currency.symbol)\(format(decimal < 0 ? -decimal : decimal, digits: currency.fractionDigits, keepZeros: true))"
+            let amount = format(
+                decimal < 0 ? -decimal : decimal,
+                digits: currency.fractionDigits,
+                keepZeros: true
+            )
+            return "\(sign)\(currency.symbol)\(amount)"
         }
         private static func decimalString(_ value: String) -> Decimal? {
             Decimal(string: value, locale: Locale(identifier: "en_US_POSIX"))
@@ -573,7 +765,17 @@ struct AdvisorRenderedReport: Equatable, Sendable {
     let scenarios: [AdvisorScenarioInterpretation]
     let plans: [AdvisorPlanInterpretation]
     let triggers, reviewConditions: [AdvisorCitedStatement]
-    var allComponentIDs: [String] { support.map(\.id) + counterevidence.map(\.id) + advantages.map(\.id) + risks.map(\.id) + dataGaps.map(\.id) + scenarios.map(\.id) + plans.map(\.id) + triggers.map(\.id) + reviewConditions.map(\.id) }
+    var allComponentIDs: [String] {
+        support.map(\.id)
+            + counterevidence.map(\.id)
+            + advantages.map(\.id)
+            + risks.map(\.id)
+            + dataGaps.map(\.id)
+            + scenarios.map(\.id)
+            + plans.map(\.id)
+            + triggers.map(\.id)
+            + reviewConditions.map(\.id)
+    }
 }
 
 private extension AdvisorReportCandidate {

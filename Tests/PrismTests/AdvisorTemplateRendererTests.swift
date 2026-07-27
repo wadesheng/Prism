@@ -34,6 +34,13 @@ struct AdvisorTemplateRendererTests {
         #expect(goal.text.contains("资金缺口"))
         #expect(goal.text.contains(input.reportingCurrency.symbol))
         #expect(!goal.text.contains(input.goals[0].id))
+
+        let account = try renderedStatement(
+            .accountFact,
+            input: accountTemplateInput(gapCount: 0)
+        )
+        #expect(account.text.contains("活跃账户数"))
+        #expect(!account.text.contains("匿名账户事实"))
     }
 
     @Test("version one support and counterevidence reject opposite-polarity facts")
@@ -195,7 +202,7 @@ struct AdvisorTemplateRendererTests {
 
     @Test("closed renderer registry selects persisted versions and rejects unknown versions")
     func closedVersionRegistry() throws {
-        #expect(AdvisorTemplateRenderer.supportedVersions == [1, 2, 3])
+        #expect(AdvisorTemplateRenderer.supportedVersions == [1, 2, 3, 4])
         let input = try AdvisorTestSupport.completeInput()
         let candidate = try JSONDecoder().decode(
             AdvisorReportCandidate.self,
@@ -205,7 +212,7 @@ struct AdvisorTemplateRendererTests {
         #expect(rendered.conclusion.rendererVersion == 1)
         let current = try AdvisorTemplateRenderer.render(candidate: candidate, input: input, version: 3)
         #expect(current.conclusion.rendererVersion == 3)
-        for version in [0, 4, Int.max] {
+        for version in [0, 5, Int.max] {
             #expect(throws: AdvisorReportError.self) {
                 try AdvisorTemplateRenderer.render(candidate: candidate, input: input, version: version)
             }
@@ -233,6 +240,10 @@ struct AdvisorTemplateRendererTests {
         )
         legacyObject["rendererVersion"] = 1
         legacyObject["conclusion"] = try jsonObject(rendered.conclusion)
+        legacyObject["triggers"] = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(rendered.triggers))
+                as? [[String: Any]]
+        )
         let legacyData = try JSONSerialization.data(
             withJSONObject: legacyObject,
             options: [.sortedKeys]
@@ -310,9 +321,9 @@ struct AdvisorTemplateRendererTests {
 
     @Test("template catalog is finite useful Chinese and safe")
     func catalogAudit() {
-        #expect(AdvisorTemplateRenderer.currentVersion == 3)
+        #expect(AdvisorTemplateRenderer.currentVersion == 4)
         #expect(!AdvisorStatementTemplateID.allCases.isEmpty)
-        let literals = AdvisorTemplateRenderer.versionThreeLiteralCatalog
+        let literals = AdvisorTemplateRenderer.versionFourLiteralCatalog
         #expect(literals.count == AdvisorStatementTemplateID.allCases.count
             + AdvisorScenarioTemplateID.allCases.count + AdvisorPlanTemplateID.allCases.count)
         for literal in literals {
@@ -335,13 +346,16 @@ struct AdvisorTemplateRendererTests {
             "schemaVersion": 1,
             "conclusion": ["templateID": "overallBalance", "metricIDs": ["balance.netWorth"], "allocationIDs": [], "goalIDs": []],
             "support": [], "counterevidence": [], "advantages": [], "risks": [], "dataGaps": [],
-            "scenarios": [], "plans": [], "triggers": [], "reviewConditions": [], "confidence": 0.4
+            "scenarios": [], "plans": [],
+            "triggers": [["templateID": "reviewTrigger", "metricIDs": ["balance.netWorth"],
+                           "allocationIDs": [], "goalIDs": []]],
+            "reviewConditions": [], "confidence": 0.4
         ]
         let candidate = try JSONDecoder().decode(AdvisorReportCandidate.self, from: JSONSerialization.data(withJSONObject: object))
         let guarded = try AdvisorCandidateValidator().validate(candidate: candidate, against: input)
         let audit = try AdvisorAuditMetadata(
-            providerID: "openai.responses", requestModelID: "gpt-5.6-terra",
-            responseModelID: "gpt-5.6-terra-2026-06-01", promptVersion: 1,
+            providerID: "openai.responses", requestModelID: "gpt-5.6-sol",
+            responseModelID: "gpt-5.6-sol-2026-06-01", promptVersion: 1,
             generatedAt: Date(timeIntervalSince1970: 1_700_000_100), validationStatus: .validated,
             inputDigest: input.canonicalDigest
         )
@@ -354,7 +368,7 @@ struct AdvisorTemplateRendererTests {
             try AdvisorReport.decode(from: JSONSerialization.data(withJSONObject: root), against: input, audit: audit)
         }
         root = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(report)) as? [String: Any])
-        root["rendererVersion"] = 4
+        root["rendererVersion"] = 3
         #expect(throws: AdvisorReportError.self) {
             try AdvisorReport.decode(from: JSONSerialization.data(withJSONObject: root), against: input, audit: audit)
         }
@@ -445,7 +459,10 @@ struct AdvisorTemplateRendererTests {
         ["schemaVersion": 1,
          "conclusion": ["templateID": "overallBalance", "metricIDs": ["balance.netWorth"], "allocationIDs": [], "goalIDs": []],
          "support": [], "counterevidence": [], "advantages": [], "risks": [], "dataGaps": [],
-         "scenarios": [], "plans": [], "triggers": [], "reviewConditions": [], "confidence": 0.4]
+         "scenarios": [], "plans": [],
+         "triggers": [["templateID": "reviewTrigger", "metricIDs": ["balance.netWorth"],
+                       "allocationIDs": [], "goalIDs": []]],
+         "reviewConditions": [], "confidence": 0.4]
     }
 
     private func baseCandidate(for input: AdvisorAnalysisInput) -> [String: Any] {
@@ -468,8 +485,8 @@ struct AdvisorTemplateRendererTests {
 
     private func audit(_ input: AdvisorAnalysisInput) throws -> AdvisorAuditMetadata {
         try AdvisorAuditMetadata(
-            providerID: "openai.responses", requestModelID: "gpt-5.6-terra",
-            responseModelID: "gpt-5.6-terra", promptVersion: 1,
+            providerID: "openai.responses", requestModelID: "gpt-5.6-sol",
+            responseModelID: "gpt-5.6-sol", promptVersion: 1,
             generatedAt: Date(timeIntervalSince1970: 1_700_000_100), validationStatus: .validated,
             inputDigest: input.canonicalDigest
         )

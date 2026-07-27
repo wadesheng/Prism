@@ -28,8 +28,8 @@ struct AdvisorAnalysisServiceTests {
         #expect(report.audit.generatedAt == generatedAt)
         #expect(report.audit.inputDigest == inputs[0].canonicalDigest)
         #expect(report.audit.providerID == "openai.responses")
-        #expect(report.audit.requestModelID == "gpt-5.6-terra")
-        #expect(report.audit.responseModelID == "gpt-5.6-terra")
+        #expect(report.audit.requestModelID == "gpt-5.6-sol")
+        #expect(report.audit.responseModelID == "gpt-5.6-sol")
         #expect(await repository.saveCount == 1)
         #expect(try await repository.load()?.metadata.inputDigest == inputs[0].canonicalDigest)
     }
@@ -425,6 +425,23 @@ struct AdvisorAnalysisServiceTests {
             try await conflictService.generate()
         }
         #expect(try await conflictingRepository.load()?.metadata.reportDigest == old.metadata.reportDigest)
+    }
+
+    @Test("Conclusion-only cloud output is rejected as an unusable report")
+    @MainActor
+    func conclusionOnlyCandidateIsRejected() async throws {
+        let ledger = try PreviewData.sampleSnapshot()
+        let repository = AdvisorServiceRepository()
+        let service = makeService(
+            ledger: { ledger },
+            provider: RecordingAdvisorProvider(candidateMode: .conclusionOnly),
+            repository: repository
+        )
+
+        await #expect(throws: AdvisorAnalysisServiceError.invalidCandidate) {
+            try await service.generate()
+        }
+        #expect(await repository.saveCount == 0)
     }
 
     @Test("Provider model and prompt identity must match the fixed reviewed contract")
@@ -855,7 +872,9 @@ private final class AdvisorSuspendingLedgerReader {
 }
 
 private actor RecordingAdvisorProvider: AdvisorCandidateProviding {
-    enum CandidateMode { case valid, unknownReference, accountEvidence, newsCitation }
+    enum CandidateMode {
+        case valid, conclusionOnly, unknownReference, accountEvidence, newsCitation
+    }
     private(set) var inputs: [AdvisorAnalysisInput] = []
     private var continuation: CheckedContinuation<Void, Never>?
     private let suspended: Bool
@@ -898,7 +917,7 @@ private actor RecordingAdvisorProvider: AdvisorCandidateProviding {
         }
         let metricID: String
         switch candidateMode {
-        case .valid:
+        case .valid, .conclusionOnly:
             metricID = "balance.netWorth"
         case .unknownReference:
             metricID = "private.asset.name"
@@ -924,10 +943,17 @@ private actor RecordingAdvisorProvider: AdvisorCandidateProviding {
         default:
             support = []
         }
+        let advantages: [[String: Any]] = candidateMode == .valid ? [[
+            "templateID": "portfolioAdvantage",
+            "metricIDs": ["balance.netWorth"],
+            "allocationIDs": [],
+            "goalIDs": [],
+        ]] : []
         let object: [String: Any] = [
             "schemaVersion": 1,
             "conclusion": ["templateID": "overallBalance", "metricIDs": [candidateMode == .accountEvidence ? "balance.netWorth" : metricID], "allocationIDs": [], "goalIDs": [], "officialNewsItemIDs": []],
-            "support": support, "counterevidence": [], "advantages": [], "risks": [], "dataGaps": [],
+            "support": support, "counterevidence": [], "advantages": advantages,
+            "risks": [], "dataGaps": [],
             "scenarios": [], "plans": [], "triggers": [], "reviewConditions": [], "confidence": 0.1
         ]
         let candidate = try JSONDecoder().decode(

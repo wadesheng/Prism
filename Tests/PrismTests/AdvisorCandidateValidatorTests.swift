@@ -10,8 +10,8 @@ struct AdvisorCandidateValidatorTests {
         let candidate = try candidate(metricID: "balance.netWorth")
         let guarded = try AdvisorCandidateValidator().validate(candidate: candidate, against: input)
         let audit = try AdvisorAuditMetadata(
-            providerID: "openai.responses", requestModelID: "gpt-5.6-terra",
-            responseModelID: "gpt-5.6-terra-2026-06-01", promptVersion: 1,
+            providerID: "openai.responses", requestModelID: "gpt-5.6-sol",
+            responseModelID: "gpt-5.6-sol-2026-06-01", promptVersion: 1,
             generatedAt: Date(timeIntervalSince1970: 1_700_000_100),
             validationStatus: .validated, inputDigest: input.canonicalDigest
         )
@@ -25,8 +25,8 @@ struct AdvisorCandidateValidatorTests {
             try AdvisorReport.finalize(
                 guarded: guarded,
                 audit: AdvisorAuditMetadata(
-                    providerID: "openai.responses", requestModelID: "gpt-5.6-terra",
-                    responseModelID: "gpt-5.6-terra-2026-06-01", promptVersion: 1,
+                    providerID: "openai.responses", requestModelID: "gpt-5.6-sol",
+                    responseModelID: "gpt-5.6-sol-2026-06-01", promptVersion: 1,
                     generatedAt: Date(timeIntervalSince1970: 1_700_000_100),
                     validationStatus: .validated, inputDigest: other.canonicalDigest
                 )
@@ -222,7 +222,8 @@ struct AdvisorCandidateValidatorTests {
         let object: [String: Any] = [
             "schemaVersion": 1,
             "conclusion": component("overallBalance", metricID),
-            "support": [], "counterevidence": [], "advantages": [], "risks": [],
+            "support": [], "counterevidence": [],
+            "advantages": [component("portfolioAdvantage", metricID)], "risks": [],
             "dataGaps": [], "scenarios": [], "plans": [], "triggers": [],
             "reviewConditions": [], "confidence": confidence
         ]

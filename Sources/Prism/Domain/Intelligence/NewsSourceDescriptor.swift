@@ -30,6 +30,10 @@ public struct CloudNewsPermissions: Codable, Hashable, Sendable {
             && allowsExportAttribution
     }
 
+    public func isEligible(for providerID: String) -> Bool {
+        isEligible && providerID == CloudAdvisorProviderID.openAIResponses.rawValue
+    }
+
     public init(
         allowsCloudProcessing: Bool,
         allowsLongTermEvidenceRetention: Bool,

@@ -793,7 +793,7 @@ private actor LateWritingAdvisorService: AdvisorAnalysisServicing {
     }
 }
 
-private final class RuntimeCredentialStore: OpenAIAdvisorCredentialManaging, @unchecked Sendable {
+private final class RuntimeCredentialStore: AdvisorCredentialManaging, @unchecked Sendable {
     func apiKey() throws -> String { "configured" }
     func save(_ apiKey: String) throws {}
     func delete() throws {}

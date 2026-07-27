@@ -70,9 +70,11 @@ gh workflow run release.yml --ref master -f version=0.1.0 -f prerelease=true
 
 Release 的 metadata 阶段先检查版本、tag 与既有 Release。重复 version 必须 fail-closed，不得覆盖既有 tag、Release 或附件。成功路径生成 `v<version>` tag 和 arm64 ad-hoc 内部 ZIP；它是非 Developer ID、未 notarized 的内部测试产物，不是商业发行证据。若工作流报告可能部分失败，必须人工核对远端 tag、Release 的 draft/prerelease 状态及附件；调查完成前不得移动 tag，也不要假设自动清理已经发生。
 
-## OpenAI BYOK 云端顾问 MVP 门禁
+## 多 Provider BYOK 云端顾问门禁
 
-当前 Beta 已实现 OpenAI Responses API-only 的手动与显式授权每日财务顾问：独立 Keychain API Key、固定 `gpt-5.6-terra`、严格 Structured Outputs Candidate、本地确定性模板渲染、匿名 Account 聚合证据、合格 Daily Brief 事实联合分析、完整加密报告历史、版本化授权、北京时间应用内调度和最近 30 天最小执行日志。没有 Ollama、本地模型、常驻后台进程、系统定时任务或自动重试。
+当前 Beta 已实现显式选择 OpenAI 或 DeepSeek 的手动与显式授权每日财务顾问：独立 Keychain API Key、固定 `openai.responses` / `gpt-5.6-sol` 与 `deepseek.chat-completions` / `deepseek-v4-pro`、严格 Candidate、本地确定性模板渲染、匿名 Account 聚合证据、Provider 级合格 Daily Brief 事实联合分析、完整加密报告历史、版本化授权、北京时间应用内调度和最近 30 天最小执行日志。初始不选择 Provider，不开放自定义模型/Base URL，不自动回退，也没有 Ollama、本地模型、常驻后台进程、系统定时任务或自动重试。
+
+真实 BYOK 人工验收应使用独立的临时应用数据目录，并设置只包含 ASCII 字母、数字或连字符的 `PRISM_E2E_KEYCHAIN_NAMESPACE`。该显式命名空间同时隔离 OpenAI 凭据、DeepSeek 凭据和云报告回滚锚点；两个 Provider 的凭据仍是独立 Keychain 项。未设置时使用各自固定生产服务名。无 provisioning profile 的开发/本地 Release 仅在该显式命名空间下使用本机登录钥匙串，并继续要求仅限本机、解锁时可用、禁止同步和非交互读取；正式 Developer ID 构建始终使用 Data Protection Keychain。验收结束必须通过 UI 分别删除 API Key，并清理该命名空间及临时应用数据；任何日志和证据都不得记录 Key、Authorization、请求/响应正文、DeepSeek `reasoning_content` 或真实财务数据。此路径只证明个人 Beta 功能级真实 API 闭环，不替代 Developer ID、Data Protection Keychain、公证或干净 Mac 验收。
 
 | 类别 | 要求 |
 | --- | --- |
@@ -80,12 +82,12 @@ Release 的 metadata 阶段先检查版本、tag 与既有 Release。重复 vers
 | Complete disclosure | UI 必须披露完整字段路径、字段值类型和允许的匿名 metric ID，并明确请求会发送这些字段对应的脱敏数值、日期、布尔值和枚举状态，而不只是项目数量。UI 不承诺、也不展示本次请求的当前 exact 数值预览。覆盖范围包括根版本/修订/公式/币种/日期/摘要/字段清单，基础财务指标、Account 静态指标与不透明证据 ID 模式、类别配置字段、匿名目标字段、确定性提案引用字段、数据缺口、Cloud-Eligible News 最小事实和置信上限。字段路径、指标 ID、Builder allowlist 与 UI 列表必须来自同一个 `AdvisorAnalysisInputDisclosure` 注册表，禁止维护会漂移的第二份 UI 清单 |
 | Forbidden fields | 规范输入和最终 HTTP 请求体的负面测试必须排除资产、负债、目标、Account 与 Institution 名称，金融账号，证券标识，估值来源/备注，汇率来源，内部 UUID，逐 Account 余额，Transfer 明细及原始/归一化金额，本地路径、API Key、Authorization header，以及 `portfolioInput`、`canonicalInput`、`entityID`、`instrumentIdentifier`、`orderedTransactions`、`allocationPolicyID`、`snapshot`、`portfolioAnalysis` 等内部结构名 |
 | Trust boundary | 根 `AdvisorAnalysisInput` 只有受信 `AdvisorInputBuilder` 持有内部构造授权，类型仅 `Encodable` 且不实现 `Decodable`，外部 JSON 因而不能构造或恢复受信根。Provider JSON 只能先严格解码为 `AdvisorReportCandidate`；候选的结构有效性不授予引用权限。只有以创建候选时的精确受信输入建立证据目录，并校验 revision、formula、input digest、metric/news/proposal 引用、置信度和独立请求/响应模型审计后，才能得到验证后的 `AdvisorReport`。从持久化解码时也必须重新对相同受信输入授权，候选或自洽伪造目录不能成为信任根 |
-| Provider request | 固定 `https://api.openai.com/v1/responses`、`openai.responses` / `gpt-5.6-terra`；请求必须含 `store:false`、`background:false`、`stream:false`、空 `tools`、medium reasoning 和 strict JSON Schema，且拒绝全部重定向和超过 64 KiB 输入/请求。资讯只允许当天 Daily Brief 中同时满足云端处理、长期证据保留、导出署名三项权限的最小事实：不透明资讯/来源 ID、有界标题与最多 1,024 字节的截断摘要、发布时间，以及关系类型、强度和匿名敞口引用；原始 URL、作者、来源自由文本名称、许可文本、抓取元数据和未获准资讯必须排除 |
-| Provider response | 最多 128 KiB；重复键、未知 envelope、非 JSON、非 completed、refusal/incomplete、多 message、非空工具/previous response、模型不匹配或 Candidate 不合法全部 fail closed；日志和 UI 不暴露原始正文、response ID 或密钥 |
+| Provider request | OpenAI 固定 `https://api.openai.com/v1/responses`、`openai.responses` / `gpt-5.6-sol`，请求必须含 `store:false`、`background:false`、`stream:false`、空 `tools`、medium reasoning 和 strict JSON Schema；DeepSeek 固定 `https://api.deepseek.com/chat/completions`、`deepseek.chat-completions` / `deepseek-v4-pro`，请求必须含 `thinking.type=enabled`、`reasoning_effort=high`、`response_format.type=json_object`、`stream:false`、空 `tools`，并在本地严格验证 Candidate。两者均拒绝重定向和超限输入/请求。资讯必须按目标 Provider 同时满足云端处理、长期证据保留、导出署名三项权限；DeepSeek 初始没有合格来源。原始 URL、作者、来源自由文本名称、许可文本、抓取元数据和未获准资讯必须排除 |
+| Provider response | 最多 128 KiB；重复键、未知 envelope、非 JSON、非成功终态、refusal/incomplete、消息结构异常、工具输出、模型不匹配或 Candidate 不合法全部 fail closed。DeepSeek 仅解析最终 `content`，不得保存或显示 `reasoning_content`。日志和 UI 不暴露原始正文、响应 ID 或密钥；任一 Provider 失败都不重试也不回退 |
 | Local publication | Candidate 只能选择闭集模板和当前输入中的受信 ID；所有中文显示文本与数值在本地确定性渲染。Account 模板使用 renderer v2；已发布 renderer v1 的 23 项 literal 与组件 ID golden 保持冻结并可恢复旧报告。Account/Institution 名称仅在本地按不透明证据 ID 解析，并随最终报告保存生成时不可变快照；后续改名不得回写旧报告。无 Account 或覆盖不足时必须显式降级，不得编造账户洞察。生成前后重检同一账本修订和输入摘要，只有验证后报告可发布 |
 | Encrypted history | `advisor-history.enc` 保存最多 5,000 份不可编辑、可明确删除的最终报告，使用独立密钥且绝不自动淘汰；不保存失败 Candidate、原始输入或请求/响应正文。完整历史进入口令保护备份与版本化 JSON，单份可导出 Markdown/HTML，但不进入 CSV。损坏、重放、未知版本和容量越界 fail closed |
-| Advisor lifecycle | 手动与自动请求共用 single-flight；自动准备、资讯刷新和 POST 期间禁止并发手动请求。请求发送前先持久化最小执行记录，崩溃重启、手动失败或删除当日报告均不得触发同日自动重发。备份取消并等待自动准备、等待已发请求完成后再取一致快照；整账恢复清除设备本地授权与执行日志并要求重新显式开启。Key 删除取消在途生成、撤销每日授权但保留报告历史；彻底删除取消并等待任务后删除报告历史、报告密钥、OpenAI Key、授权、时间设置和执行日志，且不得被晚到任务重建 |
-| Data controls truth | `store:false` 必须在请求和 UI/文档披露中一致；不得声称 OpenAI 的所有数据保留都被关闭，OpenAI 滥用监控和组织策略仍可能适用 |
+| Advisor lifecycle | 手动与自动请求共用 single-flight；分析、连接测试或凭证操作期间禁止切换 Provider。切换或取消选择会关闭每日自动分析并要求新 Provider 重新测试、预览和授权，但保留另一把 Key 与统一历史。请求发送前先持久化最小执行记录；备份、恢复、Key 删除与彻底删除必须遵守 single-flight 和晚到任务隔离。彻底删除同时删除 OpenAI Key、DeepSeek Key、报告历史/密钥、授权、时间设置和执行日志 |
+| Data controls truth | OpenAI 的 `store:false` 必须在请求和 UI/文档披露中一致，且不得声称关闭了 OpenAI 的全部数据保留；DeepSeek 不得宣称存在等价保证，必须链接并披露其开放平台条款与隐私政策 |
 | Confidence | `maximumAllowedConfidence = min(completeness, freshness, consistency)`。完整/部分/降级完整性上限为 0.8/0.6/0.35；关键缺估值或汇率、过期估值、正常新鲜度上限为 0.35/0.5/0.8；无缺口、计算不可用或缺压力测试、其他缺口的一致性上限为 0.8/0.5/0.6。验证后的报告置信度不得超过该上限 |
 
 可复现专项命令：

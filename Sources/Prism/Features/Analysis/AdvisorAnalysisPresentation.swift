@@ -11,14 +11,29 @@ enum AdvisorAnalysisPhase: Equatable, Sendable {
 }
 
 struct AdvisorAnalysisPresentation: Equatable, Sendable {
-    static let privacyDisclosure =
-        "Prism 只向 OpenAI 发送脱敏结构化财务指标、匿名 Account 聚合证据，以及经过三重许可复核的有界官方资讯事实；不发送资讯 URL、作者、自由文本来源名、许可文本、抓取元数据、资产名称、证券代码、交易明细、Account/Institution 名称、逐 Account 余额、Transfer 明细、金融账号、内部 UUID、备注或本地路径。请求明确设置 store:false；这不保证 OpenAI 的所有保留均关闭，OpenAI 仍可能依据其数据控制、滥用监测与组织策略处理或保留部分数据。"
-    static let billingDisclosure =
-        "这是 BYOK 功能：API 使用费用由你的 OpenAI 账户承担，Prism 不代收 API 费用。"
-    static let analysisDisclosure =
-        "发送脱敏结构化财务指标、匿名 Account 聚合证据与预览中列明数量的合格资讯事实；请求设置 store:false；用量计入你的 OpenAI 账户。"
+    static let privacyDisclosure = privacyDisclosure(for: .openAIResponses)
+    static let billingDisclosure = CloudAdvisorProviderID.openAIResponses.billingDisclosure
+    static let analysisDisclosure = analysisDisclosure(for: .openAIResponses)
     static let cancellationDisclosure =
         "取消仅停止本地等待，请求已接收仍可能产生 API 用量。"
+
+    static func privacyDisclosure(for provider: CloudAdvisorProviderID) -> String {
+        "Prism 只向 \(provider.shortName) 发送脱敏结构化财务指标、匿名 Account 聚合证据，"
+            + "以及针对该 Provider 经过三重许可复核的有界官方资讯事实；"
+            + "不发送资讯 URL、作者、自由文本来源名、许可文本、抓取元数据、资产名称、"
+            + "证券代码、交易明细、Account/Institution 名称、逐 Account 余额、"
+            + "Transfer 明细、金融账号、内部 UUID、备注或本地路径。"
+            + provider.privacyDisclosure
+    }
+
+    static func analysisDisclosure(for provider: CloudAdvisorProviderID) -> String {
+        let storageText = provider == .openAIResponses
+            ? "请求设置 store:false；" : "适用 DeepSeek 数据处理规则；"
+        let retryText = provider == .deepSeekChatCompletions
+            ? "响应未通过结构校验时，不追加 API 调用，改用发送前已验证的本地安全报告；"
+            : ""
+        return "发送脱敏结构化财务指标、匿名 Account 聚合证据与预览中列明数量的合格资讯事实；\(storageText)\(retryText)用量计入你的 \(provider.shortName) 账户。"
+    }
 
     let phase: AdvisorAnalysisPhase
     let report: AdvisorReportPresentation?
@@ -38,6 +53,7 @@ struct AdvisorAnalysisPresentation: Equatable, Sendable {
         staleMetadata: AdvisorReportMetadata?,
         initializationFailure: String?,
         isPreparing: Bool,
+        selectedProvider: CloudAdvisorProviderID? = .openAIResponses,
         ledgerSnapshot: LedgerSnapshot? = nil
     ) -> AdvisorAnalysisPresentation {
         let generating = generationStatus == .generating
@@ -50,6 +66,9 @@ struct AdvisorAnalysisPresentation: Equatable, Sendable {
             || latestReport.catalog.sourceLedgerRevision != ledgerSnapshot.revision
             || latestReport.catalog.formulaVersion != DeterministicAnalysisReport.formulaVersion {
             let generated = Self.dateFormatter.string(from: latestReport.audit.generatedAt)
+            let staleMessage = "旧报告生成于 \(generated) · "
+                + "账本修订 \(latestReport.sourceLedgerRevision) · "
+                + "当前修订 \(ledgerSnapshot.revision)"
             return AdvisorAnalysisPresentation(
                 phase: .stale,
                 report: nil,
@@ -61,7 +80,7 @@ struct AdvisorAnalysisPresentation: Equatable, Sendable {
                     ? "正在生成当前账本的新分析；旧报告已失效。"
                     : "本地报告与当前账本不一致，需要重新生成。",
                 secondaryMessage: nil,
-                staleMessage: "旧报告生成于 \(generated) · 账本修订 \(latestReport.sourceLedgerRevision) · 当前修订 \(ledgerSnapshot.revision)"
+                staleMessage: staleMessage
             )
         }
 
@@ -146,7 +165,9 @@ struct AdvisorAnalysisPresentation: Equatable, Sendable {
             return state(
                 .missingKey,
                 keyStatus: keyStatus,
-                message: "需要先在设置中保存 OpenAI API Key。"
+                message: selectedProvider.map {
+                    "需要先在设置中保存 \($0.shortName) API Key。"
+                } ?? "需要先在设置中选择云端顾问 Provider。"
             )
         case .loading where isPreparing, .loading:
             return state(.loading, keyStatus: keyStatus, message: "正在准备云端分析服务…")
@@ -167,13 +188,15 @@ struct AdvisorAnalysisPresentation: Equatable, Sendable {
 
     static func message(for error: AdvisorUserError) -> String {
         switch error {
-        case .missingKey: "尚未配置 OpenAI API Key，请前往设置。"
+        case .providerNotSelected: "尚未选择云端顾问 Provider，请前往设置。"
+        case .providerConfirmationRequired: "首次使用当前 Provider 前，需要确认其数据处理与费用说明。"
+        case .missingKey: "尚未配置当前 Provider 的 API Key，请前往设置。"
         case .invalidKey: "API Key 无效，请在设置中更新后重试。"
-        case .permissionDenied: "当前凭证没有所需权限，请检查 OpenAI 项目权限。"
-        case .rateLimitedOrQuota: "已达到速率或额度限制，请稍后重试并检查 OpenAI 账户用量。"
+        case .permissionDenied: "当前凭证没有所需权限，请检查 Provider 账户权限。"
+        case .rateLimitedOrQuota: "已达到速率或额度限制，请稍后重试并检查 Provider 账户用量。"
         case .timeout: "请求超时，请检查网络后重试。"
         case .networkUnavailable: "网络不可用，请恢复连接后重试。"
-        case .serviceUnavailable: "OpenAI 服务暂时不可用，请稍后重试。"
+        case .serviceUnavailable: "云端 Provider 服务暂时不可用，请稍后重试。"
         case .refusal: "本次请求未能生成分析，可稍后重试。"
         case .incompleteResponse: "收到的分析不完整，未保存本次结果。"
         case .invalidResponse: "收到的结构不符合安全模板，未保存本次结果。"
@@ -222,6 +245,36 @@ struct AdvisorReportPresentation: Codable, Equatable, Sendable {
     let accountEvidenceText: String
     let newsCoverageText: String
 
+    var keyMetrics: [String] {
+        var seen: Set<String> = []
+        let detailSections = sections.filter {
+            ![.triggers, .reviewConditions].contains($0.kind)
+        }
+        let facts = conclusion.evidence
+            + detailSections.flatMap(\.items).flatMap(\.evidence)
+        return facts.filter { seen.insert($0).inserted }.prefix(8).map { $0 }
+    }
+
+    var decisionEvidence: [AdvisorReportItemPresentation] {
+        items(in: [.sourceFacts, .assetRelationships, .support, .advantages])
+    }
+
+    var risksAndLimitations: [AdvisorReportItemPresentation] {
+        items(in: [
+            .counterevidence, .risks, .dataGaps, .scenarios, .scenarioInferences,
+        ])
+    }
+
+    var nextSteps: [AdvisorReportItemPresentation] {
+        items(in: [.categoryPlans, .triggers, .reviewConditions])
+    }
+
+    private func items(
+        in kinds: Set<AdvisorReportSectionKind>
+    ) -> [AdvisorReportItemPresentation] {
+        sections.filter { kinds.contains($0.kind) }.flatMap(\.items)
+    }
+
     init(
         report: AdvisorReport,
         ledgerSnapshot: LedgerSnapshot? = nil,
@@ -237,20 +290,68 @@ struct AdvisorReportPresentation: Codable, Equatable, Sendable {
         conclusion = AdvisorReportItemPresentation(
             id: report.conclusion.id,
             text: report.conclusion.text
-        )
+        ).promotingEvidenceIntoSummary()
         let newsByID = Dictionary(uniqueKeysWithValues: report.newsEvidence.map { ($0.id, $0) })
         let sourceFacts = Self.statements(in: report, template: .newsSourceFact)
         let relationships = Self.statements(in: report, template: .newsAssetRelationship)
         let inferences = Self.statements(in: report, template: .newsScenarioInference)
         sections = [
-            .statements(.sourceFacts, "来源事实", symbol: "newspaper", values: sourceFacts, newsByID: newsByID),
-            .statements(.assetRelationships, "资产关系", symbol: "link", values: relationships, newsByID: newsByID),
-            .statements(.scenarioInferences, "情景推断（可能性）", symbol: "arrow.triangle.branch", values: inferences, newsByID: newsByID),
-            .statements(.support, "支持证据", symbol: "checkmark.seal", values: Self.financial(report.support), newsByID: newsByID),
-            .statements(.counterevidence, "反证", symbol: "arrow.triangle.branch", values: Self.financial(report.counterevidence), newsByID: newsByID),
-            .statements(.advantages, "优势", symbol: "checkmark.circle", values: Self.financial(report.advantages), newsByID: newsByID),
-            .statements(.risks, "风险", symbol: "exclamationmark.triangle", values: Self.financial(report.risks), newsByID: newsByID),
-            .statements(.dataGaps, "数据缺口", symbol: "questionmark.diamond", values: report.dataGaps, newsByID: newsByID),
+            .statements(
+                .sourceFacts,
+                "来源事实",
+                symbol: "newspaper",
+                values: sourceFacts,
+                newsByID: newsByID
+            ),
+            .statements(
+                .assetRelationships,
+                "资产关系",
+                symbol: "link",
+                values: relationships,
+                newsByID: newsByID
+            ),
+            .statements(
+                .scenarioInferences,
+                "情景推断（可能性）",
+                symbol: "arrow.triangle.branch",
+                values: inferences,
+                newsByID: newsByID
+            ),
+            .statements(
+                .support,
+                "支持证据",
+                symbol: "checkmark.seal",
+                values: Self.financial(report.support),
+                newsByID: newsByID
+            ),
+            .statements(
+                .counterevidence,
+                "反证",
+                symbol: "arrow.triangle.branch",
+                values: Self.financial(report.counterevidence),
+                newsByID: newsByID
+            ),
+            .statements(
+                .advantages,
+                "优势",
+                symbol: "checkmark.circle",
+                values: Self.financial(report.advantages),
+                newsByID: newsByID
+            ),
+            .statements(
+                .risks,
+                "风险",
+                symbol: "exclamationmark.triangle",
+                values: Self.financial(report.risks),
+                newsByID: newsByID
+            ),
+            .statements(
+                .dataGaps,
+                "数据缺口",
+                symbol: "questionmark.diamond",
+                values: report.dataGaps,
+                newsByID: newsByID
+            ),
             AdvisorReportSectionPresentation(
                 kind: .scenarios,
                 title: "情景",
@@ -284,11 +385,16 @@ struct AdvisorReportPresentation: Codable, Equatable, Sendable {
                 symbol: "arrow.clockwise.circle",
                 values: report.reviewConditions
             ),
-        ]
+        ].filter { !$0.items.isEmpty }
         confidenceText = "置信度 \(Int((report.confidence * 100).rounded()))%"
         generatedAtText = "生成于 \(Self.dateFormatter.string(from: report.audit.generatedAt))"
         ledgerRevisionText = "账本修订 \(report.sourceLedgerRevision)"
-        modelText = "模型 \(report.audit.responseModelID)"
+        let providerName = CloudAdvisorProviderID(rawValue: report.audit.providerID)?.shortName
+            ?? report.audit.providerID
+        let sourceText = report.audit.generationSource == .localValidatedFallback
+            ? " · 本地安全回退"
+            : ""
+        modelText = "\(providerName) · 模型 \(report.audit.responseModelID)\(sourceText)"
         accountEvidenceText = switch report.labelSnapshot.availability {
         case .available:
             "Account 匿名聚合证据覆盖完整；可读账户与机构名称只在本地恢复，并已保存为生成时名称快照。"
@@ -387,7 +493,9 @@ struct AdvisorInputDisclosurePresentation: Equatable, Sendable {
     let groups = AdvisorAnalysisInputDisclosure.groups
     let valueDisclosure = AdvisorAnalysisInputDisclosure.valueDisclosure
     let releaseBoundaryDisclosure = AdvisorAnalysisInputDisclosure.releaseBoundaryDisclosure
-    let privacyText = "0 个资讯 URL、作者、自由文本来源名、许可文本、抓取元数据、资产名称、证券代码、Account/Institution 名称、逐 Account 余额、Transfer 明细、金融账号、内部 UUID、备注或路径。"
+    let privacyText = "0 个资讯 URL、作者、自由文本来源名、许可文本、抓取元数据、"
+        + "资产名称、证券代码、Account/Institution 名称、逐 Account 余额、"
+        + "Transfer 明细、金融账号、内部 UUID、备注或路径。"
 }
 
 struct AdvisorReportSectionPresentation: Codable, Equatable, Sendable, Identifiable {
@@ -449,6 +557,42 @@ struct AdvisorReportItemPresentation: Codable, Equatable, Sendable, Identifiable
             .trimmingCharacters(in: CharacterSet(charactersIn: "。"))
             .split(separator: "；")
             .map(String.init)
+    }
+
+    private init(
+        id: String,
+        summary: String,
+        evidence: [String],
+        proposalTaskID: String?,
+        deterministicProposal: ActionPlanProposal?,
+        newsCitations: [AdvisorNewsCitationPresentation]
+    ) {
+        self.id = id
+        self.summary = summary
+        self.evidence = evidence
+        self.proposalTaskID = proposalTaskID
+        self.deterministicProposal = deterministicProposal
+        self.newsCitations = newsCitations
+    }
+
+    func promotingEvidenceIntoSummary() -> AdvisorReportItemPresentation {
+        let leadingFacts = evidence.prefix(3).map(Self.declarativeFact).joined(separator: "；")
+        guard !leadingFacts.isEmpty else { return self }
+        return AdvisorReportItemPresentation(
+            id: id,
+            summary: "\(leadingFacts)。\(summary)",
+            evidence: evidence,
+            proposalTaskID: proposalTaskID,
+            deterministicProposal: deterministicProposal,
+            newsCitations: newsCitations
+        )
+    }
+
+    private static func declarativeFact(_ value: String) -> String {
+        guard let separator = value.firstIndex(of: "：") else { return value }
+        let label = value[..<separator]
+        let fact = value[value.index(after: separator)...]
+        return "\(label)为 \(fact)"
     }
 
     private enum CodingKeys: String, CodingKey, CaseIterable {

@@ -324,7 +324,13 @@ struct AdvisorAccountEvidenceTests {
                 "goalIDs": [],
             ],
             "support": [], "counterevidence": [], "advantages": [], "risks": [],
-            "dataGaps": [], "scenarios": [], "plans": [], "triggers": [],
+            "dataGaps": [], "scenarios": [], "plans": [],
+            "triggers": [[
+                "templateID": "reviewTrigger",
+                "metricIDs": [conclusionMetricID],
+                "allocationIDs": [],
+                "goalIDs": [],
+            ]],
             "reviewConditions": [], "confidence": 0.2,
         ]
         let candidate = try JSONDecoder().decode(

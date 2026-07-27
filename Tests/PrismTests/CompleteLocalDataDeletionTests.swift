@@ -133,6 +133,7 @@ struct CompleteLocalDataDeletionTests {
             KeychainProviderAPIKeyStore.defaultService,
             KeychainAdvisorReportKeyProvider.defaultService,
             KeychainOpenAIAdvisorCredentialStore.service,
+            KeychainDeepSeekAdvisorCredentialStore.service,
             KeychainAdvisorReportEpochAnchor.service
         ])
         for service in PrismKeychainServices.all {
@@ -148,7 +149,7 @@ struct CompleteLocalDataDeletionTests {
         }
     }
 
-    @Test("Debug deletion always attempts the independent OpenAI credential service")
+    @Test("Debug deletion always attempts both independent advisor credential services")
     func openAICredentialDeletionIsNotDistributionGated() async {
         let client = RecordingPrismKeychainDeletionClient(status: errSecAuthFailed)
         let purger = SecurityPrismKeychainPurger(client: client)
@@ -158,10 +159,12 @@ struct CompleteLocalDataDeletionTests {
         }
 
         #expect(client.services.contains(KeychainOpenAIAdvisorCredentialStore.service))
+        #expect(client.services.contains(KeychainDeepSeekAdvisorCredentialStore.service))
         #expect(client.services.contains(KeychainAdvisorReportEpochAnchor.service))
 #if !PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
         #expect(client.services == [
             KeychainOpenAIAdvisorCredentialStore.service,
+            KeychainDeepSeekAdvisorCredentialStore.service,
             KeychainAdvisorReportEpochAnchor.service
         ])
 #endif

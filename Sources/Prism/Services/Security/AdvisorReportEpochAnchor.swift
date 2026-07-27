@@ -160,8 +160,18 @@ protocol AdvisorReportEpochKeychainClient: Sendable {
 }
 
 struct SecurityAdvisorReportEpochKeychainClient: AdvisorReportEpochKeychainClient {
+    private let usesDataProtectionKeychain: Bool
+
+    init(usesDataProtectionKeychain: Bool = true) {
+        self.usesDataProtectionKeychain = usesDataProtectionKeychain
+    }
+
     func read(service: String, account: String) -> AdvisorReportEpochKeychainRead {
-        let query = Self.readQuery(service: service, account: account)
+        let query = Self.readQuery(
+            service: service,
+            account: account,
+            usesDataProtectionKeychain: usesDataProtectionKeychain
+        )
         var result: CFTypeRef?
         switch SecItemCopyMatching(query as CFDictionary, &result) {
         case errSecSuccess:
@@ -174,14 +184,26 @@ struct SecurityAdvisorReportEpochKeychainClient: AdvisorReportEpochKeychainClien
         }
     }
 
-    static func readQuery(service: String, account: String) -> [CFString: Any] {
-        var query = matchingQuery(service: service, account: account)
+    static func readQuery(
+        service: String,
+        account: String,
+        usesDataProtectionKeychain: Bool = true
+    ) -> [CFString: Any] {
+        var query = matchingQuery(
+            service: service,
+            account: account,
+            usesDataProtectionKeychain: usesDataProtectionKeychain
+        )
         query[kSecReturnData] = true
         query[kSecMatchLimit] = kSecMatchLimitOne
         return query
     }
 
-    private static func matchingQuery(service: String, account: String) -> [CFString: Any] {
+    private static func matchingQuery(
+        service: String,
+        account: String,
+        usesDataProtectionKeychain: Bool
+    ) -> [CFString: Any] {
         let context = LAContext()
         context.interactionNotAllowed = true
         var query: [CFString: Any] = [
@@ -191,11 +213,18 @@ struct SecurityAdvisorReportEpochKeychainClient: AdvisorReportEpochKeychainClien
             kSecAttrSynchronizable: false,
             kSecUseAuthenticationContext: context
         ]
-        query[kSecUseDataProtectionKeychain] = true
+        if usesDataProtectionKeychain {
+            query[kSecUseDataProtectionKeychain] = true
+        }
         return query
     }
 
-    static func addAttributes(data: Data, service: String, account: String) -> [CFString: Any] {
+    static func addAttributes(
+        data: Data,
+        service: String,
+        account: String,
+        usesDataProtectionKeychain: Bool = true
+    ) -> [CFString: Any] {
         var attributes: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
@@ -204,19 +233,30 @@ struct SecurityAdvisorReportEpochKeychainClient: AdvisorReportEpochKeychainClien
             kSecAttrSynchronizable: false,
             kSecValueData: data
         ]
-        attributes[kSecUseDataProtectionKeychain] = true
+        if usesDataProtectionKeychain {
+            attributes[kSecUseDataProtectionKeychain] = true
+        }
         return attributes
     }
 
     func upsert(data: Data, service: String, account: String) -> OSStatus {
-        let query = Self.matchingQuery(service: service, account: account)
+        let query = Self.matchingQuery(
+            service: service,
+            account: account,
+            usesDataProtectionKeychain: usesDataProtectionKeychain
+        )
         let updateStatus = SecItemUpdate(
             query as CFDictionary,
             [kSecValueData: data] as CFDictionary
         )
         guard updateStatus == errSecItemNotFound else { return updateStatus }
         let addStatus = SecItemAdd(
-            Self.addAttributes(data: data, service: service, account: account) as CFDictionary,
+            Self.addAttributes(
+                data: data,
+                service: service,
+                account: account,
+                usesDataProtectionKeychain: usesDataProtectionKeychain
+            ) as CFDictionary,
             nil
         )
         guard addStatus == errSecDuplicateItem else { return addStatus }
@@ -232,19 +272,25 @@ struct KeychainAdvisorReportEpochAnchor: AdvisorReportEpochAnchor {
     private let service: String
     private let account: String
 
-    init() {
+    init(service: String = Self.service) {
         client = SecurityAdvisorReportEpochKeychainClient()
-        service = Self.service
+        self.service = service
         account = Self.account
     }
-    init(client: any AdvisorReportEpochKeychainClient) {
+    init(
+        client: any AdvisorReportEpochKeychainClient,
+        service: String = Self.service
+    ) {
         self.client = client
-        service = Self.service
+        self.service = service
         account = Self.account
     }
-    init(historyClient client: any AdvisorReportEpochKeychainClient = SecurityAdvisorReportEpochKeychainClient()) {
+    init(
+        historyClient client: any AdvisorReportEpochKeychainClient = SecurityAdvisorReportEpochKeychainClient(),
+        service: String = Self.service
+    ) {
         self.client = client
-        service = Self.service
+        self.service = service
         account = "history-primary"
     }
 

@@ -118,6 +118,7 @@ public struct AdvisorReportHistorySummary: Codable, Equatable, Sendable, Identif
     public let id: String
     let generatedAt: Date
     let origin: AdvisorReportOrigin
+    let providerID: String
     let modelID: String
     let newsItemCount: Int
     let sourceLedgerRevision: Int
@@ -129,6 +130,7 @@ public struct AdvisorReportHistorySummary: Codable, Equatable, Sendable, Identif
         id: String,
         generatedAt: Date,
         origin: AdvisorReportOrigin,
+        providerID: String = OpenAIAdvisorConfiguration.providerID,
         modelID: String,
         newsItemCount: Int,
         sourceLedgerRevision: Int,
@@ -138,6 +140,7 @@ public struct AdvisorReportHistorySummary: Codable, Equatable, Sendable, Identif
     ) throws {
         guard Self.isHistoryID(id),
               BusinessDateValidator.isSupportedUTCInstant(generatedAt),
+              CloudAdvisorProviderID(rawValue: providerID) != nil,
               (1...256).contains(modelID.utf8.count),
               modelID == modelID.trimmingCharacters(in: .whitespacesAndNewlines),
               (0...20).contains(newsItemCount), sourceLedgerRevision >= 0,
@@ -149,6 +152,7 @@ public struct AdvisorReportHistorySummary: Codable, Equatable, Sendable, Identif
         self.id = id
         self.generatedAt = generatedAt
         self.origin = origin
+        self.providerID = providerID
         self.modelID = modelID
         self.newsItemCount = newsItemCount
         self.sourceLedgerRevision = sourceLedgerRevision
@@ -169,7 +173,7 @@ public struct AdvisorReportHistorySummary: Codable, Equatable, Sendable, Identif
     }
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case id, generatedAt, origin, modelID, newsItemCount, sourceLedgerRevision
+        case id, generatedAt, origin, providerID, modelID, newsItemCount, sourceLedgerRevision
         case exactInputDigest, semanticInputDigest, semanticInputChanged
     }
 
@@ -184,6 +188,7 @@ public struct AdvisorReportHistorySummary: Codable, Equatable, Sendable, Identif
             id: values.decode(String.self, forKey: .id),
             generatedAt: values.decode(Date.self, forKey: .generatedAt),
             origin: values.decode(AdvisorReportOrigin.self, forKey: .origin),
+            providerID: values.decode(String.self, forKey: .providerID),
             modelID: values.decode(String.self, forKey: .modelID),
             newsItemCount: values.decode(Int.self, forKey: .newsItemCount),
             sourceLedgerRevision: values.decode(Int.self, forKey: .sourceLedgerRevision),
@@ -204,6 +209,7 @@ public struct AdvisorReportHistorySummary: Codable, Equatable, Sendable, Identif
         try values.encode(id, forKey: .id)
         try values.encode(generatedAt, forKey: .generatedAt)
         try values.encode(origin, forKey: .origin)
+        try values.encode(providerID, forKey: .providerID)
         try values.encode(modelID, forKey: .modelID)
         try values.encode(newsItemCount, forKey: .newsItemCount)
         try values.encode(sourceLedgerRevision, forKey: .sourceLedgerRevision)
@@ -216,7 +222,7 @@ public struct AdvisorReportHistorySummary: Codable, Equatable, Sendable, Identif
 }
 
 public struct AdvisorReportHistoryRecord: Codable, Equatable, Sendable, Identifiable {
-    static let currentSchemaVersion = 1
+    static let currentSchemaVersion = 2
 
     let schemaVersion: Int
     public let id: String
@@ -247,6 +253,7 @@ public struct AdvisorReportHistoryRecord: Codable, Equatable, Sendable, Identifi
             id: historyID,
             generatedAt: report.audit.generatedAt,
             origin: origin,
+            providerID: report.audit.providerID,
             modelID: report.audit.responseModelID,
             newsItemCount: report.newsEvidence.count,
             sourceLedgerRevision: report.sourceLedgerRevision,
@@ -284,6 +291,7 @@ public struct AdvisorReportHistoryRecord: Codable, Equatable, Sendable, Identifi
             id: historyID,
             generatedAt: storedReport.metadata.generatedAt,
             origin: .manual,
+            providerID: storedReport.audit.providerID,
             modelID: storedReport.audit.responseModelID,
             newsItemCount: newsCount,
             sourceLedgerRevision: storedReport.metadata.sourceLedgerRevision,
@@ -382,6 +390,7 @@ public struct AdvisorReportHistoryRecord: Codable, Equatable, Sendable, Identifi
               summary.semanticInputChanged == semanticChanged,
               summary.generatedAt == stored.metadata.generatedAt,
               summary.sourceLedgerRevision == stored.metadata.sourceLedgerRevision,
+              summary.providerID == stored.audit.providerID,
               summary.modelID == stored.audit.responseModelID,
               stored.metadata.inputDigest == exact else {
             throw AdvisorReportHistoryError.corruptRecord
@@ -401,7 +410,12 @@ public struct AdvisorReportHistoryRecord: Codable, Equatable, Sendable, Identifi
 
 extension AdvisorReportHistoryRecord {
     var localRenderedSearchFields: [String] {
-        var fields = [summary.modelID, Self.beijingListDate(summary.generatedAt)]
+        var fields = [
+            summary.providerID,
+            CloudAdvisorProviderID(rawValue: summary.providerID)?.shortName ?? summary.providerID,
+            summary.modelID,
+            Self.beijingListDate(summary.generatedAt),
+        ]
         switch summary.origin {
         case .manual:
             fields.append(contentsOf: ["manual", "Manual", "手动生成"])

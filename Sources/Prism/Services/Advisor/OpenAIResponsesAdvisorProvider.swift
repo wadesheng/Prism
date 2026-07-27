@@ -1,12 +1,14 @@
 import Foundation
 
 struct OpenAIResponsesAdvisorProvider: AdvisorCandidateProviding, Sendable {
-    private let credentials: any OpenAIAdvisorCredentialManaging
+    let providerID = OpenAIAdvisorConfiguration.providerID
+
+    private let credentials: any AdvisorCredentialManaging
     private let httpClient: any HTTPClient
     private let requestFactory: OpenAIAdvisorRequestFactory
 
     init(
-        credentials: any OpenAIAdvisorCredentialManaging,
+        credentials: any AdvisorCredentialManaging,
         httpClient: any HTTPClient = URLSessionHTTPClient(redirectPolicy: .rejectAll),
         requestFactory: OpenAIAdvisorRequestFactory = OpenAIAdvisorRequestFactory()
     ) {
@@ -21,7 +23,7 @@ struct OpenAIResponsesAdvisorProvider: AdvisorCandidateProviding, Sendable {
         }
         try Self.requireActiveTask()
         let key: String
-        do { key = try await OpenAIAdvisorCredentialBackgroundAccess.apiKey(in: credentials) }
+        do { key = try await AdvisorCredentialBackgroundAccess.apiKey(in: credentials) }
         catch { throw mapCredential(error) }
         try Self.requireActiveTask()
         let request = try requestFactory.make(input: input, apiKey: key)
@@ -43,6 +45,7 @@ struct OpenAIResponsesAdvisorProvider: AdvisorCandidateProviding, Sendable {
             _ = try AdvisorCandidateValidator().validate(candidate: candidate, against: input)
             return AdvisorCandidateResult(
                 candidate: candidate,
+                providerID: providerID,
                 requestModelID: OpenAIAdvisorConfiguration.requestModelID,
                 responseModelID: extracted.model,
                 promptVersion: OpenAIAdvisorRequestFactory.promptVersion
@@ -54,7 +57,7 @@ struct OpenAIResponsesAdvisorProvider: AdvisorCandidateProviding, Sendable {
     func testConnection() async throws {
         try Self.requireActiveTask()
         let key: String
-        do { key = try await OpenAIAdvisorCredentialBackgroundAccess.apiKey(in: credentials) }
+        do { key = try await AdvisorCredentialBackgroundAccess.apiKey(in: credentials) }
         catch { throw mapCredential(error) }
         try Self.requireActiveTask()
         var request = URLRequest(url: OpenAIAdvisorConfiguration.modelEndpoint)

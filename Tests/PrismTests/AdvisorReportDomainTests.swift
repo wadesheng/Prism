@@ -57,7 +57,7 @@ struct AdvisorReportDomainTests {
         let report = try AdvisorReport.finalize(guarded: guarded, audit: audit)
         #expect(!(AdvisorReport.self is any Decodable.Type))
         #expect(report.id == "advisor:\(input.canonicalDigest)")
-        #expect(report.rendererVersion == 3)
+        #expect(report.rendererVersion == 4)
         #expect(report.conclusion.officialNewsItemIDs.isEmpty)
         #expect(report.support.allSatisfy { $0.officialNewsItemIDs.isEmpty })
         #expect(try AdvisorReport.decode(from: JSONEncoder().encode(report), against: input, audit: audit) == report)
@@ -108,38 +108,59 @@ struct AdvisorReportDomainTests {
         #expect(throws: AdvisorReportError.self) { try AdvisorCandidateValidator().validate(candidate: candidate, against: input) }
     }
 
+    @Test("validator rejects a conclusion-only report with no actionable evidence")
+    func conclusionOnlyReportIsUnusable() throws {
+        let input = try AdvisorTestSupport.input()
+        var root = try candidateObject()
+        root["support"] = []
+        root["confidence"] = 0.0
+        let candidate = try decodeCandidate(root)
+
+        #expect(throws: AdvisorReportError.self) {
+            try AdvisorCandidateValidator().validate(candidate: candidate, against: input)
+        }
+    }
+
     @Test("audit accepts only exact OpenAI provider and separate bounded model identities")
     func auditPolicy() throws {
         let input = try AdvisorTestSupport.input()
         let generatedAt = Date(timeIntervalSince1970: 1_700_000_100)
         let audit = try AdvisorAuditMetadata(
             providerID: "openai.responses",
-            requestModelID: "gpt-5.6-terra",
-            responseModelID: "gpt-5.6-terra-2026-06-01",
+            requestModelID: "gpt-5.6-sol",
+            responseModelID: "gpt-5.6-sol-2026-06-01",
             promptVersion: 1,
             generatedAt: generatedAt,
             validationStatus: .validated,
             inputDigest: input.canonicalDigest
         )
         #expect(audit.providerID == "openai.responses")
-        #expect(audit.requestModelID == "gpt-5.6-terra")
-        #expect(audit.responseModelID == "gpt-5.6-terra-2026-06-01")
+        #expect(audit.requestModelID == "gpt-5.6-sol")
+        #expect(audit.responseModelID == "gpt-5.6-sol-2026-06-01")
+        var legacyAudit = try jsonObject(audit)
+        legacyAudit.removeValue(forKey: "generationSource")
+        let legacyData = try JSONSerialization.data(withJSONObject: legacyAudit)
+        let decodedLegacy = try JSONDecoder().decode(
+            AdvisorAuditMetadata.self,
+            from: legacyData
+        )
+        #expect(decodedLegacy.generationSource == .providerResponse)
 
         for provider in ["cloud", "ollama.local", "openai.responses ", "OPENAI.RESPONSES"] {
             #expect(throws: AdvisorReportError.self) {
-                try AdvisorAuditMetadata(providerID: provider, requestModelID: "gpt-5.6-terra",
-                    responseModelID: "gpt-5.6-terra", promptVersion: 1, generatedAt: generatedAt,
+                try AdvisorAuditMetadata(providerID: provider, requestModelID: "gpt-5.6-sol",
+                    responseModelID: "gpt-5.6-sol", promptVersion: 1, generatedAt: generatedAt,
                     validationStatus: .validated,
                     inputDigest: input.canonicalDigest)
             }
         }
         for (requestModelID, responseModelID) in [
-            ("", "gpt-5.6-terra"), ("   ", "gpt-5.6-terra"),
-            (" gpt-5.6-terra", "gpt-5.6-terra"),
-            ("gpt-5.6-terra", "gpt-5.6-terra "),
-            ("gpt-5.6-terra", ""), ("gpt-5.6-terra", "   "),
-            (String(repeating: "m", count: 257), "gpt-5.6-terra"),
-            ("gpt-5.6-terra", String(repeating: "m", count: 257))
+            ("", "gpt-5.6-sol"), ("   ", "gpt-5.6-sol"),
+            (" gpt-5.6-sol", "gpt-5.6-sol"),
+            ("gpt-5.6-sol", "gpt-5.6-sol "),
+            ("gpt-5.6-sol", ""), ("gpt-5.6-sol", "   "),
+            (String(repeating: "m", count: 257), "gpt-5.6-sol"),
+            ("gpt-5.6-sol", String(repeating: "m", count: 257))
         ] {
             #expect(throws: AdvisorReportError.self) {
                 try AdvisorAuditMetadata(providerID: "openai.responses", requestModelID: requestModelID,
@@ -209,8 +230,8 @@ struct AdvisorReportDomainTests {
         try JSONDecoder().decode(AdvisorReportCandidate.self, from: JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]))
     }
     private func makeAudit(_ input: AdvisorAnalysisInput) throws -> AdvisorAuditMetadata {
-        try AdvisorAuditMetadata(providerID: "openai.responses", requestModelID: "gpt-5.6-terra",
-            responseModelID: "gpt-5.6-terra-2026-06-01", promptVersion: 1,
+        try AdvisorAuditMetadata(providerID: "openai.responses", requestModelID: "gpt-5.6-sol",
+            responseModelID: "gpt-5.6-sol-2026-06-01", promptVersion: 1,
             generatedAt: Date(timeIntervalSince1970: 1_700_000_100), validationStatus: .validated,
             inputDigest: input.canonicalDigest)
     }

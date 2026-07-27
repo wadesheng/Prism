@@ -5,30 +5,49 @@ MODE="${1:-run}"
 APP_NAME="Prism"
 BUNDLE_ID="com.wadesheng.Prism"
 MIN_SYSTEM_VERSION="15.0"
+E2E_KEYCHAIN_NAMESPACE="${PRISM_E2E_KEYCHAIN_NAMESPACE:-prism-local-development}"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
+RELEASE_APP_BUNDLE="$DIST_DIR/release/$APP_NAME.app"
 APP_CONTENTS="$APP_BUNDLE/Contents"
 APP_MACOS="$APP_CONTENTS/MacOS"
+APP_RESOURCES="$APP_CONTENTS/Resources"
 APP_BINARY="$APP_MACOS/$APP_NAME"
 INFO_PLIST="$APP_CONTENTS/Info.plist"
+ICON="$ROOT_DIR/Distribution/Prism.icns"
 
-pkill -x "$APP_NAME" >/dev/null 2>&1 || true
+stop_existing_app() {
+  pkill -x "$APP_NAME" >/dev/null 2>&1 || true
+  for _ in {1..50}; do
+    pgrep -x "$APP_NAME" >/dev/null 2>&1 || return 0
+    sleep 0.1
+  done
+  echo "unable to stop the existing $APP_NAME process" >&2
+  exit 1
+}
+
+stop_existing_app
 
 if [[ "$MODE" == "--release" || "$MODE" == "release" ]]; then
+  rm -rf "$APP_BUNDLE"
   "$ROOT_DIR/script/package_release.sh" --local
-  /usr/bin/open -n "$ROOT_DIR/dist/release/$APP_NAME.app"
+  /usr/bin/open -n \
+    --env "PRISM_E2E_KEYCHAIN_NAMESPACE=$E2E_KEYCHAIN_NAMESPACE" \
+    "$RELEASE_APP_BUNDLE"
   exit 0
 fi
+
+rm -rf "$RELEASE_APP_BUNDLE"
 
 swift build
 BUILD_BINARY="$(swift build --show-bin-path)/$APP_NAME"
 
 rm -rf "$APP_BUNDLE"
-mkdir -p "$APP_MACOS"
-cp "$BUILD_BINARY" "$APP_BINARY"
-chmod +x "$APP_BINARY"
+mkdir -p "$APP_MACOS" "$APP_RESOURCES"
+install -m 0755 "$BUILD_BINARY" "$APP_BINARY"
+install -m 0644 "$ICON" "$APP_RESOURCES/Prism.icns"
 
 cat >"$INFO_PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -43,6 +62,8 @@ cat >"$INFO_PLIST" <<PLIST
   <string>$APP_NAME</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
+  <key>CFBundleIconFile</key>
+  <string>Prism.icns</string>
   <key>LSMinimumSystemVersion</key>
   <string>$MIN_SYSTEM_VERSION</string>
   <key>NSPrincipalClass</key>
@@ -70,7 +91,16 @@ cat >"$INFO_PLIST" <<PLIST
 PLIST
 
 open_app() {
-  /usr/bin/open -n "$APP_BUNDLE"
+  if [[ "$MODE" == "--seed-analysis" || "$MODE" == "seed-analysis" ]]; then
+    /usr/bin/open -n \
+      --env "PRISM_E2E_KEYCHAIN_NAMESPACE=$E2E_KEYCHAIN_NAMESPACE" \
+      --env "PRISM_LOAD_COMPLETE_ANALYSIS_FIXTURE=1" \
+      "$APP_BUNDLE"
+  else
+    /usr/bin/open -n \
+      --env "PRISM_E2E_KEYCHAIN_NAMESPACE=$E2E_KEYCHAIN_NAMESPACE" \
+      "$APP_BUNDLE"
+  fi
 }
 
 case "$MODE" in
@@ -91,10 +121,17 @@ case "$MODE" in
   --verify|verify)
     open_app
     sleep 1
-    pgrep -x "$APP_NAME" >/dev/null
+    [[ "$(pgrep -x "$APP_NAME" | wc -l | tr -d ' ')" == "1" ]]
+    [[ ! -d "$RELEASE_APP_BUNDLE" ]]
+    [[ -f "$APP_RESOURCES/Prism.icns" ]]
+    ;;
+  --seed-analysis|seed-analysis)
+    open_app
+    sleep 1
+    [[ "$(pgrep -x "$APP_NAME" | wc -l | tr -d ' ')" == "1" ]]
     ;;
   *)
-    echo "usage: $0 [run|--debug|--logs|--telemetry|--verify|--release]" >&2
+    echo "usage: $0 [run|--debug|--logs|--telemetry|--verify|--seed-analysis|--release]" >&2
     exit 2
     ;;
 esac

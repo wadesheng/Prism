@@ -790,7 +790,14 @@ struct AdvisorAnalysisControllerTests {
         let object: [String: Any] = [
             "schemaVersion": 1,
             "conclusion": ["templateID": "overallBalance", "metricIDs": ["balance.netWorth"], "allocationIDs": [], "goalIDs": []],
-            "support": [], "counterevidence": [], "advantages": [], "risks": [],
+            "support": [], "counterevidence": [],
+            "advantages": [[
+                "templateID": "portfolioAdvantage",
+                "metricIDs": ["balance.netWorth"],
+                "allocationIDs": [],
+                "goalIDs": [],
+            ]],
+            "risks": [],
             "dataGaps": [], "scenarios": [], "plans": [], "triggers": [],
             "reviewConditions": [], "confidence": 0.5
         ]
@@ -1023,7 +1030,7 @@ private actor FailingPostDeletionRestoreControllerService: AdvisorAnalysisServic
     func deleteHistory(ids: [String]) async throws {}
 }
 
-private final class ControllerCredentialStore: OpenAIAdvisorCredentialManaging, @unchecked Sendable {
+private final class ControllerCredentialStore: AdvisorCredentialManaging, @unchecked Sendable {
     private let lock = NSLock()
     private var value: String?
     private var savedStorage: [String] = []
@@ -1095,7 +1102,7 @@ private actor CountingControllerAdvisorService: AdvisorAnalysisServicing {
     func clearLatest() async throws {}
 }
 
-private final class SequencedControllerCredentialStore: OpenAIAdvisorCredentialManaging,
+private final class SequencedControllerCredentialStore: AdvisorCredentialManaging,
     @unchecked Sendable {
     private let condition = NSCondition()
     private var value: String?
