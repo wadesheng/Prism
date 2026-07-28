@@ -12,7 +12,27 @@ git diff --check
 
 `swift test` 覆盖金额与汇率、加密 SQLite 账本、CAS 并发写入、旧账本迁移、PBKDF2 + ChaChaPoly 加密备份/恢复、财务健康、持仓盈亏、收益率、风险、目标投影、再平衡、压力测试、版本化报告、行动计划/复盘和展示模型。
 
-## GitHub Actions 远端验收（已验证）
+## 当前 GitHub 治理与验证边界
+
+自 2026-07-28 起，仓库公开可见但不是开源项目，只由 `@wadesheng` 开发。
+公开 Issues 只接收错误、兼容性和一般支持问题；外部 Pull Request、功能请求和
+代码贡献不在受理范围。
+
+`master` ruleset 强制 Pull Request、`arm64-release`、squash-only 和线性历史，
+并禁止 force-push 与删除。因为仓库只有一位开发者，不要求无法满足的自我审批。
+`master-pr-association` 继续作为合入后的纵深审计。
+
+`.github/workflows/release.yml` 是只读的 Release 验证工作流。它要求精确 SHA 已有
+成功的 `master` CI，再运行发布专项测试、打包并解压校验本机 ad-hoc arm64 ZIP。
+它不上传 artifact，不创建或移动 tag，也不创建、更新或上传 GitHub Release。
+
+当前手工验证命令：
+
+```bash
+gh workflow run release.yml --ref master -f version=0.2.0
+```
+
+## 历史 GitHub Actions 远端验收（2026-07-13）
 
 2026-07-13 已完成从 PR 合入、`master` 全量 CI、内部 Release 到重复版本 fail-closed 的真实远端验收。以下链接和标识均来自 GitHub 远端状态，不以本地结果替代 Actions 证据。
 
@@ -31,7 +51,7 @@ CI 在以 `master` 为目标的 Pull Request、`master` push 和手工触发时�
 - `arm64-release`：在 macOS runner 上执行 `swift test -c release`，构建并确认可执行文件只有 arm64 架构；
 - `master-pr-association`：仅在 `master` push 后检查该提交是否关联已合并 PR。
 
-Private + GitHub Free 不支持为私有仓库启用 protected branches 或 rulesets，因而无法在服务端阻止有写权限者直接 push `master`。`master-pr-association` 是提交落到 `master` 后的事后失败告警，不撤销提交，也不等同于分支保护。远端 CI 使用 GitHub Actions macOS 分钟；手工重跑与内部 Release 都会继续消耗额度。
+当时仓库还是 Private + GitHub Free，不能为私有仓库启用 protected branches 或 rulesets；因此当时的 `master-pr-association` 只是事后失败告警。该限制不再描述当前公开仓库：现行 `master` ruleset 提供服务器端门禁，关联审计保留为纵深检查。
 
 PR 与主分支 CI 的可复现检查命令：
 
@@ -42,13 +62,13 @@ gh run list --workflow ci.yml --branch master
 
 如果当前分支已经关联目标 Pull Request，也可以省略 `<PR-number-or-URL>`，直接运行 `gh pr checks --watch --fail-fast`。
 
-内部 Release 只能对 `master` 手工运行。工作流输入为 `version`、`release_notes` 和 `prerelease`。触发前先通过 PR 更新并合入 `Distribution/Info.plist`，确认输入 `version` 与 `CFBundleShortVersionString` 一致且不带 `v`。标准 `prerelease` 命令如下：
+以下命令和三个输入只记录 2026-07-13 当时的发布工作流，现行工作流已由上面的只读验证命令取代：
 
 ```bash
 gh workflow run release.yml --ref master -f version=0.1.0 -f prerelease=true
 ```
 
-`v0.1.0` 现已存在，原样重跑此示例会按设计失败；新版本必须先经 PR 更新版本文件，再替换命令中的 `version`。示例刻意省略可选 `release_notes`。如需填写，先在本地审阅内容，只提交非敏感的内部说明；不要包含密钥、凭据、真实财务数据或未经信任的 shell 展开文本。
+该历史命令不得再用于现行工作流；保留它只是为了复核当时的 Actions 证据。
 
 ### 历史失败与方案 A 收口
 
@@ -62,11 +82,13 @@ gh workflow run release.yml --ref master -f version=0.1.0 -f prerelease=true
 ### `v0.1.0` 产物证据
 
 - Release：[Prism v0.1.0](https://github.com/wadesheng/Prism/releases/tag/v0.1.0)，release ID `353105059`，prerelease 为 `true`、draft 为 `false`；tag `v0.1.0` 精确指向 `256eb687a778b5cb3b9bb431c43bd6c172cf2f3d`。
-- GitHub Release asset：ID `475404227`，`Prism-0.1.0-1.zip`，`7,105,557` bytes，SHA-256 `cb9256a7cdfcc1a7515a7bb100abc66bfb264d50a0681350ed9d8f94894f67bc`。
+- 历史 GitHub Release asset（已于 2026-07-28 撤回）：ID `475404227`，`Prism-0.1.0-1.zip`，`7,105,557` bytes，SHA-256 `cb9256a7cdfcc1a7515a7bb100abc66bfb264d50a0681350ed9d8f94894f67bc`。
 - GitHub Actions artifact：`Prism-0.1.0-1-arm64-internal`，ID `8277332018`，`7,061,608` bytes，digest `sha256:0cf6be8c93165d71de10d8074aad6c803c9eebdaa63130dc878a398733a7c4a2`。Actions artifact 是保留 30 天的工作流产物，与上面的长期 Release asset 是两个独立对象，大小与摘要不应混用。
 - 对 Release asset 的独立下载验证使用标准 `unzip` 成功；归档中只有一个 `Prism.app`，没有路径穿越、AppleDouble 或符号链接条目。`verify_release_bundle.sh --local`、严格 codesign 检查均通过，Mach-O 架构精确为 `arm64`；签名是 ad-hoc 且启用 Hardened Runtime。
 
 [重复版本 run 29246032779](https://github.com/wadesheng/Prism/actions/runs/29246032779) 在 metadata 阶段因 tag 已存在而失败，CI 门禁及后续测试、打包、上传、发布步骤全部跳过。复核后原 tag、Release、draft/prerelease 状态、asset ID、大小和 SHA-256 均未变化，证明重复 version fail-closed，没有覆盖既有产物。
+
+> 2026-07-28 治理更新：上述 asset 作为历史发布证据保留在本文档中，但文件已从 v0.1.0 Release 删除；`Prism-0.2.0-2.zip` 亦于同日从 v0.2.0 Release 删除。两个 tag 与 Release 页面继续保留，页面仅剩 GitHub 自动生成的源码归档，并已注明仅作历史构建记录且未授予公开分发许可。
 
 Release 的 metadata 阶段先检查版本、tag 与既有 Release。重复 version 必须 fail-closed，不得覆盖既有 tag、Release 或附件。成功路径生成 `v<version>` tag 和 arm64 ad-hoc 内部 ZIP；它是非 Developer ID、未 notarized 的内部测试产物，不是商业发行证据。若工作流报告可能部分失败，必须人工核对远端 tag、Release 的 draft/prerelease 状态及附件；调查完成前不得移动 tag，也不要假设自动清理已经发生。
 

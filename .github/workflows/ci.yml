@@ -133,6 +133,6 @@ jobs:
           set -euo pipefail
           PR_COUNT="$(gh api "/repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '[.[] | select(.base.ref == "master" and .merged_at != null)] | length')"
           if (( PR_COUNT < 1 )); then
-            echo "::error::No merged pull request is associated with this master update. Private GitHub Free cannot enforce PR-only updates, so this post-push audit fails instead."
+            echo "::error::No merged pull request is associated with this master update. The master ruleset should block direct pushes; this defense-in-depth audit detected a policy bypass."
             exit 1
           fi

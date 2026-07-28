@@ -1,0 +1,59 @@
+name: Bug report
+description: Report a reproducible Prism defect without sensitive data.
+title: "[Bug]: "
+labels:
+  - needs-triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Prism is maintained solely by its owner and does not accept external code contributions.
+        Use this form for reproducible bugs only. Never include financial data, credentials, database contents, personal information, or unredacted local paths.
+  - type: input
+    id: version
+    attributes:
+      label: Prism version
+      description: Use the version shown in the app or the source commit SHA.
+      placeholder: 0.2.0 or 04c2bbe
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS and hardware
+      placeholder: macOS 26.x, Apple Silicon M4
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction steps
+      description: Provide the smallest redacted sequence that reproduces the problem.
+      placeholder: |
+        1. Open …
+        2. Select …
+        3. Observe …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include only redacted errors or stable error categories.
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety confirmation
+      options:
+        - label: I removed financial data, credentials, database contents, personal information, and sensitive paths.
+          required: true
+        - label: This is not a security vulnerability or a feature request.
+          required: true
