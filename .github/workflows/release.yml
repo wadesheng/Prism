@@ -1,4 +1,4 @@
-name: Release
+name: Release Verification
 
 on:
   workflow_dispatch:
@@ -7,15 +7,6 @@ on:
         description: Version from Distribution/Info.plist
         required: true
         type: string
-      release_notes:
-        description: Optional internal release notes
-        required: false
-        type: string
-      prerelease:
-        description: Publish as a prerelease
-        required: true
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -25,24 +16,24 @@ defaults:
     shell: bash
 
 concurrency:
-  group: release-${{ inputs.version }}
+  group: release-verification-${{ inputs.version }}
   cancel-in-progress: false
 
 jobs:
-  internal-release:
-    name: internal-release
+  release-verification:
+    name: release-verification
     runs-on: macos-26
     timeout-minutes: 45
     permissions:
       actions: read
-      contents: write
+      contents: read
     steps:
       - name: Check out master
         # v7.0.0
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
           ref: master
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
 
       - name: Select Swift 6.2+ toolchain
@@ -115,11 +106,10 @@ jobs:
           fi
           xcodebuild -version
 
-      - name: Validate release metadata and availability
+      - name: Validate release metadata
         id: metadata
         env:
           INPUT_VERSION: ${{ inputs.version }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
 
@@ -158,37 +148,6 @@ jobs:
             exit 1
           fi
 
-          TAG="v$VERSION"
-          TAG_RESPONSE="$(mktemp "$RUNNER_TEMP/prism-tag-api.XXXXXX")"
-          set +e
-          gh api --include "/repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >"$TAG_RESPONSE" 2>&1
-          TAG_STATUS=$?
-          set -e
-          if (( TAG_STATUS == 0 )); then
-            echo "::error::tag refs/tags/$TAG already exists"
-            exit 1
-          fi
-          if ! grep -Eq '^HTTP/[0-9.]+ 404 ' "$TAG_RESPONSE"; then
-            cat "$TAG_RESPONSE" >&2
-            echo "::error::tag availability check failed; only HTTP 404 means absent"
-            exit 1
-          fi
-
-          RELEASE_RESPONSE="$(mktemp "$RUNNER_TEMP/prism-release-api.XXXXXX")"
-          set +e
-          gh api --include "/repos/$GITHUB_REPOSITORY/releases/tags/$TAG" >"$RELEASE_RESPONSE" 2>&1
-          RELEASE_STATUS=$?
-          set -e
-          if (( RELEASE_STATUS == 0 )); then
-            echo "::error::release $TAG already exists"
-            exit 1
-          fi
-          if ! grep -Eq '^HTTP/[0-9.]+ 404 ' "$RELEASE_RESPONSE"; then
-            cat "$RELEASE_RESPONSE" >&2
-            echo "::error::release availability check failed; only HTTP 404 means absent"
-            exit 1
-          fi
-
           MASTER_SHA="$(git rev-parse HEAD)"
           if [[ ! "$MASTER_SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::unable to resolve the checked-out master SHA"
@@ -198,7 +157,6 @@ jobs:
           {
             printf 'version=%s\n' "$VERSION"
             printf 'build=%s\n' "$BUILD_NUMBER"
-            printf 'tag=%s\n' "$TAG"
             printf 'master_sha=%s\n' "$MASTER_SHA"
             printf 'archive=%s\n' "$ARCHIVE"
           } >> "$GITHUB_OUTPUT"
@@ -276,118 +234,10 @@ jobs:
           ./script/verify_release_bundle.sh --local "$APP"
           ARCHITECTURES="$(lipo -archs "$APP/Contents/MacOS/Prism")"
           test "$ARCHITECTURES" = "arm64"
-
-      - name: Upload internal archive
-        # v7.0.1
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: Prism-${{ steps.metadata.outputs.version }}-${{ steps.metadata.outputs.build }}-arm64-internal
-          path: ${{ steps.metadata.outputs.archive }}
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Create and verify GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_NOTES: ${{ inputs.release_notes }}
-          INPUT_PRERELEASE: ${{ inputs.prerelease }}
-          ARCHIVE: ${{ steps.metadata.outputs.archive }}
-          TAG: ${{ steps.metadata.outputs.tag }}
-          MASTER_SHA: ${{ steps.metadata.outputs.master_sha }}
-        run: |
-          set -euo pipefail
-
-          WARNING='内部测试包：ad-hoc 签名，仅支持 Apple Silicon arm64；未经过 Developer ID 签名和 Apple notarization，不可作为公开商业发行包。'
-          RELEASE_ARGS=(
-            gh release create "$TAG" "$ARCHIVE"
-            --repo "$GITHUB_REPOSITORY"
-            --target "$MASTER_SHA"
-            --title "Prism $TAG"
-          )
-          if [[ -n "$RELEASE_NOTES" ]]; then
-            NOTES_FILE="$(mktemp "$RUNNER_TEMP/prism-release-notes.XXXXXX")"
-            printf '%s\n\n%s\n' "$WARNING" "$RELEASE_NOTES" > "$NOTES_FILE"
-            RELEASE_ARGS+=(--notes-file "$NOTES_FILE")
-          else
-            RELEASE_ARGS+=(--generate-notes --notes "$WARNING")
-          fi
-          if [[ "$INPUT_PRERELEASE" == "true" ]]; then
-            EXPECTED_PRERELEASE=true
-            RELEASE_ARGS+=(--prerelease)
-          else
-            EXPECTED_PRERELEASE=false
-          fi
-          set +e
-          "${RELEASE_ARGS[@]}"
-          CREATE_STATUS=$?
-          set -e
-
-          if (( CREATE_STATUS != 0 )); then
-            TAG_STATE="unknown (read-only check failed)"
-            set +e
-            TAG_AUDIT_SHA="$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha' 2>/dev/null)"
-            TAG_AUDIT_STATUS=$?
-            set -e
-            if (( TAG_AUDIT_STATUS == 0 )); then
-              if [[ "$TAG_AUDIT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-                TAG_STATE="present at $TAG_AUDIT_SHA"
-              else
-                TAG_STATE="present (invalid ref response)"
-              fi
-            fi
-
-            RELEASE_STATE="absent or unavailable"
-            DRAFT_STATE="unknown"
-            ASSET_STATE="unknown"
-            set +e
-            FAILURE_RELEASE_JSON="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,assets 2>/dev/null)"
-            RELEASE_AUDIT_STATUS=$?
-            set -e
-            if (( RELEASE_AUDIT_STATUS == 0 )); then
-              RELEASE_STATE="present"
-              DRAFT_STATE="$(jq -r '.isDraft' <<< "$FAILURE_RELEASE_JSON")"
-              ASSET_NAME="$(basename "$ARCHIVE")"
-              if jq -e --arg asset "$ASSET_NAME" 'any(.assets[]; .name == $asset)' <<< "$FAILURE_RELEASE_JSON" >/dev/null; then
-                ASSET_STATE="present"
-              else
-                ASSET_STATE="absent"
-              fi
-            fi
-
-            {
-              echo "## GitHub Release 创建失败：可能部分完成"
-              printf -- '- tag: %s\n' "$TAG_STATE"
-              printf -- '- release: %s; draft: %s; asset: %s\n' "$RELEASE_STATE" "$DRAFT_STATE" "$ASSET_STATE"
-              echo "人工确认后补传附件或删除未发布 Release；禁止移动 tag；不会自动清理"
-            } >> "$GITHUB_STEP_SUMMARY"
-            echo "::error::GitHub Release 创建失败，可能部分完成；tag=$TAG_STATE release=$RELEASE_STATE draft=$DRAFT_STATE asset=$ASSET_STATE。人工确认后补传附件或删除未发布 Release；禁止移动 tag；不会自动清理"
-            exit 1
-          fi
-
-          ASSET_NAME="$(basename "$ARCHIVE")"
-          RELEASE_JSON="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,targetCommitish,assets,body,isPrerelease,isDraft)"
-          jq -e \
-            --arg tag "$TAG" \
-            --arg target "$MASTER_SHA" \
-            --arg asset "$ASSET_NAME" \
-            --arg warning "$WARNING" \
-            --argjson expected_prerelease "$EXPECTED_PRERELEASE" \
-            '.tagName == $tag and .targetCommitish == $target and any(.assets[]; .name == $asset) and (.body | contains($warning)) and .isPrerelease == $expected_prerelease and .isDraft == false' \
-            <<< "$RELEASE_JSON" >/dev/null
-
-          set +e
-          REMOTE_TAG_SHA="$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha' 2>/dev/null)"
-          REMOTE_TAG_STATUS=$?
-          set -e
-          if (( REMOTE_TAG_STATUS != 0 )); then
-            echo "::error::unable to verify the published tag through the GitHub API"
-            exit 1
-          fi
-          if [[ ! "$REMOTE_TAG_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::published tag API returned an invalid object SHA"
-            exit 1
-          fi
-          if [[ "$REMOTE_TAG_SHA" != "$MASTER_SHA" ]]; then
-            echo "::error::published tag does not target the checked-out master SHA"
-            exit 1
-          fi
+          ARCHIVE_SHA256="$(shasum -a 256 "$ARCHIVE" | awk '{print $1}')"
+          {
+            echo "## Local-only release verification"
+            printf -- '- archive: %s\n' "$ARCHIVE"
+            printf -- '- SHA-256: %s\n' "$ARCHIVE_SHA256"
+            echo "- retention: none; this workflow does not upload artifacts, create tags, or publish GitHub Releases"
+          } >> "$GITHUB_STEP_SUMMARY"

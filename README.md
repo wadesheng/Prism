@@ -4,6 +4,9 @@ Prism 是一款面向 macOS 的本地优先个人财务分析、持仓情报与�
 
 当前定位是**个人 Beta**：由本人维护、编译并在自己的 Apple Silicon Mac 上使用。项目不连接银行或券商，不执行交易，也不提供具体证券推荐、税务申报或多人协作。
 
+> [!IMPORTANT]
+> 本仓库由 `@wadesheng` 单独维护。源码公开可见，但**不是开源软件**，不接受外部 Pull Request、功能请求或代码贡献，也不提供可公开使用的二进制发行版。许可边界见 [LICENSE](LICENSE)，错误与支持范围见 [CONTRIBUTING.md](CONTRIBUTING.md)，安全问题请按 [SECURITY.md](SECURITY.md) 私密报告。
+
 ## 快速开始
 
 ### 环境要求
@@ -302,20 +305,21 @@ git diff --check
 
 这已经覆盖当前“仅本人使用”的发布需求。Developer ID、公证、法律审阅和干净 Mac 验收可以继续延后。
 
-### GitHub 内部 Release
+### GitHub Release 验证
 
 `.github/workflows/release.yml` 支持从 `master` 手工触发 `workflow_dispatch`：
 
 - 输入版本必须与 `Distribution/Info.plist` 一致，且不带 `v`；
 - 要求目标提交已有成功的 `master` CI；
-- 创建 `v<版本>` tag 和 GitHub Release；
-- 上传 arm64、ad-hoc 签名的内部测试 ZIP。
+- 运行 GitHub 自动化与分发专项测试；
+- 生成并解压校验 arm64、ad-hoc 签名的本机测试 ZIP；
+- 仅在 job summary 记录校验结果和 SHA-256。
 
-这个 GitHub 产物仍未使用 Developer ID，也未公证。它适合作为个人远端构建归档，不等于可公开下载的 macOS 正式发行版；浏览器下载后还可能触发 Gatekeeper 限制。
+工作流只有 `actions: read` 与 `contents: read` 权限，不上传 artifact，不创建或移动 tag，也不创建、更新或上传 GitHub Release。runner 上的临时 ZIP 会随 job 结束删除。
 
-以 `master` 为目标的 Pull Request 和 `master` push 会运行 CI。稳定 job 名是 `arm64-release`（Release 测试与 arm64 构建检查）和 `master-pr-association`（仅在主分支 push 后审计 PR 关联）。Private + GitHub Free 下，PR-only 只是团队约定，无法作为服务器端强制保护。
+以 `master` 为目标的所有者 Pull Request 和 `master` push 会运行 CI。稳定 job 名是 `arm64-release`（Release 测试与 arm64 构建检查）和 `master-pr-association`（仅在主分支 push 后审计 PR 关联）。公开仓库的 `master` ruleset 强制 PR、`arm64-release`、squash-only 与线性历史，并禁止 force-push 和删除。
 
-内部 Release 只从 GitHub Actions 对 `master` 手工触发 `workflow_dispatch`。该 ZIP 使用 ad-hoc 签名，是非 Developer ID、未公证的内部验证产物，不代表商业发行。贡献与分支策略见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+仓库不接受外部 Pull Request。公开 Issues 只接收错误、兼容性和一般支持问题；功能请求、路线图提案和任务认领不在受理范围。安全问题使用 GitHub 私密漏洞报告。
 
 准备向其他 Mac 或其他用户分发时，再按 [Developer ID 发行手册](docs/release/developer-id-runbook.md) 完成签名、公证、stapling、Gatekeeper 和干净 Mac 验收。
 
