@@ -39,7 +39,7 @@ struct GitHubAutomationArchitectureTests {
             ("arm64 Release job", [
                 "arm64-release:",
                 "name: arm64-release",
-                "runs-on: macos-15",
+                "runs-on: macos-26",
                 "# v7.0.0",
                 "Select Swift 6.2+ toolchain",
                 "/Applications/Xcode_26",
@@ -994,7 +994,7 @@ struct GitHubAutomationArchitectureTests {
             "write scope"
         )
         require(directHeaders(below: ["jobs"], in: lines) == ["internal-release"], "single job")
-        require(directScalar(named: "runs-on", below: ["jobs", "internal-release"], in: lines) == "macos-15", "runner")
+        require(directScalar(named: "runs-on", below: ["jobs", "internal-release"], in: lines) == "macos-26", "runner")
         require(directScalar(named: "timeout-minutes", below: ["jobs", "internal-release"], in: lines) == "45", "timeout")
         require(source.contains("group: release-${{ inputs.version }}"), "concurrency group")
         require(source.contains("cancel-in-progress: false"), "concurrency cancellation")

@@ -155,14 +155,26 @@ public struct AdvisorReportLabelSnapshot: Codable, Equatable, Sendable {
 
 extension AdvisorReportCandidate {
     var citedMetricIDs: Set<String> {
-        let statements = [conclusion]
-            + support + counterevidence + advantages + risks + dataGaps
-            + triggers + reviewConditions
-        return Set(
-            statements.flatMap(\.metricIDs)
-                + scenarios.flatMap(\.metricIDs)
-                + plans.flatMap(\.metricIDs)
-        )
+        var statements: [AdvisorStatementCandidate] = [conclusion]
+        statements.append(contentsOf: support)
+        statements.append(contentsOf: counterevidence)
+        statements.append(contentsOf: advantages)
+        statements.append(contentsOf: risks)
+        statements.append(contentsOf: dataGaps)
+        statements.append(contentsOf: triggers)
+        statements.append(contentsOf: reviewConditions)
+
+        var metricIDs: Set<String> = []
+        for statement in statements {
+            metricIDs.formUnion(statement.metricIDs)
+        }
+        for scenario in scenarios {
+            metricIDs.formUnion(scenario.metricIDs)
+        }
+        for plan in plans {
+            metricIDs.formUnion(plan.metricIDs)
+        }
+        return metricIDs
     }
 
 }
