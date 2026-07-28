@@ -411,11 +411,15 @@ struct DistributionArchitectureTests {
             try String(contentsOf: root.appending(path: path), encoding: .utf8)
         }
         let readme = try document("README.md")
+        let capabilities = try document("docs/PRODUCT_CAPABILITIES.md")
+        let ownerDevelopment = try document("docs/OWNER_DEVELOPMENT.md")
         let privacy = try document("docs/legal/PRIVACY.md")
         let eula = try document("docs/legal/EULA.md")
         let compliance = try document("docs/compliance/intelligence-sources.md")
         let testing = try document("docs/TESTING.md")
         let releaseGate = try document("docs/release/phase-d-intelligence-gate.md")
+        let publicDocumentation = [readme, capabilities, ownerDevelopment]
+            .joined(separator: "\n")
         func expectContains(_ document: String, _ required: [String], name: String) {
             for value in required {
                 #expect(document.contains(value), "\(name) missing: \(value)")
@@ -428,13 +432,18 @@ struct DistributionArchitectureTests {
         }
 
         expectContains(readme, [
+            "可显式选择 BYOK 云端顾问", "白名单内的脱敏聚合证据",
+            "不发送资产、账户或机构名称", "不要求启用云端 Provider",
+            "不提供可公开使用的二进制发行版",
+        ], name: "README")
+        expectContains(publicDocumentation, [
             "500 个 Account", "10,000 条 Transfer", "advisor-history.enc",
             "5,000 份", "每日自动顾问分析", "Markdown、HTML 和版本化 JSON",
-        ], name: "README")
-        expectExcludes(readme, [
+        ], name: "Public documentation")
+        expectExcludes(publicDocumentation, [
             "容量 1", "最近云端顾问报告", "首版资讯 ID 固定为空",
             "不存在每日自动顾问调度", "不联合资讯分析",
-        ], name: "README")
+        ], name: "Public documentation")
 
         expectContains(privacy, [
             "匿名 Account 聚合证据", "Account 与 Institution 名称",
