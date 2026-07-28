@@ -786,29 +786,35 @@ actor EncryptedAdvisorReportHistoryRepository: AdvisorReportHistoryRepository {
     }
 
     private func withReadTransaction<Value>(_ body: () throws -> Value) throws -> Value {
-        try withSecureStoreLock {
+        try fileLock.acquireExclusiveLock()
+        defer { fileLock.releaseExclusiveLock() }
+        try verifySecureStoreFiles()
         try connection.execute("BEGIN", operation: "begin history read")
+        let value: Value
         do {
             _ = try reconcileAnchor()
-            let value = try body()
+            value = try body()
             try connection.execute("COMMIT", operation: "commit history read")
-            return value
         } catch {
             try? connection.execute("ROLLBACK", operation: "rollback history read")
             throw error
         }
-        }
+        try verifySecureStoreFiles()
+        return value
     }
 
     private func withSecureStoreLock<Value>(_ body: () throws -> Value) throws -> Value {
-        try fileLock.withExclusiveLock {
-            try preparedDatabase.verifyStillReferences(databaseURL)
-            try preparedJournal.verifyStillReferences(journalURL)
-            let value = try body()
-            try preparedDatabase.verifyStillReferences(databaseURL)
-            try preparedJournal.verifyStillReferences(journalURL)
-            return value
-        }
+        try fileLock.acquireExclusiveLock()
+        defer { fileLock.releaseExclusiveLock() }
+        try verifySecureStoreFiles()
+        let value = try body()
+        try verifySecureStoreFiles()
+        return value
+    }
+
+    private func verifySecureStoreFiles() throws {
+        try preparedDatabase.verifyStillReferences(databaseURL)
+        try preparedJournal.verifyStillReferences(journalURL)
     }
 
     private func reconcileAnchor() throws -> AdvisorReportEpochToken? {
@@ -1249,7 +1255,7 @@ private final class AdvisorHistoryAdvisoryFileLock: @unchecked Sendable {
 
     deinit { Darwin.close(descriptor) }
 
-    func withExclusiveLock<Value>(_ body: () throws -> Value) throws -> Value {
+    func acquireExclusiveLock() throws {
         try verifyPath()
         guard prismAdvisorHistoryFlock(descriptor, LOCK_EX) == 0 else {
             throw AdvisorReportHistoryRepositoryError.database(
@@ -1257,9 +1263,16 @@ private final class AdvisorHistoryAdvisoryFileLock: @unchecked Sendable {
                 code: errno
             )
         }
-        defer { _ = prismAdvisorHistoryFlock(descriptor, LOCK_UN) }
-        try verifyPath()
-        return try body()
+        do {
+            try verifyPath()
+        } catch {
+            releaseExclusiveLock()
+            throw error
+        }
+    }
+
+    func releaseExclusiveLock() {
+        _ = prismAdvisorHistoryFlock(descriptor, LOCK_UN)
     }
 
     private func verifyPath() throws {
