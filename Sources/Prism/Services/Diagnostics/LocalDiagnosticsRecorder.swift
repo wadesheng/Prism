@@ -261,13 +261,12 @@ actor LocalDiagnosticsRecorder: LocalDiagnosticsManaging {
     static func classify(_ error: Error) -> LocalDiagnosticFailure {
         if let keyError = error as? LocalDiagnosticsKeyProviderError {
             switch keyError {
-            case .keychainLocked: return .keychainLocked
-            case .accessDenied: return .accessDenied
-            case .missing, .malformed: return .keyMissingOrMalformed
-            case .storage(let code), .osStatus(let code):
+            case .missing, .malformed, .migrationConflict:
+                return .keyMissingOrMalformed
+            case .storage(let code):
                 return code == ENOSPC ? .storageFull : .storageUnavailable
             case .unsafeStorage: return .accessDenied
-            case .randomGenerationFailed: return .diagnosticWriteFailed
+            case .cryptographyUnavailable: return .diagnosticWriteFailed
             }
         }
         if let repositoryError = error as? EncryptedLocalDiagnosticsRepositoryError {

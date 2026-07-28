@@ -90,8 +90,8 @@ struct AdvisorAnalysisPresentation: Equatable, Sendable {
                 "正在生成新分析，完成前会保留上一份已验证报告。"
             } else if keyStatus == .missing {
                 "上一份已验证报告仍可查看；重新生成前需要在设置中配置 API Key。"
-            } else if keyStatus == .locked {
-                "上一份已验证报告仍可查看；macOS 钥匙串已锁定。"
+            } else if keyStatus == .unavailable {
+                "上一份已验证报告仍可查看；本地凭据数据库暂时不可用。"
             } else if keyStatus == .failed {
                 "上一份已验证报告仍可查看；当前无法读取 API Key。"
             } else {
@@ -171,17 +171,17 @@ struct AdvisorAnalysisPresentation: Equatable, Sendable {
             )
         case .loading where isPreparing, .loading:
             return state(.loading, keyStatus: keyStatus, message: "正在准备云端分析服务…")
-        case .locked:
+        case .unavailable:
             return state(
                 .failure,
                 keyStatus: keyStatus,
-                message: "macOS 钥匙串当前已锁定，请解锁后重试。"
+                message: "本地凭据数据库暂时不可用，请检查磁盘空间与文件权限后重试。"
             )
         case .failed:
             return state(
                 .failure,
                 keyStatus: keyStatus,
-                message: "无法读取 macOS 钥匙串，请检查权限后重试。"
+                message: "无法读取本地凭据数据库，请检查文件权限后重试。"
             )
         }
     }

@@ -3,10 +3,10 @@ import Foundation
 public enum IntelligenceCacheKeyProviderError: Error, Equatable, Sendable {
     case missing
     case malformed
-    case keychainLocked
-    case accessDenied
-    case osStatus(Int32)
-    case randomGenerationFailed(Int32)
+    case migrationConflict
+    case unsafeStorage
+    case storage(Int32)
+    case cryptographyUnavailable
 }
 
 public protocol IntelligenceCacheKeyProvider: Sendable {
@@ -24,49 +24,51 @@ public struct FixedIntelligenceCacheKeyProvider: IntelligenceCacheKeyProvider {
     }
 }
 
-public struct KeychainIntelligenceCacheKeyProvider: IntelligenceCacheKeyProvider {
-    public static let defaultService = "com.wadesheng.Prism.intelligence-cache-key"
-    public static let defaultAccount = "primary"
-
-    private let provider: KeychainLedgerKeyProvider
+public struct LocalDatabaseIntelligenceCacheKeyProvider: IntelligenceCacheKeyProvider {
+    private let provider: LocalDatabaseKeyMaterialProvider
 
     public init(
-        service: String = Self.defaultService,
-        account: String = Self.defaultAccount,
+        databaseURL: URL,
+        legacyFileURL: URL? = nil,
         createIfMissing: Bool = true
     ) {
-        provider = KeychainLedgerKeyProvider(
-            service: service, account: account, createIfMissing: createIfMissing
+        provider = LocalDatabaseKeyMaterialProvider(
+            databaseURL: databaseURL,
+            name: "intelligence-cache",
+            legacyFileURL: legacyFileURL,
+            createIfMissing: createIfMissing
         )
     }
 
     init(
-        service: String = Self.defaultService,
-        account: String = Self.defaultAccount,
-        client: any LedgerKeychainClient,
-        randomBytes: @escaping @Sendable (Int) throws -> Data,
-        createIfMissing: Bool = true
+        databaseURL: URL,
+        legacyFileURL: URL? = nil,
+        createIfMissing: Bool = true,
+        randomBytes: @escaping @Sendable () -> Data
     ) {
-        provider = KeychainLedgerKeyProvider(
-            service: service,
-            account: account,
-            client: client,
-            randomBytes: randomBytes,
-            createIfMissing: createIfMissing
+        provider = LocalDatabaseKeyMaterialProvider(
+            databaseURL: databaseURL,
+            name: "intelligence-cache",
+            legacyFileURL: legacyFileURL,
+            createIfMissing: createIfMissing,
+            randomBytes: randomBytes
         )
     }
 
     public func key() throws -> Data {
         do { return try provider.key() }
-        catch let error as LedgerKeyProviderError {
+        catch let error as LocalDatabaseKeyMaterialError {
             switch error {
             case .missing: throw IntelligenceCacheKeyProviderError.missing
             case .malformed: throw IntelligenceCacheKeyProviderError.malformed
-            case .keychainLocked: throw IntelligenceCacheKeyProviderError.keychainLocked
-            case .accessDenied: throw IntelligenceCacheKeyProviderError.accessDenied
-            case .osStatus(let status): throw IntelligenceCacheKeyProviderError.osStatus(status)
-            case .randomGenerationFailed(let status):
-                throw IntelligenceCacheKeyProviderError.randomGenerationFailed(status)
+            case .migrationConflict:
+                throw IntelligenceCacheKeyProviderError.migrationConflict
+            case .unsafeStorage:
+                throw IntelligenceCacheKeyProviderError.unsafeStorage
+            case .storage(let code):
+                throw IntelligenceCacheKeyProviderError.storage(code)
+            case .cryptographyUnavailable:
+                throw IntelligenceCacheKeyProviderError.cryptographyUnavailable
             }
         }
     }

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 @testable import Prism
@@ -6,7 +7,7 @@ import Testing
 struct LocalDiagnosticsControllerTests {
     private let now = Date(timeIntervalSince1970: 1_700_000_500)
 
-    @Test("Controller exposes empty, ready, locked, corrupt, and unavailable states")
+    @Test("Controller exposes empty, ready, corrupt, and unavailable states")
     @MainActor
     func loadStates() async throws {
         let empty = LocalDiagnosticsController(manager: StubDiagnosticsManager(load: .success(nil)))
@@ -20,13 +21,13 @@ struct LocalDiagnosticsControllerTests {
         await ready.load()
         #expect(ready.state == .ready(history))
 
-        let locked = LocalDiagnosticsController(
+        let storageFailed = LocalDiagnosticsController(
             manager: StubDiagnosticsManager(load: .failure(
-                LocalDiagnosticsKeyProviderError.keychainLocked
+                LocalDiagnosticsKeyProviderError.storage(EIO)
             ))
         )
-        await locked.load()
-        #expect(locked.state == .failed(.keychainLocked))
+        await storageFailed.load()
+        #expect(storageFailed.state == .failed(.unavailable))
 
         let corrupt = LocalDiagnosticsController(
             manager: StubDiagnosticsManager(load: .failure(

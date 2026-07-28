@@ -14,13 +14,13 @@ struct DataProviderSettingsView: View {
     @State private var feedback: String?
     @State private var isUpdatingKey = false
     @State private var isSavingConfiguration = false
-    private let keyStore = KeychainProviderAPIKeyStore()
+    private let keyStore = LocalDatabaseProviderAPIKeyStore()
 
     var body: some View {
         Form {
             Section("Twelve Data 报价") {
                 LabeledContent("API Key", value: keyStatus)
-                SecureField("输入后保存到 macOS 钥匙串", text: $apiKey)
+                SecureField("输入后保存到本地数据库", text: $apiKey)
                 HStack {
                     Button("保存 API Key") { Task { await saveKey() } }
                         .disabled(
@@ -31,7 +31,7 @@ struct DataProviderSettingsView: View {
                         .disabled(isUpdatingKey)
                     Spacer()
                 }
-                Text("API Key 只保存在钥匙串，不写入偏好设置、账本、缓存或日志。")
+                Text("API Key 加密写入 owner-only 本地数据库，不写入偏好设置、账本、备份或日志。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -136,11 +136,11 @@ struct DataProviderSettingsView: View {
                 in: keyStore,
                 for: TwelveDataQuoteProvider.providerID
             )
-            keyStatus = "已保存在钥匙串"
+            keyStatus = "已保存在本地数据库"
         } catch ProviderAPIKeyStoreError.missing {
             keyStatus = "未配置"
         } catch {
-            keyStatus = "钥匙串当前不可用"
+            keyStatus = "本地数据库当前不可用"
         }
     }
 
@@ -155,10 +155,10 @@ struct DataProviderSettingsView: View {
                 for: TwelveDataQuoteProvider.providerID
             )
             apiKey = ""
-            keyStatus = "已保存在钥匙串"
+            keyStatus = "已保存在本地数据库"
             feedback = "已安全保存 API Key。"
         } catch {
-            feedback = "无法保存 API Key，请检查钥匙串权限。"
+            feedback = "无法保存 API Key，请检查本地数据库权限。"
         }
     }
 
@@ -173,9 +173,9 @@ struct DataProviderSettingsView: View {
             )
             apiKey = ""
             keyStatus = "未配置"
-            feedback = "已从钥匙串移除 API Key。"
+            feedback = "已从本地数据库移除 API Key。"
         } catch {
-            feedback = "无法移除 API Key，请检查钥匙串权限。"
+            feedback = "无法移除 API Key，请检查本地数据库权限。"
         }
     }
 

@@ -1,6 +1,5 @@
 import Darwin
 import Foundation
-import Security
 
 @_silgen_name("flock")
 private func prismDevelopmentKeyFileLock(
@@ -182,15 +181,13 @@ struct DevelopmentFileKeyProvider:
     }
 
     private static func secureRandomBytes(count: Int) throws -> Data {
-        var data = Data(count: count)
-        let status = data.withUnsafeMutableBytes { buffer in
-            guard let baseAddress = buffer.baseAddress else { return errSecParam }
-            return SecRandomCopyBytes(kSecRandomDefault, count, baseAddress)
+        guard count >= 0 else {
+            throw DevelopmentFileKeyProviderError.randomGenerationFailed(EINVAL)
         }
-        guard status == errSecSuccess else {
-            throw DevelopmentFileKeyProviderError.randomGenerationFailed(status)
-        }
-        return data
+        var generator = SystemRandomNumberGenerator()
+        return Data((0..<count).map { _ in
+            UInt8.random(in: .min ... .max, using: &generator)
+        })
     }
 }
 

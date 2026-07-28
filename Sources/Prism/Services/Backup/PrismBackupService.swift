@@ -1,7 +1,7 @@
 import CommonCrypto
 import CryptoKit
+import Darwin
 import Foundation
-import Security
 
 enum PrismBackupError: Error, Equatable, Sendable {
     case invalidPassphrase
@@ -309,15 +309,13 @@ struct PrismBackupService: Sendable {
     }
 
     private static func secureRandomBytes(_ count: Int) throws -> Data {
-        var data = Data(count: count)
-        let status = data.withUnsafeMutableBytes { buffer in
-            guard let baseAddress = buffer.baseAddress else { return errSecParam }
-            return SecRandomCopyBytes(kSecRandomDefault, buffer.count, baseAddress)
+        guard count >= 0 else {
+            throw PrismBackupError.randomGenerationFailed(EINVAL)
         }
-        guard status == errSecSuccess else {
-            throw PrismBackupError.randomGenerationFailed(status)
-        }
-        return data
+        var generator = SystemRandomNumberGenerator()
+        return Data((0..<count).map { _ in
+            UInt8.random(in: .min ... .max, using: &generator)
+        })
     }
 }
 

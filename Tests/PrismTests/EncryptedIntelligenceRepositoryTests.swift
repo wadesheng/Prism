@@ -1,7 +1,6 @@
 import Darwin
 import CryptoKit
 import Foundation
-import Security
 import Testing
 @testable import Prism
 
@@ -274,17 +273,37 @@ struct EncryptedIntelligenceRepositoryTests {
         #expect(!FileManager.default.fileExists(atPath: location.file.path))
     }
 
-    @Test("Intelligence cache uses a third independent Keychain service")
-    func independentKeychainService() throws {
-        let client = IntelligenceKeychainClient()
-        let provider = KeychainIntelligenceCacheKeyProvider(
-            client: client,
-            randomBytes: { _ in Data(repeating: 9, count: 32) }
+    @Test("Intelligence cache key persists under an independent local database name")
+    func independentLocalDatabaseKey() throws {
+        let location = temporaryLocation()
+        defer { try? FileManager.default.removeItem(at: location.directory) }
+        let databaseURL = location.directory.appendingPathComponent("prism.sqlite3")
+        let expected = Data(repeating: 9, count: 32)
+        let provider = LocalDatabaseIntelligenceCacheKeyProvider(
+            databaseURL: databaseURL,
+            randomBytes: { expected }
         )
-        #expect(try provider.key() == Data(repeating: 9, count: 32))
-        #expect(client.lastService == "com.wadesheng.Prism.intelligence-cache-key")
-        #expect(client.lastService != KeychainLedgerKeyProvider.defaultService)
-        #expect(client.lastService != KeychainMarketCacheKeyProvider.defaultService)
+
+        #expect(try provider.key() == expected)
+        let vault = LocalDatabaseValueStore(databaseURL: databaseURL)
+        #expect(try vault.value(
+            namespace: LocalDatabaseKeyMaterialProvider.namespace,
+            name: "intelligence-cache"
+        ) == expected)
+        #expect(try vault.value(
+            namespace: LocalDatabaseKeyMaterialProvider.namespace,
+            name: "ledger"
+        ) == nil)
+        #expect(try vault.value(
+            namespace: LocalDatabaseKeyMaterialProvider.namespace,
+            name: "market-cache"
+        ) == nil)
+
+        let reopened = LocalDatabaseIntelligenceCacheKeyProvider(
+            databaseURL: databaseURL,
+            randomBytes: { Data(repeating: 0xFF, count: 32) }
+        )
+        #expect(try reopened.key() == expected)
     }
 
     @Test("Retention removes expired metadata but preserves evidence referenced by retained briefs")
@@ -932,28 +951,5 @@ private func saveOutcome(
         return .staleRevision
     } catch {
         return .otherFailure
-    }
-}
-
-private final class IntelligenceKeychainClient: LedgerKeychainClient, @unchecked Sendable {
-    private let lock = NSLock()
-    private var didAdd = false
-    private(set) var lastService: String?
-
-    func read(service: String, account: String) -> LedgerKeychainRead {
-        lock.withLock { didAdd ? .found(Data(repeating: 9, count: 32)) : .missing }
-    }
-
-    func add(
-        key: Data,
-        service: String,
-        account: String,
-        accessibility: LedgerKeyAccessibility
-    ) -> OSStatus {
-        lock.withLock {
-            didAdd = true
-            lastService = service
-            return errSecSuccess
-        }
     }
 }

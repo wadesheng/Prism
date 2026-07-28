@@ -249,7 +249,9 @@ public actor EncryptedLatestAdvisorReportRepository: LatestAdvisorReportReposito
         try await open(
             storageDirectory: storageDirectory,
             keyProvider: keyProvider,
-            epochAnchor: KeychainAdvisorReportEpochAnchor(),
+            epochAnchor: LocalDatabaseAdvisorReportEpochAnchor(
+                databaseURL: storageDirectory.appending(path: "prism.sqlite3")
+            ),
             maximumCiphertextBytes: maximumCiphertextBytes
         )
     }

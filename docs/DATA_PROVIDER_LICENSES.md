@@ -8,13 +8,13 @@ Prism treats technical API access and legal permission to display market data as
 
 The Twelve Data adapter is disabled unless all of the following are configured and valid at request time:
 
-- a Keychain API key for provider ID `twelve-data`;
+- an API key record for provider ID `twelve-data` in the current build's owner-only main SQLite database;
 - a business entitlement whose provider ID is exactly `twelve-data`;
 - `permitsCommercialDisplay == true`;
 - every requested MIC is included in `approvedVenues`;
 - the entitlement expiration is absent or strictly in the future.
 
-Failure of any check returns `licenseNotPermitted` before Keychain or network access. Personal/free credentials cannot be represented as a production entitlement.
+Failure of any check returns `licenseNotPermitted` before credential lookup or network access. Personal/free credentials cannot be represented as a production entitlement.
 
 ### Contract limitations
 
@@ -34,7 +34,7 @@ Official references:
 
 Prism currently requests one daily bar through `/time_series?interval=1day&outputsize=1`. Daily equity timestamps are interpreted in the exchange timezone returned by Twelve Data. These values are labeled delayed/EOD; Prism does not present them as real-time quotes.
 
-The adapter enforces a 15-second request timeout and a 1 MiB streaming response limit. API keys remain in Keychain and are redacted from provider and error descriptions. The request URL must never be logged because it contains the API key query item.
+The adapter enforces a 15-second request timeout and a 1 MiB streaming response limit. API keys remain in the current build's owner-only main SQLite database and are redacted from provider and error descriptions. Prism runtime does not read or write Keychain. The request URL must never be logged because it contains the API key query item.
 
 ## ECB reference FX
 

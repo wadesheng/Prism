@@ -1,6 +1,4 @@
 import Foundation
-import LocalAuthentication
-import Security
 import ServiceManagement
 import UserNotifications
 
@@ -14,7 +12,6 @@ enum LocalDataDeletionConfirmation {
 
 enum LocalDataDeletionComponent: String, CaseIterable, Hashable, Sendable {
     case storage
-    case keychain
     case preferences
     case systemRegistrations
 }
@@ -29,18 +26,15 @@ protocol LocalDataComponentDeleting: Sendable {
 
 struct CompleteLocalDataDeletionService: Sendable {
     private let storage: any LocalDataComponentDeleting
-    private let keychain: any LocalDataComponentDeleting
     private let preferences: any LocalDataComponentDeleting
     private let systemRegistrations: any LocalDataComponentDeleting
 
     init(
         storage: any LocalDataComponentDeleting,
-        keychain: any LocalDataComponentDeleting,
         preferences: any LocalDataComponentDeleting,
         systemRegistrations: any LocalDataComponentDeleting = NoopLocalDataComponentPurger()
     ) {
         self.storage = storage
-        self.keychain = keychain
         self.preferences = preferences
         self.systemRegistrations = systemRegistrations
     }
@@ -58,7 +52,6 @@ struct CompleteLocalDataDeletionService: Sendable {
         }
         return Self(
             storage: PrismStoragePurger(applicationSupportURL: applicationSupportURL),
-            keychain: SecurityPrismKeychainPurger(),
             preferences: PrismPreferencesPurger(
                 defaults: defaults,
                 domainName: bundleIdentifier
@@ -71,7 +64,6 @@ struct CompleteLocalDataDeletionService: Sendable {
         var incomplete: Set<LocalDataDeletionComponent> = []
         for (component, purger) in [
             (LocalDataDeletionComponent.storage, storage),
-            (.keychain, keychain),
             (.preferences, preferences),
             (.systemRegistrations, systemRegistrations)
         ] {
@@ -127,87 +119,6 @@ struct PrismStoragePurger: LocalDataComponentDeleting {
             guard manager.fileExists(atPath: target.path) else { return }
             try manager.removeItem(at: target)
         }.value
-    }
-}
-
-enum PrismKeychainServices {
-    static let distributionOnly = [
-        KeychainLedgerKeyProvider.defaultService,
-        KeychainMarketCacheKeyProvider.defaultService,
-        KeychainIntelligenceCacheKeyProvider.defaultService,
-        KeychainLocalDiagnosticsKeyManager.defaultService,
-        KeychainProviderAPIKeyStore.defaultService,
-        KeychainAdvisorReportKeyProvider.defaultService
-    ]
-    static let always = [
-        KeychainOpenAIAdvisorCredentialStore.service,
-        KeychainDeepSeekAdvisorCredentialStore.service,
-        KeychainAdvisorReportEpochAnchor.service
-    ]
-    static let all = distributionOnly + always
-}
-
-enum PrismKeychainDeletionError: Error, Equatable, Sendable {
-    case failed([Int32])
-}
-
-protocol PrismKeychainDeleting: Sendable {
-    func delete(_ query: [CFString: Any]) -> OSStatus
-}
-
-struct SecurityPrismKeychainDeletionClient: PrismKeychainDeleting {
-    func delete(_ query: [CFString: Any]) -> OSStatus {
-        SecItemDelete(query as CFDictionary)
-    }
-}
-
-struct SecurityPrismKeychainPurger: LocalDataComponentDeleting {
-    private let client: any PrismKeychainDeleting
-    private let services: [String]
-
-    init(
-        client: any PrismKeychainDeleting = SecurityPrismKeychainDeletionClient(),
-        services: [String] = Self.servicesForCurrentBuild
-    ) {
-        self.client = client
-        self.services = services
-    }
-
-    func delete() async throws {
-        let client = client
-        let services = services
-        try await Task.detached(priority: .userInitiated) {
-            var failures: [Int32] = []
-            for service in services {
-                let status = client.delete(Self.deleteQuery(service: service))
-                if status != errSecSuccess && status != errSecItemNotFound {
-                    failures.append(status)
-                }
-            }
-            guard failures.isEmpty else {
-                throw PrismKeychainDeletionError.failed(failures)
-            }
-        }.value
-    }
-
-    private static var servicesForCurrentBuild: [String] {
-#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
-        PrismKeychainServices.all
-#else
-        PrismKeychainServices.always
-#endif
-    }
-
-    static func deleteQuery(service: String) -> [CFString: Any] {
-        let context = LAContext()
-        context.interactionNotAllowed = true
-        return [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: service,
-            kSecAttrSynchronizable: false,
-            kSecUseDataProtectionKeychain: true,
-            kSecUseAuthenticationContext: context
-        ]
     }
 }
 

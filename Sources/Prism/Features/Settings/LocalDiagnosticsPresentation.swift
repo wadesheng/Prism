@@ -44,8 +44,7 @@ enum LocalDiagnosticsPresentation {
 
     static func failureTitle(for failure: LocalDiagnosticFailure) -> String {
         switch failure {
-        case .keychainLocked: "Mac 尚未解锁"
-        case .accessDenied: "钥匙串访问被拒绝"
+        case .accessDenied: "本地数据库访问被拒绝"
         case .keyMissingOrMalformed: "诊断密钥缺失或无效"
         case .storageUnavailable: "本地存储不可用"
         case .storageFull: "磁盘空间不足"

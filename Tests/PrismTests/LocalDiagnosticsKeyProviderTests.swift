@@ -1,154 +1,145 @@
 import Foundation
-import LocalAuthentication
-import Security
 import Testing
 @testable import Prism
 
-@Suite("Current-device local diagnostics key")
+@Suite("Local diagnostics SQLite key")
 struct LocalDiagnosticsKeyProviderTests {
     private let generated = Data(repeating: 0x4d, count: 32)
 
-    @Test("Key uses an independent service with device-only non-synchronizable policy")
-    func independentDeviceOnlyPolicy() throws {
-        let client = DiagnosticKeychainClient(reads: [.missing])
-        let deleter = DiagnosticKeyDeleter()
-        let manager = KeychainLocalDiagnosticsKeyManager(
-            client: client,
-            deleter: deleter,
-            randomBytes: { _ in generated }
+    @Test("Diagnostics key persists and deletion is exact and idempotent")
+    func persistenceAndDeletion() throws {
+        let root = sqliteVaultTestRoot("diagnostics-key-crud")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appending(path: "prism.sqlite3")
+        let diagnostics = LocalDatabaseDiagnosticsKeyManager(
+            databaseURL: databaseURL,
+            randomBytes: { generated }
+        )
+        let ledgerKey = Data(repeating: 0x5e, count: 32)
+        let ledger = LocalDatabaseLedgerKeyProvider(
+            databaseURL: databaseURL,
+            randomBytes: { ledgerKey }
+        )
+
+        #expect(try diagnostics.key() == generated)
+        #expect(try ledger.key() == ledgerKey)
+        #expect(
+            try LocalDatabaseDiagnosticsKeyManager(
+                databaseURL: databaseURL,
+                createIfMissing: false
+            ).key() == generated
+        )
+
+        try diagnostics.deleteKey()
+        try diagnostics.deleteKey()
+        #expect(try ledger.key() == ledgerKey)
+        #expect(throws: LocalDiagnosticsKeyProviderError.missing) {
+            try LocalDatabaseDiagnosticsKeyManager(
+                databaseURL: databaseURL,
+                createIfMissing: false
+            ).key()
+        }
+    }
+
+    @Test("Deleting diagnostics key allows explicit rotation")
+    func rotation() throws {
+        let root = sqliteVaultTestRoot("diagnostics-key-rotation")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appending(path: "prism.sqlite3")
+        let first = Data(repeating: 0x61, count: 32)
+        let second = Data(repeating: 0x62, count: 32)
+        let initial = LocalDatabaseDiagnosticsKeyManager(
+            databaseURL: databaseURL,
+            randomBytes: { first }
+        )
+        #expect(try initial.key() == first)
+        try initial.deleteKey()
+
+        let replacement = LocalDatabaseDiagnosticsKeyManager(
+            databaseURL: databaseURL,
+            randomBytes: { second }
+        )
+        #expect(try replacement.key() == second)
+    }
+
+    @Test("Missing and malformed values map to diagnostics-specific failures")
+    func typedErrors() {
+        let root = sqliteVaultTestRoot("diagnostics-key-errors")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let missing = LocalDatabaseDiagnosticsKeyManager(
+            databaseURL: root.appending(path: "missing.sqlite3"),
+            createIfMissing: false
+        )
+        #expect(throws: LocalDiagnosticsKeyProviderError.missing) {
+            try missing.key()
+        }
+
+        let malformed = LocalDatabaseDiagnosticsKeyManager(
+            databaseURL: root.appending(path: "malformed.sqlite3"),
+            randomBytes: { Data(repeating: 0x01, count: 31) }
+        )
+        #expect(throws: LocalDiagnosticsKeyProviderError.malformed) {
+            try malformed.key()
+        }
+    }
+
+    @Test("Legacy diagnostics key migrates and delete removes both locations")
+    func legacyMigrationAndDeletion() throws {
+        let root = sqliteVaultTestRoot("diagnostics-key-migration")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appending(path: "prism.sqlite3")
+        let legacyURL = root.appending(path: "DevelopmentKeys/diagnostics.key")
+        try writeLegacyVaultKey(generated, to: legacyURL)
+        let manager = LocalDatabaseDiagnosticsKeyManager(
+            databaseURL: databaseURL,
+            legacyFileURL: legacyURL,
+            createIfMissing: false
         )
 
         #expect(try manager.key() == generated)
-        #expect(client.lastService == KeychainLocalDiagnosticsKeyManager.defaultService)
-        #expect(client.lastAccount == KeychainLocalDiagnosticsKeyManager.defaultAccount)
-        #expect(client.lastAccessibility == .whenUnlockedThisDeviceOnly)
-        #expect(KeychainLocalDiagnosticsKeyManager.defaultService != KeychainLedgerKeyProvider.defaultService)
-        #expect(KeychainLocalDiagnosticsKeyManager.defaultService != KeychainMarketCacheKeyProvider.defaultService)
-        #expect(KeychainLocalDiagnosticsKeyManager.defaultService != KeychainIntelligenceCacheKeyProvider.defaultService)
+        #expect(!FileManager.default.fileExists(atPath: legacyURL.path))
 
-        let query = SecurityLocalDiagnosticsKeyDeleter.deleteQuery(
-            service: KeychainLocalDiagnosticsKeyManager.defaultService,
-            account: KeychainLocalDiagnosticsKeyManager.defaultAccount
-        )
-        #expect(query[kSecClass] as? String == kSecClassGenericPassword as String)
-        #expect(query[kSecAttrService] as? String == KeychainLocalDiagnosticsKeyManager.defaultService)
-        #expect(query[kSecAttrAccount] as? String == KeychainLocalDiagnosticsKeyManager.defaultAccount)
-        #expect(query[kSecAttrSynchronizable] as? Bool == false)
-        #expect(query[kSecUseDataProtectionKeychain] as? Bool == true)
-        #expect((query[kSecUseAuthenticationContext] as? LAContext)?.interactionNotAllowed == true)
-    }
-
-    @Test("Deleting the key is exact, idempotent, and maps failures")
-    func deleteKey() throws {
-        let missing = DiagnosticKeyDeleter(status: errSecItemNotFound)
-        let idempotent = KeychainLocalDiagnosticsKeyManager(
-            client: DiagnosticKeychainClient(reads: []),
-            deleter: missing,
-            randomBytes: { _ in generated }
-        )
-        try idempotent.deleteKey()
-        #expect(missing.lastService == KeychainLocalDiagnosticsKeyManager.defaultService)
-        #expect(missing.lastAccount == KeychainLocalDiagnosticsKeyManager.defaultAccount)
-
-        let denied = KeychainLocalDiagnosticsKeyManager(
-            client: DiagnosticKeychainClient(reads: []),
-            deleter: DiagnosticKeyDeleter(status: errSecAuthFailed),
-            randomBytes: { _ in generated }
-        )
-        #expect(throws: LocalDiagnosticsKeyProviderError.accessDenied) {
-            try denied.deleteKey()
-        }
-    }
-
-    @Test("Ledger key errors map to diagnostics-specific typed failures")
-    func typedErrors() {
-        let cases: [(LedgerKeychainRead, LocalDiagnosticsKeyProviderError)] = [
-            (.missing, .missing),
-            (.found(Data(repeating: 1, count: 31)), .malformed),
-            (.failure(errSecInteractionNotAllowed), .keychainLocked),
-            (.failure(errSecAuthFailed), .accessDenied),
-            (.failure(errSecNotAvailable), .osStatus(errSecNotAvailable)),
-        ]
-        for (read, expected) in cases {
-            let manager = KeychainLocalDiagnosticsKeyManager(
-                client: DiagnosticKeychainClient(reads: [read]),
-                deleter: DiagnosticKeyDeleter(),
-                randomBytes: { _ in self.generated },
+        try writeLegacyVaultKey(generated, to: legacyURL)
+        try manager.deleteKey()
+        #expect(!FileManager.default.fileExists(atPath: legacyURL.path))
+        #expect(throws: LocalDiagnosticsKeyProviderError.missing) {
+            try LocalDatabaseDiagnosticsKeyManager(
+                databaseURL: databaseURL,
                 createIfMissing: false
-            )
-            #expect(throws: expected) { try manager.key() }
+            ).key()
         }
     }
 
-    @Test("Development manager removes only its exact key and can create a fresh one")
-    func developmentRotationScope() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("prism-diagnostic-key-\(UUID().uuidString)", isDirectory: true)
-        let keyDirectory = root.appendingPathComponent("DevelopmentKeys", isDirectory: true)
-        let keyURL = keyDirectory.appendingPathComponent("diagnostics.key")
-        let siblingURL = keyDirectory.appendingPathComponent("keep.key")
+    @Test("A legacy cleanup failure cannot delete or later revive the database key")
+    func failedLegacyCleanupPreservesDatabaseKey() throws {
+        let root = sqliteVaultTestRoot("diagnostics-key-delete-failure")
         defer { try? FileManager.default.removeItem(at: root) }
-
-        let manager = DevelopmentLocalDiagnosticsKeyManager(
-            fileURL: keyURL,
-            createIfMissing: true
+        let databaseURL = root.appending(path: "prism.sqlite3")
+        let legacyURL = root.appending(path: "DevelopmentKeys/diagnostics.key")
+        let initial = LocalDatabaseDiagnosticsKeyManager(
+            databaseURL: databaseURL,
+            randomBytes: { generated }
         )
-        let first = try manager.key()
-        try Data("safe".utf8).write(to: siblingURL)
-        try manager.deleteKey()
-        try manager.deleteKey()
-        #expect(!FileManager.default.fileExists(atPath: keyURL.path))
-        #expect(try Data(contentsOf: siblingURL) == Data("safe".utf8))
-        let second = try manager.key()
-        #expect(first != second)
-    }
-}
+        #expect(try initial.key() == generated)
+        try FileManager.default.createDirectory(
+            at: legacyURL,
+            withIntermediateDirectories: true
+        )
 
-private final class DiagnosticKeychainClient: LedgerKeychainClient, @unchecked Sendable {
-    private let lock = NSLock()
-    private var reads: [LedgerKeychainRead]
-    private(set) var lastService: String?
-    private(set) var lastAccount: String?
-    private(set) var lastAccessibility: LedgerKeyAccessibility?
-
-    init(reads: [LedgerKeychainRead]) { self.reads = reads }
-
-    func read(service: String, account: String) -> LedgerKeychainRead {
-        lock.withLock {
-            lastService = service
-            lastAccount = account
-            return reads.isEmpty ? .missing : reads.removeFirst()
+        let deleting = LocalDatabaseDiagnosticsKeyManager(
+            databaseURL: databaseURL,
+            legacyFileURL: legacyURL,
+            createIfMissing: false
+        )
+        #expect(throws: LocalDiagnosticsKeyProviderError.unsafeStorage) {
+            try deleting.deleteKey()
         }
-    }
-
-    func add(
-        key: Data,
-        service: String,
-        account: String,
-        accessibility: LedgerKeyAccessibility
-    ) -> OSStatus {
-        lock.withLock {
-            lastService = service
-            lastAccount = account
-            lastAccessibility = accessibility
-            return errSecSuccess
-        }
-    }
-}
-
-private final class DiagnosticKeyDeleter: LocalDiagnosticsKeyDeleting, @unchecked Sendable {
-    private let lock = NSLock()
-    private let status: OSStatus
-    private(set) var lastService: String?
-    private(set) var lastAccount: String?
-
-    init(status: OSStatus = errSecSuccess) { self.status = status }
-
-    func delete(service: String, account: String) -> OSStatus {
-        lock.withLock {
-            lastService = service
-            lastAccount = account
-            return status
-        }
+        #expect(
+            try LocalDatabaseDiagnosticsKeyManager(
+                databaseURL: databaseURL,
+                createIfMissing: false
+            ).key() == generated
+        )
     }
 }

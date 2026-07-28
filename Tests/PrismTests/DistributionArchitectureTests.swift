@@ -114,6 +114,12 @@ struct DistributionArchitectureTests {
         )
 
         #expect(package.contains("SWIFT_BUILD_ARGUMENTS=(-c release --arch arm64)"))
+        #expect(package.contains(
+            "SWIFT_BUILD_ARGUMENTS+=(-Xswiftc -DPRISM_LOCAL_PERSONAL_RELEASE)"
+        ))
+        #expect(package.contains(
+            "SWIFT_BUILD_ARGUMENTS+=(-Xswiftc -DPRISM_DISTRIBUTION_RELEASE)"
+        ))
         #expect(!package.contains("--arch x86_64"))
         #expect(package.contains("CFBundleShortVersionString"))
         #expect(package.contains("CFBundleVersion"))
@@ -131,6 +137,52 @@ struct DistributionArchitectureTests {
         #expect(verify.contains("canonical_plist_value CFBundleVersion"))
         #expect(verify.contains("assert_plist CFBundleShortVersionString \"$EXPECTED_SHORT_VERSION\""))
         #expect(verify.contains("assert_plist CFBundleVersion \"$EXPECTED_BUILD_VERSION\""))
+    }
+
+    @Test("Runtime and Release gates exclude Keychain item access")
+    func runtimeExcludesKeychainItemAccess() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let packageManifest = try String(
+            contentsOf: root.appending(path: "Package.swift"),
+            encoding: .utf8
+        )
+        #expect(!packageManifest.contains(".linkedFramework(\"Security\")"))
+
+        let sourceRoot = root.appending(path: "Sources/Prism")
+        let sourceURLs = try #require(
+            FileManager.default.enumerator(
+                at: sourceRoot,
+                includingPropertiesForKeys: nil
+            )?.allObjects as? [URL]
+        ).filter { $0.pathExtension == "swift" }
+        for sourceURL in sourceURLs {
+            let source = try String(contentsOf: sourceURL, encoding: .utf8)
+            #expect(!source.contains("SecItem"), "Keychain item API in \(sourceURL.path)")
+            #expect(
+                !source.contains("kSecUseDataProtectionKeychain"),
+                "Data Protection Keychain API in \(sourceURL.path)"
+            )
+        }
+
+        let releaseScript = try String(
+            contentsOf: root.appending(path: "script/package_release.sh"),
+            encoding: .utf8
+        )
+        #expect(releaseScript.contains("-DPRISM_DISTRIBUTION_RELEASE"))
+
+        let verificationScript = try String(
+            contentsOf: root.appending(path: "script/verify_release_bundle.sh"),
+            encoding: .utf8
+        )
+        #expect(verificationScript.contains("/usr/bin/nm -u \"$EXECUTABLE\""))
+        #expect(verificationScript.contains("_SecItem(Add|CopyMatching|Delete|Update)"))
+        #expect(verificationScript.contains("_kSecUseDataProtectionKeychain"))
+        #expect(verificationScript.contains(
+            "runtime executable must not contain Keychain item access"
+        ))
     }
 
     @Test("Release verification accepts validated versions from canonical metadata")

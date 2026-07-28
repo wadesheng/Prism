@@ -125,7 +125,6 @@ struct AdvisorRuntimeLifecycleTests {
         await service.waitUntilGenerationStarted()
         let deletionService = CompleteLocalDataDeletionService(
             storage: PrismStoragePurger(applicationSupportURL: base),
-            keychain: NoopLocalDataComponentPurger(),
             preferences: NoopLocalDataComponentPurger()
         )
         let deletion = Task { await context.deleteAllLocalData(using: deletionService) }
@@ -513,7 +512,6 @@ struct AdvisorRuntimeLifecycleTests {
 
         let deletionService = CompleteLocalDataDeletionService(
             storage: PrismStoragePurger(applicationSupportURL: base),
-            keychain: NoopLocalDataComponentPurger(),
             preferences: NoopLocalDataComponentPurger()
         )
         let deletion = Task { await context.deleteAllLocalData(using: deletionService) }
@@ -568,7 +566,6 @@ struct AdvisorRuntimeLifecycleTests {
         let storage = BlockingDeletionComponent()
         let service = CompleteLocalDataDeletionService(
             storage: storage,
-            keychain: NoopLocalDataComponentPurger(),
             preferences: NoopLocalDataComponentPurger()
         )
         let firstDelete = Task { await context.deleteAllLocalData(using: service) }
@@ -595,7 +592,6 @@ struct AdvisorRuntimeLifecycleTests {
         let storage = SequencedDeletionComponent()
         let service = CompleteLocalDataDeletionService(
             storage: storage,
-            keychain: NoopLocalDataComponentPurger(),
             preferences: NoopLocalDataComponentPurger()
         )
         #expect(!(await context.deleteAllLocalData(using: service)))
@@ -627,7 +623,7 @@ struct AdvisorRuntimeLifecycleTests {
         await market.waitForTwo(); await intelligence.waitForTwo()
         let purger = CountingDeletionComponent()
         let service = CompleteLocalDataDeletionService(
-            storage: purger, keychain: NoopLocalDataComponentPurger(),
+            storage: purger,
             preferences: NoopLocalDataComponentPurger()
         )
         let deletion = Task { await context.deleteAllLocalData(using: service) }

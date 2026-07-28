@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 enum AdvisorKeyStatus: Equatable, Sendable {
-    case loading, configured, missing, locked, failed
+    case loading, configured, missing, unavailable, failed
 }
 
 enum AdvisorConnectionStatus: Equatable, Sendable {
@@ -209,7 +209,7 @@ final class AdvisorAnalysisController {
             switch await AdvisorCredentialBackgroundAccess.status(in: credentials) {
             case .configured: return .configured
             case .missing: return .missing
-            case .locked: return .locked
+            case .unavailable: return .unavailable
             case .error: return .failed
             }
         }
@@ -952,7 +952,8 @@ final class AdvisorAnalysisController {
             switch error {
             case .missing: return .missingKey
             case .malformed, .invalidProviderID: return .invalidKey
-            case .accessDenied, .keychainLocked, .osStatus: return .permissionDenied
+            case .accessDenied: return .permissionDenied
+            case .storageUnavailable, .database: return .secureStorage
             }
         }
         return .serviceUnavailable
@@ -986,8 +987,8 @@ final class AdvisorAnalysisController {
         guard let error = error as? ProviderAPIKeyStoreError else { return .failed }
         switch error {
         case .missing: return .missing
-        case .keychainLocked: return .locked
-        case .accessDenied, .malformed, .invalidProviderID, .osStatus: return .failed
+        case .storageUnavailable, .database: return .unavailable
+        case .accessDenied, .malformed, .invalidProviderID: return .failed
         }
     }
 }

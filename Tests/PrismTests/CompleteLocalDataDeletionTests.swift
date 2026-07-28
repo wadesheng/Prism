@@ -1,6 +1,4 @@
 import Foundation
-import LocalAuthentication
-import Security
 import Testing
 @testable import Prism
 
@@ -11,12 +9,10 @@ struct CompleteLocalDataDeletionTests {
     @Test("Deletion attempts every component and reports the exact incomplete set")
     func attemptsEveryComponent() async {
         let storage = RecordingDeletionComponent(error: Failure.expected)
-        let keychain = RecordingDeletionComponent()
         let preferences = RecordingDeletionComponent(error: Failure.expected)
         let systemRegistrations = RecordingDeletionComponent(error: Failure.expected)
         let service = CompleteLocalDataDeletionService(
             storage: storage,
-            keychain: keychain,
             preferences: preferences,
             systemRegistrations: systemRegistrations
         )
@@ -27,23 +23,21 @@ struct CompleteLocalDataDeletionTests {
             try await service.deleteAll()
         }
         #expect(await storage.callCount == 1)
-        #expect(await keychain.callCount == 1)
         #expect(await preferences.callCount == 1)
         #expect(await systemRegistrations.callCount == 1)
     }
 
-    @Test("Complete deletion removes storage before Keychain anchors and keys")
+    @Test("Complete deletion removes storage, preferences, then system registrations")
     func deletionOrder() async throws {
         let order = DeletionOrderRecorder()
         let service = CompleteLocalDataDeletionService(
             storage: OrderedDeletionComponent(name: "storage", recorder: order),
-            keychain: OrderedDeletionComponent(name: "keychain", recorder: order),
             preferences: OrderedDeletionComponent(name: "preferences", recorder: order),
             systemRegistrations: OrderedDeletionComponent(name: "system", recorder: order)
         )
 
         try await service.deleteAll()
-        #expect(order.values == ["storage", "keychain", "preferences", "system"])
+        #expect(order.values == ["storage", "preferences", "system"])
     }
 
     @Test("Storage deletion is exact, sibling-safe, and idempotent")
@@ -123,80 +117,6 @@ struct CompleteLocalDataDeletionTests {
         #expect(UserDefaults.standard.string(forKey: domain) == "safe")
     }
 
-    @Test("Keychain deletion uses device-only noninteractive queries for exact services")
-    func keychainDeletionScope() {
-        #expect(PrismKeychainServices.all == [
-            KeychainLedgerKeyProvider.defaultService,
-            KeychainMarketCacheKeyProvider.defaultService,
-            KeychainIntelligenceCacheKeyProvider.defaultService,
-            KeychainLocalDiagnosticsKeyManager.defaultService,
-            KeychainProviderAPIKeyStore.defaultService,
-            KeychainAdvisorReportKeyProvider.defaultService,
-            KeychainOpenAIAdvisorCredentialStore.service,
-            KeychainDeepSeekAdvisorCredentialStore.service,
-            KeychainAdvisorReportEpochAnchor.service
-        ])
-        for service in PrismKeychainServices.all {
-            let query = SecurityPrismKeychainPurger.deleteQuery(service: service)
-            #expect(query[kSecClass] as? String == kSecClassGenericPassword as String)
-            #expect(query[kSecAttrService] as? String == service)
-            #expect(query[kSecAttrSynchronizable] as? Bool == false)
-            #expect(query[kSecUseDataProtectionKeychain] as? Bool == true)
-            #expect(query[kSecAttrAccount] == nil)
-            let context = query[kSecUseAuthenticationContext] as? LAContext
-            #expect(context?.interactionNotAllowed == true)
-            #expect(query[kSecUseAuthenticationUI] == nil)
-        }
-    }
-
-    @Test("Debug deletion always attempts both independent advisor credential services")
-    func openAICredentialDeletionIsNotDistributionGated() async {
-        let client = RecordingPrismKeychainDeletionClient(status: errSecAuthFailed)
-        let purger = SecurityPrismKeychainPurger(client: client)
-
-        await #expect(throws: PrismKeychainDeletionError.failed([errSecAuthFailed])) {
-            try await purger.delete()
-        }
-
-        #expect(client.services.contains(KeychainOpenAIAdvisorCredentialStore.service))
-        #expect(client.services.contains(KeychainDeepSeekAdvisorCredentialStore.service))
-        #expect(client.services.contains(KeychainAdvisorReportEpochAnchor.service))
-#if !PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
-        #expect(client.services == [
-            KeychainOpenAIAdvisorCredentialStore.service,
-            KeychainDeepSeekAdvisorCredentialStore.service,
-            KeychainAdvisorReportEpochAnchor.service
-        ])
-#endif
-    }
-
-    @Test("Ordinary and distribution deletion attempt exact services and aggregate failures")
-    func buildSpecificDeletionAndFailures() async {
-        let statuses: [String: OSStatus] = [
-            KeychainAdvisorReportKeyProvider.defaultService: errSecAuthFailed,
-            KeychainAdvisorReportEpochAnchor.service: errSecInteractionNotAllowed
-        ]
-        let distributionClient = RecordingPrismKeychainDeletionClient(statuses: statuses)
-        let distribution = SecurityPrismKeychainPurger(
-            client: distributionClient,
-            services: PrismKeychainServices.all
-        )
-        await #expect(throws: PrismKeychainDeletionError.failed([
-            errSecAuthFailed, errSecInteractionNotAllowed
-        ])) { try await distribution.delete() }
-        #expect(distributionClient.services == PrismKeychainServices.all)
-
-        let ordinaryClient = RecordingPrismKeychainDeletionClient(statuses: statuses)
-        let ordinary = SecurityPrismKeychainPurger(
-            client: ordinaryClient,
-            services: PrismKeychainServices.always
-        )
-        await #expect(throws: PrismKeychainDeletionError.failed([
-            errSecInteractionNotAllowed
-        ])) { try await ordinary.delete() }
-        #expect(ordinaryClient.services == PrismKeychainServices.always)
-    }
-
     @Test("Typed confirmation requires the exact irreversible phrase")
     func typedConfirmation() {
         #expect(LocalDataDeletionConfirmation.requiredPhrase == "永久删除")
@@ -214,7 +134,6 @@ struct CompleteLocalDataDeletionTests {
         #expect(context.store === expectedStore)
         let service = CompleteLocalDataDeletionService(
             storage: RecordingDeletionComponent(),
-            keychain: RecordingDeletionComponent(),
             preferences: RecordingDeletionComponent()
         )
 
@@ -223,27 +142,6 @@ struct CompleteLocalDataDeletionTests {
         #expect(context.localDataDeletionState == .completed)
         await context.retry()
         #expect(context.store == nil)
-    }
-}
-
-private final class RecordingPrismKeychainDeletionClient: PrismKeychainDeleting, @unchecked Sendable {
-    private let lock = NSLock()
-    private let status: OSStatus
-    private let statuses: [String: OSStatus]
-    private var recordedServices: [String] = []
-
-    var services: [String] { lock.withLock { recordedServices } }
-
-    init(status: OSStatus) { self.status = status; statuses = [:] }
-    init(statuses: [String: OSStatus]) { status = errSecSuccess; self.statuses = statuses }
-
-    func delete(_ query: [CFString: Any]) -> OSStatus {
-        lock.withLock {
-            guard let service = query[kSecAttrService] as? String else { return status }
-            recordedServices.append(service)
-            if let mapped = statuses[service] { return mapped }
-            return service == KeychainOpenAIAdvisorCredentialStore.service ? status : errSecSuccess
-        }
     }
 }
 

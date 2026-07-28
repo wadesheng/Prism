@@ -8,7 +8,7 @@ Prism 是 macOS 个人财务决策支持工具。应用不要求创建 Prism 账
 
 以下数据默认只保存在用户 Mac：
 
-- 财务账本：`Application Support/Prism/prism.sqlite3`，加密 SQLite；
+- 主 SQLite 数据库：`Application Support/Prism/prism.sqlite3`，包含财务账本，以及账本/缓存/报告/诊断存储密钥、Provider API Key 和顾问报告 epoch 状态；
 - 周期报告历史：作为有界的派生事实保存在加密财务账本中；
 - 行动计划历史：包含用户确认的类别事实、手动任务状态和最多 24 次复盘记录，作为有界数据保存在加密财务账本中；
 - 行情缓存：`Application Support/Prism/market-cache.enc`，独立加密文件；
@@ -20,7 +20,9 @@ Prism 是 macOS 个人财务决策支持工具。应用不要求创建 Prism 账
 
 快照对账、月末财务基线、预期现金事项及其账户关联、90 天现金安全预测、长期财富情景和长期资金覆盖结果均由本地确定性引擎处理。它们随账本进入本地加密存储、用户主动创建的备份和完整可读导出，但不进入 OpenAI 或 DeepSeek 顾问请求，也不写入本地诊断或 macOS 统一日志。
 
-账本、行情缓存、持仓情报、云端顾问报告和本地诊断使用不同密钥。密钥与用户配置的 Provider API key 保存在 macOS Data Protection Keychain，使用仅限本机、解锁时可用且不通过 iCloud 同步的访问策略；OpenAI 顾问 API Key 使用独立 service `com.wadesheng.Prism.openai-advisor-api-key` 与固定 account `openai.responses`，DeepSeek 顾问 API Key 使用独立 service `com.wadesheng.Prism.deepseek-advisor-api-key` 与固定 account `deepseek.chat-completions`，两者互相独立且不与行情 Provider Key 混用。Prism 不在界面、日志或导出文件中显示完整密钥。Keychain 查询在后台执行且禁止隐式认证界面，无法访问时会显示明确错误，不无限阻塞主窗口。
+账本、行情缓存、持仓情报、云端顾问报告和本地诊断继续使用不同的认证加密密钥；这些密钥、用户配置的 Provider API Key 和顾问报告 epoch 状态全部作为分域记录保存在当前构建 owner-only 的主 SQLite 数据库中。OpenAI、DeepSeek 与行情 Provider 的凭据记录互相独立。Prism 应用运行时不读取或写入 macOS Keychain，也不在界面、日志、备份或可读导出中显示完整密钥。
+
+账本 AES-GCM 和独立文件的 ChaChaPoly 格式继续校验错误密钥、篡改、截断和格式损坏。但密钥与密文处于同一个 Application Support 数据空间，因此认证加密不再构成独立的静态数据保密边界；本地静态数据保护依赖 macOS 用户账户、磁盘加密和 owner-only 文件权限。报告 epoch 状态也与报告目录处于同一整体回滚单元，完整复制、恢复或回滚 Application Support 目录可能同时回滚报告和锚点，Prism 不承诺检测这种整目录回滚。
 
 本地诊断不记录金额、持仓、账户名称、证券代码、交易、新闻正文、模型提示词、自由文本、完整路径、密钥或原始错误描述。设置中的“诊断”页只读展示固定中文映射，不提供复制、分享或导出。用户可单独清除诊断历史；成功清除会删除加密文件并轮换独立密钥，不影响财务账本或缓存。Apple 统一日志只写固定事件码、结果和失败分类，由 macOS 管理保留周期；Prism 不读取或导出系统日志。
 
@@ -76,7 +78,7 @@ Prism 不接受审核目录之外的 RSS/Atom 端点，不发现局域网新闻�
 
 行动计划只保存类别级事实和用户手动选择的任务状态。复盘比较前后账本快照，但在没有银行、券商或其他执行证据时不会推断交易是否发生，也不会把资产变化归因于计划、市场或用户操作。完整备份与 JSON/CSV 导出会包含这些历史；彻底删除本地数据会删除账本中的行动计划，但不会删除用户已另存的导出文件。
 
-卸载应用不会自动删除 `Application Support`、`UserDefaults` 或 Keychain 数据。需要彻底删除时，可在“设置 → 数据 → 删除 Prism 本地数据”输入“永久删除”。Prism 会停止刷新、每日自动调度和在途顾问任务并释放存储，然后尝试删除当前构建的完整 Application Support 数据目录、Prism 应用偏好域、账本/行情缓存/资讯缓存/完整云端顾问报告历史/本地诊断的加密密钥及两个顾问 Provider API Key Data Protection Keychain 项目，以及 Prism 摘要通知和登录项；全部成功后应用退出。任一部分失败时，界面会显示仍需重试的范围，不会把部分完成描述为成功。仅删除当前 Provider 的 API Key 会取消在途生成、撤销自动分析授权，但保留另一 Provider 的 API Key 和全部已加密报告历史；彻底删除才移除历史与两把 Key。
+卸载应用不会自动删除 `Application Support` 或 `UserDefaults` 数据。需要彻底删除时，可在“设置 → 数据 → 删除 Prism 本地数据”输入“永久删除”。Prism 会停止刷新、每日自动调度和在途顾问任务并释放存储，然后尝试删除当前构建的完整 Application Support 数据目录（包括主数据库中的账本/缓存/资讯/报告/诊断密钥、Provider API Key 与 epoch 状态）、Prism 应用偏好域，以及 Prism 摘要通知和登录项；全部成功后应用退出。应用不执行运行时 Keychain 清理。任一部分失败时，界面会显示仍需重试的范围，不会把部分完成描述为成功。仅删除当前 Provider 的 API Key 会取消在途生成、撤销自动分析授权，但保留另一 Provider 的 API Key 和全部已认证报告历史；彻底删除才移除历史与两把 Key。
 
 用户主动导出到其他位置的 `.prismbackup`、JSON 或 CSV 不在 Prism 管理范围内，应用内删除不会移除它们。macOS 统一日志也由系统管理；Prism 的日志策略禁止记录财务数据、密钥或完整本地路径。
 
@@ -90,6 +92,6 @@ Prism 面向能够独立管理个人财务的成年人，不以儿童为目标�
 
 产品支持与隐私问题：<https://github.com/wadesheng/Prism/issues>
 
-该入口是公开问题跟踪器。请勿提交账本、持仓、交易记录、API key、Keychain 内容、个人身份信息或其他敏感数据；只提供完成问题定位所需的脱敏版本号和错误类别。
+该入口是公开问题跟踪器。请勿提交账本、持仓、交易记录、API key、数据库内容、个人身份信息或其他敏感数据；只提供完成问题定位所需的脱敏版本号和错误类别。
 
 本草案不是最终法律文本。发行方必须在商业发布前确认法律主体、适用法规、公开政策 URL、请求响应流程和最终生效日期。

@@ -103,7 +103,7 @@ struct TwelveDataQuoteProviderTests {
         }
     }
 
-    @Test("Commercial entitlement fails closed before Keychain or network access")
+    @Test("Commercial entitlement fails closed before credential storage or network access")
     func entitlementGate() async throws {
         let instrument = try InstrumentIdentifier(venue: .nasdaq, symbol: "AAPL")
         let keyStore = CountingAPIKeyStore(secret)
