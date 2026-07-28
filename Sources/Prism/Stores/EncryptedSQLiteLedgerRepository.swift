@@ -271,6 +271,41 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
     }
 
     private func inspectSchema() throws -> LedgerSchemaPreflight {
+        try connection.execute(
+            "BEGIN",
+            operation: "begin schema inspection",
+            connectionOperation: .begin
+        )
+        let schema: LedgerSchemaPreflight
+        do {
+            schema = try inspectSchemaSnapshot()
+            try connection.execute(
+                "COMMIT",
+                operation: "commit schema inspection",
+                connectionOperation: .commit
+            )
+        } catch {
+            let originalError = error
+            do {
+                try connection.execute(
+                    "ROLLBACK",
+                    operation: "rollback schema inspection",
+                    connectionOperation: .rollback
+                )
+            } catch {
+                let rollbackCode = databaseCode(from: error)
+                connection.invalidate()
+                throw EncryptedSQLiteLedgerRepositoryError.transactionRecoveryFailed(
+                    original: transactionFailure(from: originalError),
+                    rollbackCode: rollbackCode
+                )
+            }
+            throw originalError
+        }
+        return schema
+    }
+
+    private func inspectSchemaSnapshot() throws -> LedgerSchemaPreflight {
         let metadataExists = try tableExists("ledger_metadata")
         let stateTableExists = try tableExists("ledger_state")
         if metadataExists {
