@@ -450,9 +450,15 @@ struct AdvisorReportPresentation: Codable, Equatable, Sendable {
         in report: AdvisorReport,
         template: AdvisorStatementTemplateID
     ) -> [AdvisorCitedStatement] {
-        ([report.conclusion] + report.support + report.counterevidence + report.advantages
-            + report.risks + report.dataGaps + report.triggers + report.reviewConditions)
-            .filter { $0.templateID == template }
+        var statements: [AdvisorCitedStatement] = [report.conclusion]
+        statements.append(contentsOf: report.support)
+        statements.append(contentsOf: report.counterevidence)
+        statements.append(contentsOf: report.advantages)
+        statements.append(contentsOf: report.risks)
+        statements.append(contentsOf: report.dataGaps)
+        statements.append(contentsOf: report.triggers)
+        statements.append(contentsOf: report.reviewConditions)
+        return statements.filter { $0.templateID == template }
     }
 
     private static func financial(

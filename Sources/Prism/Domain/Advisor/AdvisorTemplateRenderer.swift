@@ -785,11 +785,21 @@ private extension AdvisorReportCandidate {
     }
 
     var usesNewsTemplates: Bool {
-        let statements = [conclusion] + support + counterevidence + advantages + risks
-            + dataGaps + triggers + reviewConditions
+        var statements: [AdvisorStatementCandidate] = [conclusion]
+        statements.append(contentsOf: support)
+        statements.append(contentsOf: counterevidence)
+        statements.append(contentsOf: advantages)
+        statements.append(contentsOf: risks)
+        statements.append(contentsOf: dataGaps)
+        statements.append(contentsOf: triggers)
+        statements.append(contentsOf: reviewConditions)
+        let newsTemplateIDs: Set<AdvisorStatementTemplateID> = [
+            .newsSourceFact,
+            .newsAssetRelationship,
+            .newsScenarioInference,
+        ]
         return statements.contains {
-            [.newsSourceFact, .newsAssetRelationship, .newsScenarioInference]
-                .contains($0.templateID)
+            newsTemplateIDs.contains($0.templateID)
         }
     }
 }
