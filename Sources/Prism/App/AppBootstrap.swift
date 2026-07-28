@@ -4,7 +4,6 @@ import OSLog
 import SQLite3
 
 enum AppBootstrapFailure: String, Equatable, Sendable {
-    case keychainLocked
     case accessDenied
     case keyMissingOrMalformed
     case databaseCorrupt
@@ -16,15 +15,13 @@ enum AppBootstrapFailure: String, Equatable, Sendable {
     case encryptionUnavailable
 
     var isRetryable: Bool {
-        self == .keychainLocked || self == .storageUnavailable || self == .storageFull
+        self == .storageUnavailable || self == .storageFull
     }
 
     var message: String {
         switch self {
-        case .keychainLocked:
-            return "请解锁 Mac 后重试。"
         case .accessDenied:
-            return "Prism 无法访问钥匙串。请检查系统权限后联系支持。"
+            return "Prism 无法安全访问本地数据库。请检查文件权限后联系支持。"
         case .keyMissingOrMalformed:
             return "账本密钥缺失或无效。请恢复备份或联系支持。"
         case .databaseCorrupt, .decryptionFailed:
@@ -49,11 +46,7 @@ enum AppBootstrap {
     }
 
     static var keyProtectionDisplayName: String {
-#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
-        "账本与缓存密钥保存在 macOS Data Protection Keychain。"
-#else
-        "此开发构建使用隔离的 owner-only 本地密钥文件，不读取正式发行数据。"
-#endif
+        "凭据与存储密钥保存在 owner-only 本地 SQLite 数据库，不使用 macOS 钥匙串。"
     }
 
     struct MarketDataRuntime: Sendable {
@@ -174,9 +167,13 @@ enum AppBootstrap {
             updatedAt: now
         )
         let ledgerURL = databaseURL(applicationSupportURL: applicationSupportURL)
+        let ledgerExists = try LocalDatabaseValueStore.containsTable(
+            "ledger_state",
+            at: ledgerURL
+        )
         let resolvedKeyProvider = keyProvider ?? defaultLedgerKeyProvider(
             applicationSupportURL: applicationSupportURL,
-            createIfMissing: !fileManager.fileExists(atPath: ledgerURL.path)
+            createIfMissing: !ledgerExists
         )
         let repository = try await Task.detached(priority: .userInitiated) {
             try await EncryptedSQLiteLedgerRepository.open(
@@ -226,14 +223,16 @@ enum AppBootstrap {
     }
 
     static var storageDirectoryName: String {
-#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
+#if PRISM_DISTRIBUTION_RELEASE
         "Prism"
+#elseif PRISM_LOCAL_PERSONAL_RELEASE
+        "Prism Local"
 #else
         "Prism Development"
 #endif
     }
 
-    private static func developmentKeyURL(
+    private static func legacyKeyURL(
         applicationSupportURL: URL,
         name: String
     ) -> URL {
@@ -246,17 +245,14 @@ enum AppBootstrap {
         applicationSupportURL: URL,
         createIfMissing: Bool
     ) -> any LedgerKeyProvider {
-#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
-        KeychainLedgerKeyProvider(createIfMissing: createIfMissing)
-#else
-        DevelopmentFileKeyProvider(
-            fileURL: developmentKeyURL(
+        LocalDatabaseLedgerKeyProvider(
+            databaseURL: databaseURL(applicationSupportURL: applicationSupportURL),
+            legacyFileURL: legacyKeyURL(
                 applicationSupportURL: applicationSupportURL,
                 name: "ledger.key"
             ),
             createIfMissing: createIfMissing
         )
-#endif
     }
 
     static func makeMarketDataRuntime(
@@ -316,46 +312,25 @@ enum AppBootstrap {
         ).first else {
             throw CocoaError(.fileNoSuchFile)
         }
-        let keychainNamespace = try AdvisorKeychainNamespace()
-        let credentialService = keychainNamespace.service(
-            base: KeychainOpenAIAdvisorCredentialStore.service
-        )
-        let deepSeekCredentialService = keychainNamespace.service(
-            base: KeychainDeepSeekAdvisorCredentialStore.service
-        )
-        let epochService = keychainNamespace.service(
-            base: KeychainAdvisorReportEpochAnchor.service
-        )
-#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
-        let usesDataProtectionKeychain = true
-#else
-        let usesDataProtectionKeychain = !keychainNamespace.isIsolated
-#endif
-        let credentialClient = SecurityProviderAPIKeychainClient(
-            usesDataProtectionKeychain: usesDataProtectionKeychain
-        )
-        let epochClient = SecurityAdvisorReportEpochKeychainClient(
-            usesDataProtectionKeychain: usesDataProtectionKeychain
+        let localDatabaseURL = databaseURL(
+            applicationSupportURL: applicationSupportURL
         )
         return try await makeAdvisorRuntime(
             applicationSupportURL: applicationSupportURL,
             store: store,
-            credentials: KeychainOpenAIAdvisorCredentialStore(
-                service: credentialService,
-                client: credentialClient
+            credentials: LocalDatabaseOpenAIAdvisorCredentialStore(
+                databaseURL: localDatabaseURL
             ),
-            deepSeekCredentials: KeychainDeepSeekAdvisorCredentialStore(
-                service: deepSeekCredentialService,
-                client: credentialClient
+            deepSeekCredentials: LocalDatabaseDeepSeekAdvisorCredentialStore(
+                databaseURL: localDatabaseURL
             ),
             providerPreferences: CloudAdvisorProviderPreferences(),
-            epochAnchor: KeychainAdvisorReportEpochAnchor(
-                client: epochClient,
-                service: epochService
+            epochAnchor: LocalDatabaseAdvisorReportEpochAnchor(
+                databaseURL: localDatabaseURL
             ),
-            historyEpochAnchor: KeychainAdvisorReportEpochAnchor(
-                historyClient: epochClient,
-                service: epochService
+            historyEpochAnchor: LocalDatabaseAdvisorReportEpochAnchor(
+                databaseURL: localDatabaseURL,
+                history: true
             )
         )
     }
@@ -364,8 +339,8 @@ enum AppBootstrap {
     static func makeAdvisorRuntime(
         applicationSupportURL: URL,
         store: AppStore,
-        credentials: any AdvisorCredentialManaging = KeychainOpenAIAdvisorCredentialStore(),
-        deepSeekCredentials: any AdvisorCredentialManaging = KeychainDeepSeekAdvisorCredentialStore(),
+        credentials: (any AdvisorCredentialManaging)? = nil,
+        deepSeekCredentials: (any AdvisorCredentialManaging)? = nil,
         providerPreferences: CloudAdvisorProviderPreferences = CloudAdvisorProviderPreferences(),
         httpClient: any HTTPClient = URLSessionHTTPClient(redirectPolicy: .rejectAll),
         keyProvider: (any AdvisorReportKeyProvider)? = nil,
@@ -376,6 +351,17 @@ enum AppBootstrap {
         timeZone: TimeZone = TimeZone(identifier: "Asia/Shanghai")!
     ) async throws -> AdvisorRuntime {
         let storageRoot = storageRootURL(applicationSupportURL: applicationSupportURL)
+        let localDatabaseURL = databaseURL(
+            applicationSupportURL: applicationSupportURL
+        )
+        let resolvedCredentials = credentials
+            ?? LocalDatabaseOpenAIAdvisorCredentialStore(
+                databaseURL: localDatabaseURL
+            )
+        let resolvedDeepSeekCredentials = deepSeekCredentials
+            ?? LocalDatabaseDeepSeekAdvisorCredentialStore(
+                databaseURL: localDatabaseURL
+            )
         let reportURL = advisorReportURL(applicationSupportURL: applicationSupportURL)
         let historyURL = advisorReportHistoryURL(applicationSupportURL: applicationSupportURL)
         let resolvedKeyProvider = keyProvider ?? defaultAdvisorReportKeyProvider(
@@ -385,7 +371,10 @@ enum AppBootstrap {
         )
         let legacyRepository: (any LatestAdvisorReportRepository)?
         if FileManager.default.fileExists(atPath: reportURL.path) {
-            let resolvedLegacyAnchor = epochAnchor ?? KeychainAdvisorReportEpochAnchor()
+            let resolvedLegacyAnchor = epochAnchor
+                ?? LocalDatabaseAdvisorReportEpochAnchor(
+                    databaseURL: localDatabaseURL
+                )
             let opened = try await Task.detached(priority: .userInitiated) {
                 try await EncryptedLatestAdvisorReportRepository.open(
                     storageDirectory: storageRoot,
@@ -401,8 +390,9 @@ enum AppBootstrap {
             legacyRepository = nil
         }
         let resolvedHistoryAnchor = historyEpochAnchor ?? epochAnchor
-            ?? KeychainAdvisorReportEpochAnchor(
-                historyClient: SecurityAdvisorReportEpochKeychainClient()
+            ?? LocalDatabaseAdvisorReportEpochAnchor(
+                databaseURL: localDatabaseURL,
+                history: true
             )
         let historyRepository = try await Task.detached(priority: .userInitiated) {
             try await EncryptedAdvisorReportHistoryRepository.open(
@@ -422,11 +412,11 @@ enum AppBootstrap {
             try await historyRepository.replaceAll(with: [])
         }
         let openAIProvider = OpenAIResponsesAdvisorProvider(
-            credentials: credentials,
+            credentials: resolvedCredentials,
             httpClient: httpClient
         )
         let deepSeekProvider = DeepSeekChatAdvisorProvider(
-            credentials: deepSeekCredentials,
+            credentials: resolvedDeepSeekCredentials,
             httpClient: httpClient
         )
         let provider = SelectedAdvisorCandidateProvider(
@@ -464,8 +454,8 @@ enum AppBootstrap {
         let dailyJournal = AdvisorDailyExecutionJournal(clock: clock)
         let controller = AdvisorAnalysisController(
             credentialsByProvider: [
-                .openAIResponses: credentials,
-                .deepSeekChatCompletions: deepSeekCredentials,
+                .openAIResponses: resolvedCredentials,
+                .deepSeekChatCompletions: resolvedDeepSeekCredentials,
             ],
             providerPreferences: providerPreferences,
             provider: provider,
@@ -476,7 +466,7 @@ enum AppBootstrap {
             clock: clock
         )
         return AdvisorRuntime(
-            credentials: credentials,
+            credentials: resolvedCredentials,
             provider: provider,
             historyRepository: historyRepository,
             service: service,
@@ -594,65 +584,55 @@ enum AppBootstrap {
         applicationSupportURL: URL,
         createIfMissing: Bool
     ) -> any MarketCacheKeyProvider {
-#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
-        KeychainMarketCacheKeyProvider(createIfMissing: createIfMissing)
-#else
-        DevelopmentFileKeyProvider(
-            fileURL: developmentKeyURL(
+        LocalDatabaseMarketCacheKeyProvider(
+            databaseURL: databaseURL(applicationSupportURL: applicationSupportURL),
+            legacyFileURL: legacyKeyURL(
                 applicationSupportURL: applicationSupportURL,
                 name: "market-cache.key"
             ),
             createIfMissing: createIfMissing
         )
-#endif
     }
 
     private static func defaultIntelligenceKeyProvider(
         applicationSupportURL: URL,
         createIfMissing: Bool
     ) -> any IntelligenceCacheKeyProvider {
-#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
-        KeychainIntelligenceCacheKeyProvider(createIfMissing: createIfMissing)
-#else
-        DevelopmentFileKeyProvider(
-            fileURL: developmentKeyURL(
+        LocalDatabaseIntelligenceCacheKeyProvider(
+            databaseURL: databaseURL(applicationSupportURL: applicationSupportURL),
+            legacyFileURL: legacyKeyURL(
                 applicationSupportURL: applicationSupportURL,
                 name: "intelligence-cache.key"
             ),
             createIfMissing: createIfMissing
         )
-#endif
     }
 
     private static func defaultAdvisorReportKeyProvider(
         storageRoot: URL,
         createIfMissing: Bool
     ) -> any AdvisorReportKeyProvider {
-#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
-        KeychainAdvisorReportKeyProvider(createIfMissing: createIfMissing)
-#else
-        DevelopmentAdvisorReportKeyProvider(
-            storageRoot: storageRoot,
+        LocalDatabaseAdvisorReportKeyProvider(
+            databaseURL: storageRoot.appending(path: "prism.sqlite3"),
+            legacyFileURL: storageRoot.appending(
+                path: LocalDatabaseAdvisorReportKeyProvider.legacyRelativePath
+            ),
             createIfMissing: createIfMissing
         )
-#endif
     }
 
     private static func defaultLocalDiagnosticsKeyManager(
         applicationSupportURL: URL,
         createIfMissing: Bool
     ) -> any LocalDiagnosticsKeyManaging {
-#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
-        KeychainLocalDiagnosticsKeyManager(createIfMissing: createIfMissing)
-#else
-        DevelopmentLocalDiagnosticsKeyManager(
-            fileURL: developmentKeyURL(
+        LocalDatabaseDiagnosticsKeyManager(
+            databaseURL: databaseURL(applicationSupportURL: applicationSupportURL),
+            legacyFileURL: legacyKeyURL(
                 applicationSupportURL: applicationSupportURL,
                 name: "diagnostics.key"
             ),
             createIfMissing: createIfMissing
         )
-#endif
     }
 
     private static func boundedAppVersion(_ value: String) -> String {
@@ -667,20 +647,28 @@ enum AppBootstrap {
     }
 
     static func classify(_ error: Error) -> AppBootstrapFailure {
-        if let keyError = error as? DevelopmentFileKeyProviderError {
-            switch keyError {
-            case .missing, .malformed: return .keyMissingOrMalformed
-            case .insecurePermissions, .unsafeFile: return .accessDenied
-            case .storage: return .storageUnavailable
-            case .randomGenerationFailed: return .encryptionUnavailable
-            }
-        }
         if let keyError = error as? LedgerKeyProviderError {
             switch keyError {
-            case .keychainLocked: return .keychainLocked
-            case .accessDenied: return .accessDenied
-            case .missing, .malformed: return .keyMissingOrMalformed
-            case .osStatus, .randomGenerationFailed: return .storageUnavailable
+            case .missing, .malformed, .migrationConflict:
+                return .keyMissingOrMalformed
+            case .unsafeStorage:
+                return .accessDenied
+            case .storage(let code):
+                return classifySQLiteCode(code)
+            case .cryptographyUnavailable:
+                return .encryptionUnavailable
+            }
+        }
+        if let databaseError = error as? LocalDatabaseValueStoreError {
+            switch databaseError {
+            case .invalidIdentifier, .valueTooLarge, .corruptValue:
+                return .databaseCorrupt
+            case .cryptographyUnavailable:
+                return .encryptionUnavailable
+            case .unsafeStorage:
+                return .accessDenied
+            case .storage(_, let code):
+                return classifySQLiteCode(code)
             }
         }
         if let repositoryError = error as? EncryptedSQLiteLedgerRepositoryError {
@@ -1082,8 +1070,8 @@ final class SharedAppContext {
         if let error = error as? AdvisorReportKeyProviderError {
             return "report-key.\(String(describing: error))"
         }
-        if error is AdvisorKeychainNamespaceError {
-            return "keychain-namespace.invalid"
+        if let error = error as? LocalDatabaseValueStoreError {
+            return "local-database.\(String(describing: error))"
         }
         return "other.\(String(reflecting: type(of: error)))"
     }
@@ -1356,7 +1344,6 @@ final class SharedAppContext {
         for failure: AppBootstrapFailure?
     ) -> LocalDiagnosticFailure {
         switch failure {
-        case .keychainLocked: .keychainLocked
         case .accessDenied: .accessDenied
         case .keyMissingOrMalformed: .keyMissingOrMalformed
         case .databaseCorrupt, .decryptionFailed: .dataCorrupt
@@ -1371,7 +1358,7 @@ final class SharedAppContext {
 
     func prepareMarketData(
         providerPreferences: MarketDataProviderPreferences,
-        keyStore: any ProviderAPIKeyManaging = KeychainProviderAPIKeyStore(),
+        keyStore: any ProviderAPIKeyManaging = LocalDatabaseProviderAPIKeyStore(),
         httpClient: any HTTPClient = URLSessionHTTPClient()
     ) async {
         guard !isShuttingDown, !isRestoringBackup,

@@ -124,8 +124,10 @@ struct AppBootstrapTests {
         let diagnostics = AppBootstrap.localDiagnosticsURL(applicationSupportURL: base)
         let advisorHistory = AppBootstrap.advisorReportHistoryURL(applicationSupportURL: base)
 
-#if PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
+#if PRISM_DISTRIBUTION_RELEASE
         let expectedDirectory = "/Library/Application Support/Prism"
+#elseif PRISM_LOCAL_PERSONAL_RELEASE
+        let expectedDirectory = "/Library/Application Support/Prism Local"
 #else
         let expectedDirectory = "/Library/Application Support/Prism Development"
 #endif
@@ -253,13 +255,74 @@ struct AppBootstrapTests {
         #expect(!FileManager.default.fileExists(atPath: historyURL.path))
     }
 
-#if !PRISM_DISTRIBUTION_DATA_PROTECTION_KEYCHAIN
-    @Test("Unprovisioned runtimes create five distinct development keys")
+    @Test("Local vault tables may precede the ledger without losing stored values")
     @MainActor
-    func developmentRuntimeKeyIsolation() async throws {
+    func localVaultMayPrecedeLedger() async throws {
         let base = FileManager.default.temporaryDirectory
-            .appendingPathComponent("prism-development-runtime-\(UUID().uuidString)")
+            .appendingPathComponent("prism-vault-first-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: base) }
+        let databaseURL = AppBootstrap.databaseURL(applicationSupportURL: base)
+        let providerKeys = LocalDatabaseProviderAPIKeyStore(databaseURL: databaseURL)
+        try providerKeys.saveAPIKey("vault-first-secret", for: "twelve-data")
+
+        #expect(try LocalDatabaseValueStore.containsTable(
+            LocalDatabaseValueStore.tableName,
+            at: databaseURL
+        ))
+        #expect(try !LocalDatabaseValueStore.containsTable(
+            "ledger_state",
+            at: databaseURL
+        ))
+
+        let store = try await AppBootstrap.makeStore(applicationSupportURL: base)
+        await store.load()
+
+        #expect(store.loadState == .loaded)
+        #expect(try providerKeys.apiKey(for: "twelve-data") == "vault-first-secret")
+        #expect(try LocalDatabaseValueStore.containsTable(
+            "ledger_state",
+            at: databaseURL
+        ))
+    }
+
+    @Test("Legacy DevelopmentKeys migrate byte-for-byte into the local vault")
+    @MainActor
+    func legacyDevelopmentKeysMigration() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("prism-legacy-key-migration-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let storageRoot = base.appendingPathComponent(
+            AppBootstrap.storageDirectoryName,
+            isDirectory: true
+        )
+        let keyDirectory = storageRoot.appendingPathComponent(
+            "DevelopmentKeys",
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(
+            at: keyDirectory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        let expectedKeys: [(file: String, name: String, value: Data)] = [
+            ("ledger.key", "ledger", Data(repeating: 0x11, count: 32)),
+            ("market-cache.key", "market-cache", Data(repeating: 0x22, count: 32)),
+            (
+                "intelligence-cache.key",
+                "intelligence-cache",
+                Data(repeating: 0x33, count: 32)
+            ),
+            ("diagnostics.key", "diagnostics", Data(repeating: 0x44, count: 32)),
+            ("advisor-report.key", "advisor-report", Data(repeating: 0x55, count: 32)),
+        ]
+        for key in expectedKeys {
+            let fileURL = keyDirectory.appendingPathComponent(key.file)
+            try key.value.write(to: fileURL)
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o600],
+                ofItemAtPath: fileURL.path
+            )
+        }
 
         let store = try await AppBootstrap.makeStore(applicationSupportURL: base)
         await store.load()
@@ -272,20 +335,22 @@ struct AppBootstrapTests {
             epochAnchor: InMemoryAdvisorReportEpochAnchor()
         )
 
-        let keyDirectory = base.appending(path: "Prism Development/DevelopmentKeys")
-        let keyNames = try FileManager.default.contentsOfDirectory(atPath: keyDirectory.path).sorted()
-        #expect(keyNames == [
-            "advisor-report.key", "diagnostics.key", "intelligence-cache.key", "ledger.key",
-            "market-cache.key",
-        ])
-        let keys = try keyNames.map {
-            try Data(contentsOf: keyDirectory.appending(path: $0))
+        let vault = LocalDatabaseValueStore(
+            databaseURL: AppBootstrap.databaseURL(applicationSupportURL: base)
+        )
+        for key in expectedKeys {
+            #expect(try vault.value(
+                namespace: LocalDatabaseKeyMaterialProvider.namespace,
+                name: key.name
+            ) == key.value)
+            #expect(!FileManager.default.fileExists(
+                atPath: keyDirectory.appendingPathComponent(key.file).path
+            ))
         }
-        #expect(Set(keys).count == 5)
+        #expect(!FileManager.default.fileExists(atPath: keyDirectory.path))
     }
-#endif
 
-    @Test("Production repository opening never performs Keychain work on the main thread")
+    @Test("Repository opening resolves its key provider off the main thread")
     @MainActor
     func productionRepositoryOpenLeavesMainActorResponsive() async throws {
         let base = FileManager.default.temporaryDirectory
@@ -477,16 +542,21 @@ struct AppBootstrapTests {
 
     @Test("Bootstrap preserves safe actionable persistence failure categories")
     func bootstrapFailureClassification() {
-        #expect(AppBootstrap.classify(LedgerKeyProviderError.keychainLocked) == .keychainLocked)
-        #expect(AppBootstrap.classify(LedgerKeyProviderError.accessDenied) == .accessDenied)
         #expect(AppBootstrap.classify(LedgerKeyProviderError.missing) == .keyMissingOrMalformed)
         #expect(AppBootstrap.classify(LedgerKeyProviderError.malformed) == .keyMissingOrMalformed)
-        #expect(AppBootstrap.classify(DevelopmentFileKeyProviderError.missing) == .keyMissingOrMalformed)
-        #expect(AppBootstrap.classify(DevelopmentFileKeyProviderError.malformed) == .keyMissingOrMalformed)
-        #expect(AppBootstrap.classify(DevelopmentFileKeyProviderError.insecurePermissions) == .accessDenied)
-        #expect(AppBootstrap.classify(DevelopmentFileKeyProviderError.unsafeFile) == .accessDenied)
-        #expect(AppBootstrap.classify(DevelopmentFileKeyProviderError.storage(EIO)) == .storageUnavailable)
-        #expect(AppBootstrap.classify(DevelopmentFileKeyProviderError.randomGenerationFailed(-1)) == .encryptionUnavailable)
+        #expect(
+            AppBootstrap.classify(LedgerKeyProviderError.migrationConflict)
+                == .keyMissingOrMalformed
+        )
+        #expect(AppBootstrap.classify(LedgerKeyProviderError.unsafeStorage) == .accessDenied)
+        #expect(
+            AppBootstrap.classify(LedgerKeyProviderError.storage(EIO))
+                == .storageUnavailable
+        )
+        #expect(
+            AppBootstrap.classify(LedgerKeyProviderError.cryptographyUnavailable)
+                == .encryptionUnavailable
+        )
         #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.corruptState) == .databaseCorrupt)
         #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.decryptionFailed) == .decryptionFailed)
         #expect(AppBootstrap.classify(EncryptedSQLiteLedgerRepositoryError.unsupportedSchema(2)) == .incompatibleSchema)
@@ -512,7 +582,6 @@ struct AppBootstrapTests {
 
     @Test("Only transient bootstrap failures expose retry and messages are actionable")
     func bootstrapFailurePresentation() {
-        #expect(AppBootstrapFailure.keychainLocked.isRetryable)
         #expect(AppBootstrapFailure.storageUnavailable.isRetryable)
         #expect(!AppBootstrapFailure.accessDenied.isRetryable)
         #expect(!AppBootstrapFailure.keyMissingOrMalformed.isRetryable)
@@ -522,7 +591,6 @@ struct AppBootstrapTests {
         #expect(AppBootstrapFailure.storageFull.isRetryable)
         #expect(!AppBootstrapFailure.dataTooLarge.isRetryable)
         #expect(!AppBootstrapFailure.encryptionUnavailable.isRetryable)
-        #expect(AppBootstrapFailure.keychainLocked.message.contains("解锁"))
         #expect(AppBootstrapFailure.incompatibleSchema.message.contains("升级"))
         #expect(AppBootstrapFailure.databaseCorrupt.message.contains("备份"))
         #expect(AppBootstrapFailure.storageFull.message.contains("释放空间"))

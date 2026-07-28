@@ -1,14 +1,13 @@
+import Darwin
 import Foundation
-import LocalAuthentication
-import Security
 
 enum AdvisorReportEpochAnchorError: Error, Equatable, Sendable {
     case invalidState
     case malformed
-    case keychainLocked
     case accessDenied
+    case storage(Int32)
+    case cryptographyUnavailable
     case readOnly
-    case osStatus(Int32)
 }
 
 struct AdvisorReportEpochToken: Codable, Equatable, Sendable {
@@ -148,164 +147,51 @@ protocol AdvisorReportEpochAnchor: Sendable {
     func store(_ state: AdvisorReportEpochState) throws
 }
 
-enum AdvisorReportEpochKeychainRead: Sendable {
-    case found(Data)
-    case missing
-    case failure(OSStatus)
-}
+struct LocalDatabaseAdvisorReportEpochAnchor: AdvisorReportEpochAnchor {
+    static let namespace = "advisor-report-epochs"
+    static let currentAccount = "primary"
+    static let historyAccount = "history-primary"
 
-protocol AdvisorReportEpochKeychainClient: Sendable {
-    func read(service: String, account: String) -> AdvisorReportEpochKeychainRead
-    func upsert(data: Data, service: String, account: String) -> OSStatus
-}
-
-struct SecurityAdvisorReportEpochKeychainClient: AdvisorReportEpochKeychainClient {
-    private let usesDataProtectionKeychain: Bool
-
-    init(usesDataProtectionKeychain: Bool = true) {
-        self.usesDataProtectionKeychain = usesDataProtectionKeychain
-    }
-
-    func read(service: String, account: String) -> AdvisorReportEpochKeychainRead {
-        let query = Self.readQuery(
-            service: service,
-            account: account,
-            usesDataProtectionKeychain: usesDataProtectionKeychain
-        )
-        var result: CFTypeRef?
-        switch SecItemCopyMatching(query as CFDictionary, &result) {
-        case errSecSuccess:
-            guard let data = result as? Data else { return .failure(errSecDecode) }
-            return .found(data)
-        case errSecItemNotFound:
-            return .missing
-        case let status:
-            return .failure(status)
-        }
-    }
-
-    static func readQuery(
-        service: String,
-        account: String,
-        usesDataProtectionKeychain: Bool = true
-    ) -> [CFString: Any] {
-        var query = matchingQuery(
-            service: service,
-            account: account,
-            usesDataProtectionKeychain: usesDataProtectionKeychain
-        )
-        query[kSecReturnData] = true
-        query[kSecMatchLimit] = kSecMatchLimitOne
-        return query
-    }
-
-    private static func matchingQuery(
-        service: String,
-        account: String,
-        usesDataProtectionKeychain: Bool
-    ) -> [CFString: Any] {
-        let context = LAContext()
-        context.interactionNotAllowed = true
-        var query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: service,
-            kSecAttrAccount: account,
-            kSecAttrSynchronizable: false,
-            kSecUseAuthenticationContext: context
-        ]
-        if usesDataProtectionKeychain {
-            query[kSecUseDataProtectionKeychain] = true
-        }
-        return query
-    }
-
-    static func addAttributes(
-        data: Data,
-        service: String,
-        account: String,
-        usesDataProtectionKeychain: Bool = true
-    ) -> [CFString: Any] {
-        var attributes: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: service,
-            kSecAttrAccount: account,
-            kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-            kSecAttrSynchronizable: false,
-            kSecValueData: data
-        ]
-        if usesDataProtectionKeychain {
-            attributes[kSecUseDataProtectionKeychain] = true
-        }
-        return attributes
-    }
-
-    func upsert(data: Data, service: String, account: String) -> OSStatus {
-        let query = Self.matchingQuery(
-            service: service,
-            account: account,
-            usesDataProtectionKeychain: usesDataProtectionKeychain
-        )
-        let updateStatus = SecItemUpdate(
-            query as CFDictionary,
-            [kSecValueData: data] as CFDictionary
-        )
-        guard updateStatus == errSecItemNotFound else { return updateStatus }
-        let addStatus = SecItemAdd(
-            Self.addAttributes(
-                data: data,
-                service: service,
-                account: account,
-                usesDataProtectionKeychain: usesDataProtectionKeychain
-            ) as CFDictionary,
-            nil
-        )
-        guard addStatus == errSecDuplicateItem else { return addStatus }
-        return SecItemUpdate(query as CFDictionary, [kSecValueData: data] as CFDictionary)
-    }
-}
-
-struct KeychainAdvisorReportEpochAnchor: AdvisorReportEpochAnchor {
-    static let service = "com.wadesheng.Prism.advisor-report-epoch-anchor"
-    static let account = "primary"
-
-    private let client: any AdvisorReportEpochKeychainClient
-    private let service: String
+    private let store: LocalDatabaseValueStore
     private let account: String
 
-    init(service: String = Self.service) {
-        client = SecurityAdvisorReportEpochKeychainClient()
-        self.service = service
-        account = Self.account
+    init(databaseURL: URL, history: Bool = false) {
+        store = LocalDatabaseValueStore(databaseURL: databaseURL)
+        account = history ? Self.historyAccount : Self.currentAccount
     }
-    init(
-        client: any AdvisorReportEpochKeychainClient,
-        service: String = Self.service
-    ) {
-        self.client = client
-        self.service = service
-        account = Self.account
-    }
-    init(
-        historyClient client: any AdvisorReportEpochKeychainClient = SecurityAdvisorReportEpochKeychainClient(),
-        service: String = Self.service
-    ) {
-        self.client = client
-        self.service = service
-        account = "history-primary"
+
+    init(fileManager: FileManager = .default, history: Bool = false) throws {
+        guard let applicationSupportURL = fileManager.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first else {
+            throw AdvisorReportEpochAnchorError.storage(ENOENT)
+        }
+        self.init(
+            databaseURL: AppBootstrap.databaseURL(
+                applicationSupportURL: applicationSupportURL
+            ),
+            history: history
+        )
     }
 
     func load() throws -> AdvisorReportEpochState? {
-        switch client.read(service: service, account: account) {
-        case .missing:
-            return nil
-        case .found(let data):
+        do {
+            guard let data = try store.value(
+                namespace: Self.namespace,
+                name: account
+            ) else {
+                return nil
+            }
             do {
                 return try JSONDecoder().decode(AdvisorReportEpochState.self, from: data)
             } catch {
                 throw AdvisorReportEpochAnchorError.malformed
             }
-        case .failure(let status):
-            throw Self.map(status)
+        } catch let error as AdvisorReportEpochAnchorError {
+            throw error
+        } catch let error as LocalDatabaseValueStoreError {
+            throw Self.map(error)
         }
     }
 
@@ -316,20 +202,29 @@ struct KeychainAdvisorReportEpochAnchor: AdvisorReportEpochAnchor {
         } catch {
             throw AdvisorReportEpochAnchorError.invalidState
         }
-        let status = client.upsert(data: data, service: service, account: account)
-        guard status == errSecSuccess else { throw Self.map(status) }
+        do {
+            try store.upsert(
+                data,
+                namespace: Self.namespace,
+                name: account
+            )
+        } catch let error as LocalDatabaseValueStoreError {
+            throw Self.map(error)
+        }
     }
 
-    private static func map(_ status: OSStatus) -> AdvisorReportEpochAnchorError {
-        switch status {
-        case errSecInteractionNotAllowed:
-            .keychainLocked
-        case errSecAuthFailed, errSecUserCanceled:
-            .accessDenied
-        case errSecDecode:
+    private static func map(
+        _ error: LocalDatabaseValueStoreError
+    ) -> AdvisorReportEpochAnchorError {
+        switch error {
+        case .invalidIdentifier, .valueTooLarge, .corruptValue:
             .malformed
-        default:
-            .osStatus(status)
+        case .cryptographyUnavailable:
+            .cryptographyUnavailable
+        case .unsafeStorage:
+            .accessDenied
+        case .storage(_, let code):
+            .storage(code)
         }
     }
 }

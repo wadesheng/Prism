@@ -281,7 +281,12 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
             _ = try decrypt(readState(operation: "validate existing state"))
             return .current
         }
-        guard !stateTableExists, try userTableCount() == 0 else {
+        let allowedBootstrapTables: Set<String> = [
+            LocalDatabaseValueStore.metadataTableName,
+            LocalDatabaseValueStore.tableName,
+        ]
+        guard !stateTableExists,
+              try userTableNames().isSubset(of: allowedBootstrapTables) else {
             throw EncryptedSQLiteLedgerRepositoryError.corruptState
         }
         return .empty
@@ -382,16 +387,26 @@ public actor EncryptedSQLiteLedgerRepository: LedgerRepository {
         return try statement.step(operation: "inspect schema") == SQLITE_ROW
     }
 
-    private func userTableCount() throws -> Int {
+    private func userTableNames() throws -> Set<String> {
         let statement = try connection.prepare(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
-            operation: "prepare table count"
+            """
+            SELECT name
+            FROM sqlite_master
+            WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+            """,
+            operation: "prepare table names"
         )
-        guard try statement.step(operation: "count tables") == SQLITE_ROW,
-              let count = Int(exactly: statement.int64(at: 0)) else {
-            throw EncryptedSQLiteLedgerRepositoryError.corruptState
+        var names: Set<String> = []
+        while true {
+            switch try statement.step(operation: "read table names") {
+            case SQLITE_ROW:
+                names.insert(try statement.text(at: 0))
+            case SQLITE_DONE:
+                return names
+            default:
+                throw EncryptedSQLiteLedgerRepositoryError.corruptState
+            }
         }
-        return count
     }
 
     private func readCurrentRevision(operation: String) throws -> Int {

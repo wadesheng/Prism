@@ -67,6 +67,11 @@ CANONICAL_ICON="$ROOT_DIR/Distribution/Prism.icns"
 [[ -f "$ICON" ]] || fail "missing Prism.icns"
 cmp -s "$ICON" "$CANONICAL_ICON" || fail "icon must match the reviewed canonical artwork"
 
+if /usr/bin/nm -u "$EXECUTABLE" 2>/dev/null \
+  | grep -Eq '(_SecItem(Add|CopyMatching|Delete|Update)|_kSecUseDataProtectionKeychain)'; then
+  fail "runtime executable must not contain Keychain item access"
+fi
+
 ARCHITECTURES="$(/usr/bin/lipo -archs "$EXECUTABLE" 2>/dev/null)" \
   || fail "unable to inspect executable architectures"
 [[ "$ARCHITECTURES" == "arm64" ]] \

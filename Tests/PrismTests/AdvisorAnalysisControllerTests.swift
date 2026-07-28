@@ -81,7 +81,7 @@ struct AdvisorAnalysisControllerTests {
         #expect(controller.staleMetadata == nil)
     }
 
-    @Test("Deleting a key cancels and awaits generation before touching Keychain")
+    @Test("Deleting a key cancels and awaits generation before touching credential storage")
     func deleteWaitsForGeneration() async {
         let order = ControllerOrderRecorder()
         let service = ControllerAdvisorService(blockGeneration: true, order: order)
@@ -236,7 +236,7 @@ struct AdvisorAnalysisControllerTests {
             service: ControllerAdvisorService()
         )
         await deleteController.deleteKey()
-        #expect(deleteController.keyStatus == .locked)
+        #expect(deleteController.keyStatus == .unavailable)
         #expect(deleteCredentials.storedValue == "preserved")
     }
 
@@ -316,7 +316,7 @@ struct AdvisorAnalysisControllerTests {
         #expect(await service.shutdownCount == 1)
     }
 
-    @Test("Shutdown awaits an already-owned Keychain mutation and suppresses its late result")
+    @Test("Shutdown awaits an already-owned credential mutation and suppresses its late result")
     func shutdownAwaitsCredentialMutation() async {
         let credentials = SequencedControllerCredentialStore(blockFirstSave: true)
         let controller = AdvisorAnalysisController(
@@ -1183,7 +1183,7 @@ private final class SequencedControllerCredentialStore: AdvisorCredentialManagin
         if failDelete {
             eventStorage.append("delete-failed")
             condition.unlock()
-            throw ProviderAPIKeyStoreError.keychainLocked
+            throw ProviderAPIKeyStoreError.storageUnavailable
         }
         value = nil
         eventStorage.append("delete-finish")

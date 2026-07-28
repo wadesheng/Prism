@@ -21,7 +21,6 @@ enum LocalDiagnosticResult: String, Codable, CaseIterable, Sendable {
 }
 
 enum LocalDiagnosticFailure: String, Codable, CaseIterable, Sendable {
-    case keychainLocked = "keychain_locked"
     case accessDenied = "access_denied"
     case keyMissingOrMalformed = "key_missing_or_malformed"
     case storageUnavailable = "storage_unavailable"

@@ -1,91 +1,100 @@
 import Foundation
-import Security
 import Testing
 @testable import Prism
 
-@Suite("Advisor report key provider")
+@Suite("Advisor report SQLite key provider")
 struct AdvisorReportKeyProviderTests {
-    @Test("Keychain key is independent device-only and non-synchronizable")
-    func keychainPolicy() throws {
-        let expected = Data(repeating: 0x71, count: 32)
-        let client = AdvisorReportTestKeychainClient(reads: [.missing])
-        let provider = KeychainAdvisorReportKeyProvider(
-            client: client,
-            randomBytes: { _ in expected }
-        )
-
-        #expect(try provider.key() == expected)
-        #expect(client.lastService == "com.wadesheng.Prism.advisor-report-key")
-        #expect(client.lastAccount == "primary")
-        #expect(client.lastAccessibility == .whenUnlockedThisDeviceOnly)
-        #expect(KeychainAdvisorReportKeyProvider.defaultService != KeychainLedgerKeyProvider.defaultService)
-        #expect(KeychainAdvisorReportKeyProvider.defaultService != KeychainIntelligenceCacheKeyProvider.defaultService)
-    }
-
-    @Test("Missing and malformed Keychain values fail with typed errors")
-    func keychainErrors() {
-        for (read, expected) in [
-            (LedgerKeychainRead.missing, AdvisorReportKeyProviderError.missing),
-            (.found(Data(repeating: 1, count: 31)), .malformed),
-            (.failure(errSecInteractionNotAllowed), .keychainLocked),
-            (.failure(errSecAuthFailed), .accessDenied)
-        ] {
-            let provider = KeychainAdvisorReportKeyProvider(
-                client: AdvisorReportTestKeychainClient(reads: [read]),
-                randomBytes: { _ in Data(repeating: 2, count: 32) },
-                createIfMissing: false
-            )
-            #expect(throws: expected) { try provider.key() }
-        }
-    }
-
-    @Test("Development key uses the exact owner-only advisor-report key file")
-    func developmentKey() throws {
-        let root = temporaryRoot("advisor-report-dev-key")
+    @Test("Advisor report key is generated once and persists in the vault")
+    func generatedKeyPersists() throws {
+        let root = temporaryRoot("advisor-report-db-key")
         defer { try? FileManager.default.removeItem(at: root) }
-        let expectedURL = root.appending(path: "DevelopmentKeys/advisor-report.key")
-        let expected = Data(repeating: 0x72, count: 32)
-        let provider = DevelopmentAdvisorReportKeyProvider(
-            storageRoot: root,
-            randomBytes: { _ in expected }
+        let databaseURL = root.appending(path: "prism.sqlite3")
+        let expected = Data(repeating: 0x71, count: 32)
+        let provider = LocalDatabaseAdvisorReportKeyProvider(
+            databaseURL: databaseURL,
+            randomBytes: { expected }
         )
 
         #expect(try provider.key() == expected)
-        #expect(try Data(contentsOf: expectedURL) == expected)
-        #expect(posixPermissions(expectedURL) == 0o600)
-        #expect(posixPermissions(expectedURL.deletingLastPathComponent()) == 0o700)
+        #expect(
+            try LocalDatabaseAdvisorReportKeyProvider(
+                databaseURL: databaseURL,
+                createIfMissing: false
+            ).key() == expected
+        )
     }
-}
 
-private final class AdvisorReportTestKeychainClient: LedgerKeychainClient, @unchecked Sendable {
-    private let lock = NSLock()
-    private var reads: [LedgerKeychainRead]
-    private(set) var lastService: String?
-    private(set) var lastAccount: String?
-    private(set) var lastAccessibility: LedgerKeyAccessibility?
+    @Test("Advisor report and ledger keys are isolated in one database")
+    func keyIsolation() throws {
+        let root = temporaryRoot("advisor-report-key-isolation")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appending(path: "prism.sqlite3")
+        let reportKey = Data(repeating: 0x72, count: 32)
+        let ledgerKey = Data(repeating: 0x73, count: 32)
 
-    init(reads: [LedgerKeychainRead]) { self.reads = reads }
+        #expect(
+            try LocalDatabaseAdvisorReportKeyProvider(
+                databaseURL: databaseURL,
+                randomBytes: { reportKey }
+            ).key() == reportKey
+        )
+        #expect(
+            try LocalDatabaseLedgerKeyProvider(
+                databaseURL: databaseURL,
+                randomBytes: { ledgerKey }
+            ).key() == ledgerKey
+        )
+        #expect(
+            try LocalDatabaseAdvisorReportKeyProvider(
+                databaseURL: databaseURL,
+                createIfMissing: false
+            ).key() == reportKey
+        )
+    }
 
-    func read(service: String, account: String) -> LedgerKeychainRead {
-        lock.withLock {
-            lastService = service
-            lastAccount = account
-            return reads.isEmpty ? .missing : reads.removeFirst()
+    @Test("Missing and malformed values map to advisor-specific failures")
+    func typedErrors() {
+        let root = temporaryRoot("advisor-report-key-errors")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let missing = LocalDatabaseAdvisorReportKeyProvider(
+            databaseURL: root.appending(path: "missing.sqlite3"),
+            createIfMissing: false
+        )
+        #expect(throws: AdvisorReportKeyProviderError.missing) {
+            try missing.key()
+        }
+
+        let malformed = LocalDatabaseAdvisorReportKeyProvider(
+            databaseURL: root.appending(path: "malformed.sqlite3"),
+            randomBytes: { Data(repeating: 0x01, count: 31) }
+        )
+        #expect(throws: AdvisorReportKeyProviderError.malformed) {
+            try malformed.key()
         }
     }
 
-    func add(
-        key: Data,
-        service: String,
-        account: String,
-        accessibility: LedgerKeyAccessibility
-    ) -> OSStatus {
-        lock.withLock {
-            lastService = service
-            lastAccount = account
-            lastAccessibility = accessibility
-            return errSecSuccess
-        }
+    @Test("Legacy advisor report key migrates into the main database")
+    func legacyMigration() throws {
+        let root = temporaryRoot("advisor-report-key-migration")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appending(path: "prism.sqlite3")
+        let legacyURL = root.appending(
+            path: "DevelopmentKeys/advisor-report.key"
+        )
+        let expected = Data(repeating: 0x74, count: 32)
+        try writeLegacyVaultKey(expected, to: legacyURL)
+
+        let provider = LocalDatabaseAdvisorReportKeyProvider(
+            databaseURL: databaseURL,
+            legacyFileURL: legacyURL,
+            createIfMissing: false
+        )
+
+        #expect(try provider.key() == expected)
+        #expect(!FileManager.default.fileExists(atPath: legacyURL.path))
+        #expect(posixPermissions(databaseURL) == 0o600)
+        #expect(posixPermissions(root) == 0o700)
     }
 }
 

@@ -72,9 +72,11 @@ Release 的 metadata 阶段先检查版本、tag 与既有 Release。重复 vers
 
 ## 多 Provider BYOK 云端顾问门禁
 
-当前 Beta 已实现显式选择 OpenAI 或 DeepSeek 的手动与显式授权每日财务顾问：独立 Keychain API Key、固定 `openai.responses` / `gpt-5.6-sol` 与 `deepseek.chat-completions` / `deepseek-v4-pro`、严格 Candidate、本地确定性模板渲染、匿名 Account 聚合证据、Provider 级合格 Daily Brief 事实联合分析、完整加密报告历史、版本化授权、北京时间应用内调度和最近 30 天最小执行日志。初始不选择 Provider，不开放自定义模型/Base URL，不自动回退，也没有 Ollama、本地模型、常驻后台进程、系统定时任务或自动重试。
+当前 Beta 已实现显式选择 OpenAI 或 DeepSeek 的手动与显式授权每日财务顾问：两个 Provider 的独立数据库凭据记录、固定 `openai.responses` / `gpt-5.6-sol` 与 `deepseek.chat-completions` / `deepseek-v4-pro`、严格 Candidate、本地确定性模板渲染、匿名 Account 聚合证据、Provider 级合格 Daily Brief 事实联合分析、完整加密报告历史、版本化授权、北京时间应用内调度和最近 30 天最小执行日志。初始不选择 Provider，不开放自定义模型/Base URL，不自动回退，也没有 Ollama、本地模型、常驻后台进程、系统定时任务或自动重试。
 
-真实 BYOK 人工验收应使用独立的临时应用数据目录，并设置只包含 ASCII 字母、数字或连字符的 `PRISM_E2E_KEYCHAIN_NAMESPACE`。该显式命名空间同时隔离 OpenAI 凭据、DeepSeek 凭据和云报告回滚锚点；两个 Provider 的凭据仍是独立 Keychain 项。未设置时使用各自固定生产服务名。无 provisioning profile 的开发/本地 Release 仅在该显式命名空间下使用本机登录钥匙串，并继续要求仅限本机、解锁时可用、禁止同步和非交互读取；正式 Developer ID 构建始终使用 Data Protection Keychain。验收结束必须通过 UI 分别删除 API Key，并清理该命名空间及临时应用数据；任何日志和证据都不得记录 Key、Authorization、请求/响应正文、DeepSeek `reasoning_content` 或真实财务数据。此路径只证明个人 Beta 功能级真实 API 闭环，不替代 Developer ID、Data Protection Keychain、公证或干净 Mac 验收。
+真实 BYOK 人工验收必须使用独立的临时 Application Support 根目录和临时主 SQLite 数据库。该数据库同时隔离 OpenAI 凭据、DeepSeek 凭据和云报告 epoch 状态；两个 Provider 的凭据仍是不同记录。验收结束必须通过 UI 分别删除 API Key，并删除完整临时应用数据目录；任何日志和证据都不得记录 Key、Authorization、请求/响应正文、DeepSeek `reasoning_content` 或真实财务数据。此路径只证明个人 Beta 功能级真实 API 闭环，不替代 Developer ID、公证、owner-only 权限或干净 Mac 验收。
+
+ADR 0046 已取代 Prism 运行时使用 Keychain 的设计。本文后续出现的 Keychain 测试数量、任务名称和历史审查结论只描述当时提交树的证据，不代表现行存储边界；现行测试必须证明应用运行时不调用 Keychain，原 Keychain 值全部存入当前构建 owner-only 的主 SQLite 数据库。
 
 | 类别 | 要求 |
 | --- | --- |
@@ -85,8 +87,8 @@ Release 的 metadata 阶段先检查版本、tag 与既有 Release。重复 vers
 | Provider request | OpenAI 固定 `https://api.openai.com/v1/responses`、`openai.responses` / `gpt-5.6-sol`，请求必须含 `store:false`、`background:false`、`stream:false`、空 `tools`、medium reasoning 和 strict JSON Schema；DeepSeek 固定 `https://api.deepseek.com/chat/completions`、`deepseek.chat-completions` / `deepseek-v4-pro`，请求必须含 `thinking.type=enabled`、`reasoning_effort=high`、`response_format.type=json_object`、`stream:false`、空 `tools`，并在本地严格验证 Candidate。两者均拒绝重定向和超限输入/请求。资讯必须按目标 Provider 同时满足云端处理、长期证据保留、导出署名三项权限；DeepSeek 初始没有合格来源。原始 URL、作者、来源自由文本名称、许可文本、抓取元数据和未获准资讯必须排除 |
 | Provider response | 最多 128 KiB；重复键、未知 envelope、非 JSON、非成功终态、refusal/incomplete、消息结构异常、工具输出、模型不匹配或 Candidate 不合法全部 fail closed。DeepSeek 仅解析最终 `content`，不得保存或显示 `reasoning_content`。日志和 UI 不暴露原始正文、响应 ID 或密钥；任一 Provider 失败都不重试也不回退 |
 | Local publication | Candidate 只能选择闭集模板和当前输入中的受信 ID；所有中文显示文本与数值在本地确定性渲染。Account 模板使用 renderer v2；已发布 renderer v1 的 23 项 literal 与组件 ID golden 保持冻结并可恢复旧报告。Account/Institution 名称仅在本地按不透明证据 ID 解析，并随最终报告保存生成时不可变快照；后续改名不得回写旧报告。无 Account 或覆盖不足时必须显式降级，不得编造账户洞察。生成前后重检同一账本修订和输入摘要，只有验证后报告可发布 |
-| Encrypted history | `advisor-history.enc` 保存最多 5,000 份不可编辑、可明确删除的最终报告，使用独立密钥且绝不自动淘汰；不保存失败 Candidate、原始输入或请求/响应正文。完整历史进入口令保护备份与版本化 JSON，单份可导出 Markdown/HTML，但不进入 CSV。损坏、重放、未知版本和容量越界 fail closed |
-| Advisor lifecycle | 手动与自动请求共用 single-flight；分析、连接测试或凭证操作期间禁止切换 Provider。切换或取消选择会关闭每日自动分析并要求新 Provider 重新测试、预览和授权，但保留另一把 Key 与统一历史。请求发送前先持久化最小执行记录；备份、恢复、Key 删除与彻底删除必须遵守 single-flight 和晚到任务隔离。彻底删除同时删除 OpenAI Key、DeepSeek Key、报告历史/密钥、授权、时间设置和执行日志 |
+| Encrypted history | `advisor-history.enc` 保存最多 5,000 份不可编辑、可明确删除的最终报告，使用主数据库中的专用密钥且绝不自动淘汰；不保存失败 Candidate、原始输入或请求/响应正文。完整历史进入口令保护备份与版本化 JSON，单份可导出 Markdown/HTML，但不进入 CSV。错误密钥、篡改、未知版本和容量越界 fail closed；因报告 epoch 与密钥和报告目录处于同一整体回滚单元，不得把完整 Application Support 目录回滚宣称为可独立检测 |
+| Advisor lifecycle | 手动与自动请求共用 single-flight；分析、连接测试或凭证操作期间禁止切换 Provider。切换或取消选择会关闭每日自动分析并要求新 Provider 重新测试、预览和授权，但保留另一把 Key 与统一历史。请求发送前先持久化最小执行记录；备份、恢复、Key 删除与彻底删除必须遵守 single-flight 和晚到任务隔离。彻底删除当前构建的完整 Application Support 数据目录，从而同时删除 OpenAI Key、DeepSeek Key、报告历史/密钥、epoch、授权、时间设置和执行日志 |
 | Data controls truth | OpenAI 的 `store:false` 必须在请求和 UI/文档披露中一致，且不得声称关闭了 OpenAI 的全部数据保留；DeepSeek 不得宣称存在等价保证，必须链接并披露其开放平台条款与隐私政策 |
 | Confidence | `maximumAllowedConfidence = min(completeness, freshness, consistency)`。完整/部分/降级完整性上限为 0.8/0.6/0.35；关键缺估值或汇率、过期估值、正常新鲜度上限为 0.35/0.5/0.8；无缺口、计算不可用或缺压力测试、其他缺口的一致性上限为 0.8/0.5/0.6。验证后的报告置信度不得超过该上限 |
 
@@ -191,18 +193,18 @@ swift test --sanitize=thread
 
 该历史树的 Address Sanitizer 与 Thread Sanitizer 均为 798 项测试、90 个套件、零失败。2026-07-13 云端顾问 MVP Tasks 1–8 收口时的 958/107 历史树已重新运行两项 sanitizer：ASan 与收口时 TSan 都是 958 项、107 个套件、零失败；ASan 无 sanitizer 报告，TSan 无 race 报告。TSan 收口期间曾在文档中间态触发 3 个架构文档断言，并暴露 1 个加密报告仓库 lock 取消时序失败；文档完成同步且取消时序修复后，该历史树的完整 TSan 复跑通过。中间失败不被记录为通过证据，也没有被忽略。
 
-Sanitizer 结果只证明测试已执行路径没有触发其可检测的问题，不代表不存在逻辑错误，也不能替代长时间运行、低磁盘空间、系统休眠唤醒、真实 Keychain、UI 或签名包验收。新增并发、C API/unsafe 内存或持久化边界后必须重新运行对应 sanitizer。
+Sanitizer 结果只证明测试已执行路径没有触发其可检测的问题，不代表不存在逻辑错误，也不能替代长时间运行、低磁盘空间、系统休眠唤醒、真实 owner-only SQLite/文件权限、UI 或签名包验收。新增并发、C API/unsafe 内存或持久化边界后必须重新运行对应 sanitizer。
 
 ## 双层本地诊断门禁
 
 | 类别 | 要求 |
 | --- | --- |
-| Current Mac only | `diagnostics.enc` 位于构建隔离的 Application Support 根目录；独立密钥为 `WhenUnlockedThisDeviceOnly` 且不可同步 |
+| Current Mac only | `diagnostics.enc` 位于构建隔离的 Application Support 根目录；专用密钥位于同根目录 owner-only 的主 SQLite 数据库，Prism 运行时不使用 Keychain |
 | Data minimization | 只接受固定事件、结果、失败分类、时间和版本；不接受金额、持仓、标的、账户、路径、自由文本或原始错误 |
-| Confidentiality/integrity | ChaChaPoly、认证版本头、256 KiB 上限、owner-only 权限、跨实例 CAS 与原子替换；错误密钥、篡改和截断 fail closed |
+| Confidentiality/integrity | ChaChaPoly、认证版本头、256 KiB 上限、owner-only 权限、跨实例 CAS 与原子替换；错误密钥、篡改和截断 fail closed。因密钥与密文同处一个 Application Support 数据空间，认证加密只作为完整性/格式保护，不是独立静态数据保密边界 |
 | Retention/UI | 最近 100 条；设置页只读，无复制、分享或导出；清除后删除文件并轮换独立密钥 |
 | Non-authoritative | 诊断失败不得回滚、重试或改变财务操作；界面明确显示记录不完整 |
-| Isolation | `.prismbackup`、完整 JSON/CSV 和单份报告 Markdown 不含诊断；完整删除覆盖诊断文件与第五个精确 Keychain 服务 |
+| Isolation | `.prismbackup`、完整 JSON/CSV 和单份报告 Markdown 不含诊断；完整删除覆盖诊断文件及主数据库中的诊断密钥记录 |
 
 2026-07-12 的 798/90 结果属于云端 MVP 实现前的历史树。2026-07-13 云端顾问 MVP Tasks 1–8 收口时历史树的 Debug、Release、ASan、TSan 均为 958/107 零失败，性能、本地 arm64 包/签名，以及 `--verify` 的 build/launch/`pgrep` 已复跑通过；该树早于治理与 Release 契约测试，`v0.1.0` 发布提交的 967/108 最新全量远端基线见本页“GitHub Actions 远端验收”。日志结果来自另一次配置相关的手工观察，不是脚本门禁。用户同意个人 Beta 暂缓截图并按日志验收；这些自动化和单次观察证据仍不能替代视觉、Developer ID、公证、法律或商业发布验收。
 
@@ -405,7 +407,7 @@ swift test --filter 'FinancialReminderEngineTests|ReminderNotificationTests|Pris
 | Provider contract | 成功、超时、HTTP 401/403/429/5xx、畸形响应、取消、批次和响应体上限均返回稳定类型结果 |
 | Identity/provenance | MIC 命名空间、币种、市场时间、获取时间、延迟、来源 URL、许可 ID 和用途不可被 Codable 绕过 |
 | License | 未配置、个人用途、市场未获准、撤销及精确到期边界全部 fail closed；stale fallback 不得绕过许可 |
-| Cache | 行情缓存与财务账本分离加密；损坏、错误密钥、大小上限、CAS 失败和原子替换均不破坏账本 |
+| Cache | 行情缓存与财务账本分离为独立认证加密文件，专用密钥存入主 SQLite 数据库；损坏、错误密钥、大小上限、CAS 失败和原子替换均不破坏账本，但不宣称独立静态数据保密 |
 | Atomic application | Provider 只接收值快照；revision、标的、数量、币种、TTL 或许可不匹配时整批拒绝，仓库失败完整回滚 |
 | Lifecycle | 启动、Cmd-R、手动刷新、场景停用、服务切换和并发授权变更不得产生晚到写入或旧配置覆盖 |
 | Product truth | 行情不可用、过期或未授权时，所有估值驱动入口必须说明使用本地历史记录而非当前可交易价格 |
@@ -469,8 +471,8 @@ swift test --filter 'FinancialReminderEngineTests|ReminderNotificationTests|Laun
 | Random order | 交易、估值、汇率、风险系列和策略输入乱序后结果不变 |
 | Codable | 输入和派生结果往返编码不变；任何公式版本或派生字段篡改必须失败 |
 | Migration | schema 2 且无分析输入的旧密文延迟迁移；更旧、未知或损坏 schema 失败关闭 |
-| Privacy | 数据文件 owner-only，无明文 sidecar，Keychain 密钥为 when-unlocked device-only |
-| Complete deletion | 输入精确短语后停止调度并释放存储；只删除构建隔离的 Application Support 目录、Prism 偏好域、五个精确 Keychain 服务及 Prism 通知/登录项；外部导出不受影响；部分失败必须可见且可重试 |
+| Privacy | 构建隔离的 Application Support 目录、主 SQLite 数据库和数据文件均为 owner-only，无明文 sidecar；应用运行时不得读取或写入 Keychain |
+| Complete deletion | 输入精确短语后停止调度并释放存储；删除构建隔离的完整 Application Support 目录、Prism 偏好域及 Prism 通知/登录项；原 Keychain 中的密钥、Provider 凭据与 epoch 已全部成为主数据库记录，因此不再有运行时 Keychain 清理步骤；外部导出不受影响，部分失败必须可见且可重试 |
 | Product scope | 不得生成银行/券商直连、自动交易、具体证券推荐、税务申报或家庭多成员能力 |
 
 ## 性能基准
@@ -532,7 +534,7 @@ Phase C 基准同样使用已缓存的 Release 测试包。刷新路径覆盖 Pr
 4. 验证分析页的可用/不可用状态、图表顺序、不可逆操作确认和保存后修订刷新。
 5. 运行市场、外汇、房产、收支和可选浮动利率压力情景，确认净资产、流动性、缺口、缓冲期和偿债率。
 6. 退出并重新打开，确认所有输入仍在本地账本中且没有明文财务数据。
-7. 在设置中验证 API Key 仅进入 Keychain，未确认/过期许可显示未授权；持仓情报逐项显示来源、市场时间、获取时间、延迟和许可。
+7. 在设置中验证 API Key 只进入当前构建 owner-only 的主 SQLite 数据库，Keychain 中不创建 Prism 运行时项目；未确认/过期许可显示未授权，持仓情报逐项显示来源、市场时间、获取时间、延迟和许可。
 8. 切换前后台、连续 Cmd-R、保存及撤销 Provider 配置，确认旧请求不会覆盖新配置，行情不可用时所有分析入口显示历史估值提示。
 9. 在“设置 → 数据”创建 `.prismbackup`，用错误口令确认失败后以正确口令打开；核对活跃/归档机构与账户、资产归属及有效/作废转账摘要，再确认恢复只增加一个本地 revision 且完整保留 Account 领域数据。取消、错误口令和保存失败均不得改变现有账本。
 10. 在资产工作区以标准列与重命名列各导入一个 CSV；分别验证空 `accountName` 保持未归属、唯一活跃账户能归属、未知/歧义/归档账户逐行报错且不会自动创建容器；确认错误行可导出、可能重复默认不选、重复文件被阻止，且无后续依赖的批次可从“导入历史”整批撤销。再按账户名、账户类型、账户用途与机构名搜索，确认 Account、Institution 和关联 Asset 均可发现且归档项不出现。

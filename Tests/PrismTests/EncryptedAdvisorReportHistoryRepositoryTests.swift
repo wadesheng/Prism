@@ -905,7 +905,7 @@ private final class FailNextStableHistoryAnchor: AdvisorReportEpochAnchor,
         try lock.withLock {
             if state.commitPhase == .stable, shouldFailStable {
                 shouldFailStable = false
-                throw AdvisorReportEpochAnchorError.keychainLocked
+                throw AdvisorReportEpochAnchorError.storage(EIO)
             }
             self.state = state
         }

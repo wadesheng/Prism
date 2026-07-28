@@ -1,5 +1,4 @@
 import Foundation
-import Security
 import Testing
 @testable import Prism
 
@@ -170,17 +169,34 @@ struct EncryptedMarketCacheRepositoryTests {
         #expect(try await repository.load() == nil)
     }
 
-    @Test("Market cache key uses a distinct Keychain service")
-    func distinctKeychainService() throws {
-        let client = CacheKeychainClient()
-        let provider = KeychainMarketCacheKeyProvider(
-            client: client,
-            randomBytes: { _ in Data(repeating: 9, count: 32) }
+    @Test("Market cache key persists under an independent local database name")
+    func distinctLocalDatabaseKey() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("prism-market-key-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let databaseURL = directory.appendingPathComponent("prism.sqlite3")
+        let expected = Data(repeating: 9, count: 32)
+        let provider = LocalDatabaseMarketCacheKeyProvider(
+            databaseURL: databaseURL,
+            randomBytes: { expected }
         )
 
-        #expect(try provider.key() == Data(repeating: 9, count: 32))
-        #expect(client.lastService == "com.wadesheng.Prism.market-cache-key")
-        #expect(client.lastService != KeychainLedgerKeyProvider.defaultService)
+        #expect(try provider.key() == expected)
+        let vault = LocalDatabaseValueStore(databaseURL: databaseURL)
+        #expect(try vault.value(
+            namespace: LocalDatabaseKeyMaterialProvider.namespace,
+            name: "market-cache"
+        ) == expected)
+        #expect(try vault.value(
+            namespace: LocalDatabaseKeyMaterialProvider.namespace,
+            name: "ledger"
+        ) == nil)
+
+        let reopened = LocalDatabaseMarketCacheKeyProvider(
+            databaseURL: databaseURL,
+            randomBytes: { Data(repeating: 0xFF, count: 32) }
+        )
+        #expect(try reopened.key() == expected)
     }
 
     private func makeSnapshot(revision: Int) throws -> MarketCacheSnapshot {
@@ -241,28 +257,5 @@ private struct FailingMarketCacheWriter: MarketCacheAtomicWriting {
             operation: "injected atomic write",
             code: EIO
         )
-    }
-}
-
-private final class CacheKeychainClient: LedgerKeychainClient, @unchecked Sendable {
-    private let lock = NSLock()
-    private var didAdd = false
-    private(set) var lastService: String?
-
-    func read(service: String, account: String) -> LedgerKeychainRead {
-        lock.withLock { didAdd ? .found(Data(repeating: 9, count: 32)) : .missing }
-    }
-
-    func add(
-        key: Data,
-        service: String,
-        account: String,
-        accessibility: LedgerKeyAccessibility
-    ) -> OSStatus {
-        lock.withLock {
-            didAdd = true
-            lastService = service
-            return errSecSuccess
-        }
     }
 }

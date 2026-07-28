@@ -52,9 +52,11 @@ open dist/release/Prism.app
 
 可以在 Finder 中把 `Prism.app` 拖入“应用程序”目录。以后更新代码时，先创建 `.prismbackup`，重新运行以上命令，再替换旧应用即可；只替换应用包不会主动删除账本。
 
-`--local` 产物使用 ad-hoc 签名和 Hardened Runtime，适合本人在生成它的 Mac 上使用，但不适合上传给其他人。该构建使用隔离的 `Application Support/Prism Development` 数据目录；账本、行情缓存、资讯缓存、顾问报告和诊断记录仍加密，但其存储密钥是 owner-only 的本地开发密钥文件。Provider API Key 始终保存在 macOS 钥匙串。
+`--local` 产物使用 ad-hoc 签名和 Hardened Runtime，适合本人在生成它的 Mac 上使用，但不适合上传给其他人。该构建使用隔离且仅当前用户可访问的 `Application Support/Prism Local` 数据目录；账本、行情缓存、资讯缓存、顾问报告和诊断记录保留认证加密格式，但它们的存储密钥、Provider API Key 和顾问回滚状态都保存在同一主 SQLite 数据库中。Prism 运行时不读取或写入 macOS Keychain。
 
-> 普通开发包、本机 Release 包和 Developer ID 正式发行包的数据空间不同，不会自动互相迁移。更换构建类型前应先导出加密备份。
+> 密钥与密文位于同一 Application Support 数据空间，因此 AES-GCM/ChaChaPoly 仍能发现错误密钥、篡改和格式损坏，但不再构成独立的静态数据保密边界。应依赖 macOS 用户账户、磁盘加密、owner-only 文件权限和加密备份保护整份本地数据目录；整体复制或回滚该目录也可能同时回滚报告与其 epoch 状态。
+
+> 普通开发包使用 `Prism Development`，本机 Release 使用 `Prism Local`，Developer ID 正式发行包使用 `Prism`；三者不会自动互相迁移。更换构建类型前应先导出加密备份。
 
 ## 功能与能力
 
@@ -154,7 +156,7 @@ open dist/release/Prism.app
 
 - 使用 ECB 参考汇率进行多币种换算；
 - 可用个人 Twelve Data API Key 获取支持市场的报价；
-- API Key 只保存在 macOS 钥匙串；
+- API Key 保存在构建隔离且 owner-only 的主 SQLite 数据库，不使用 macOS Keychain；
 - 报价、汇率、时间、来源和缓存状态都作为证据展示；
 - 缺少授权、凭据、汇率或新鲜数据时 fail closed，并明确说明哪些计算仍在使用历史账本估值。
 
@@ -176,7 +178,7 @@ Twelve Data 还要求在“设置 → 行情”中保存许可/合同信息、�
 
 - 初始不选择任何云端 Provider，完全可只使用本地分析；
 - 可显式选择 OpenAI Responses / `gpt-5.6-sol` 或 DeepSeek Chat Completions / `deepseek-v4-pro`；
-- 两个 Provider 的个人 API Key 分开保存在钥匙串，失败时不会自动切换；
+- 两个 Provider 的个人 API Key 以不同记录保存在主 SQLite 数据库，失败时不会自动切换；
 - 首次使用每个 Provider 前分别确认数据发送边界和个人 API 费用；
 - 手动生成报告，或另行授权仅在 Prism 活动期间运行的北京时间每日自动分析；
 - 发送内容由受信 Builder 生成，只包含脱敏、匿名、聚合的财务证据；
@@ -203,15 +205,15 @@ OpenAI 请求固定使用 `store: false`、`background: false`、`stream: false`
 
 ### 本地存储
 
-| 数据 | 本机 Release / Debug 位置 | 说明 |
+| 数据 | 本机 Release 位置 | 说明 |
 | --- | --- | --- |
-| 财务账本 | `~/Library/Application Support/Prism Development/prism.sqlite3` | 本地加密 SQLite |
-| 行情缓存 | `~/Library/Application Support/Prism Development/market-cache.enc` | 独立密钥 |
-| 资讯缓存 | `~/Library/Application Support/Prism Development/intelligence-cache.enc` | 独立密钥与 ChaChaPoly |
-| 顾问报告历史 | `~/Library/Application Support/Prism Development/advisor-history.enc` | 独立密钥与逐记录 ChaChaPoly |
-| 本地诊断 | `~/Library/Application Support/Prism Development/diagnostics.enc` | 最近 100 条最小化事件 |
+| 主数据库 | `~/Library/Application Support/Prism Local/prism.sqlite3` | 财务账本，以及原 Keychain 中的存储密钥、Provider API Key 和顾问 epoch 状态 |
+| 行情缓存 | `~/Library/Application Support/Prism Local/market-cache.enc` | 认证加密格式；密钥在主数据库 |
+| 资讯缓存 | `~/Library/Application Support/Prism Local/intelligence-cache.enc` | ChaChaPoly 格式；密钥在主数据库 |
+| 顾问报告历史 | `~/Library/Application Support/Prism Local/advisor-history.enc` | 逐记录 ChaChaPoly 格式；密钥与 epoch 状态在主数据库 |
+| 本地诊断 | `~/Library/Application Support/Prism Local/diagnostics.enc` | 最近 100 条最小化事件；密钥在主数据库 |
 
-Developer ID 正式发行构建改用 `~/Library/Application Support/Prism` 和 Data Protection Keychain。应用偏好保存在 macOS 用户偏好系统中；Provider API Key 不写入账本、缓存、备份或日志。
+Debug/E2E 构建继续使用 `~/Library/Application Support/Prism Development`，Developer ID 正式发行构建使用 `~/Library/Application Support/Prism`；三种构建都采用同一“主 SQLite 数据库保存运行时秘密”的架构，且数据根目录互相隔离。应用偏好保存在 macOS 用户偏好系统中；Provider API Key 不进入备份、可读导出、缓存或日志。
 
 ### 加密备份
 
@@ -233,7 +235,7 @@ Developer ID 正式发行构建改用 `~/Library/Application Support/Prism` 和 
 
 这些导出是未加密明文，只应保存到可信位置，不能替代 `.prismbackup`。
 
-“删除 Prism 本地数据”会删除当前构建管理的数据、偏好、通知、登录项和钥匙串项目，然后退出应用；不会删除已经保存到其他目录的备份或导出文件。
+“删除 Prism 本地数据”会删除当前构建管理的完整 Application Support 数据目录（包括主数据库中的所有密钥与凭据）、偏好、通知和登录项，然后退出应用；不会删除已经保存到其他目录的备份或导出文件。
 
 ## 编译与验证
 
@@ -247,7 +249,7 @@ Prism
 └── test target: PrismTests
 ```
 
-依赖均为系统框架/库：SwiftUI、SQLite、Security、ServiceManagement 和 UserNotifications；项目没有第三方 Swift Package 依赖。
+依赖均为系统框架/库：SwiftUI、SQLite、ServiceManagement 和 UserNotifications；项目没有第三方 Swift Package 依赖。
 
 ### 基础命令
 

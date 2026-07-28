@@ -84,7 +84,7 @@ struct CloudAdvisorSettingsView: View {
                         .foregroundStyle(connectionMessage.color)
                 }
 
-                Text("API Key 仅保存到当前 Mac 的 macOS 钥匙串。输入框只保留本次编辑草稿；保存、离开页面或重新打开设置时不会回显密钥。")
+                Text("API Key 加密保存到当前数据空间的 owner-only 本地数据库。输入框只保留本次编辑草稿；保存、离开页面或重新打开设置时不会回显密钥。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -369,7 +369,7 @@ struct CloudAdvisorSettingsView: View {
         case .loading: "正在检查"
         case .configured: "已安全保存"
         case .missing: "未配置"
-        case .locked: "钥匙串已锁定"
+        case .unavailable: "本地数据库不可用"
         case .failed: "读取失败"
         }
     }
@@ -378,7 +378,7 @@ struct CloudAdvisorSettingsView: View {
         switch controller?.keyStatus {
         case .configured: "checkmark.shield.fill"
         case .missing: "key.slash"
-        case .locked: "lock.fill"
+        case .unavailable: "externaldrive.badge.exclamationmark"
         case .failed: "exclamationmark.triangle.fill"
         default: "clock"
         }
@@ -387,7 +387,7 @@ struct CloudAdvisorSettingsView: View {
     private var keyStatusColor: Color {
         switch controller?.keyStatus {
         case .configured: .green
-        case .locked, .failed: .orange
+        case .unavailable, .failed: .orange
         default: .secondary
         }
     }

@@ -89,7 +89,7 @@ struct BackupSettingsView: View {
 
             Section("删除 Prism 本地数据") {
                 Label(
-                    "不可恢复：删除账本与报告、缓存、偏好、钥匙串密钥，以及 Prism 通知和登录项。",
+                    "不可恢复：删除账本与报告、缓存、本地数据库凭据、偏好，以及 Prism 通知和登录项。",
                     systemImage: "exclamationmark.triangle.fill"
                 )
                 .foregroundStyle(.red)
@@ -252,7 +252,7 @@ struct BackupSettingsView: View {
                 showDeletionSheet = false
                 NSApp.terminate(nil)
             } else {
-                errorMessage = "删除未完成。Prism 已停止使用本地数据；请解锁钥匙串，并检查文件、通知和登录项权限后重试。"
+                errorMessage = "删除未完成。Prism 已停止使用本地数据；请检查文件、通知和登录项权限后重试。"
             }
         }
     }
@@ -653,7 +653,7 @@ private struct LocalDataDeletionConfirmationView: View {
             Label("彻底删除 Prism 本地数据", systemImage: "trash.slash.fill")
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(.red)
-            Text("此操作不可恢复。账本与报告、缓存、偏好、Prism 钥匙串密钥、摘要通知和登录项都会被删除；应用随后退出。")
+            Text("此操作不可恢复。账本与报告、缓存、本地数据库凭据、偏好、摘要通知和登录项都会被删除；应用随后退出。")
             Text("已导出到其他位置的备份、JSON 和 CSV 不会被删除。")
                 .font(.callout)
                 .foregroundStyle(.secondary)

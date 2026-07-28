@@ -66,7 +66,7 @@ struct LocalDiagnosticRecordTests {
         #expect(throws: LocalDiagnosticValidationError.invalidResultFailure) {
             _ = try makeRecord(result: .incomplete, failure: nil)
         }
-        #expect(try makeRecord(result: .failed, failure: .keychainLocked).failure == .keychainLocked)
+        #expect(try makeRecord(result: .failed, failure: .accessDenied).failure == .accessDenied)
         #expect(try makeRecord(result: .incomplete, failure: .diagnosticWriteFailed).result == .incomplete)
     }
 

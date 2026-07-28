@@ -6,16 +6,22 @@ import Testing
 struct DeepSeekLiveE2ETests {
     @Test("Complete local analysis evidence produces a useful validated report")
     func completeAnalysisReport() async throws {
-        guard ProcessInfo.processInfo.environment["PRISM_RUN_REAL_DEEPSEEK_E2E"] == "1" else {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["PRISM_RUN_REAL_DEEPSEEK_E2E"] == "1",
+              let apiKey = environment["DEEPSEEK_API_KEY"],
+              !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return
         }
 
-        let namespace = try AdvisorKeychainNamespace()
-        #expect(namespace.isIsolated)
-        let credentials = KeychainDeepSeekAdvisorCredentialStore(
-            service: namespace.service(base: KeychainDeepSeekAdvisorCredentialStore.service),
-            client: SecurityProviderAPIKeychainClient(usesDataProtectionKeychain: false)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "prism-deepseek-live-\(UUID().uuidString)",
+            isDirectory: true
         )
+        defer { try? FileManager.default.removeItem(at: root) }
+        let credentials = LocalDatabaseDeepSeekAdvisorCredentialStore(
+            databaseURL: root.appendingPathComponent("prism.sqlite3")
+        )
+        try credentials.save(apiKey)
         let httpClient = DeepSeekLiveRecordingHTTPClient()
         let provider = DeepSeekChatAdvisorProvider(
             credentials: credentials,
@@ -119,6 +125,7 @@ struct DeepSeekLiveE2ETests {
         ] {
             #expect(!visibleText.contains(wireIdentifier))
         }
+        try credentials.delete()
     }
 
     private static func rejectionReason(

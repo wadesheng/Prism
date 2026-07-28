@@ -196,7 +196,6 @@ private struct BootstrapView: View {
         components.sorted { $0.rawValue < $1.rawValue }.map {
             switch $0 {
             case .storage: "本地数据库与缓存"
-            case .keychain: "钥匙串密钥"
             case .preferences: "应用偏好"
             case .systemRegistrations: "系统通知与登录项"
             }

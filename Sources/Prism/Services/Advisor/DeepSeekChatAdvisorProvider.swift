@@ -219,9 +219,9 @@ struct DeepSeekChatAdvisorProvider: AdvisorCandidateProviding, Sendable {
         guard let error = error as? ProviderAPIKeyStoreError else { return .invalidKey }
         switch error {
         case .missing: return .missingKey
-        case .accessDenied, .keychainLocked: return .permissionDenied
+        case .accessDenied: return .permissionDenied
         case .malformed, .invalidProviderID: return .invalidKey
-        case .osStatus: return .permissionDenied
+        case .storageUnavailable, .database: return .permissionDenied
         }
     }
 

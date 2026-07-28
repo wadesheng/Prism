@@ -9,28 +9,36 @@ protocol AdvisorCredentialManaging: Sendable {
 enum AdvisorCredentialStatus: Equatable, Sendable {
     case configured
     case missing
-    case locked
+    case unavailable
     case error
 }
 
-struct KeychainOpenAIAdvisorCredentialStore: AdvisorCredentialManaging, CustomStringConvertible {
-    static let service = "com.wadesheng.Prism.openai-advisor-api-key"
+struct LocalDatabaseOpenAIAdvisorCredentialStore:
+    AdvisorCredentialManaging,
+    CustomStringConvertible
+{
+    static let namespace = "advisor-openai-credentials"
     static let account = OpenAIAdvisorConfiguration.providerID
 
-    private let store: KeychainProviderAPIKeyStore
+    private let store: LocalDatabaseProviderAPIKeyStore
 
-    init(service: String = Self.service) {
-        store = KeychainProviderAPIKeyStore(service: service)
+    init(databaseURL: URL) {
+        store = LocalDatabaseProviderAPIKeyStore(
+            databaseURL: databaseURL,
+            namespace: Self.namespace
+        )
     }
 
-    init(
-        service: String = Self.service,
-        client: any ProviderAPIKeychainClient
-    ) {
-        store = KeychainProviderAPIKeyStore(service: service, client: client)
+    init(fileManager: FileManager = .default) {
+        store = LocalDatabaseProviderAPIKeyStore(
+            fileManager: fileManager,
+            namespace: Self.namespace
+        )
     }
 
-    var description: String { "KeychainOpenAIAdvisorCredentialStore(redacted)" }
+    var description: String {
+        "LocalDatabaseOpenAIAdvisorCredentialStore(redacted)"
+    }
 
     func apiKey() throws -> String {
         try store.apiKey(for: Self.account)
@@ -45,24 +53,32 @@ struct KeychainOpenAIAdvisorCredentialStore: AdvisorCredentialManaging, CustomSt
     }
 }
 
-struct KeychainDeepSeekAdvisorCredentialStore: AdvisorCredentialManaging, CustomStringConvertible {
-    static let service = "com.wadesheng.Prism.deepseek-advisor-api-key"
+struct LocalDatabaseDeepSeekAdvisorCredentialStore:
+    AdvisorCredentialManaging,
+    CustomStringConvertible
+{
+    static let namespace = "advisor-deepseek-credentials"
     static let account = DeepSeekAdvisorConfiguration.providerID
 
-    private let store: KeychainProviderAPIKeyStore
+    private let store: LocalDatabaseProviderAPIKeyStore
 
-    init(service: String = Self.service) {
-        store = KeychainProviderAPIKeyStore(service: service)
+    init(databaseURL: URL) {
+        store = LocalDatabaseProviderAPIKeyStore(
+            databaseURL: databaseURL,
+            namespace: Self.namespace
+        )
     }
 
-    init(
-        service: String = Self.service,
-        client: any ProviderAPIKeychainClient
-    ) {
-        store = KeychainProviderAPIKeyStore(service: service, client: client)
+    init(fileManager: FileManager = .default) {
+        store = LocalDatabaseProviderAPIKeyStore(
+            fileManager: fileManager,
+            namespace: Self.namespace
+        )
     }
 
-    var description: String { "KeychainDeepSeekAdvisorCredentialStore(redacted)" }
+    var description: String {
+        "LocalDatabaseDeepSeekAdvisorCredentialStore(redacted)"
+    }
 
     func apiKey() throws -> String { try store.apiKey(for: Self.account) }
     func save(_ apiKey: String) throws { try store.saveAPIKey(apiKey, for: Self.account) }
@@ -103,8 +119,10 @@ enum AdvisorCredentialBackgroundAccess {
             return .configured
         } catch ProviderAPIKeyStoreError.missing {
             return .missing
-        } catch ProviderAPIKeyStoreError.keychainLocked {
-            return .locked
+        } catch ProviderAPIKeyStoreError.accessDenied,
+                ProviderAPIKeyStoreError.storageUnavailable,
+                ProviderAPIKeyStoreError.database {
+            return .unavailable
         } catch {
             return .error
         }

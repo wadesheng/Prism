@@ -219,7 +219,7 @@ struct LocalDiagnosticsSettingsView: View {
         if succeeded {
             feedback = "已清除诊断历史并轮换独立密钥。"
         } else {
-            feedback = "清除未完成，请解锁 Mac、检查本地存储后重试。"
+            feedback = "清除未完成，请检查本地数据库与磁盘权限后重试。"
         }
     }
 
@@ -233,7 +233,6 @@ struct LocalDiagnosticsSettingsView: View {
 
     private func failureTitle(_ failure: LocalDiagnosticsAvailabilityFailure) -> String {
         switch failure {
-        case .keychainLocked: "请先解锁 Mac"
         case .unrecoverable: "诊断历史无法验证"
         case .incompatible: "需要更新 Prism"
         case .unavailable: "本地诊断暂不可用"
@@ -244,8 +243,6 @@ struct LocalDiagnosticsSettingsView: View {
         _ failure: LocalDiagnosticsAvailabilityFailure
     ) -> String {
         switch failure {
-        case .keychainLocked:
-            "解锁当前 Mac 后重试；Prism 不会创建新密钥覆盖现有历史。"
         case .unrecoverable:
             "不会显示或覆盖部分记录。你可以清除诊断历史后重新开始。"
         case .incompatible:

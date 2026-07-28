@@ -16,7 +16,6 @@ let package = Package(
             path: "Sources/Prism",
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
-                .linkedFramework("Security"),
                 .linkedFramework("ServiceManagement"),
                 .linkedFramework("UserNotifications")
             ]

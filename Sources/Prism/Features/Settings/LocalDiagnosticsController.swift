@@ -8,7 +8,6 @@ typealias LocalDiagnosticsRecordingHandler = @MainActor @Sendable (
 ) async -> Void
 
 enum LocalDiagnosticsAvailabilityFailure: String, Equatable, Sendable {
-    case keychainLocked
     case unrecoverable
     case incompatible
     case unavailable
@@ -114,10 +113,9 @@ final class LocalDiagnosticsController {
     private static func classify(_ error: Error) -> LocalDiagnosticsAvailabilityFailure {
         if let keyError = error as? LocalDiagnosticsKeyProviderError {
             switch keyError {
-            case .keychainLocked: return .keychainLocked
-            case .missing, .malformed: return .unrecoverable
-            case .accessDenied, .unsafeStorage, .osStatus, .storage,
-                 .randomGenerationFailed:
+            case .missing, .malformed, .migrationConflict:
+                return .unrecoverable
+            case .unsafeStorage, .storage, .cryptographyUnavailable:
                 return .unavailable
             }
         }

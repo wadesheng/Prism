@@ -1,47 +1,81 @@
 import Foundation
-import Security
 import Testing
 @testable import Prism
 
-@Suite("DeepSeek advisor credential store")
+@Suite("DeepSeek advisor credential SQLite store")
 struct DeepSeekAdvisorCredentialStoreTests {
-    @Test("Uses an independent service and Provider account")
-    func independentItem() throws {
-        let client = DeepSeekRecordingKeychainClient()
-        let store = KeychainDeepSeekAdvisorCredentialStore(client: client)
-        try store.save("deepseek-secret")
-        try store.delete()
+    @Test("DeepSeek credential supports CRUD in its fixed namespace")
+    func crud() throws {
+        let root = sqliteVaultTestRoot("deepseek-credential-crud")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appending(path: "prism.sqlite3")
+        let store = LocalDatabaseDeepSeekAdvisorCredentialStore(
+            databaseURL: databaseURL
+        )
 
-        #expect(KeychainDeepSeekAdvisorCredentialStore.service != KeychainOpenAIAdvisorCredentialStore.service)
-        #expect(KeychainDeepSeekAdvisorCredentialStore.account == "deepseek.chat-completions")
-        #expect(client.accounts == ["deepseek.chat-completions", "deepseek.chat-completions"])
-        #expect(client.services == [
-            KeychainDeepSeekAdvisorCredentialStore.service,
-            KeychainDeepSeekAdvisorCredentialStore.service,
-        ])
-    }
-}
-
-private final class DeepSeekRecordingKeychainClient: ProviderAPIKeychainClient, @unchecked Sendable {
-    private let lock = NSLock()
-    private(set) var accounts: [String] = []
-    private(set) var services: [String] = []
-
-    func read(service: String, account: String) -> ProviderAPIKeychainRead { .missing }
-
-    func upsert(data: Data, service: String, account: String) -> OSStatus {
-        lock.withLock {
-            services.append(service)
-            accounts.append(account)
+        #expect(
+            LocalDatabaseDeepSeekAdvisorCredentialStore.namespace
+                == "advisor-deepseek-credentials"
+        )
+        #expect(
+            LocalDatabaseDeepSeekAdvisorCredentialStore.account
+                == DeepSeekAdvisorConfiguration.providerID
+        )
+        #expect(throws: ProviderAPIKeyStoreError.missing) {
+            try store.apiKey()
         }
-        return errSecSuccess
+
+        try store.save("  deepseek-secret  ")
+        #expect(try store.apiKey() == "deepseek-secret")
+        #expect(!String(describing: store).contains("deepseek-secret"))
+
+        let reopened = LocalDatabaseDeepSeekAdvisorCredentialStore(
+            databaseURL: databaseURL
+        )
+        #expect(try reopened.apiKey() == "deepseek-secret")
+        try reopened.delete()
+        #expect(throws: ProviderAPIKeyStoreError.missing) {
+            try store.apiKey()
+        }
     }
 
-    func delete(service: String, account: String) -> OSStatus {
-        lock.withLock {
-            services.append(service)
-            accounts.append(account)
+    @Test("DeepSeek and OpenAI credentials remain isolated in one database")
+    func providerIsolation() throws {
+        let root = sqliteVaultTestRoot("advisor-credential-isolation")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appending(path: "prism.sqlite3")
+        let deepSeek = LocalDatabaseDeepSeekAdvisorCredentialStore(
+            databaseURL: databaseURL
+        )
+        let openAI = LocalDatabaseOpenAIAdvisorCredentialStore(
+            databaseURL: databaseURL
+        )
+
+        try deepSeek.save("deepseek-secret")
+        try openAI.save("openai-secret")
+        #expect(try deepSeek.apiKey() == "deepseek-secret")
+        #expect(try openAI.apiKey() == "openai-secret")
+
+        try deepSeek.delete()
+        #expect(try openAI.apiKey() == "openai-secret")
+        #expect(throws: ProviderAPIKeyStoreError.missing) {
+            try deepSeek.apiKey()
         }
-        return errSecSuccess
+    }
+
+    @Test("DeepSeek rejects invalid credentials")
+    func validation() {
+        let root = sqliteVaultTestRoot("deepseek-credential-validation")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LocalDatabaseDeepSeekAdvisorCredentialStore(
+            databaseURL: root.appending(path: "prism.sqlite3")
+        )
+
+        #expect(throws: ProviderAPIKeyStoreError.malformed) {
+            try store.save(" \n ")
+        }
+        #expect(throws: ProviderAPIKeyStoreError.malformed) {
+            try store.save("secret\u{7f}")
+        }
     }
 }

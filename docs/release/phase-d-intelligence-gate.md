@@ -53,11 +53,11 @@
 
 ### 多 Provider BYOK 云端顾问当前批次
 
-当前实现初始不选择 Provider，用户显式选择固定 `openai.responses` / `gpt-5.6-sol` 或 `deepseek.chat-completions` / `deepseek-v4-pro`。两把 BYOK 凭据使用独立 Data Protection Keychain 项，仅留当前 Mac；切换时不删除另一把 Key。除手动生成外，用户可在完成所选 Provider 的版本化显式授权后开启仅限 Prism 活动期间的北京时间每日调度；自动任务先尝试刷新该 Provider 合格的 Daily Brief，失败时降级为纯财务报告，不创建后台进程、不自动重试、自动回退或发送系统通知。
+当前实现初始不选择 Provider，用户显式选择固定 `openai.responses` / `gpt-5.6-sol` 或 `deepseek.chat-completions` / `deepseek-v4-pro`。两把 BYOK 凭据使用当前构建 owner-only 主 SQLite 数据库中的独立记录，仅留当前 Mac；切换时不删除另一把 Key。Prism 运行时不读取或写入 Keychain。除手动生成外，用户可在完成所选 Provider 的版本化显式授权后开启仅限 Prism 活动期间的北京时间每日调度；自动任务先尝试刷新该 Provider 合格的 Daily Brief，失败时降级为纯财务报告，不创建后台进程、不自动重试、自动回退或发送系统通知。
 
-发送输入的完整字段路径、类型、允许匿名 metric ID、禁止字段、`store:false` 边界与信任链见 `docs/TESTING.md` 和应用内可展开披露。UI 明确会发送相应脱敏值类别，但不展示本次请求的当前 exact 数值预览。请求拒绝全部重定向，云端 Candidate 只能选择闭集模板与受信证据 ID；中文展示文本和数值由本地确定性渲染。所有验证后报告以独立密钥加密保存在 `advisor-history.enc`，最多 5,000 份且不自动淘汰；完整历史进入协调加密备份，只有用户明确导出时才产生未加密 Markdown、HTML 或 JSON 副本。
+发送输入的完整字段路径、类型、允许匿名 metric ID、禁止字段、`store:false` 边界与信任链见 `docs/TESTING.md` 和应用内可展开披露。UI 明确会发送相应脱敏值类别，但不展示本次请求的当前 exact 数值预览。请求拒绝全部重定向，云端 Candidate 只能选择闭集模板与受信证据 ID；中文展示文本和数值由本地确定性渲染。所有验证后报告以专用密钥和认证加密格式保存在 `advisor-history.enc`，最多 5,000 份且不自动淘汰；密钥与 epoch 状态保存在主数据库，完整历史进入协调加密备份，只有用户明确导出时才产生未加密 Markdown、HTML 或 JSON 副本。因报告、密钥与 epoch 属于同一 Application Support 回滚单元，此结构不承诺独立静态数据保密或完整目录回滚检测。
 
-- [x] Tasks 1–8 已完成并分别提交：结构化信任链、本地模型移除、Keychain、严格 Responses Provider、加密最新报告、生成/恢复 actor、生命周期/彻底删除、设置与分析 UI。
+- [x] Tasks 1–8 已完成并分别提交：结构化信任链、本地模型移除、Keychain、严格 Responses Provider、加密最新报告、生成/恢复 actor、生命周期/彻底删除、设置与分析 UI。这里的 “Keychain” 是当时任务名与历史证据，现行存储决定已由 ADR 0046 取代。
 - [x] 当前云端 MVP Debug 全量：958 项测试、107 个套件、零失败。
 - [x] 当前云端 MVP Release 全量：958 项测试、107 个套件、零失败。
 - [x] 当前最终树 Address Sanitizer：958 项/107 套件/零失败，无 sanitizer 报告。
@@ -69,7 +69,7 @@
 - [x] 最终三路独立审查均 READY：产品范围 27 项/3 套件、隐私安全 202 项/23 套件、代码质量 60 项/5 套件；三路均无 Critical / Important。
 - [ ] 截图按用户决定跳过；浅色/深色/提高对比度和完整键盘交互不在本轮证据中。
 
-上述自动化与日志门已在当前最终树新鲜复跑，不依赖 2026-07-12 的 798/90 历史证据。当前目标仍是高质量个人 Beta MVP，不是商业发布放行。
+上述自动化与日志门曾在该批当时最终树新鲜复跑，不依赖 2026-07-12 的 798/90 历史证据；它们早于 ADR 0046 的本地秘密存储变更。现行树必须重新完成下列数据库存储专项与全量回归后才能形成新证据。当前目标仍是高质量个人 Beta MVP，不是商业发布放行。
 
 ## 安全、隐私与许可
 
@@ -80,7 +80,8 @@
 - [x] Provider 在网络之前比较完整不可变审核描述；目录外、同 ID 伪造、端点/许可变更或禁用的描述均返回 `licenseNotPermitted`，自动化证据确认 DNS resolver 与 HTTP client 调用数均为零。
 - [x] 本地模型、Ollama、loopback AI 与资讯 narrative 生产路径已移除。
 - [x] 资讯只保存与展示确定性事实；旧 narrative 仅保留解码兼容且新编码省略。
-- [x] 情报缓存使用独立 Keychain 密钥、ChaChaPoly、SHA-256 密文指纹、owner-only 权限与跨实例 CAS 锁；清除操作不影响账本和行情缓存。
+- [x] 历史树的情报缓存曾使用独立 Keychain 密钥、ChaChaPoly、SHA-256 密文指纹、owner-only 权限与跨实例 CAS 锁；该项只保留当时证据。
+- [x] 现行树确认情报缓存专用密钥位于 owner-only 主 SQLite 数据库，应用运行时无 Keychain 调用；ChaChaPoly、SHA-256 密文指纹、跨实例 CAS 锁和“清除不影响账本/行情缓存”回归通过，并明确不把同目录密钥视为独立静态数据保密边界。
 - [x] 双层本地诊断仅保存在当前 Mac：固定统一日志事件 + 独立加密 `diagnostics.enc`；最近 100 条、无复制/分享/导出，且备份和可读导出均排除诊断。
 - [ ] 发行当天重新复核所有启用来源条款、端点与 User-Agent 联系方式。
 - [x] 历史官方资讯安全审查覆盖 `ecb0031^..f567794`，确认没有硬编码密钥、隐蔽抓取或明文情报；该审查早于 OpenAI 云端 MVP，不能替代本批最终隐私/安全复核。
@@ -100,8 +101,9 @@
 - [x] 原创 App 图标、版本号、公开支持入口、隐私政策与 EULA 草案已纳入仓库。
 - [x] 当前云端 MVP 最终树的本地 arm64-only ad-hoc Release 包已通过包内、架构和严格深度签名验证；仅用于本地验证，不是 Developer ID、notarized 或干净 Mac 发行证据。
 - [x] 当前云端 MVP `build_and_run.sh --verify` 的 build、launch 与 `pgrep` 通过。另有一次单独手工日志窗口观察到四项固定事件 succeeded 且未观察到 Prism 自有 fault；系统 AppIntents Code 4097 为非阻断环境噪声。该日志观察不是脚本门禁。截图按用户决定跳过且仍不据此放行商业发布。
-- [x] 正式代码路径的 Data Protection Keychain 查询禁止隐式交互并在后台执行；API Key 与账本/缓存密钥采用相同策略。
-- [ ] Developer ID profile 已嵌入且授权 application/team identifier，并在干净 Mac 完成 Data Protection Keychain 新建、重启读取与删除 smoke test。
+- [x] 历史正式代码路径的 Data Protection Keychain 查询曾验证禁止隐式交互并在后台执行；该项只保留当时证据，现行架构不再使用该路径。
+- [x] 现行代码与打包产物确认 Prism 运行时不读写 Keychain；账本/缓存/报告/诊断密钥、Provider API Key 和顾问 epoch 均在构建隔离的 owner-only 主 SQLite 数据库完成新建、重启读取、单项删除和彻底删除测试。
+- [ ] Developer ID profile 已嵌入且授权 application/team identifier，并在干净 Mac 完成 owner-only 主数据库、三种数据根隔离、无 Prism 运行时 Keychain 项和彻底删除 smoke test。
 - [ ] 发行方已完成隐私政策、EULA、法律主体和公开 URL 的最终法律审阅。
 - [ ] Developer ID 签名、安全时间戳、notarization、stapling 与干净 Mac Gatekeeper 验证完成。
 

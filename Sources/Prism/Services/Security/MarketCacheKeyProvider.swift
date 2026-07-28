@@ -3,10 +3,10 @@ import Foundation
 public enum MarketCacheKeyProviderError: Error, Equatable, Sendable {
     case missing
     case malformed
-    case keychainLocked
-    case accessDenied
-    case osStatus(Int32)
-    case randomGenerationFailed(Int32)
+    case migrationConflict
+    case unsafeStorage
+    case storage(Int32)
+    case cryptographyUnavailable
 }
 
 public protocol MarketCacheKeyProvider: Sendable {
@@ -24,56 +24,55 @@ public struct FixedMarketCacheKeyProvider: MarketCacheKeyProvider {
     }
 }
 
-public struct KeychainMarketCacheKeyProvider: MarketCacheKeyProvider {
-    public static let defaultService = "com.wadesheng.Prism.market-cache-key"
-    public static let defaultAccount = "primary"
-
-    private let provider: KeychainLedgerKeyProvider
+public struct LocalDatabaseMarketCacheKeyProvider: MarketCacheKeyProvider {
+    private let provider: LocalDatabaseKeyMaterialProvider
 
     public init(
-        service: String = Self.defaultService,
-        account: String = Self.defaultAccount,
+        databaseURL: URL,
+        legacyFileURL: URL? = nil,
         createIfMissing: Bool = true
     ) {
-        provider = KeychainLedgerKeyProvider(
-            service: service,
-            account: account,
+        provider = LocalDatabaseKeyMaterialProvider(
+            databaseURL: databaseURL,
+            name: "market-cache",
+            legacyFileURL: legacyFileURL,
             createIfMissing: createIfMissing
         )
     }
 
     init(
-        service: String = Self.defaultService,
-        account: String = Self.defaultAccount,
-        client: any LedgerKeychainClient,
-        randomBytes: @escaping @Sendable (Int) throws -> Data,
-        createIfMissing: Bool = true
+        databaseURL: URL,
+        legacyFileURL: URL? = nil,
+        createIfMissing: Bool = true,
+        randomBytes: @escaping @Sendable () -> Data
     ) {
-        provider = KeychainLedgerKeyProvider(
-            service: service,
-            account: account,
-            client: client,
-            randomBytes: randomBytes,
-            createIfMissing: createIfMissing
+        provider = LocalDatabaseKeyMaterialProvider(
+            databaseURL: databaseURL,
+            name: "market-cache",
+            legacyFileURL: legacyFileURL,
+            createIfMissing: createIfMissing,
+            randomBytes: randomBytes
         )
     }
 
     public func key() throws -> Data {
         do {
             return try provider.key()
-        } catch let error as LedgerKeyProviderError {
+        } catch let error as LocalDatabaseKeyMaterialError {
             throw Self.map(error)
         }
     }
 
-    private static func map(_ error: LedgerKeyProviderError) -> MarketCacheKeyProviderError {
+    private static func map(
+        _ error: LocalDatabaseKeyMaterialError
+    ) -> MarketCacheKeyProviderError {
         switch error {
         case .missing: .missing
         case .malformed: .malformed
-        case .keychainLocked: .keychainLocked
-        case .accessDenied: .accessDenied
-        case .osStatus(let status): .osStatus(status)
-        case .randomGenerationFailed(let status): .randomGenerationFailed(status)
+        case .migrationConflict: .migrationConflict
+        case .unsafeStorage: .unsafeStorage
+        case .storage(let code): .storage(code)
+        case .cryptographyUnavailable: .cryptographyUnavailable
         }
     }
 }
