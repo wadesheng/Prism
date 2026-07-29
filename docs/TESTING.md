@@ -67,7 +67,7 @@ Debug 使用的 `Prism Development` 账本。每次启动会恢复固定的完�
 当前手工验证命令：
 
 ```bash
-gh workflow run release.yml --ref master -f version=0.2.0
+gh workflow run release.yml --ref master -f version=0.3.0
 ```
 
 ## 历史 GitHub Actions 远端验收（2026-07-13）
@@ -128,7 +128,7 @@ gh workflow run release.yml --ref master -f version=0.1.0 -f prerelease=true
 
 > 2026-07-28 治理更新：上述 asset 作为历史发布证据保留在本文档中，但文件已从 v0.1.0 Release 删除；`Prism-0.2.0-2.zip` 亦于同日从 v0.2.0 Release 删除。两个 tag 与 Release 页面继续保留，页面仅剩 GitHub 自动生成的源码归档，并已注明仅作历史构建记录且未授予公开分发许可。
 
-Release 的 metadata 阶段先检查版本、tag 与既有 Release。重复 version 必须 fail-closed，不得覆盖既有 tag、Release 或附件。成功路径生成 `v<version>` tag 和 arm64 ad-hoc 内部 ZIP；它是非 Developer ID、未 notarized 的内部测试产物，不是商业发行证据。若工作流报告可能部分失败，必须人工核对远端 tag、Release 的 draft/prerelease 状态及附件；调查完成前不得移动 tag，也不要假设自动清理已经发生。
+2026-07-13 的旧 Release 工作流会在 metadata 阶段检查版本、tag 与既有 Release。重复 version 必须 fail-closed，不得覆盖既有 tag、Release 或附件；当时的成功路径会生成 `v<version>` tag 和 arm64 ad-hoc 内部 ZIP。当前工作流已改为只读验证，不创建 tag、Release、附件或持久化 artifact。历史内部 ZIP 是非 Developer ID、未 notarized 的测试产物，不是商业发行证据。若工作流报告可能部分失败，必须人工核对远端 tag、Release 的 draft/prerelease 状态及附件；调查完成前不得移动 tag，也不要假设自动清理已经发生。
 
 ## 多 Provider BYOK 云端顾问门禁
 
