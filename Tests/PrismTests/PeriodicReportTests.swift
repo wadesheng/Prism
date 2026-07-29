@@ -39,6 +39,119 @@ struct PeriodicReportTests {
         #expect(annual.id.contains("annual:2026"))
     }
 
+    @Test("A Shanghai report uses the same local date as its cash forecast")
+    func shanghaiCashForecastDate() throws {
+        let shanghai = try #require(
+            TimeZone(
+                identifier: "Asia/Shanghai"
+            )
+        )
+        var calendar =
+            Calendar(identifier: .gregorian)
+        calendar.timeZone = shanghai
+        let localOneAM = try #require(
+            calendar.date(
+                from: DateComponents(
+                    year: 2026,
+                    month: 7,
+                    day: 1,
+                    hour: 1
+                )
+            )
+        )
+        let source = try reportLedger(
+            referenceDate: localOneAM
+        )
+        let generatedForecast = try
+            CashSafetyForecastEngine()
+                .forecast(
+                    ledger: source,
+                    analysisDate:
+                        FinancialDate(
+                            year: 2026,
+                            month: 7,
+                            day: 1
+                        ),
+                    reportingCurrency:
+                        .cny,
+                    createdAt:
+                        localOneAM,
+                    timeZone:
+                        shanghai
+                )
+        let forecast = try
+            CashSafetyForecast(
+                id: generatedForecast.id,
+                baselineID:
+                    generatedForecast.baselineID,
+                sourceLedgerRevision:
+                    generatedForecast
+                        .sourceLedgerRevision,
+                analysisDate:
+                    generatedForecast.analysisDate,
+                reportingCurrency:
+                    generatedForecast
+                        .reportingCurrency,
+                createdAt:
+                    generatedForecast.createdAt,
+                eventVersionIDs:
+                    generatedForecast
+                        .eventVersionIDs,
+                occurrenceIDs:
+                    generatedForecast.occurrenceIDs,
+                points: generatedForecast.points,
+                accountForecasts:
+                    generatedForecast
+                        .accountForecasts,
+                unassignedOccurrenceCount:
+                    generatedForecast
+                        .unassignedOccurrenceCount,
+                unassignedNetLowerAmount:
+                    generatedForecast
+                        .unassignedNetLowerAmount,
+                unassignedNetUpperAmount:
+                    generatedForecast
+                        .unassignedNetUpperAmount,
+                gaps: []
+            )
+        let ledger = try replacingCashForecasts(
+            in: source,
+            with:
+                CashSafetyForecastHistory(
+                    forecasts: [forecast]
+                )
+        )
+
+        let report = try
+            PeriodicReportGenerator(
+                timeZone: shanghai
+            ).generate(
+                kind: .monthly,
+                ledger: ledger,
+                generatedAt: localOneAM,
+                baseline: nil
+            )
+        let julyFirst = try FinancialDate(
+            year: 2026,
+            month: 7,
+            day: 1
+        )
+
+        #expect(
+            report.period.start
+                == julyFirst
+        )
+        #expect(
+            report.cashSafetyFact?
+                .forecastID == forecast.id
+        )
+        #expect(
+            !report.dataGaps.contains(
+                .cashSafetyForecastMissing
+            )
+        )
+    }
+
     @Test("Reports capture compact evidence and never invent a missing baseline")
     func compactEvidence() throws {
         let ledger = try reportLedger()
@@ -82,7 +195,10 @@ struct PeriodicReportTests {
         let current = try generator.generate(
             kind: .monthly,
             ledger: reportLedger(cashValue: 15_000, goalPrepared: 25_000, revision: 2),
-            generatedAt: generatedAt.addingTimeInterval(60),
+            generatedAt:
+                generatedAt.addingTimeInterval(
+                    31 * 86_400
+                ),
             baseline: baseline
         )
 
@@ -137,7 +253,7 @@ struct PeriodicReportTests {
                 kind: .monthly,
                 ledger: reportLedger(revision: revision),
                 generatedAt: generatedAt.addingTimeInterval(TimeInterval(revision)),
-                baseline: history.reports.last
+                baseline: nil
             )
             history = try history.appending(report)
         }
@@ -331,7 +447,10 @@ struct PeriodicReportTests {
         ).generate(
             kind: .monthly,
             ledger: reportLedger(revision: 1),
-            generatedAt: generatedAt.addingTimeInterval(1),
+            generatedAt:
+                generatedAt.addingTimeInterval(
+                    31 * 86_400
+                ),
             baseline: baseline
         )
         let comparedData = try JSONEncoder().encode(compared)
@@ -468,6 +587,70 @@ struct PeriodicReportTests {
                 from: JSONSerialization.data(withJSONObject: missingBaselineHistory)
             )
         }
+
+        let samePeriodCompared =
+            try PeriodicReport(
+                id: compared.id,
+                kind: compared.kind,
+                period: baseline.period,
+                generatedAt:
+                    compared.generatedAt,
+                sourceLedgerRevision:
+                    compared
+                        .sourceLedgerRevision,
+                reportingCurrency:
+                    compared.reportingCurrency,
+                monthEndBaselineID:
+                    compared.monthEndBaselineID,
+                cashSafetyFact:
+                    compared.cashSafetyFact,
+                longTermFact:
+                    compared.longTermFact,
+                snapshot: compared.snapshot,
+                comparison:
+                    compared.comparison,
+                dataGaps: compared.dataGaps,
+                status: compared.status
+            )
+        #expect(
+            throws:
+                PeriodicReportError
+                    .invalidCollection
+        ) {
+            try PeriodicReportHistory(
+                reports: [
+                    baseline,
+                    samePeriodCompared,
+                ]
+            )
+        }
+        var samePeriodHistory = try #require(
+            JSONSerialization
+                .jsonObject(with: historyData)
+                as? [String: Any]
+        )
+        var samePeriodReports = try #require(
+            samePeriodHistory["reports"]
+                as? [[String: Any]]
+        )
+        samePeriodReports[1]["period"] =
+            samePeriodReports[0]["period"]
+        samePeriodHistory["reports"] =
+            samePeriodReports
+        #expect(
+            throws:
+                PeriodicReportError
+                    .invalidCollection
+        ) {
+            try JSONDecoder().decode(
+                PeriodicReportHistory.self,
+                from:
+                    JSONSerialization.data(
+                        withJSONObject:
+                            samePeriodHistory
+                    )
+            )
+        }
     }
 
     @Test("Archived reports survive encrypted backup, readable export, and restore")
@@ -528,8 +711,11 @@ struct PeriodicReportTests {
         goalPrepared: Decimal = 20_000,
         revision: Int = 1,
         reportHistory: PeriodicReportHistory = .empty,
-        reportingCurrency: Currency = .cny
+        reportingCurrency: Currency = .cny,
+        referenceDate: Date? = nil
     ) throws -> LedgerSnapshot {
+        let referenceDate =
+            referenceDate ?? generatedAt
         let cash = try Asset(
             id: UUID(uuidString: "10000000-0000-0000-0000-000000000001")!,
             name: "现金",
@@ -550,14 +736,14 @@ struct PeriodicReportTests {
             Valuation(
                 assetID: cash.id,
                 value: Money(cashValue, currency: .cny),
-                asOf: generatedAt.addingTimeInterval(-60),
+                asOf: referenceDate.addingTimeInterval(-60),
                 source: "手动",
                 method: .manual
             ),
             Valuation(
                 assetID: stock.id,
                 value: Money(90_000, currency: .cny),
-                asOf: generatedAt.addingTimeInterval(-60),
+                asOf: referenceDate.addingTimeInterval(-60),
                 source: "手动",
                 method: .manual
             )
@@ -578,7 +764,7 @@ struct PeriodicReportTests {
             necessaryVariableMonthlyExpenses: zero,
             discretionaryVariableMonthlyExpenses: zero,
             monthlyDebtPayments: zero,
-            asOf: generatedAt.addingTimeInterval(-60)
+            asOf: referenceDate.addingTimeInterval(-60)
         )
         let goal = try FinancialGoal(
             id: UUID(uuidString: "10000000-0000-0000-0000-000000000003")!,
@@ -593,7 +779,7 @@ struct PeriodicReportTests {
         let risk = try RiskProfileVersion(
             id: UUID(uuidString: "10000000-0000-0000-0000-000000000004")!,
             questionnaireVersion: "beta-v1",
-            effectiveAt: generatedAt.addingTimeInterval(-86_400),
+            effectiveAt: referenceDate.addingTimeInterval(-86_400),
             riskCapacityScore: 60,
             riskWillingnessScore: 55,
             investmentHorizonYears: 10,
@@ -601,7 +787,7 @@ struct PeriodicReportTests {
             maximumAcceptableDrawdown: Decimal(string: "0.2")!
         )
         let policy = try AllocationPolicy(
-            effectiveAt: generatedAt.addingTimeInterval(-86_400),
+            effectiveAt: referenceDate.addingTimeInterval(-86_400),
             ranges: [
                 CategoryAllocationRange(
                     category: .cash,
@@ -632,13 +818,86 @@ struct PeriodicReportTests {
             ),
             exchangeRateBook: ExchangeRateBook(
                 rates: [],
-                snapshotDate: generatedAt
+                snapshotDate: referenceDate
             ),
             reportingCurrency: reportingCurrency,
             analysisInputState: state,
             reportHistory: reportHistory,
             revision: revision,
-            updatedAt: generatedAt.addingTimeInterval(-30)
+            updatedAt: referenceDate.addingTimeInterval(-30)
+        )
+    }
+
+    private func replacingCashForecasts(
+        in source: LedgerSnapshot,
+        with history: CashSafetyForecastHistory
+    ) throws -> LedgerSnapshot {
+        try LedgerSnapshot(
+            portfolio: source.portfolio,
+            exchangeRateBook:
+                source.exchangeRateBook,
+            reportingCurrency:
+                source.reportingCurrency,
+            analysisInputState:
+                source.analysisInputState,
+            importHistory: source.importHistory,
+            reportHistory: source.reportHistory,
+            actionPlanHistory:
+                source.actionPlanHistory,
+            reconciliationHistory:
+                source.reconciliationHistory,
+            reconciliationMappingTemplateHistory:
+                source
+                    .reconciliationMappingTemplateHistory,
+            liabilityBalanceHistory:
+                source.liabilityBalanceHistory,
+            securitiesReconciliationHistory:
+                source
+                    .securitiesReconciliationHistory,
+            reviewCadenceHistory:
+                source.reviewCadenceHistory,
+            positionReconciliationAdjustmentHistory:
+                source
+                    .positionReconciliationAdjustmentHistory,
+            reconciliationWorkflowHistory:
+                source
+                    .reconciliationWorkflowHistory,
+            monthEndBaselineHistory:
+                source.monthEndBaselineHistory,
+            expectedCashEventHistory:
+                source.expectedCashEventHistory,
+            expectedCashOccurrenceHistory:
+                source
+                    .expectedCashOccurrenceHistory,
+            cashSafetyForecastHistory:
+                history,
+            longTermWealthHistory:
+                source.longTermWealthHistory,
+            financialReviewSessionHistory:
+                source
+                    .financialReviewSessionHistory,
+            onboardingProgress:
+                source.onboardingProgress,
+            institutions: source.institutions,
+            accounts: source.accounts,
+            transfers: source.transfers,
+            referencedInstitutionIDs:
+                source.referencedInstitutionIDs,
+            referencedAccountIDs:
+                source.referencedAccountIDs,
+            revision: source.revision + 1,
+            updatedAt: max(
+                source.updatedAt,
+                history.forecasts
+                    .last?.createdAt
+                    ?? source.updatedAt
+            ),
+            restoredHistorySourceRevisionCeiling:
+                source
+                    .restoredHistorySourceRevisionCeiling,
+            restoredHistorySourceUpdatedAt:
+                source
+                    .restoredHistorySourceUpdatedAt
         )
     }
 }

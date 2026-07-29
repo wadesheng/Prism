@@ -100,7 +100,7 @@ struct EncryptedAdvisorReportHistoryRepositoryTests {
                 generatedBefore: thirdDate,
                 origin: .automatic,
                 newsParticipation: .any,
-                text: "流动性证据"
+                text: "现金配置没有低于"
             ),
             offset: 0,
             limit: 50
@@ -312,7 +312,9 @@ struct EncryptedAdvisorReportHistoryRepositoryTests {
             epochAnchor: anchor
         )
         let page = try await reopened.page(
-            query: try AdvisorReportHistoryQuery(text: "整体财务结构"),
+            query: try AdvisorReportHistoryQuery(
+                text: "当前净资产为非负"
+            ),
             offset: 0,
             limit: 50
         )
@@ -748,25 +750,8 @@ struct EncryptedAdvisorReportHistoryRepositoryTests {
             officialNewsFacts: [fact],
             generatedAt: date
         )
-        let candidateObject: [String: Any] = [
-            "schemaVersion": 1,
-            "conclusion": [
-                "templateID": "overallBalance", "metricIDs": ["balance.netWorth"],
-                "allocationIDs": [], "goalIDs": [], "officialNewsItemIDs": [],
-            ],
-            "support": [[
-                "templateID": "newsSourceFact", "metricIDs": [],
-                "allocationIDs": [], "goalIDs": [],
-                "officialNewsItemIDs": [fact.newsItemID],
-            ]],
-            "counterevidence": [], "advantages": [], "risks": [], "dataGaps": [],
-            "scenarios": [], "plans": [], "triggers": [], "reviewConditions": [],
-            "confidence": 0.4,
-        ]
-        let candidate = try JSONDecoder().decode(
-            AdvisorReportCandidate.self,
-            from: JSONSerialization.data(withJSONObject: candidateObject, options: [.sortedKeys])
-        )
+        let candidate = try DeepSeekAdvisorRequestFactory()
+            .locallyValidatedFallback(for: input)
         let guarded = try AdvisorCandidateValidator().validate(candidate: candidate, against: input)
         let audit = try AdvisorAuditMetadata(
             providerID: OpenAIAdvisorConfiguration.providerID,

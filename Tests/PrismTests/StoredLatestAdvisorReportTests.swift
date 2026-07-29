@@ -192,25 +192,8 @@ struct StoredLatestAdvisorReportTests {
             officialNewsItemIDs: [],
             officialNewsFacts: [fact]
         )
-        let candidateObject: [String: Any] = [
-            "schemaVersion": 1,
-            "conclusion": [
-                "templateID": "overallBalance", "metricIDs": ["balance.netWorth"],
-                "allocationIDs": [], "goalIDs": [], "officialNewsItemIDs": [],
-            ],
-            "support": [[
-                "templateID": "newsSourceFact", "metricIDs": [],
-                "allocationIDs": [], "goalIDs": [],
-                "officialNewsItemIDs": [fact.newsItemID],
-            ]],
-            "counterevidence": [], "advantages": [], "risks": [], "dataGaps": [],
-            "scenarios": [], "plans": [], "triggers": [], "reviewConditions": [],
-            "confidence": 0.5,
-        ]
-        let candidate = try JSONDecoder().decode(
-            AdvisorReportCandidate.self,
-            from: JSONSerialization.data(withJSONObject: candidateObject, options: [.sortedKeys])
-        )
+        let candidate = try DeepSeekAdvisorRequestFactory()
+            .locallyValidatedFallback(for: input)
         let guarded = try AdvisorCandidateValidator().validate(candidate: candidate, against: input)
         let audit = try AdvisorAuditMetadata(
             providerID: "openai.responses",
@@ -283,24 +266,10 @@ func latestAdvisorFixture(
     generatedAt: Date = Date(timeIntervalSince1970: 1_700_000_000)
 ) throws -> (AdvisorAnalysisInput, AdvisorReport) {
     let input = try AdvisorTestSupport.input(officialNewsItemIDs: [], generatedAt: generatedAt)
-    let candidateObject: [String: Any] = [
-        "schemaVersion": 1,
-        "conclusion": [
-            "templateID": "overallBalance", "metricIDs": ["balance.netWorth"],
-            "allocationIDs": [], "goalIDs": []
-        ],
-        "support": [[
-            "templateID": "liquiditySupport", "metricIDs": [],
-            "allocationIDs": ["allocation:cash"], "goalIDs": []
-        ]],
-        "counterevidence": [], "advantages": [], "risks": [], "dataGaps": [],
-        "scenarios": [], "plans": [], "triggers": [], "reviewConditions": [],
-        "confidence": 0.4
-    ]
-    let candidate = try JSONDecoder().decode(
-        AdvisorReportCandidate.self,
-        from: JSONSerialization.data(withJSONObject: candidateObject, options: [.sortedKeys])
-    )
+    let candidate = try DeepSeekAdvisorRequestFactory()
+        .locallyValidatedFallback(
+            for: input
+        )
     let guarded = try AdvisorCandidateValidator().validate(candidate: candidate, against: input)
     let audit = try AdvisorAuditMetadata(
         providerID: "openai.responses",

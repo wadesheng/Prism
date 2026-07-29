@@ -12,7 +12,7 @@ struct OpenAIResponsesAdvisorProviderTests {
         let result = try await provider.generateCandidate(for: input)
         #expect(result.requestModelID == "gpt-5.6-sol")
         #expect(result.responseModelID == "gpt-5.6-sol")
-        #expect(result.promptVersion == 3)
+        #expect(result.promptVersion == 6)
         let requests = await client.requests
         #expect(requests.count == 1)
         #expect(requests[0].timeout == 90)
@@ -24,14 +24,22 @@ struct OpenAIResponsesAdvisorProviderTests {
         let input = try AdvisorTestSupport.input(officialNewsItemIDs: [])
         let officialMessage: [String: Any] = [
             "type":"message", "id":"msg_safe", "status":"completed", "role":"assistant",
+            "phase":"final_answer",
             "content":[["type":"output_text", "text":candidateJSON(input), "annotations":[], "logprobs":[]]]
+        ]
+        let reasoning: [String: Any] = [
+            "type":"reasoning", "id":"rs_safe", "summary":[],
+            "content":[], "encrypted_content":"opaque-encrypted-reasoning",
         ]
         let body = json([
             "id":"resp_safe", "object":"response", "created_at":1_700_000_000,
             "completed_at":1_700_000_001, "status":"completed", "error":NSNull(),
             "incomplete_details":NSNull(), "model":"gpt-5.6-sol",
-            "output":[officialMessage], "store":false, "background":false,
-            "previous_response_id":NSNull(), "tools":[]
+            "output":[reasoning, officialMessage], "store":false, "background":false,
+            "previous_response_id":NSNull(), "tools":[],
+            "frequency_penalty":0, "presence_penalty":0,
+            "moderation":NSNull(), "prompt_cache_retention":NSNull(),
+            "tool_usage":[],
         ])
         let provider = OpenAIResponsesAdvisorProvider(credentials: FixedCredential("secret"), httpClient: RecordingAdvisorHTTPClient(response: HTTPResponse(statusCode: 200, headers: jsonHeaders, body: body)))
         _ = try await provider.generateCandidate(for: input)
@@ -54,6 +62,45 @@ struct OpenAIResponsesAdvisorProviderTests {
         for body in bodies {
             let provider = OpenAIResponsesAdvisorProvider(credentials: FixedCredential("secret"), httpClient: RecordingAdvisorHTTPClient(response: HTTPResponse(statusCode: 200, headers: jsonHeaders, body: body)))
             await #expect(throws: AdvisorProviderError.self) { try await provider.generateCandidate(for: input) }
+        }
+    }
+
+    @Test("Rejects invented values, probabilities, and risk states from OpenAI")
+    func rejectsInventedSemantics() async throws {
+        let input = try AdvisorTestSupport.input(
+            officialNewsItemIDs: []
+        )
+        let candidates = try inventedCandidates(
+            input
+        )
+        for candidate in candidates {
+            let provider =
+                OpenAIResponsesAdvisorProvider(
+                    credentials:
+                        FixedCredential("secret"),
+                    httpClient:
+                        RecordingAdvisorHTTPClient(
+                            response: HTTPResponse(
+                                statusCode: 200,
+                                headers:
+                                    jsonHeaders,
+                                body: responseBody(
+                                    candidate:
+                                        candidate
+                                )
+                            )
+                        )
+                )
+            await #expect(
+                throws:
+                    AdvisorProviderError
+                        .invalidCandidate
+            ) {
+                try await provider
+                    .generateCandidate(
+                        for: input
+                    )
+            }
         }
     }
 
@@ -100,7 +147,7 @@ struct OpenAIResponsesAdvisorProviderTests {
             ["type":"reasoning", "id":"rs_safe", "status":"in_progress", "summary":[]],
             ["type":"reasoning", "id":"rs_safe", "summary":[["type":"evil", "text":"x"]]],
             ["type":"reasoning", "id":"rs_safe", "summary":[], "content":[["type":"reasoning_text", "text":"raw"]]],
-            ["type":"reasoning", "id":"rs_safe", "summary":[], "encrypted_content":"unexpected"]
+            ["type":"reasoning", "id":"rs_safe", "summary":[], "encrypted_content":0]
         ]
         for reasoning in invalidReasoning {
             let body = json(["status":"completed", "model":"gpt-5.6-sol", "output":[reasoning, message(candidate)]])
@@ -191,6 +238,105 @@ struct OpenAIResponsesAdvisorProviderTests {
         #expect(await client.requests.isEmpty)
     }
 
+    @Test("unordered unique structured-output citations are normalized before validation")
+    func normalizesCitationOrder() async throws {
+        let input = try AdvisorTestSupport.input(officialNewsItemIDs: [])
+        let metricIDs = input.metrics.map(\.id).sorted()
+        let firstMetricID = try #require(metricIDs.first)
+        let lastMetricID = try #require(metricIDs.last)
+        #expect(firstMetricID != lastMetricID)
+        let object: [String: Any] = [
+            "schemaVersion": 1,
+            "conclusion": [
+                "templateID": "overallBalance",
+                "metricIDs": ["balance.netWorth"],
+                "allocationIDs": [],
+                "goalIDs": [],
+            ],
+            "support": [],
+            "counterevidence": [
+                [
+                    "templateID": "diversificationCounterevidence",
+                    "metricIDs": [],
+                    "allocationIDs": ["allocation:cash"],
+                    "goalIDs": [],
+                ],
+            ],
+            "advantages": [
+                [
+                    "templateID": "portfolioAdvantage",
+                    "metricIDs": [firstMetricID],
+                    "allocationIDs": [],
+                    "goalIDs": [],
+                ],
+            ],
+            "risks": [],
+            "dataGaps": [],
+            "scenarios": [],
+            "plans": (input.proposal?.tasks ?? []).map { task in
+                [
+                    "templateID": "categoryPlanExplanation",
+                    "proposalTaskID": task.id,
+                    "metricIDs": [],
+                    "allocationIDs": [
+                        "allocation:\(task.category.rawValue)",
+                    ],
+                    "goalIDs": [],
+                ] as [String: Any]
+            },
+            "triggers": [
+                [
+                    "templateID": "reviewTrigger",
+                    "metricIDs": [lastMetricID],
+                    "allocationIDs": [],
+                    "goalIDs": [],
+                ],
+                [
+                    "templateID": "reviewTrigger",
+                    "metricIDs": [firstMetricID],
+                    "allocationIDs": [],
+                    "goalIDs": [],
+                ],
+            ],
+            "reviewConditions": [
+                [
+                    "templateID": "reviewCondition",
+                    "metricIDs": [firstMetricID],
+                    "allocationIDs": [],
+                    "goalIDs": [],
+                ],
+            ],
+            "confidence": 0.4,
+        ]
+        let candidateData = json(object)
+        let decoded = try JSONDecoder().decode(
+            AdvisorReportCandidate.self,
+            from: candidateData
+        )
+        #expect(decoded.triggers.map(\.metricIDs) == [[firstMetricID], [lastMetricID]])
+        _ = try AdvisorCandidateValidator().validate(
+            candidate: decoded,
+            against: input
+        )
+        let candidate = String(decoding: candidateData, as: UTF8.self)
+        let client = RecordingAdvisorHTTPClient(
+            response: HTTPResponse(
+                statusCode: 200,
+                headers: jsonHeaders,
+                body: responseBody(candidate: candidate)
+            )
+        )
+        let result = try await OpenAIResponsesAdvisorProvider(
+            credentials: FixedCredential("secret"),
+            httpClient: client
+        ).generateCandidate(for: input)
+
+        #expect(
+            result.candidate.triggers.map(\.metricIDs)
+                == [[firstMetricID], [lastMetricID]]
+        )
+    }
+
     @Test("pre-cancellation maps to provider cancelled without HTTP")
     func preCancellation() async throws {
         let input = try AdvisorTestSupport.input(officialNewsItemIDs: [])
@@ -258,16 +404,136 @@ struct OpenAIResponsesAdvisorProviderTests {
         }
     }
 
+    @Test("connection test uses the configured compatible API root")
+    func customBaseURLConnection() async throws {
+        let resolvedBaseURL =
+            try OpenAIAdvisorConfiguration.normalizedCustomBaseURL(
+                from: "http://gateway.example.com/openai/v1"
+            )
+        let baseURL = try #require(
+            resolvedBaseURL
+        )
+        let factory = OpenAIAdvisorRequestFactory(
+            endpointState: OpenAIAdvisorEndpointState(customBaseURL: baseURL)
+        )
+        let client = RecordingAdvisorHTTPClient(
+            response: HTTPResponse(
+                statusCode: 200,
+                headers: jsonHeaders,
+                body: json([
+                    "object": "list",
+                    "data": [
+                        [
+                            "id": "gpt-5.6-sol",
+                            "type": "model",
+                            "created_at": "2026-07-28T00:00:00Z",
+                            "display_name": "GPT-5.6 Sol",
+                        ],
+                    ],
+                ])
+            )
+        )
+        let provider = OpenAIResponsesAdvisorProvider(
+            credentials: FixedCredential("secret"),
+            httpClient: client,
+            requestFactory: factory
+        )
+
+        try await provider.testConnection()
+
+        let request = try #require(await client.requests.first?.request)
+        #expect(
+            request.url
+                == URL(
+                    string: "http://gateway.example.com/openai/v1/models"
+                )
+        )
+    }
+
+    @Test("custom API root connection requires the fixed model in the model list")
+    func customBaseURLRequiresFixedModel() async throws {
+        let resolvedBaseURL =
+            try OpenAIAdvisorConfiguration.normalizedCustomBaseURL(
+                from: "http://gateway.example.com/openai/v1"
+            )
+        let baseURL = try #require(resolvedBaseURL)
+        let factory = OpenAIAdvisorRequestFactory(
+            endpointState: OpenAIAdvisorEndpointState(customBaseURL: baseURL)
+        )
+        let client = RecordingAdvisorHTTPClient(
+            response: HTTPResponse(
+                statusCode: 200,
+                headers: jsonHeaders,
+                body: json([
+                    "object": "list",
+                    "data": [
+                        ["id": "other-model", "object": "model"],
+                    ],
+                ])
+            )
+        )
+        let provider = OpenAIResponsesAdvisorProvider(
+            credentials: FixedCredential("secret"),
+            httpClient: client,
+            requestFactory: factory
+        )
+
+        await #expect(throws: AdvisorProviderError.malformedEnvelope) {
+            try await provider.testConnection()
+        }
+    }
+
     private func candidateJSON(_ input: AdvisorAnalysisInput) -> String {
         let metricID = input.metrics[0].id
+        let plans: [[String: Any]] = (input.proposal?.tasks ?? []).map {
+            task in
+            [
+                "templateID": "categoryPlanExplanation",
+                "proposalTaskID": task.id,
+                "metricIDs": [],
+                "allocationIDs": [
+                    "allocation:\(task.category.rawValue)",
+                ],
+                "goalIDs": [],
+                "officialNewsItemIDs": [],
+            ]
+        }
+        var risks: [[String: Any]] = []
+        if input.metrics.contains(where: { $0.id.hasPrefix("stress.") }) {
+            risks.append([
+                "templateID": "configuredStressRisk",
+                "metricIDs": ["stress.impact.netWorthChange"],
+                "allocationIDs": [],
+                "goalIDs": [],
+                "officialNewsItemIDs": [],
+            ])
+        }
+        if let newsID = input.officialNewsItemIDs.first {
+            risks.append([
+                "templateID": "newsScenarioInference",
+                "metricIDs": [metricID],
+                "allocationIDs": [],
+                "goalIDs": [],
+                "officialNewsItemIDs": [newsID],
+            ])
+        }
         let object: [String: Any] = [
             "schemaVersion": 1,
             "conclusion": ["templateID": "overallBalance", "metricIDs": [metricID],
                            "allocationIDs": [], "goalIDs": []],
-            "support": [], "counterevidence": [],
+            "support": [], "counterevidence": [[
+                "templateID": "diversificationCounterevidence",
+                "metricIDs": [],
+                "allocationIDs": ["allocation:cash"],
+                "goalIDs": [],
+                "officialNewsItemIDs": [],
+            ]],
             "advantages": [["templateID": "portfolioAdvantage", "metricIDs": [metricID],
                             "allocationIDs": [], "goalIDs": []]],
-            "risks": [], "dataGaps": [], "scenarios": [], "plans": [],
+            "risks": risks,
+            "dataGaps": [],
+            "scenarios": [],
+            "plans": plans,
             "triggers": [["templateID": "reviewTrigger", "metricIDs": [metricID],
                           "allocationIDs": [], "goalIDs": []]],
             "reviewConditions": [["templateID": "reviewCondition", "metricIDs": [metricID],
@@ -275,6 +541,57 @@ struct OpenAIResponsesAdvisorProviderTests {
             "confidence": 0.4,
         ]
         return String(decoding: Self.json(object), as: UTF8.self)
+    }
+
+    private func inventedCandidates(
+        _ input: AdvisorAnalysisInput
+    ) throws -> [String] {
+        let data = Data(
+            candidateJSON(input).utf8
+        )
+        let base = try #require(
+            JSONSerialization.jsonObject(
+                with: data
+            ) as? [String: Any]
+        )
+        var probability = base
+        probability["probability"] = 0.92
+
+        var amount = base
+        var conclusion = try #require(
+            amount["conclusion"]
+                as? [String: Any]
+        )
+        conclusion["claimedAmount"] =
+            9_999_999
+        amount["conclusion"] = conclusion
+
+        var risk = base
+        risk["risks"] = [[
+            "templateID":
+                "criticalWealthRisk",
+            "metricIDs":
+                ["balance.netWorth"],
+            "allocationIDs": [],
+            "goalIDs": [],
+            "officialNewsItemIDs": [],
+        ]]
+
+        return try [
+            probability,
+            amount,
+            risk,
+        ].map {
+            let value =
+                try JSONSerialization.data(
+                    withJSONObject: $0,
+                    options: [.sortedKeys]
+                )
+            return String(
+                decoding: value,
+                as: UTF8.self
+            )
+        }
     }
     private func responseBody(candidate: String, model: String = "gpt-5.6-sol") -> Data { Self.json(["status":"completed", "model":model, "output":[message(candidate)]]) }
     private var jsonHeaders: [String: String] { ["Content-Type":"application/json"] }

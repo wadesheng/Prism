@@ -7,6 +7,7 @@ struct PlansWorkspaceView: View {
     let diagnostics: LocalDiagnosticsController?
     let session: WorkspaceSession
     @State private var showCashEvents = false
+    @State private var selectedCashEventID: UUID?
 
     private var presentation: PlansWorkspacePresentation {
         PlansWorkspacePresenter().present(
@@ -32,6 +33,24 @@ struct PlansWorkspaceView: View {
             Divider()
 
             switch session.plansMode {
+            case .cash:
+                CashSafetyPlanningView(
+                    store: store,
+                    snapshot: snapshot,
+                    referenceDate: referenceDate,
+                    openCashEvents: {
+                        selectedCashEventID = nil
+                        showCashEvents = true
+                    },
+                    openFinancialReview:
+                        openPreviousMonthFinancialReview,
+                    openAssetValuation: {
+                        session.drillDown(
+                            to:
+                                .assetValuation($0)
+                        )
+                    }
+                )
             case .goals:
                 FinancialGoalsView(
                     store: store,
@@ -77,7 +96,13 @@ struct PlansWorkspaceView: View {
                                 in: .wealth
                             )
                         }
-                    )
+                    ),
+                    openDataCompletion: {
+                        session
+                            .drillDownToDataCompletionCenter()
+                    },
+                    openFinancialReview:
+                        openPreviousMonthFinancialReview
                 )
             }
         }
@@ -100,7 +125,8 @@ struct PlansWorkspaceView: View {
         .sheet(isPresented: $showCashEvents) {
             ExpectedCashEventsView(
                 store: store,
-                snapshot: snapshot
+                snapshot: snapshot,
+                initialSelectedEventID: selectedCashEventID
             )
         }
     }
@@ -118,7 +144,7 @@ struct PlansWorkspaceView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 360)
+                .frame(width: 480)
             }
 
             HStack(alignment: .top, spacing: 0) {
@@ -218,9 +244,40 @@ struct PlansWorkspaceView: View {
         _ = session.consumePendingTarget(for: .plans)
     }
 
+    private func openPreviousMonthFinancialReview() {
+        if let period =
+            CashSafetyReviewPeriodResolver()
+                .previousClosedMonth(
+                    before: referenceDate,
+                    timeZone: .current
+                ) {
+            session.drillDownToFinancialReview(
+                period: period
+            )
+        } else {
+            session.selectSection(.reminders)
+        }
+    }
+
     @discardableResult
     private func openTarget(_ target: WorkspaceTarget) -> Bool {
         switch target {
+        case .cashSafety:
+            session.selectPlansMode(.cash)
+            return true
+        case .longTermPlanning:
+            session.selectPlansMode(.wealth)
+            return true
+        case let .cashOccurrence(id):
+            guard let occurrence = snapshot
+                .expectedCashOccurrenceHistory.occurrences.first(
+                    where: { $0.id == id }
+                ) else {
+                return false
+            }
+            selectedCashEventID = occurrence.eventID
+            showCashEvents = true
+            return true
         case let .longTermScenario(id):
             session.selectPlansMode(.wealth)
             session.selectPlansItem(

@@ -3,8 +3,11 @@ import Foundation
 extension PreviewData {
     static let completeAnalysisReferenceDate = Date(timeIntervalSince1970: 1_784_088_000)
 
-    static func completeAnalysisSnapshot() throws -> LedgerSnapshot {
+    static func completeAnalysisSnapshot(
+        revision: Int = 100
+    ) throws -> LedgerSnapshot {
         let date = completeAnalysisReferenceDate
+        let currentEvidenceDate = date.addingTimeInterval(-12 * 60 * 60)
         let cashID = try id("71000000-0000-0000-0000-000000000001")
         let fundID = try id("71000000-0000-0000-0000-000000000002")
         let bondID = try id("71000000-0000-0000-0000-000000000003")
@@ -87,7 +90,7 @@ extension PreviewData {
                 id: id("71000000-0000-0000-0000-000000000041"),
                 assetID: cash.id,
                 value: money("120000"),
-                asOf: date,
+                asOf: currentEvidenceDate,
                 source: "完整分析测试数据",
                 method: .manual
             ),
@@ -95,7 +98,7 @@ extension PreviewData {
                 id: id("71000000-0000-0000-0000-000000000042"),
                 assetID: fund.id,
                 value: money("24000", currency: .usd),
-                asOf: date,
+                asOf: currentEvidenceDate,
                 source: "完整分析测试数据",
                 method: .marketPrice
             ),
@@ -103,7 +106,7 @@ extension PreviewData {
                 id: id("71000000-0000-0000-0000-000000000043"),
                 assetID: bond.id,
                 value: money("206000"),
-                asOf: date,
+                asOf: currentEvidenceDate,
                 source: "完整分析测试数据",
                 method: .marketPrice
             ),
@@ -121,7 +124,7 @@ extension PreviewData {
             base: .usd,
             quote: .cny,
             rate: decimal("7.2"),
-            asOf: date,
+            asOf: currentEvidenceDate,
             source: "完整分析测试数据"
         )
 
@@ -231,7 +234,7 @@ extension PreviewData {
             allocationPolicy: policy,
             goalFundingPlans: [plan]
         )
-        return try LedgerSnapshot(
+        let coreSnapshot = try LedgerSnapshot(
             portfolio: Portfolio(
                 assets: [cash, fund, bond],
                 liabilities: [mortgage],
@@ -242,9 +245,394 @@ extension PreviewData {
             analysisInputState: analysis,
             institutions: [bank, broker],
             accounts: [dailyAccount, investmentAccount, reserveAccount],
-            revision: 100,
+            revision: revision,
             updatedAt: date
         )
+        return try completePlanningSnapshot(
+            coreSnapshot,
+            referenceDate: date
+        )
+    }
+
+    private static func completePlanningSnapshot(
+        _ core: LedgerSnapshot,
+        referenceDate: Date
+    ) throws -> LedgerSnapshot {
+        let cutoff = try FinancialDate(
+            year: 2026,
+            month: 6,
+            day: 30
+        )
+        let baselineCreatedAt = Date(
+            timeIntervalSince1970: 1_783_036_800
+        )
+        let baselineRate = try ExchangeRate(
+            base: .usd,
+            quote: .cny,
+            rate: decimal("7.2"),
+            asOf: cutoff.utcStartDate,
+            source: "完整分析测试数据"
+        )
+        let baselineValues: [AssetCategory: (Money, Money)] = [
+            .cash: (
+                try money("115000"),
+                try money("115000")
+            ),
+            .fund: (
+                try money("23000", currency: .usd),
+                try money("165600")
+            ),
+            .bond: (
+                try money("204000"),
+                try money("204000")
+            ),
+        ]
+        let accounts = Dictionary(
+            uniqueKeysWithValues:
+                core.accounts.map { ($0.id, $0) }
+        )
+        let institutions = Dictionary(
+            uniqueKeysWithValues:
+                core.institutions.map { ($0.id, $0) }
+        )
+        let assetFacts = try core.portfolio.activeAssets.map {
+            asset in
+            let values = try required(
+                baselineValues[asset.category]
+            )
+            let account = asset.accountID.flatMap {
+                accounts[$0]
+            }
+            let institution = account?.institutionID.flatMap {
+                institutions[$0]
+            }
+            let valuation = try Valuation(
+                id: id(
+                    "71000000-0000-0000-0000-00000000008\(asset.category == .cash ? 1 : asset.category == .fund ? 2 : 3)"
+                ),
+                assetID: asset.id,
+                value: values.0,
+                asOf: cutoff.utcStartDate,
+                source: "完整分析月末基线",
+                method: asset.category == .cash
+                    ? .manual : .marketPrice
+            )
+            return MonthEndAssetFact(
+                asset: asset,
+                ownership: MonthEndAccountOwnership(
+                    accountID: account?.id,
+                    accountName: account?.name,
+                    institutionID: institution?.id,
+                    institutionName: institution?.name
+                ),
+                valuation: valuation,
+                evidenceDate: cutoff,
+                reviewCadence: .monthly,
+                status: .reconciled,
+                reviewConfirmation: nil,
+                convertedValue: values.1
+            )
+        }.sorted {
+            $0.id.uuidString < $1.id.uuidString
+        }
+        let liability = try required(
+            core.portfolio.activeLiabilities.first
+        )
+        let liabilityObservation = try LiabilityBalanceObservation(
+            id: id(
+                "71000000-0000-0000-0000-000000000084"
+            ),
+            liabilityID: liability.id,
+            asOf: cutoff,
+            balance: money("285000"),
+            sourceType: .manualReconciliation,
+            sourceLabel: "完整分析月末基线",
+            createdAt: baselineCreatedAt
+        )
+        let liabilityFacts = [
+            MonthEndLiabilityFact(
+                liability: liability,
+                observation: liabilityObservation,
+                evidenceDate: cutoff,
+                reviewCadence: .monthly,
+                status: .reconciled,
+                reviewConfirmation: nil,
+                convertedValue: try money("285000")
+            ),
+        ]
+        let baseline = try MonthEndFinancialBaseline(
+            id: id(
+                "71000000-0000-0000-0000-000000000085"
+            ),
+            cutoff: cutoff,
+            reportingCurrency: .cny,
+            sourceLedgerRevision: core.revision,
+            version: 1,
+            createdAt: baselineCreatedAt,
+            assets: assetFacts,
+            liabilities: liabilityFacts,
+            exchangeRates: [baselineRate],
+            coverage: MonthEndCoverage(
+                objectCount:
+                    assetFacts.count + liabilityFacts.count,
+                convertedObjectCount:
+                    assetFacts.count + liabilityFacts.count,
+                convertedAssetValue: money("484600"),
+                convertedLiabilityValue: money("285000"),
+                unconvertedValues: []
+            )
+        )
+
+        let dailyAccount = try required(
+            core.accounts.first {
+                $0.purpose == .emergencyReserve
+            }
+        )
+        let reserveAccount = try required(
+            core.accounts.first {
+                $0.purpose == .savingsGoal
+            }
+        )
+        let eventCreatedAt =
+            referenceDate.addingTimeInterval(-3_600)
+        let events = try [
+            expectedCashEvent(
+                idSuffix: "091",
+                eventSuffix: "101",
+                name: "工资与奖金",
+                direction: .inflow,
+                minimum: "38000",
+                maximum: "43000",
+                occurrenceDate: FinancialDate(
+                    year: 2026,
+                    month: 8,
+                    day: 1
+                ),
+                recurrence: ExpectedCashRecurrenceRule(
+                    frequency: .monthly,
+                    endDate: FinancialDate(
+                        year: 2026,
+                        month: 10,
+                        day: 1
+                    )
+                ),
+                accountID: dailyAccount.id,
+                createdAt: eventCreatedAt
+            ),
+            expectedCashEvent(
+                idSuffix: "092",
+                eventSuffix: "102",
+                name: "日常必要支出",
+                direction: .outflow,
+                minimum: "18000",
+                maximum: "22000",
+                occurrenceDate: FinancialDate(
+                    year: 2026,
+                    month: 7,
+                    day: 25
+                ),
+                recurrence: ExpectedCashRecurrenceRule(
+                    frequency: .monthly,
+                    endDate: FinancialDate(
+                        year: 2026,
+                        month: 9,
+                        day: 25
+                    )
+                ),
+                accountID: dailyAccount.id,
+                createdAt:
+                    eventCreatedAt.addingTimeInterval(1)
+            ),
+            expectedCashEvent(
+                idSuffix: "093",
+                eventSuffix: "103",
+                name: "住房改善首付款",
+                direction: .outflow,
+                minimum: "40000",
+                maximum: "45000",
+                occurrenceDate: FinancialDate(
+                    year: 2026,
+                    month: 8,
+                    day: 20
+                ),
+                accountID: reserveAccount.id,
+                createdAt:
+                    eventCreatedAt.addingTimeInterval(2)
+            ),
+        ]
+        let monthEndHistory = try MonthEndBaselineHistory(
+            baselines: [baseline]
+        )
+        let eventHistory = try ExpectedCashEventHistory(
+            versions: events
+        )
+        let planningSnapshot = try LedgerSnapshot(
+            portfolio: core.portfolio,
+            exchangeRateBook: core.exchangeRateBook,
+            reportingCurrency: core.reportingCurrency,
+            analysisInputState: core.analysisInputState,
+            monthEndBaselineHistory: monthEndHistory,
+            expectedCashEventHistory: eventHistory,
+            institutions: core.institutions,
+            accounts: core.accounts,
+            revision: core.revision,
+            updatedAt: core.updatedAt
+        )
+        let analysisDate = try FinancialDate(
+            year: 2026,
+            month: 7,
+            day: 15
+        )
+        let forecast = try CashSafetyForecastEngine()
+            .forecast(
+                ledger: planningSnapshot,
+                analysisDate: analysisDate,
+                reportingCurrency: .cny,
+                createdAt:
+                    referenceDate.addingTimeInterval(-120),
+                timeZone: .gmt
+            )
+
+        let goal = try required(
+            core.analysisInputState.goals.first
+        )
+        let policy = try required(
+            core.analysisInputState.allocationPolicy
+        )
+        let assumptions = try LongTermScenarioAssumptions(
+            currentAge: 40,
+            retirementDate: FinancialDate(
+                year: 2046,
+                month: 7,
+                day: 1
+            ),
+            endAge: 70,
+            monthlyContribution: money("8000"),
+            contributionAnnualGrowthRate: decimal("0.03"),
+            retirementMonthlySpending: money("12000"),
+            spendingAnnualGrowthRate: decimal("0.025"),
+            monthlyPensionIncome: money("8000"),
+            pensionAnnualGrowthRate: decimal("0.02"),
+            categoryReturns: [
+                LongTermCategoryReturn(
+                    category: .cash,
+                    annualNominalRate: decimal("0.02")
+                ),
+                LongTermCategoryReturn(
+                    category: .fund,
+                    annualNominalRate: decimal("0.06")
+                ),
+                LongTermCategoryReturn(
+                    category: .bond,
+                    annualNominalRate: decimal("0.03")
+                ),
+            ],
+            annualInflationRate: decimal("0.025"),
+            allocationEvolution:
+                LongTermAllocationEvolution(
+                    kind: .periodicRebalancing,
+                    allocationPolicy: policy,
+                    rebalanceIntervalYears: 2
+                ),
+            goals: [
+                LongTermGoalAssumption(
+                    goal: goal,
+                    fundingMode: .lumpSum
+                ),
+            ]
+        )
+        let scenario = try LongTermScenarioVersion(
+            id: id(
+                "71000000-0000-0000-0000-000000000094"
+            ),
+            familyID: id(
+                "71000000-0000-0000-0000-000000000104"
+            ),
+            name: "基准退休规划",
+            kind: .baseline,
+            baseline: baseline,
+            sourceLedgerRevision: core.revision,
+            riskProfileVersionID:
+                core.analysisInputState
+                    .riskProfileVersion?.id,
+            assumptions: assumptions,
+            createdAt:
+                referenceDate.addingTimeInterval(-90)
+        )
+        let projection = try LongTermProjectionEngine()
+            .project(
+                scenario: scenario,
+                baseline: baseline,
+                sourceLedgerRevision: core.revision,
+                generatedAt:
+                    referenceDate.addingTimeInterval(-60)
+            )
+        return try LedgerSnapshot(
+            portfolio: core.portfolio,
+            exchangeRateBook: core.exchangeRateBook,
+            reportingCurrency: core.reportingCurrency,
+            analysisInputState: core.analysisInputState,
+            monthEndBaselineHistory: monthEndHistory,
+            expectedCashEventHistory: eventHistory,
+            cashSafetyForecastHistory:
+                CashSafetyForecastHistory(
+                    forecasts: [forecast]
+                ),
+            longTermWealthHistory:
+                LongTermWealthHistory(
+                    scenarios: [scenario],
+                    projections: [projection],
+                    primaryScenarioVersionID:
+                        scenario.id
+                ),
+            institutions: core.institutions,
+            accounts: core.accounts,
+            revision: core.revision,
+            updatedAt: core.updatedAt
+        )
+    }
+
+    private static func expectedCashEvent(
+        idSuffix: String,
+        eventSuffix: String,
+        name: String,
+        direction: ExpectedCashEventDirection,
+        minimum: String,
+        maximum: String,
+        occurrenceDate: FinancialDate,
+        recurrence: ExpectedCashRecurrenceRule? = nil,
+        accountID: UUID?,
+        createdAt: Date
+    ) throws -> ExpectedCashEventVersion {
+        try ExpectedCashEventVersion(
+            id: id(
+                "71000000-0000-0000-0000-000000000\(idSuffix)"
+            ),
+            eventID: id(
+                "71000000-0000-0000-0000-000000000\(eventSuffix)"
+            ),
+            version: 1,
+            name: name,
+            direction: direction,
+            amount: ExpectedCashAmountRange(
+                minimum: money(minimum),
+                maximum: money(maximum)
+            ),
+            occurrenceDate: occurrenceDate,
+            necessity: .necessary,
+            recurrence: recurrence,
+            accountID: accountID,
+            createdAt: createdAt
+        )
+    }
+
+    private static func required<Value>(
+        _ value: Value?
+    ) throws -> Value {
+        guard let value else {
+            throw Error.invalidIdentifier
+        }
+        return value
     }
 
     static func completeAnalysisEvidence(

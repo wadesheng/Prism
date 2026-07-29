@@ -552,7 +552,16 @@ public struct MarketRefreshService: Sendable {
         let liabilityCurrencies = snapshot.portfolio.activeLiabilities.map {
             $0.balance.currency
         }
-        return Set(assetCurrencies + liabilityCurrencies)
+        let expectedCashEventCurrencies =
+            snapshot.expectedCashEventHistory
+                .latest.map {
+                    $0.amount.minimum.currency
+                }
+        return Set(
+            assetCurrencies
+                + liabilityCurrencies
+                + expectedCashEventCurrencies
+        )
             .filter { $0 != snapshot.reportingCurrency }
             .compactMap {
                 try? CurrencyPair(base: $0, quote: snapshot.reportingCurrency)

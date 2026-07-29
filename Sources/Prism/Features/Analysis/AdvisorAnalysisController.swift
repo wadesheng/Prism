@@ -140,6 +140,14 @@ final class AdvisorAnalysisController {
         return .openAIResponses
     }
 
+    var openAIBaseURLString: String {
+        providerPreferences?.openAIBaseURLString ?? ""
+    }
+
+    var canChangeOpenAIBaseURL: Bool {
+        selectedProvider == .openAIResponses && isProviderSelectionAvailable
+    }
+
     func updateLocalAnalysisEvidence(
         _ evidence: AnalysisEvidenceInput,
         ledgerRevision: Int,
@@ -174,6 +182,21 @@ final class AdvisorAnalysisController {
         guard let providerPreferences, let selectedProvider else { return false }
         providerPreferences.confirmUse(of: selectedProvider, at: date)
         return providerPreferences.hasCurrentUseConfirmation(for: selectedProvider)
+    }
+
+    @discardableResult
+    func setOpenAIBaseURL(_ rawValue: String) throws -> Bool {
+        guard canChangeOpenAIBaseURL, let providerPreferences else { return false }
+        let previousValue = providerPreferences.openAIBaseURLString
+        try providerPreferences.setOpenAIBaseURL(rawValue)
+        guard providerPreferences.openAIBaseURLString != previousValue else {
+            return true
+        }
+
+        disableDailyAnalysis()
+        connectionPublicationID = makeOperationID()
+        connectionStatus = .idle
+        return true
     }
 
     @discardableResult
@@ -339,7 +362,7 @@ final class AdvisorAnalysisController {
             generationStatus = .failed(.providerNotSelected)
             return
         }
-        guard origin == .automatic || hasCurrentProviderUseConfirmation else {
+        guard hasCurrentProviderUseConfirmation else {
             generationStatus = .failed(.providerConfirmationRequired)
             return
         }

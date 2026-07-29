@@ -519,24 +519,10 @@ struct AdvisorDailyAutomationTests {
             officialNewsItemIDs: [],
             generatedAt: generatedAt
         )
-        let object: [String: Any] = [
-            "schemaVersion": 1,
-            "conclusion": ["templateID": "overallBalance", "metricIDs": ["balance.netWorth"], "allocationIDs": [], "goalIDs": []],
-            "support": [], "counterevidence": [],
-            "advantages": [[
-                "templateID": "portfolioAdvantage",
-                "metricIDs": ["balance.netWorth"],
-                "allocationIDs": [],
-                "goalIDs": [],
-            ]],
-            "risks": [],
-            "dataGaps": [], "scenarios": [], "plans": [], "triggers": [],
-            "reviewConditions": [], "confidence": 0.5
-        ]
-        let candidate = try JSONDecoder().decode(
-            AdvisorReportCandidate.self,
-            from: JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
-        )
+        let candidate = try DeepSeekAdvisorRequestFactory()
+            .locallyValidatedFallback(
+                for: input
+            )
         let guarded = try AdvisorCandidateValidator().validate(candidate: candidate, against: input)
         let audit = try AdvisorAuditMetadata(
             providerID: OpenAIAdvisorConfiguration.providerID,

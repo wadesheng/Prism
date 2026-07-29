@@ -115,7 +115,7 @@ struct AdvisorAnalysisServiceTests {
         )
         let uncitedReport = try await uncitedService.generate()
         #expect(uncitedReport.catalog.officialNewsItemIDs == [fact.newsItemID])
-        #expect(uncitedReport.newsEvidence.isEmpty)
+        #expect(uncitedReport.newsEvidence == [evidence])
         #expect(try await uncitedService.restoreLatest() == .current(uncitedReport))
 
         let failing = AdvisorServiceNewsLoader(result: .failure(.unavailable))
@@ -649,18 +649,31 @@ struct AdvisorAnalysisServiceTests {
         )
         _ = try await service.generate()
         _ = try await service.generate()
-        let query = try AdvisorReportHistoryQuery(text: "整体财务结构")
+        let query = try AdvisorReportHistoryQuery(
+            text: "当前净资产为非负"
+        )
 
         let before = try await service.historyPage(query: query, offset: 0, limit: 50)
+        #expect(before.totalCount == 2)
+        let deleted = try #require(
+            before.reports.first
+        )
+        let retained = try #require(
+            before.reports.dropFirst().first
+        )
         let collector = AdvisorHistoryExportCollector()
         try await service.enumerateHistoryExportRecords { collector.append($0) }
-        try await service.deleteHistory(ids: [before.reports[0].id])
+        try await service.deleteHistory(
+            ids: [deleted.id]
+        )
         let after = try await service.historyPage(query: query, offset: 0, limit: 50)
 
-        #expect(before.totalCount == 2)
         #expect(collector.records.map(\.id) == before.reports.map(\.id))
         #expect(after.totalCount == 1)
-        #expect(after.reports[0].id == before.reports[1].id)
+        #expect(
+            try #require(after.reports.first)
+                .id == retained.id
+        )
         #expect(await provider.callCount == 2)
     }
 
@@ -915,6 +928,19 @@ private actor RecordingAdvisorProvider: AdvisorCandidateProviding {
                 }
             }
         }
+        if candidateMode == .valid
+            || candidateMode == .newsCitation
+            || candidateMode == .accountEvidence {
+            return AdvisorCandidateResult(
+                candidate: try DeepSeekAdvisorRequestFactory()
+                    .locallyValidatedFallback(
+                        for: input
+                    ),
+                requestModelID: requestModelID,
+                responseModelID: responseModelID,
+                promptVersion: promptVersion
+            )
+        }
         let metricID: String
         switch candidateMode {
         case .valid, .conclusionOnly:
@@ -949,12 +975,51 @@ private actor RecordingAdvisorProvider: AdvisorCandidateProviding {
             "allocationIDs": [],
             "goalIDs": [],
         ]] : []
+        let requiresCompleteCandidate = candidateMode == .accountEvidence
+        let counterevidence: [[String: Any]] = []
+        let plans: [[String: Any]] = requiresCompleteCandidate
+            ? (input.proposal?.tasks ?? []).map { task in
+                [
+                    "templateID": "categoryPlanExplanation",
+                    "proposalTaskID": task.id,
+                    "metricIDs": [],
+                    "allocationIDs": [
+                        "allocation:\(task.category.rawValue)",
+                    ],
+                    "goalIDs": [],
+                ] as [String: Any]
+            } : []
+        let risks: [[String: Any]] = candidateMode == .newsCitation
+            ? [[
+                "templateID": "newsScenarioInference",
+                "metricIDs": ["balance.netWorth"],
+                "allocationIDs": [],
+                "goalIDs": [],
+                "officialNewsItemIDs": input.officialNewsItemIDs,
+            ]] : []
         let object: [String: Any] = [
             "schemaVersion": 1,
             "conclusion": ["templateID": "overallBalance", "metricIDs": [candidateMode == .accountEvidence ? "balance.netWorth" : metricID], "allocationIDs": [], "goalIDs": [], "officialNewsItemIDs": []],
-            "support": support, "counterevidence": [], "advantages": advantages,
-            "risks": [], "dataGaps": [],
-            "scenarios": [], "plans": [], "triggers": [], "reviewConditions": [], "confidence": 0.1
+            "support": support,
+            "counterevidence": counterevidence,
+            "advantages": advantages,
+            "risks": risks,
+            "dataGaps": [],
+            "scenarios": [],
+            "plans": plans,
+            "triggers": requiresCompleteCandidate ? [[
+                "templateID": "reviewTrigger",
+                "metricIDs": ["balance.netWorth"],
+                "allocationIDs": [],
+                "goalIDs": [],
+            ]] : [],
+            "reviewConditions": requiresCompleteCandidate ? [[
+                "templateID": "reviewCondition",
+                "metricIDs": ["balance.netWorth"],
+                "allocationIDs": [],
+                "goalIDs": [],
+            ]] : [],
+            "confidence": 0.1
         ]
         let candidate = try JSONDecoder().decode(
             AdvisorReportCandidate.self,

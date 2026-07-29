@@ -26,6 +26,10 @@ struct BackupRestorePreview: Equatable, Sendable {
     let valuationCount: Int
     let transactionCount: Int
     let goalCount: Int
+    let financialReviewSessionCount: Int
+    let openFinancialReviewSessionCount: Int
+    let completedFinancialReviewSessionCount:
+        Int
     let advisorReportCount: Int
     let earliestAdvisorReportAt: Date?
     let latestAdvisorReportAt: Date?
@@ -51,6 +55,19 @@ struct BackupRestorePreview: Equatable, Sendable {
         valuationCount = snapshot.portfolio.valuations.count
         transactionCount = snapshot.analysisInputState.transactions.count
         goalCount = snapshot.analysisInputState.goals.count
+        financialReviewSessionCount =
+            snapshot.financialReviewSessionHistory
+                .sessions.count
+        openFinancialReviewSessionCount =
+            snapshot.financialReviewSessionHistory
+                .sessions.count {
+                    $0.status.isOpen
+                }
+        completedFinancialReviewSessionCount =
+            snapshot.financialReviewSessionHistory
+                .sessions.count {
+                    $0.status == .completed
+                }
         advisorReportCount = payload.advisorReportHistory.count
         earliestAdvisorReportAt = payload.advisorReportHistory
             .map(\.summary.generatedAt).min()
@@ -112,6 +129,23 @@ struct BackupRestorePreview: Equatable, Sendable {
             countRow(id: "valuations", label: "估值记录", value: valuationCount),
             countRow(id: "transactions", label: "交易记录", value: transactionCount),
             countRow(id: "goals", label: "财务目标", value: goalCount),
+            countRow(
+                id: "financial-review-sessions",
+                label: "财务复核会话",
+                value: financialReviewSessionCount
+            ),
+            countRow(
+                id: "open-financial-review-sessions",
+                label: "未完成复核会话",
+                value:
+                    openFinancialReviewSessionCount
+            ),
+            countRow(
+                id: "completed-financial-review-sessions",
+                label: "已完成复核会话",
+                value:
+                    completedFinancialReviewSessionCount
+            ),
             countRow(
                 id: "advisor-reports",
                 label: "顾问报告",

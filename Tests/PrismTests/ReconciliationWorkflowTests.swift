@@ -606,6 +606,26 @@ struct ReconciliationWorkflowTests {
             )
         )
         await store.load()
+        let cutoff = try FinancialDate(
+            year: 2027,
+            month: 1,
+            day: 31
+        )
+        let period = try FinancialReviewPeriod(
+            start: FinancialDate(
+                year: 2027,
+                month: 1,
+                day: 1
+            ),
+            end: cutoff
+        )
+        #expect(
+            await store.startFinancialReview(
+                period: period,
+                timeZone:
+                    TimeZone(secondsFromGMT: 0)!
+            )
+        )
         let preview = try store
             .previewManualCashReconciliation(
                 ManualCashReconciliationInput(
@@ -624,15 +644,20 @@ struct ReconciliationWorkflowTests {
                 preview
             )
         )
-        let cutoff = try FinancialDate(
-            year: 2027,
-            month: 1,
-            day: 31
+        let reviewSession = try #require(
+            store.snapshot?
+                .financialReviewSessionHistory
+                .sessions.last {
+                    $0.period == period
+                        && $0.status == .completed
+                }
         )
         #expect(
             await store.freezeMonthEndBaseline(
                 cutoff: cutoff,
                 reportingCurrency: .usd,
+                reviewSessionID:
+                    reviewSession.id,
                 at: baselineCreatedAt
             )
         )

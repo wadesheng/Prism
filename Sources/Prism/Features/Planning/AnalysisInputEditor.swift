@@ -1,6 +1,12 @@
 import SwiftUI
 
-enum AnalysisInputEditorSection: String, CaseIterable, Identifiable {
+enum AnalysisInputEditorSection:
+    String,
+    CaseIterable,
+    Identifiable,
+    Hashable,
+    Sendable
+{
     case cashFlow
     case goals
     case transactions
@@ -30,10 +36,16 @@ enum AnalysisInputEditorSection: String, CaseIterable, Identifiable {
 struct AnalysisInputEditor: View {
     @Environment(\.dismiss) private var dismiss
     let store: AppStore
+    let initialAssetID: UUID?
     @State private var selection: AnalysisInputEditorSection
 
-    init(store: AppStore, initialSection: AnalysisInputEditorSection) {
+    init(
+        store: AppStore,
+        initialSection: AnalysisInputEditorSection,
+        initialAssetID: UUID? = nil
+    ) {
         self.store = store
+        self.initialAssetID = initialAssetID
         _selection = State(initialValue: initialSection)
     }
 
@@ -74,7 +86,11 @@ struct AnalysisInputEditor: View {
         case .goals:
             GoalInputManager(store: store, snapshot: store.snapshot)
         case .transactions:
-            TransactionInputManager(store: store, snapshot: store.snapshot)
+            TransactionInputManager(
+                store: store,
+                snapshot: store.snapshot,
+                initialAssetID: initialAssetID
+            )
         case .allocation:
             AllocationInputForm(
                 store: store,
@@ -490,6 +506,7 @@ private struct TransactionDraft: Identifiable {
 private struct TransactionInputManager: View {
     let store: AppStore
     let snapshot: LedgerSnapshot?
+    let initialAssetID: UUID?
     @State private var draft: TransactionDraft?
     @State private var errorText: String?
     @State private var isSaving = false
@@ -498,6 +515,16 @@ private struct TransactionInputManager: View {
     @State private var pendingVoidSummary = ""
 
     private let moneyFormatter = MoneyFormatter()
+
+    init(
+        store: AppStore,
+        snapshot: LedgerSnapshot?,
+        initialAssetID: UUID? = nil
+    ) {
+        self.store = store
+        self.snapshot = snapshot
+        self.initialAssetID = initialAssetID
+    }
 
     private var assets: [Asset] { snapshot?.portfolio.activeAssets ?? [] }
     private var transactions: [PositionTransaction] {
@@ -555,6 +582,18 @@ private struct TransactionInputManager: View {
             }
         }
         .navigationTitle("交易记录")
+        .onAppear {
+            guard draft == nil,
+                  let initialAssetID,
+                  assets.contains(where: {
+                      $0.id == initialAssetID
+                  }) else {
+                return
+            }
+            draft = TransactionDraft(
+                defaultAssetID: initialAssetID
+            )
+        }
         .confirmationDialog(
             "作废“\(pendingVoidSummary)”？",
             isPresented: $showVoidConfirmation,
@@ -741,15 +780,14 @@ private struct AllocationRangeDraft: Identifiable {
 private struct AllocationInputForm: View {
     let store: AppStore
     private let policyID: UUID
-    private let basedOnRiskProfileVersion: RiskProfileVersion?
     @State private var ranges: [AllocationRangeDraft]
     @State private var errorText: String?
     @State private var isSaving = false
+    @State private var showsRiskAssessment = false
 
     init(store: AppStore, policy: AllocationPolicy?) {
         self.store = store
         policyID = policy?.id ?? UUID()
-        basedOnRiskProfileVersion = policy?.basedOnRiskProfileVersion
         _ranges = State(initialValue: AssetCategory.allCases.map {
             AllocationRangeDraft(category: $0, range: policy?.range(for: $0))
         })
@@ -758,10 +796,38 @@ private struct AllocationInputForm: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("所有数值使用百分比；目标合计必须等于 100%。")
+                VStack(
+                    alignment: .leading,
+                    spacing: 2
+                ) {
+                    Text("类别配置区间")
+                        .font(
+                            .headline
+                        )
+                    Text(
+                        "所有数值使用百分比；目标合计必须等于 100%。"
+                    )
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                }
                 Spacer()
+                if let profile =
+                        store.snapshot?
+                            .analysisInputState
+                            .riskProfileVersion {
+                    Text(
+                        "风险画像已设置 · \(profile.effectiveAt.formatted(date: .abbreviated, time: .omitted))"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    Button("更新风险画像…") {
+                        showsRiskAssessment = true
+                    }
+                } else {
+                    Button("先建立风险画像…") {
+                        showsRiskAssessment = true
+                    }
+                }
                 if isSaving { ProgressView().controlSize(.small) }
                 Button("保存配置区间") { save() }
                     .buttonStyle(.borderedProminent)
@@ -787,6 +853,21 @@ private struct AllocationInputForm: View {
             }
         }
         .navigationTitle("类别配置区间")
+        .sheet(
+            isPresented: $showsRiskAssessment
+        ) {
+            RiskProfileAssessmentView {
+                profile in
+                let saved = await store
+                    .setRiskProfileVersion(
+                        profile
+                    )
+                return saved
+                    ? nil
+                    : store.lastError?
+                        .userFacingDescription
+            }
+        }
     }
 
     private func save() {
@@ -795,7 +876,10 @@ private struct AllocationInputForm: View {
                 id: policyID,
                 effectiveAt: max(Date(), store.snapshot?.updatedAt ?? Date()),
                 ranges: try ranges.map { try $0.build() },
-                basedOnRiskProfileVersion: basedOnRiskProfileVersion
+                basedOnRiskProfileVersion:
+                    store.snapshot?
+                        .analysisInputState
+                        .riskProfileVersion
             )
             isSaving = true
             Task {

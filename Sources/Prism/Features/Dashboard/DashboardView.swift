@@ -209,7 +209,11 @@ struct DashboardView: View {
             columns: [GridItem(.adaptive(minimum: 300), spacing: 12)],
             spacing: 12
         ) {
-            cashSafetyCard(dashboard.cashSafety)
+            cashSafetyCard(
+                dashboard.cashSafety,
+                attention:
+                    dashboard.cashSafetyAttention
+            )
             longTermCard(dashboard.longTerm)
             comparisonCard(dashboard.comparableChange)
             reviewDueCard(dashboard.reviewDue)
@@ -218,11 +222,33 @@ struct DashboardView: View {
     }
 
     private func cashSafetyCard(
-        _ summary: DashboardCashSafetySummary?
+        _ summary: DashboardCashSafetySummary?,
+        attention:
+            DashboardCashSafetyAttention?
     ) -> some View {
         GroupBox("未来 90 天现金安全") {
             VStack(alignment: .leading, spacing: 10) {
-                if let summary {
+                if let attention {
+                    Label(
+                        cashSafetyAttentionTitle(
+                            attention
+                        ),
+                        systemImage:
+                            "exclamationmark.triangle"
+                    )
+                    .font(.headline)
+                    .foregroundStyle(.orange)
+                    Text(
+                        cashSafetyAttentionDetail(
+                            attention
+                        )
+                    )
+                    .foregroundStyle(.secondary)
+                    Button(
+                        "前往现金安全处理",
+                        action: onOpenCashSafety
+                    )
+                } else if let summary {
                     Text(
                         summary.minimumLowerBalance
                             == summary.minimumUpperBalance
@@ -260,11 +286,11 @@ struct DashboardView: View {
                     )
                     .font(.headline)
                     Text(
-                        "前往分析生成确定性 90 天预测。"
+                        "前往现金安全维护事项并生成确定性 90 天预测。"
                     )
                     .foregroundStyle(.secondary)
                     Button(
-                        "前往分析",
+                        "前往现金安全",
                         action: onOpenCashSafety
                     )
                 }
@@ -280,6 +306,30 @@ struct DashboardView: View {
                 alignment: .topLeading
             )
             .padding(.vertical, 4)
+        }
+    }
+
+    private func cashSafetyAttentionTitle(
+        _ attention:
+            DashboardCashSafetyAttention
+    ) -> String {
+        switch attention {
+        case .stale:
+            "预测已过期"
+        case .incomplete:
+            "预测证据不完整"
+        }
+    }
+
+    private func cashSafetyAttentionDetail(
+        _ attention:
+            DashboardCashSafetyAttention
+    ) -> String {
+        switch attention {
+        case .stale:
+            "现金事项、报告币种、账本版本或预测日期已经变化。重新计算前不显示旧的现金安全结论。"
+        case .incomplete(let gapCount):
+            "有 \(gapCount) 项现金估值、汇率或月末基线缺口。缺失金额不会按 0 处理，补齐并重新计算前不显示余额或安全判断。"
         }
     }
 
@@ -367,7 +417,7 @@ struct DashboardView: View {
             VStack(alignment: .leading, spacing: 10) {
                 if let earliest = summary.earliest {
                     Label(
-                        "\(summary.count) 项财务对象待复核",
+                        "\(summary.count) 项财务对象需要更新",
                         systemImage: "calendar.badge.exclamationmark"
                     )
                     .font(.headline)
@@ -442,10 +492,10 @@ struct DashboardView: View {
                 case .unavailable(.calculationFailed):
                     Label("可比差值暂不可用", systemImage: "exclamationmark.triangle")
                         .font(.headline)
-                    Text("归档事实无法安全相减，请检查数据质量。")
+                    Text("归档事实无法安全相减，请检查数据补全事项。")
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                    Button("查看数据质量", action: onOpenDataQuality)
+                    Button("查看数据补全", action: onOpenDataQuality)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 142, alignment: .topLeading)
@@ -467,7 +517,7 @@ struct DashboardView: View {
                     qualitySummary(dashboard.quality)
                     HStack {
                         Button("查看资产", action: onOpenAssets)
-                        Button("查看数据质量", action: onOpenDataQuality)
+                        Button("查看数据补全", action: onOpenDataQuality)
                     }
                 }
             }
@@ -482,7 +532,7 @@ struct DashboardView: View {
         case .available(let criticalCount, let warningCount):
             Label(
                 criticalCount == 0 && warningCount == 0
-                    ? "数据质量检查未发现待处理项"
+                    ? "数据补全中心没有待处理项"
                     : "\(criticalCount) 项需要处理 · \(warningCount) 项建议关注",
                 systemImage: criticalCount == 0 && warningCount == 0
                     ? "checkmark.shield" : "exclamationmark.shield"

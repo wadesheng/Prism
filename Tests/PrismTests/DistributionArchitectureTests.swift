@@ -3,6 +3,28 @@ import Testing
 
 @Suite("Apple Silicon release architecture")
 struct DistributionArchitectureTests {
+    @Test("Release metadata permits user-configured HTTP API roots")
+    func releaseAllowsHTTPAPIBaseURLs() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let data = try Data(
+            contentsOf: root.appending(path: "Distribution/Info.plist")
+        )
+        let rootObject = try #require(
+            PropertyListSerialization.propertyList(
+                from: data,
+                options: [],
+                format: nil
+            ) as? [String: Any]
+        )
+        let transportSecurity = try #require(
+            rootObject["NSAppTransportSecurity"] as? [String: Any]
+        )
+        #expect(transportSecurity["NSAllowsArbitraryLoads"] as? Bool == true)
+    }
+
     @Test("Release archive command excludes AppleDouble metadata")
     func releaseArchiveExcludesAppleDoubleMetadata() throws {
         let root = URL(fileURLWithPath: #filePath)

@@ -22,7 +22,6 @@ struct PrismCommandActions {
     let generateReport: () -> Void
     let refresh: () -> Void
     let openReminders: () -> Void
-    let openDataQuality: () -> Void
 }
 
 enum PrismCommandCatalog {
@@ -82,7 +81,7 @@ enum PrismCommandCatalog {
                 id: "operation.reconcile",
                 group: "操作",
                 title: "开始对账…",
-                subtitle: "前往 Account 选择对账对象",
+                subtitle: "前往账户选择对账对象",
                 systemImage: "checkmark.seal",
                 shortcut: nil,
                 action: actions.reconcileAccount
@@ -115,21 +114,12 @@ enum PrismCommandCatalog {
         [
             PrismCommandPaletteItem(
                 id: "review.reminders",
-                group: "复核",
-                title: "查看待复核事项",
+                group: "需要处理",
+                title: "查看需要处理的事项",
                 subtitle: "\(reminderCount) 项由当前事实触发",
                 systemImage: "checklist",
                 shortcut: nil,
                 action: actions.openReminders
-            ),
-            PrismCommandPaletteItem(
-                id: "review.quality",
-                group: "复核",
-                title: "查看数据完整性",
-                subtitle: "确认缺失证据影响哪些计算",
-                systemImage: "checkmark.shield",
-                shortcut: nil,
-                action: actions.openDataQuality
             ),
         ]
     }
@@ -139,7 +129,7 @@ enum PrismCommandCatalog {
     ) -> String {
         switch workspace {
         case .decisionBrief: "变化、复核事项与下一项决策"
-        case .wealth: "Account、资产、负债与对账"
+        case .wealth: "账户、资产、负债与对账"
         case .analysis: "财务健康、收益风险与压力情景"
         case .planning: "目标、现金安全与长期财富"
         case .records: "报告、资讯证据与历史记录"

@@ -110,7 +110,7 @@ struct DecisionBriefView: View {
         case .unavailable(.currentNetWorthUnavailable):
             return "缺失估值或必要汇率不会被当作零；补齐证据后才会恢复比较。"
         case .unavailable(.calculationFailed):
-            return "请先复核数据完整性；其他独立、可验证的财务事实仍然保留。"
+            return "请先补全必要数据；其他独立、可验证的财务事实仍然保留。"
         }
     }
 
@@ -125,7 +125,24 @@ struct DecisionBriefView: View {
             )
 
             VStack(spacing: 0) {
-                if let cash = brief.cashSafety,
+                if let attention =
+                    brief.cashSafetyAttention {
+                    PrismReviewRow(
+                        title:
+                            cashSafetyAttentionTitle(
+                                attention
+                            ),
+                        detail:
+                            cashSafetyAttentionDetail(
+                                attention
+                            ),
+                        statusColor: .orange,
+                        actionTitle: "处理",
+                        action:
+                            onOpenCashSafety
+                    )
+                    PrismDivider()
+                } else if let cash = brief.cashSafety,
                    cash.earliestShortfallDate != nil {
                     PrismReviewRow(
                         title: "现金安全",
@@ -140,7 +157,7 @@ struct DecisionBriefView: View {
                 if let earliest = brief.reviewDue.earliest {
                     PrismReviewRow(
                         title: "到期复核",
-                        detail: "\(brief.reviewDue.count) 项待复核，最早为 \(earliest.subjectName)。",
+                        detail: "\(brief.reviewDue.count) 项需要更新，最早为 \(earliest.subjectName)。",
                         statusColor: .orange,
                         actionTitle: "定位",
                         action: {
@@ -161,7 +178,7 @@ struct DecisionBriefView: View {
                             .font(.callout)
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Button("查看数据完整性", action: onOpenDataQuality)
+                        Button("查看数据补全", action: onOpenDataQuality)
                             .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 12)
@@ -187,16 +204,16 @@ struct DecisionBriefView: View {
         case .available(let criticalCount, let warningCount)
             where criticalCount > 0 || warningCount > 0:
             PrismReviewRow(
-                title: "数据完整性",
+                title: "数据补全",
                 detail: "\(criticalCount) 项阻塞 · \(warningCount) 项建议关注。",
                 statusColor: criticalCount > 0 ? .red : .orange,
-                actionTitle: "复核",
+                actionTitle: "处理",
                 action: onOpenDataQuality
             )
         case .unavailable:
             PrismReviewRow(
-                title: "数据完整性",
-                detail: "当前无法完成数据质量评估。",
+                title: "数据补全",
+                detail: "当前无法生成数据补全摘要。",
                 statusColor: .orange,
                 actionTitle: "检查",
                 action: onOpenDataQuality
@@ -210,7 +227,9 @@ struct DecisionBriefView: View {
         _ brief: DashboardPresentation
     ) -> Bool {
         let cashNeedsReview =
-            brief.cashSafety?.earliestShortfallDate != nil
+            brief.cashSafetyNeedsRecalculation
+                || brief.cashSafety?
+                    .earliestShortfallDate != nil
         let qualityNeedsReview: Bool
         switch brief.quality {
         case .available(let critical, let warning):
@@ -270,9 +289,9 @@ struct DecisionBriefView: View {
                 PrismMetric(
                     "账本范围",
                     value:
-                        "\(brief.activeAccountCount) Account · "
+                        "\(brief.activeAccountCount) 个账户 · "
                         + "\(brief.assets.activeAssetCount) 资产",
-                    detail: "\(brief.unassignedAssetCount) 项资产尚未归属 Account"
+                    detail: "\(brief.unassignedAssetCount) 项资产尚未归属账户"
                 )
             }
         }
@@ -358,7 +377,7 @@ struct DecisionBriefView: View {
                 )
                 .foregroundStyle(.secondary)
                 Spacer()
-                Button("查看数据完整性", action: onOpenDataQuality)
+                Button("查看数据补全", action: onOpenDataQuality)
             }
             .font(.callout)
         }
@@ -376,11 +395,26 @@ struct DecisionBriefView: View {
     private func nextDecision(
         for brief: DashboardPresentation
     ) -> DecisionBriefAction {
+        if let attention =
+            brief.cashSafetyAttention {
+            return DecisionBriefAction(
+                title:
+                    cashSafetyAttentionTitle(
+                        attention
+                    ),
+                detail:
+                    cashSafetyAttentionDetail(
+                        attention
+                    ),
+                actionTitle: "前往现金安全",
+                action: onOpenCashSafety
+            )
+        }
         if let cash = brief.cashSafety,
            cash.earliestShortfallDate != nil {
             return DecisionBriefAction(
                 title: "先复核未来 90 天的现金安全",
-                detail: "总体或 Account 资金位置区间出现不足；Prism 不会自动调拨资金。",
+                detail: "总体或账户资金位置区间出现不足；Prism 不会自动调拨资金。",
                 actionTitle: "查看现金安全",
                 action: onOpenCashSafety
             )
@@ -396,7 +430,7 @@ struct DecisionBriefView: View {
             )
         case .unavailable:
             return DecisionBriefAction(
-                title: "先恢复数据完整性检查",
+                title: "先恢复数据补全检查",
                 detail: "当前无法确认哪些结论具有完整证据。",
                 actionTitle: "检查数据",
                 action: onOpenDataQuality
@@ -418,8 +452,8 @@ struct DecisionBriefView: View {
                 )
             case .covered:
                 break
-            }
         }
+    }
 
         if let earliest = brief.reviewDue.earliest {
             return DecisionBriefAction(
@@ -449,6 +483,30 @@ struct DecisionBriefView: View {
             actionTitle: "生成周期报告",
             action: onOpenReports
         )
+    }
+
+    private func cashSafetyAttentionTitle(
+        _ attention:
+            DashboardCashSafetyAttention
+    ) -> String {
+        switch attention {
+        case .stale:
+            "现金预测已过期"
+        case .incomplete:
+            "先补齐现金预测证据"
+        }
+    }
+
+    private func cashSafetyAttentionDetail(
+        _ attention:
+            DashboardCashSafetyAttention
+    ) -> String {
+        switch attention {
+        case .stale:
+            "现金事项、报告币种、账本版本或预测日期已经变化；重新计算前不使用旧结论。"
+        case .incomplete(let gapCount):
+            "有 \(gapCount) 项现金估值、汇率或月末基线缺口；缺失金额不会按 0 处理，补齐并重新计算前不显示安全判断。"
+        }
     }
 }
 

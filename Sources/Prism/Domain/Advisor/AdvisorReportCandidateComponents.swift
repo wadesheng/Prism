@@ -7,7 +7,8 @@ public enum AdvisorStatementTemplateID: String, Codable, CaseIterable, Sendable 
     case newsSourceFact, newsAssetRelationship, newsScenarioInference
     case liquidityCounterevidence, cashFlowCounterevidence, debtCounterevidence
     case diversificationCounterevidence, goalCounterevidence, dataQualityCounterevidence
-    case portfolioAdvantage, portfolioRisk, dataGap, accountDataGap, reviewTrigger, reviewCondition
+    case portfolioAdvantage, portfolioRisk, configuredStressRisk
+    case dataGap, accountDataGap, reviewTrigger, reviewCondition
 }
 
 public enum AdvisorScenarioTemplateID: String, Codable, CaseIterable, Sendable {
@@ -86,7 +87,12 @@ public struct AdvisorStatementCandidate: Decodable, Equatable, Sendable {
                     .dataQualityCounterevidence, .newsSourceFact,
                     .newsAssetRelationship].contains(templateID)
         case .advantages: return [.portfolioAdvantage, .newsScenarioInference].contains(templateID)
-        case .risks: return [.portfolioRisk, .newsScenarioInference].contains(templateID)
+        case .risks:
+            return [
+                .portfolioRisk,
+                .configuredStressRisk,
+                .newsScenarioInference,
+            ].contains(templateID)
         case .dataGaps: return [.dataGap, .accountDataGap].contains(templateID)
         case .triggers: return templateID == .reviewTrigger
         case .reviewConditions: return templateID == .reviewCondition
@@ -104,10 +110,7 @@ public struct AdvisorStatementCandidate: Decodable, Equatable, Sendable {
         guard values.allSatisfy(validation), Set(values).count == values.count else {
             throw AdvisorReportError.invalidCollection("candidate.citations")
         }
-        guard values == values.sorted() else {
-            throw AdvisorReportError.nonCanonicalCollection("candidate.citations")
-        }
-        return values
+        return values.sorted()
     }
 }
 

@@ -79,7 +79,7 @@ Content-Type: application/json
 - reasoning effort：`medium`；
 - `store: false`；
 - `stream: false`；
-- `background: false`；
+- 不发送 `background` 字段；
 - `tools: []`；
 - `text.format.type: json_schema` 且 `strict: true`；
 - `max_output_tokens` 使用满足闭合 Candidate 的有界值；
@@ -253,4 +253,3 @@ Renderer version 从 1 开始，发布后的模板文字与格式不可变。未
 7. 全量验证、arm64 打包与 MVP 交付说明。
 
 自动生成、完整历史/导出、资讯联合分析、Account、高级负债预测和商业发布验收进入后续独立迭代。
-

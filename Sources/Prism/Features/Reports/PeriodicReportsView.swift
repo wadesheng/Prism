@@ -1,5 +1,38 @@
 import SwiftUI
 
+enum PeriodicReportDatePresentation {
+    static func day(_ value: FinancialDate) -> String {
+        String(
+            format: "%04d-%02d-%02d",
+            value.year,
+            value.month,
+            value.day
+        )
+    }
+
+    static func month(_ value: FinancialDate) -> String {
+        String(format: "%04d-%02d", value.year, value.month)
+    }
+
+    static func range(
+        start: FinancialDate,
+        end: FinancialDate
+    ) -> String {
+        "\(day(start)) – \(day(end))"
+    }
+
+    static func range(_ value: PeriodicReportPeriod) -> String {
+        range(start: value.start, end: value.end)
+    }
+
+    static func reviewRange(
+        start: FinancialDate,
+        end: FinancialDate
+    ) -> String {
+        "\(day(start)) 至 \(day(end))"
+    }
+}
+
 enum PeriodicReportSearch {
     static func currencyLabel(for report: PeriodicReport) -> String {
         "报告币种 \(report.reportingCurrency.isoCode)"
@@ -30,14 +63,89 @@ enum PeriodicReportSearch {
     }
 }
 
+enum FinancialReviewMonthRoute {
+    static func defaultSelectedMonth(
+        asOf referenceDate: Date,
+        timeZone: TimeZone = .current
+    ) -> Date {
+        var calendar = Calendar(
+            identifier: .gregorian
+        )
+        calendar.timeZone = timeZone
+        let currentMonth = calendar.date(
+            from: calendar.dateComponents(
+                [.year, .month],
+                from: referenceDate
+            )
+        )
+        return currentMonth.flatMap {
+            calendar.date(
+                byAdding: .month,
+                value: -1,
+                to: $0
+            )
+        } ?? referenceDate
+    }
+
+    static func period(
+        for selectedMonth: Date,
+        asOf referenceDate: Date,
+        timeZone: TimeZone = .current
+    ) throws -> FinancialReviewPeriod {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let monthComponents = calendar.dateComponents(
+            [.year, .month],
+            from: selectedMonth
+        )
+        guard let startDate = calendar.date(from: monthComponents),
+              startDate <= referenceDate,
+              let nextMonth = calendar.date(
+                  byAdding: .month,
+                  value: 1,
+                  to: startDate
+              ),
+              nextMonth <= referenceDate,
+              let monthEndDate = calendar.date(
+                  byAdding: .day,
+                  value: -1,
+                  to: nextMonth
+              ),
+              let start = BusinessDateValidator.supportedComponents(
+                  for: startDate,
+                  calendar: calendar
+              ),
+              let end = BusinessDateValidator.supportedComponents(
+                  for: monthEndDate,
+                  calendar: calendar
+              ) else {
+            throw FinancialReviewSessionError.invalidPeriod
+        }
+        return try FinancialReviewPeriod(
+            start: FinancialDate(
+                year: start.year,
+                month: start.month,
+                day: start.day
+            ),
+            end: FinancialDate(
+                year: end.year,
+                month: end.month,
+                day: end.day
+            )
+        )
+    }
+}
+
 struct PeriodicReportsView: View {
     let store: AppStore
     let snapshot: LedgerSnapshot
     let referenceDate: Date
     let diagnostics: LocalDiagnosticsController?
     let query: String
+    let session: WorkspaceSession
+    let onOpenFinancialReview:
+        (FinancialReviewPeriod) -> Void
 
-    @State private var selectedReportID: String?
     @State private var selectedKind: PeriodicReportKind = .monthly
     @State private var isGenerating = false
     @State private var errorMessage: String?
@@ -60,7 +168,33 @@ struct PeriodicReportsView: View {
     }
 
     private var selectedReport: PeriodicReport? {
-        reports.first { $0.id == selectedReportID } ?? reports.first
+        reports.first {
+            $0.id
+                == session
+                    .selectedPeriodicReportID?
+                    .rawValue
+        } ?? reports.first
+    }
+
+    private var reportSelection:
+        Binding<String?>
+    {
+        Binding(
+            get: {
+                session
+                    .selectedPeriodicReportID?
+                    .rawValue
+            },
+            set: { id in
+                session.selectPeriodicReport(
+                    id: id.map {
+                        PeriodicReportTargetID(
+                            rawValue: $0
+                        )
+                    }
+                )
+            }
+        )
     }
 
     var body: some View {
@@ -169,7 +303,9 @@ struct PeriodicReportsView: View {
         .sheet(isPresented: $showsBaselines) {
             MonthEndBaselineManagerView(
                 store: store,
-                query: query
+                query: query,
+                onOpenFinancialReview:
+                    onOpenFinancialReview
             )
             .frame(minWidth: 920, minHeight: 620)
         }
@@ -200,7 +336,7 @@ struct PeriodicReportsView: View {
     }
 
     private var reportList: some View {
-        List(selection: $selectedReportID) {
+        List(selection: reportSelection) {
             ForEach(reports) { report in
                 let currencyLabel = PeriodicReportSearch.currencyLabel(for: report)
                 VStack(alignment: .leading, spacing: 6) {
@@ -268,10 +404,21 @@ struct PeriodicReportsView: View {
                         )
                     }
                     .map(\.id) ?? reports.map(\.id)
-                selectedReportID = PeriodicReportSearch.reconciledSelection(
-                    current: selectedReportID,
-                    preferred: matching?.id,
-                    visibleIDs: visibleIDs
+                let selectedReportID =
+                    PeriodicReportSearch.reconciledSelection(
+                        current:
+                            session
+                                .selectedPeriodicReportID?
+                                .rawValue,
+                        preferred: matching?.id,
+                        visibleIDs: visibleIDs
+                    )
+                session.selectPeriodicReport(
+                    id: selectedReportID.map {
+                        PeriodicReportTargetID(
+                            rawValue: $0
+                        )
+                    }
                 )
                 if let matching, existingReportIDs.contains(matching.id) {
                     statusMessage = "\(selectedKind.title)事实未变化，无需重复归档。"
@@ -300,10 +447,21 @@ struct PeriodicReportsView: View {
     }
 
     private func reconcileSelection() {
-        selectedReportID = PeriodicReportSearch.reconciledSelection(
-            current: selectedReportID,
+        let selectedReportID =
+            PeriodicReportSearch.reconciledSelection(
+            current:
+                session
+                    .selectedPeriodicReportID?
+                    .rawValue,
             preferred: nil,
             visibleIDs: reports.map(\.id)
+        )
+        session.selectPeriodicReport(
+            id: selectedReportID.map {
+                PeriodicReportTargetID(
+                    rawValue: $0
+                )
+            }
         )
     }
 
@@ -316,6 +474,13 @@ private struct PeriodicReportDetailView: View {
     let report: PeriodicReport
     let monthEndBaseline:
         MonthEndFinancialBaseline?
+
+    private var evidence:
+        PeriodicReportEvidencePresentation {
+        PeriodicReportEvidencePresentation(
+            report: report
+        )
+    }
 
     var body: some View {
         ScrollView {
@@ -380,7 +545,7 @@ private struct PeriodicReportDetailView: View {
                             "\(baseline.coverage.convertedObjectCount) / \(baseline.coverage.objectCount)"
                     )
                     Text(
-                        "基线 \(baseline.id.uuidString) · 截止 \(baseline.cutoff.year)-\(String(format: "%02d", baseline.cutoff.month))-\(String(format: "%02d", baseline.cutoff.day)) · 来源 revision \(baseline.sourceLedgerRevision)"
+                        "基线 \(baseline.id.uuidString) · 截止 \(PeriodicReportDatePresentation.day(baseline.cutoff)) · 来源账本版本 \(baseline.sourceLedgerRevision)"
                     )
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -399,7 +564,20 @@ private struct PeriodicReportDetailView: View {
 
     @ViewBuilder private var cashSafetySection:
         some View {
-        if let cash = report.cashSafetyFact {
+        if let notice = evidence.cashSafetyNotice {
+            ReportSection(
+                title: "90 天现金安全",
+                symbol:
+                    "exclamationmark.triangle"
+            ) {
+                Label(
+                    notice,
+                    systemImage:
+                        "eye.slash"
+                )
+                .foregroundStyle(.orange)
+            }
+        } else if let cash = evidence.cashSafetyFact {
             ReportSection(
                 title: "90 天现金安全",
                 symbol: "chart.line.uptrend.xyaxis"
@@ -428,7 +606,7 @@ private struct PeriodicReportDetailView: View {
                             "\(cash.affectedAccountCount)"
                     )
                     Text(
-                        "预测 \(cash.forecastID.uuidString) · 来源 revision \(cash.sourceLedgerRevision) · \(cash.formulaVersion)"
+                        "预测 \(cash.forecastID.uuidString) · 来源账本版本 \(cash.sourceLedgerRevision) · \(cash.formulaVersion)"
                     )
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -444,7 +622,20 @@ private struct PeriodicReportDetailView: View {
 
     @ViewBuilder private var longTermSection:
         some View {
-        if let wealth = report.longTermFact {
+        if let notice = evidence.longTermNotice {
+            ReportSection(
+                title: "长期财富覆盖",
+                symbol:
+                    "exclamationmark.triangle"
+            ) {
+                Label(
+                    notice,
+                    systemImage:
+                        "eye.slash"
+                )
+                .foregroundStyle(.orange)
+            }
+        } else if let wealth = evidence.longTermFact {
             ReportSection(
                 title: "长期财富覆盖",
                 symbol: "chart.xyaxis.line"
@@ -708,13 +899,22 @@ private struct PeriodicReportDetailView: View {
 private struct MonthEndBaselineManagerView: View {
     let store: AppStore
     let query: String
+    let onOpenFinancialReview:
+        (FinancialReviewPeriod) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var selectedMonth = Date()
+    @State private var selectedMonth =
+        FinancialReviewMonthRoute
+            .defaultSelectedMonth(
+                asOf: Date()
+            )
     @State private var reportingCurrency: Currency = .cny
     @State private var selection: UUID?
     @State private var isSaving = false
     @State private var message: String?
+    @State private var canGenerateReport = false
+    @State private var pendingReportBaselineID:
+        UUID?
 
     private var baselines: [MonthEndFinancialBaseline] {
         let values = store.snapshot?
@@ -725,7 +925,7 @@ private struct MonthEndBaselineManagerView: View {
                 query: query,
                 fields: [
                     $0.id.uuidString,
-                    "\($0.cutoff.year)-\(String(format: "%02d", $0.cutoff.month))",
+                    PeriodicReportDatePresentation.month($0.cutoff),
                     $0.reportingCurrency.isoCode,
                     $0.status == .complete
                         ? "完整"
@@ -743,13 +943,57 @@ private struct MonthEndBaselineManagerView: View {
             ?? baselines.first
     }
 
+    private var selectedReviewSession:
+        FinancialReviewSession? {
+        guard let period = selectedReviewPeriod else {
+            return nil
+        }
+        return store.snapshot?
+            .financialReviewSessionHistory
+            .sessions.reversed().first {
+                $0.period == period
+            }
+    }
+
+    private var selectedReviewPeriod:
+        FinancialReviewPeriod?
+    {
+        try? FinancialReviewMonthRoute.period(
+            for: selectedMonth,
+            asOf: Date()
+        )
+    }
+
+    private var selectedReviewProgress:
+        FinancialReviewProgress? {
+        guard let snapshot = store.snapshot,
+              let session =
+                selectedReviewSession else {
+            return nil
+        }
+        return snapshot
+            .financialReviewProgress(for: session)
+    }
+
+    private var selectedReviewIsCurrent:
+        Bool {
+        guard let snapshot = store.snapshot,
+              let session =
+                selectedReviewSession else {
+            return false
+        }
+        return session.status == .completed
+            && session.completionLedgerRevision
+                == snapshot.revision
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("月末财务基线")
                         .font(.title2.weight(.semibold))
-                    Text("选择月份与报告币种；系统自动使用该月最后一天。")
+                    Text("选择已结束月份与报告币种；系统自动使用该月最后一天。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -760,23 +1004,54 @@ private struct MonthEndBaselineManagerView: View {
                     displayedComponents: [.date]
                 )
                 .frame(width: 210)
-                Picker(
+                LabeledContent(
                     "报告币种",
-                    selection: $reportingCurrency
+                    value:
+                        reportingCurrency
+                            .isoCode
+                )
+                .fixedSize()
+                .help(
+                    "月末基线与周期报告统一使用当前账本报告币种；如需变更，请先到设置中修改。"
+                )
+                Button(
+                    selectedReviewSession == nil
+                        || (
+                            selectedReviewSession?
+                                .status
+                                == .completed
+                            && !selectedReviewIsCurrent
+                        )
+                        ? "开始所选月复核"
+                        : "查看复核进度"
                 ) {
-                    ForEach(Currency.allCases, id: \.self) {
-                        Text($0.isoCode).tag($0)
-                    }
+                    startOrExplainReview()
                 }
-                .frame(width: 120)
+                .disabled(
+                    isSaving
+                        || selectedReviewPeriod
+                            == nil
+                )
+                .help(
+                    selectedReviewPeriod == nil
+                        ? "所选月份尚未结束；请等待月末结束，或选择上一个已结束月份。"
+                        : "打开所选月份的财务复核。"
+                )
                 Button("冻结新基线") {
                     freeze(correcting: nil)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(isSaving)
+                .disabled(
+                    isSaving
+                        || selectedReviewPeriod
+                            == nil
+                        || !selectedReviewIsCurrent
+                )
+                .help(freezeReadinessMessage)
                 Button("关闭") { dismiss() }
             }
             .padding()
+            reviewReadinessBar
             Divider()
             HSplitView {
                 List(selection: $selection) {
@@ -786,7 +1061,7 @@ private struct MonthEndBaselineManagerView: View {
                             spacing: 4
                         ) {
                             Text(
-                                "\(baseline.cutoff.year)-\(String(format: "%02d", baseline.cutoff.month)) · \(baseline.reportingCurrency.isoCode) · v\(baseline.version)"
+                                "\(PeriodicReportDatePresentation.month(baseline.cutoff)) · \(baseline.reportingCurrency.isoCode) · v\(baseline.version)"
                             )
                             .font(.headline)
                             Text(
@@ -824,10 +1099,22 @@ private struct MonthEndBaselineManagerView: View {
                 }
             }
             if let message {
-                Text(message)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(8)
+                HStack {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if canGenerateReport {
+                        Button("生成月度周期报告") {
+                            generateMonthlyReport()
+                        }
+                        .buttonStyle(
+                            .borderedProminent
+                        )
+                        .disabled(isSaving)
+                    }
+                }
+                .padding(8)
             }
         }
         .onAppear {
@@ -837,13 +1124,104 @@ private struct MonthEndBaselineManagerView: View {
         }
     }
 
+    @ViewBuilder
+    private var reviewReadinessBar:
+        some View {
+        if selectedReviewPeriod == nil {
+            Text(
+                "所选月份尚未结束，复核范围仍会变化，暂不能开始复核或冻结月末基线。请选择上一个已结束月份。"
+            )
+            .font(.caption)
+            .foregroundStyle(.orange)
+            .frame(
+                maxWidth: .infinity,
+                alignment: .leading
+            )
+            .padding(.horizontal)
+            .padding(.bottom, 10)
+        } else if let session = selectedReviewSession,
+           let progress = selectedReviewProgress {
+            VStack(
+                alignment: .leading,
+                spacing: 5
+            ) {
+                HStack {
+                    Label(
+                        session.status == .completed
+                            && !selectedReviewIsCurrent
+                            ? "账本已变化，需要重新复核"
+                            : session.status == .completed
+                            ? "本月财务复核已完成"
+                            : session.status == .paused
+                                ? "本月财务复核已暂停"
+                                : "本月财务复核进行中",
+                        systemImage:
+                            session.status == .completed
+                                && !selectedReviewIsCurrent
+                                ? "arrow.clockwise.circle"
+                                :
+                            session.status == .completed
+                                ? "checkmark.seal.fill"
+                                : "checklist"
+                    )
+                    .foregroundStyle(
+                        session.status == .completed
+                            && !selectedReviewIsCurrent
+                            ? Color.orange
+                            :
+                        session.status == .completed
+                            ? Color.green
+                            : Color.blue
+                    )
+                    Spacer()
+                    Text(
+                        "\(progress.completedCount)/\(progress.totalCount) 项证据齐备"
+                    )
+                    .monospacedDigit()
+                }
+                ProgressView(
+                    value: Double(
+                        progress.completedCount
+                    ),
+                    total: Double(
+                        max(progress.totalCount, 1)
+                    )
+                )
+                Text(
+                    session.status == .completed
+                        && !selectedReviewIsCurrent
+                        ? "这次完成记录对应旧账本版本，不能用于新建或更正基线。请重新复核所选月份。"
+                        : reviewRemainingDescription(
+                            progress
+                        )
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal)
+            .padding(.bottom, 10)
+        } else {
+            Text(
+                "冻结前请先开始所选月份的财务复核；系统会固定当期到期的账户、未归属资产和负债范围。"
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .frame(
+                maxWidth: .infinity,
+                alignment: .leading
+            )
+            .padding(.horizontal)
+            .padding(.bottom, 10)
+        }
+    }
+
     private func baselineDetail(
         _ baseline: MonthEndFinancialBaseline
     ) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text(
-                    "\(baseline.cutoff.year)-\(String(format: "%02d", baseline.cutoff.month)) 月末基线"
+                    "\(PeriodicReportDatePresentation.month(baseline.cutoff)) 月末基线"
                 )
                 .font(.title2.weight(.bold))
                 LabeledContent(
@@ -869,12 +1247,35 @@ private struct MonthEndBaselineManagerView: View {
                 if store.snapshot?
                     .monthEndBaselineHistory
                     .isSuperseded(baseline.id) != true {
-                    Button("基于当前账本创建更正版") {
-                        selectedMonth =
-                            baseline.cutoff.utcStartDate
-                        reportingCurrency =
-                            baseline.reportingCurrency
-                        freeze(correcting: baseline.id)
+                    if currentCompletedReviewSession(
+                        cutoff: baseline.cutoff
+                    ) != nil {
+                        Button("基于当前账本创建更正版") {
+                            freeze(
+                                correcting:
+                                    baseline.id,
+                                cutoffOverride:
+                                    baseline.cutoff
+                            )
+                        }
+                        .disabled(isSaving)
+                    } else {
+                        Button("重新复核后再更正") {
+                            openReview(
+                                cutoff:
+                                    baseline.cutoff
+                            )
+                        }
+                        .help(
+                            "账本在上次复核后已经变化；先重新完成该月份复核，才能创建更正版。"
+                        )
+                        .disabled(isSaving)
+                    }
+                    Button("生成或更新该月报告") {
+                        generateMonthlyReport(
+                            baselineID:
+                                baseline.id
+                        )
                     }
                     .disabled(isSaving)
                 }
@@ -915,24 +1316,153 @@ private struct MonthEndBaselineManagerView: View {
                 Text(objectStatus(status))
                     .foregroundStyle(
                         status == .reconciled
+                            || status == .confirmed
                             || status == .notDue
                             ? .green : .orange
                     )
             }
             Text(
-                "\(evidenceDate.map { "\($0.year)-\(String(format: "%02d", $0.month))-\(String(format: "%02d", $0.day))" } ?? "无证据日期") · \(value.map { MoneyFormatter().string(from: $0) } ?? "无可用金额")"
+                "\(evidenceDate.map(PeriodicReportDatePresentation.day) ?? "无证据日期") · \(value.map { MoneyFormatter().string(from: $0) } ?? "无可用金额")"
             )
             .font(.caption)
             .foregroundStyle(.secondary)
         }
     }
 
-    private func freeze(correcting baselineID: UUID?) {
+    private var freezeReadinessMessage:
+        String {
+        guard selectedReviewPeriod != nil else {
+            return "所选月份尚未结束；请等待月末结束，或选择上一个已结束月份。"
+        }
+        guard let session =
+                selectedReviewSession else {
+            return "请先开始所选月份的财务复核。"
+        }
+        guard session.status == .completed else {
+            return "还有对象缺少本期证据；全部完成后才能冻结。"
+        }
+        guard selectedReviewIsCurrent else {
+            return "账本在上次完成复核后已经变化；请重新复核所选月份，再冻结或更正基线。"
+        }
+        return "本期复核已完成，可以冻结完整月末基线。"
+    }
+
+    private func startOrExplainReview() {
+        guard let period =
+                selectedReviewPeriod else {
+            message = "无法确定所选月份。"
+            return
+        }
+        dismiss()
+        onOpenFinancialReview(period)
+    }
+
+    private func reviewRemainingDescription(
+        _ progress: FinancialReviewProgress
+    ) -> String {
+        guard !progress.remainingSubjects
+                .isEmpty else {
+            return "全部必要范围均已取得证据。"
+        }
+        let names = progress.remainingSubjects
+            .map(reviewSubjectLabel)
+        return "仍需 \(names.count) 项："
+            + names.joined(separator: "、")
+            + "。可靠的已完成事实仍会参与分析，但不会把部分复核显示为全部完成。"
+    }
+
+    private func reviewSubjectLabel(
+        _ subject: FinancialReviewSubject
+    ) -> String {
+        guard let snapshot = store.snapshot else {
+            return "未知对象"
+        }
+        switch subject.kind {
+        case .account:
+            return "账户“"
+                + (snapshot.accounts.first {
+                    $0.id == subject.id
+                }?.name ?? "已归档或缺失")
+                + "”"
+        case .asset:
+            return "资产“"
+                + (snapshot.portfolio.assets.first {
+                    $0.id == subject.id
+                }?.name ?? "已归档或缺失")
+                + "”"
+        case .liability:
+            return "负债“"
+                + (snapshot.portfolio.liabilities.first {
+                    $0.id == subject.id
+                }?.name ?? "已归档或缺失")
+                + "”"
+        }
+    }
+
+    private func generateMonthlyReport(
+        baselineID: UUID? = nil
+    ) {
+        guard let baselineID =
+                baselineID
+                ?? pendingReportBaselineID
+                ?? selected?.id else {
+            message =
+                "请先选择一份仍然有效的月末基线。"
+            return
+        }
+        isSaving = true
+        Task { @MainActor in
+            defer { isSaving = false }
+            let generated =
+                await store
+                    .generatePeriodicReport(
+                        kind: .monthly,
+                        at: max(
+                            Date(),
+                            store.snapshot?
+                                .updatedAt
+                                ?? Date()
+                        ),
+                        monthEndBaselineID:
+                            baselineID
+                    )
+            if generated {
+                message =
+                    "月度周期报告已单独生成，并引用刚冻结的月末基线；报告仍会披露覆盖边界和不可归因限制。"
+                canGenerateReport = false
+            } else {
+                message = store.lastError?
+                    .userFacingDescription
+                    ?? "周期报告未生成。"
+            }
+        }
+    }
+
+    private func freeze(
+        correcting baselineID: UUID?,
+        cutoffOverride:
+            FinancialDate? = nil
+    ) {
         guard !isSaving else { return }
         do {
-            let cutoff = try monthEnd(for: selectedMonth)
+            guard selectedReviewPeriod
+                    != nil else {
+                message =
+                    "所选月份尚未结束，暂不能复核或冻结月末基线。"
+                return
+            }
+            let cutoff = try cutoffOverride
+                ?? monthEnd(for: selectedMonth)
             guard cutoff.utcStartDate <= Date() else {
                 message = "不能冻结未来月份。"
+                return
+            }
+            guard let reviewSessionID =
+                    currentCompletedReviewSession(
+                        cutoff: cutoff
+                    )?.id else {
+                message =
+                    "账本当前版本还没有该月的完整复核。请先重新复核，再冻结或更正基线。"
                 return
             }
             isSaving = true
@@ -945,6 +1475,9 @@ private struct MonthEndBaselineManagerView: View {
                         reportingCurrency:
                             reportingCurrency,
                         correcting: baselineID,
+                        reviewSessionID:
+                            reviewSessionID,
+                        timeZone: .current,
                         at: max(
                             Date(),
                             store.snapshot?.updatedAt
@@ -952,12 +1485,20 @@ private struct MonthEndBaselineManagerView: View {
                         )
                     )
                 if saved {
-                    selection = store.snapshot?
-                        .monthEndBaselineHistory.baselines
-                        .last?.id
+                    let savedID = store.snapshot?
+                        .monthEndBaselineHistory
+                        .effective(
+                            cutoff: cutoff,
+                            reportingCurrency:
+                                reportingCurrency
+                        )?.id
+                    selection = savedID
+                    pendingReportBaselineID =
+                        savedID
                     message = baselineID == nil
                         ? "月末基线已冻结。"
                         : "更正版月末基线已冻结。"
+                    canGenerateReport = true
                 } else {
                     message = store.lastError?
                         .userFacingDescription
@@ -967,6 +1508,47 @@ private struct MonthEndBaselineManagerView: View {
         } catch {
             message = "无法确定所选月份的月末日期。"
         }
+    }
+
+    private func currentCompletedReviewSession(
+        cutoff: FinancialDate
+    ) -> FinancialReviewSession? {
+        guard let snapshot = store.snapshot
+        else {
+            return nil
+        }
+        return snapshot
+            .financialReviewSessionHistory
+            .sessions.reversed().first {
+                $0.period.end == cutoff
+                    && $0.status
+                        == .completed
+                    && $0
+                        .completionLedgerRevision
+                        == snapshot.revision
+            }
+    }
+
+    private func openReview(
+        cutoff: FinancialDate
+    ) {
+        guard let period =
+                try? FinancialReviewPeriod(
+                    start:
+                        FinancialDate(
+                            year: cutoff.year,
+                            month:
+                                cutoff.month,
+                            day: 1
+                        ),
+                    end: cutoff
+                ) else {
+            message =
+                "无法确定该基线对应的复核月份。"
+            return
+        }
+        dismiss()
+        onOpenFinancialReview(period)
     }
 
     private func monthEnd(
@@ -1009,6 +1591,7 @@ private struct MonthEndBaselineManagerView: View {
         switch status {
         case .due: "本期到期"
         case .reconciled: "已对账"
+        case .confirmed: "本期已确认无变化"
         case .partial: "部分对账"
         case .notDue: "未到期／频率内沿用"
         case .overdue: "已过期"
@@ -1078,12 +1661,14 @@ private extension PeriodicReportKind {
 }
 
 private extension PeriodicReportPeriod {
-    var displayText: String { "\(start.displayText) – \(end.displayText)" }
+    var displayText: String {
+        PeriodicReportDatePresentation.range(self)
+    }
 }
 
 private extension FinancialDate {
     var displayText: String {
-        String(format: "%04d-%02d-%02d", year, month, day)
+        PeriodicReportDatePresentation.day(self)
     }
 }
 

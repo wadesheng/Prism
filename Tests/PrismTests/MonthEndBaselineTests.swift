@@ -81,6 +81,87 @@ struct MonthEndBaselineTests {
         )
     }
 
+    @Test("A Shanghai July 1 valuation remains July evidence at the local month boundary")
+    func valuationEvidenceUsesBaselineTimeZone() throws {
+        let shanghai = try #require(
+            TimeZone(identifier: "Asia/Shanghai")
+        )
+        let utcCalendar =
+            BusinessDateValidator.utcGregorianCalendar()
+        let valuationInstant = try #require(
+            utcCalendar.date(
+                from: DateComponents(
+                    timeZone: .gmt,
+                    year: 2026,
+                    month: 6,
+                    day: 30,
+                    hour: 16
+                )
+            )
+        )
+        let baselineCreatedAt = try #require(
+            utcCalendar.date(
+                from: DateComponents(
+                    timeZone: .gmt,
+                    year: 2026,
+                    month: 7,
+                    day: 31,
+                    hour: 16
+                )
+            )
+        )
+        let asset = try Asset(
+            name: "上海现金",
+            category: .cash,
+            market: .notApplicable,
+            currency: .cny,
+            liquidity: .high
+        )
+        let valuation = try Valuation(
+            assetID: asset.id,
+            value: Money(10_000, currency: .cny),
+            asOf: valuationInstant,
+            source: "7 月 1 日零点余额",
+            method: .manual
+        )
+        let ledger = try LedgerSnapshot(
+            portfolio: Portfolio(
+                assets: [asset],
+                valuations: [valuation]
+            ),
+            exchangeRateBook: ExchangeRateBook(
+                rates: [],
+                snapshotDate: baselineCreatedAt
+            ),
+            reportingCurrency: .cny,
+            revision: 1,
+            updatedAt: valuationInstant
+        )
+
+        let baseline = try MonthEndBaselineBuilder().build(
+            ledger: ledger,
+            cutoff: FinancialDate(
+                year: 2026,
+                month: 7,
+                day: 31
+            ),
+            reportingCurrency: .cny,
+            createdAt: baselineCreatedAt,
+            timeZone: shanghai
+        )
+        let fact = try #require(baseline.assets.first)
+
+        #expect(
+            fact.evidenceDate == (try FinancialDate(
+                year: 2026,
+                month: 7,
+                day: 1
+            ))
+        )
+        #expect(fact.reviewCadence == .monthly)
+        #expect(fact.status == .notDue)
+    }
+
     @Test("A correction creates a new immutable version and supersedes only through history")
     func correctionVersions() throws {
         let ledger = try makeLedger()
@@ -124,7 +205,27 @@ struct MonthEndBaselineTests {
     @Test("AppStore freezes one baseline in one CAS revision")
     @MainActor
     func storeFreezesAtomically() async throws {
-        let initial = try makeLedger()
+        let base = try makeLedger()
+        let reviewSession = try FinancialReviewSession(
+            period: FinancialReviewPeriod(
+                start: FinancialDate(
+                    year: cutoff.year,
+                    month: cutoff.month,
+                    day: 1
+                ),
+                end: cutoff
+            ),
+            initialAccountIDs: [],
+            sourceLedgerRevision: base.revision,
+            completionLedgerRevision:
+                base.revision,
+            status: .completed,
+            startedAt: base.updatedAt
+        )
+        let initial = try reviewLedger(
+            base,
+            session: reviewSession
+        )
         let repository = InMemoryLedgerRepository(
             snapshot: initial
         )
@@ -135,6 +236,7 @@ struct MonthEndBaselineTests {
             await store.freezeMonthEndBaseline(
                 cutoff: cutoff,
                 reportingCurrency: .cny,
+                reviewSessionID: reviewSession.id,
                 at: createdAt
             )
         )
@@ -206,6 +308,142 @@ struct MonthEndBaselineTests {
                 #expect(!body.contains(forbidden))
             }
         }
+    }
+
+    @Test("Review-gated freeze rejects partial scope then enables a separate monthly report")
+    @MainActor
+    func reviewGatedFreezeAndReport() async throws {
+        let base = try makeLedger()
+        let assetID = try #require(
+            base.portfolio.activeAssets.first?.id
+        )
+        let liabilityID = try #require(
+            base.portfolio
+                .activeLiabilities.first?.id
+        )
+        let period = try FinancialReviewPeriod(
+            start: FinancialDate(
+                year: 2026,
+                month: 6,
+                day: 1
+            ),
+            end: cutoff
+        )
+        let partial = try FinancialReviewSession(
+            period: period,
+            initialAccountIDs: [],
+            initialAssetIDs: [assetID],
+            initialLiabilityIDs: [liabilityID],
+            sourceValuationIDs:
+                base.portfolio.valuations.map(\.id),
+            sourceLiabilityObservationIDs:
+                base.liabilityBalanceHistory
+                    .observations.map(\.id),
+            sourceLedgerRevision: base.revision,
+            status: .inProgress,
+            startedAt: base.updatedAt
+        )
+        let partialLedger =
+            try reviewLedger(
+                base,
+                session: partial
+            )
+        let partialStore = AppStore(
+            repository:
+                InMemoryLedgerRepository(
+                    snapshot: partialLedger
+                )
+        )
+        await partialStore.load()
+        #expect(
+            !(await partialStore
+                .freezeMonthEndBaseline(
+                    cutoff: cutoff,
+                    reportingCurrency: .cny,
+                    reviewSessionID: partial.id,
+                    at: createdAt
+                ))
+        )
+        #expect(
+            partialStore.lastError
+                == .financialReviewNotComplete(
+                    partial.id
+                )
+        )
+
+        let completed =
+            try FinancialReviewSession(
+                period: period,
+                initialAccountIDs: [],
+                initialAssetIDs: [assetID],
+                initialLiabilityIDs:
+                    [liabilityID],
+                sourceValuationIDs: [],
+                sourceLiabilityObservationIDs:
+                    [],
+                sourceLedgerRevision: 0,
+                completionLedgerRevision:
+                    base.revision,
+                status: .completed,
+                startedAt: base.updatedAt
+            )
+        let completedLedger =
+            try reviewLedger(
+                base,
+                session: completed
+            )
+        let store = AppStore(
+            repository:
+                InMemoryLedgerRepository(
+                    snapshot: completedLedger
+                )
+        )
+        await store.load()
+        #expect(
+            await store.freezeMonthEndBaseline(
+                cutoff: cutoff,
+                reportingCurrency: .cny,
+                reviewSessionID: completed.id,
+                at: createdAt
+            )
+        )
+        let baseline = try #require(
+            store.snapshot?
+                .monthEndBaselineHistory
+                .baselines.last
+        )
+        #expect(baseline.status == .complete)
+        #expect(
+            baseline.formulaVersion
+                == MonthEndFinancialBaseline
+                    .formulaVersion
+        )
+        #expect(
+            await store.generatePeriodicReport(
+                kind: .monthly,
+                at: max(
+                    createdAt
+                        .addingTimeInterval(60),
+                    try #require(
+                        store.snapshot?
+                            .updatedAt
+                    )
+                )
+            )
+        )
+        let report = try #require(
+            store.snapshot?.reportHistory
+                .reports.last
+        )
+        #expect(
+            report.monthEndBaselineID
+                == baseline.id
+        )
+        #expect(
+            report.dataGaps.contains(
+                .baselineMissing
+            )
+        )
     }
 
     @Test("Monthly reports reference the frozen baseline instead of later ledger facts")
@@ -449,6 +687,27 @@ struct MonthEndBaselineTests {
             updatedAt: Date(
                 timeIntervalSince1970: 1_780_185_600
             )
+        )
+    }
+
+    private func reviewLedger(
+        _ base: LedgerSnapshot,
+        session: FinancialReviewSession
+    ) throws -> LedgerSnapshot {
+        try LedgerSnapshot(
+            portfolio: base.portfolio,
+            exchangeRateBook:
+                base.exchangeRateBook,
+            reportingCurrency:
+                base.reportingCurrency,
+            liabilityBalanceHistory:
+                base.liabilityBalanceHistory,
+            financialReviewSessionHistory:
+                FinancialReviewSessionHistory(
+                    sessions: [session]
+                ),
+            revision: base.revision,
+            updatedAt: base.updatedAt
         )
     }
 }

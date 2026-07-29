@@ -1,5 +1,19 @@
 import SwiftUI
 
+private enum PendingAssetEditorIntent:
+    Hashable
+{
+    case valuation
+    case details
+}
+
+private struct PendingAssetEditorRequest:
+    Hashable
+{
+    let assetID: UUID
+    let intent: PendingAssetEditorIntent
+}
+
 struct AssetsView: View {
     let store: AppStore
     let query: String
@@ -9,12 +23,20 @@ struct AssetsView: View {
     @State private var editorDraft: AssetEditorDraft?
     @State private var liabilityEditorDraft: LiabilityEditorDraft?
     @State private var liabilityReconciliation: Liability?
+    @State private var liabilityFinancialReviewRoute:
+        FinancialReviewEvidenceRoute?
     @State private var archiveAsset: Asset?
     @State private var archiveLiability: Liability?
     @State private var historyAsset: Asset?
     @State private var showImportHistory = false
     @State private var ledgerTargetOutcome: LedgerTargetOutcome?
     @State private var focusedInstitutionID: UUID?
+    @State private var pendingAssetEditorRequest:
+        PendingAssetEditorRequest?
+    @State private var assetFinancialReviewRoute:
+        FinancialReviewEvidenceRoute?
+    @State private var editorShowsAdvanced =
+        false
     private let formatter = MoneyFormatter()
     private let assetPresenter = AssetWorkspacePresenter()
     private let accountPresenter = AccountWorkspacePresenter()
@@ -73,7 +95,7 @@ struct AssetsView: View {
         VStack(spacing: 0) {
             PrismPageHeader(
                 "财富",
-                subtitle: "Account、资产与负债共享同一组可追溯财务事实。"
+                subtitle: "账户、资产与负债共享同一组可追溯财务事实。"
             ) {
                 Picker(
                     "财富视图",
@@ -112,7 +134,8 @@ struct AssetsView: View {
                     snapshot: snapshot,
                     query: query,
                     presentation: accountPresentation,
-                    selection: accountSelection
+                    selection: accountSelection,
+                    workspaceSession: session
                 )
             } else if mode == .assets {
                 assetContent
@@ -124,7 +147,11 @@ struct AssetsView: View {
                     onAdd: { liabilityEditorDraft = LiabilityEditorDraft() },
                     onEdit: edit,
                     onArchive: { archiveLiability = $0 },
-                    onReconcile: { liabilityReconciliation = $0 },
+                    onReconcile: {
+                        liabilityFinancialReviewRoute =
+                            nil
+                        liabilityReconciliation = $0
+                    },
                     onUndoReconciliation: { recordID in
                         Task {
                             _ = await store.undoReconciliation(
@@ -196,17 +223,62 @@ struct AssetsView: View {
         .onChange(of: session.returnContext) { _, context in
             if context == nil { ledgerTargetOutcome = nil }
         }
-        .sheet(item: $editorDraft) { draft in
+        .task(id: pendingAssetEditorRequest) {
+            guard let request =
+                    pendingAssetEditorRequest
+            else { return }
+            await Task.yield()
+            guard self.pendingAssetEditorRequest
+                    == request,
+                  let asset = snapshot?.portfolio
+                    .assets.first(
+                        where: {
+                            $0.id
+                                == request.assetID
+                        }
+                    )
+            else {
+                self.pendingAssetEditorRequest =
+                    nil
+                return
+            }
+            switch request.intent {
+            case .valuation:
+                editValuation(asset)
+            case .details:
+                editDetails(asset)
+            }
+        }
+        .sheet(
+            item: $editorDraft,
+            onDismiss: finishPendingValuationEditor
+        ) { draft in
             AssetEditor(
                 draft: draft,
                 title: snapshot?.portfolio.assets.contains(where: { $0.id == draft.id }) == true
                     ? "编辑资产" : "添加资产",
-                accounts: snapshot?.accounts ?? []
+                accounts: snapshot?.accounts ?? [],
+                showsAdvanced:
+                    editorShowsAdvanced,
+                financialReviewRoute:
+                    assetFinancialReviewRoute
             ) { result in
                 if self.snapshot?.portfolio.assets.contains(where: { $0.id == result.asset.id }) == true {
-                    await store.updateAsset(result.asset, valuation: result.valuation)
+                    await store.updateAsset(
+                        result.asset,
+                        valuation:
+                            result.valuation,
+                        reviewCadence:
+                            result.reviewCadence
+                    )
                 } else {
-                    await store.addAsset(result.asset, initialValuation: result.valuation)
+                    await store.addAsset(
+                        result.asset,
+                        initialValuation:
+                            result.valuation,
+                        reviewCadence:
+                            result.reviewCadence
+                    )
                 }
                 return store.lastError?.userFacingDescription
             }
@@ -225,10 +297,18 @@ struct AssetsView: View {
                 return store.lastError?.userFacingDescription
             }
         }
-        .sheet(item: $liabilityReconciliation) { liability in
+        .sheet(
+            item: $liabilityReconciliation,
+            onDismiss: {
+                liabilityFinancialReviewRoute =
+                    nil
+            }
+        ) { liability in
             LiabilityReconciliationView(
                 store: store,
-                liability: liability
+                liability: liability,
+                financialReviewRoute:
+                    liabilityFinancialReviewRoute
             )
         }
         .sheet(item: $historyAsset) { asset in
@@ -576,7 +656,68 @@ struct AssetsView: View {
     }
 
     private func edit(_ asset: Asset) {
-        editorDraft = AssetEditorDraft(asset: asset, valuation: currentValuation(for: asset))
+        editorShowsAdvanced = false
+        var draft = AssetEditorDraft(
+            asset: asset,
+            valuation: currentValuation(
+                for: asset
+            )
+        )
+        if asset.accountID == nil {
+            draft.reviewCadence =
+                snapshot?.reviewCadence(
+                    for: asset
+                )
+        }
+        editorDraft = draft
+    }
+
+    private func editValuation(
+        _ asset: Asset
+    ) {
+        editorShowsAdvanced = true
+        let route = session
+            .consumePendingFinancialReviewEvidenceRoute(
+                for: .assetValuation(
+                    asset.id
+                )
+            )
+        assetFinancialReviewRoute = route
+        var draft = AssetEditorDraft(
+            asset: asset,
+            valuation: currentValuation(
+                for: asset
+            ),
+            appendingValuationAt:
+                route?.cutoffDate()
+                    ?? referenceDate
+        )
+        if asset.accountID == nil {
+            draft.reviewCadence =
+                snapshot?.reviewCadence(
+                    for: asset
+                )
+        }
+        editorDraft = draft
+    }
+
+    private func editDetails(
+        _ asset: Asset
+    ) {
+        editorShowsAdvanced = true
+        var draft = AssetEditorDraft(
+            asset: asset,
+            valuation: currentValuation(
+                for: asset
+            )
+        )
+        if asset.accountID == nil {
+            draft.reviewCadence =
+                snapshot?.reviewCadence(
+                    for: asset
+                )
+        }
+        editorDraft = draft
     }
 
     private func valuationCount(for asset: Asset) -> Int {
@@ -628,7 +769,25 @@ struct AssetsView: View {
         if session.section == .assets,
            let target = session.pendingTarget,
            let targetMode = target.ledgerMode {
-            _ = session.consumePendingTarget(for: .assets)
+            let valuationTargetID: UUID? = if case let
+                .assetValuation(id) = target {
+                id
+            } else {
+                nil
+            }
+            let detailsTargetID: UUID? =
+                if case let .assetDetails(id)
+                    = target {
+                    id
+                } else {
+                    nil
+                }
+            if valuationTargetID == nil,
+               detailsTargetID == nil {
+                _ = session.consumePendingTarget(
+                    for: .assets
+                )
+            }
             if targetMode == .accounts {
                 focusedInstitutionID = nil
             }
@@ -637,6 +796,50 @@ struct AssetsView: View {
             session.updateLedgerQuery(resolution.query, for: targetMode)
             ledgerTargetOutcome = resolution.outcome
             session.selectLedgerItem(id: resolution.selectedID, in: targetMode)
+            if case let .liability(
+                liabilityID
+            ) = target,
+               resolution.selectedID
+                == liabilityID,
+               let liability =
+                snapshot.portfolio
+                    .liabilities.first(
+                        where: {
+                            $0.id
+                                == liabilityID
+                                && !$0
+                                    .isArchived
+                        }
+                    ),
+               let route = session
+                .consumePendingFinancialReviewEvidenceRoute(
+                    for: .liability(
+                        liabilityID
+                    )
+                ) {
+                liabilityFinancialReviewRoute =
+                    route
+                liabilityReconciliation =
+                    liability
+            }
+            if let valuationTargetID,
+               resolution.selectedID == valuationTargetID {
+                pendingAssetEditorRequest =
+                    PendingAssetEditorRequest(
+                        assetID:
+                            valuationTargetID,
+                        intent: .valuation
+                    )
+            } else if let detailsTargetID,
+                      resolution.selectedID
+                        == detailsTargetID {
+                pendingAssetEditorRequest =
+                    PendingAssetEditorRequest(
+                        assetID:
+                            detailsTargetID,
+                        intent: .details
+                    )
+            }
             return
         }
 
@@ -681,7 +884,9 @@ struct AssetsView: View {
     ) -> LedgerTargetResolution {
         let targetID: UUID
         switch target {
-        case .asset(let id), .account(let id), .liability(let id):
+        case .asset(let id), .assetValuation(let id),
+             .assetDetails(let id),
+             .account(let id), .liability(let id):
             targetID = id
         default:
             preconditionFailure("Only ledger targets can enter the ledger workspace")
@@ -748,6 +953,35 @@ struct AssetsView: View {
             selectedID: currentLedgerSelection,
             entries: ledgerEntries(for: mode, in: snapshot)
         )
+    }
+
+    private func finishPendingValuationEditor() {
+        let expectedTarget: WorkspaceTarget? =
+            if let request =
+                pendingAssetEditorRequest {
+                switch request.intent {
+                case .valuation:
+                    .assetValuation(
+                        request.assetID
+                    )
+                case .details:
+                    .assetDetails(
+                        request.assetID
+                    )
+                }
+            } else {
+                nil
+            }
+        if let expectedTarget,
+           session.pendingTarget
+            == expectedTarget {
+            _ = session.consumePendingTarget(
+                for: .assets
+            )
+        }
+        pendingAssetEditorRequest = nil
+        assetFinancialReviewRoute = nil
+        editorShowsAdvanced = false
     }
 
     private func openSearchTarget(_ target: AccountSearchTarget) {

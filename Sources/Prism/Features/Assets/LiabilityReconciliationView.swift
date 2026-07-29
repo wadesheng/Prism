@@ -5,8 +5,10 @@ struct LiabilityReconciliationView: View {
 
     let store: AppStore
     let liability: Liability
+    let financialReviewRoute:
+        FinancialReviewEvidenceRoute?
 
-    @State private var asOf = Date()
+    @State private var asOf: Date
     @State private var balanceText = ""
     @State private var sourceLabel = ""
     @State private var preview: LiabilityReconciliationPreview?
@@ -14,6 +16,24 @@ struct LiabilityReconciliationView: View {
     @State private var isConfirming = false
 
     private let formatter = MoneyFormatter()
+
+    init(
+        store: AppStore,
+        liability: Liability,
+        financialReviewRoute:
+            FinancialReviewEvidenceRoute? = nil
+    ) {
+        self.store = store
+        self.liability = liability
+        self.financialReviewRoute =
+            financialReviewRoute
+        _asOf = State(
+            initialValue:
+                financialReviewRoute?
+                    .cutoffDate()
+                    ?? Date()
+        )
+    }
 
     var body: some View {
         NavigationStack {
@@ -29,12 +49,40 @@ struct LiabilityReconciliationView: View {
                         .foregroundStyle(.secondary)
                 }
                 Section("余额事实") {
-                    DatePicker(
-                        "对账日",
-                        selection: $asOf,
-                        in: ...Date(),
-                        displayedComponents: .date
-                    )
+                    if let route =
+                        financialReviewRoute {
+                        Text(
+                            "本次余额事实用于截至 \(route.cutoffLabel) 的财务复核；必须记录该截止日或更早的真实余额。"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(
+                            .secondary
+                        )
+                        DatePicker(
+                            "截至 \(route.cutoffLabel) 的对账日",
+                            selection: $asOf,
+                            in:
+                                ...(
+                                    route
+                                        .cutoffDate()
+                                        ?? asOf
+                                ),
+                            displayedComponents:
+                                .date
+                        )
+                        .environment(
+                            \.timeZone,
+                            route.timeZone
+                        )
+                    } else {
+                        DatePicker(
+                            "对账日",
+                            selection: $asOf,
+                            in: ...Date(),
+                            displayedComponents:
+                                .date
+                        )
+                    }
                     LabeledContent("币种", value: liability.balance.currency.isoCode)
                     TextField("新余额", text: $balanceText)
                     TextField(
@@ -111,19 +159,15 @@ struct LiabilityReconciliationView: View {
     private func buildPreview() {
         do {
             let amount = try parseBalance()
-            guard let components = BusinessDateValidator.supportedComponents(
-                for: asOf,
-                calendar: BusinessDateValidator.utcGregorianCalendar()
-            ) else {
-                throw LiabilityReconciliationDraftError.invalidDate
-            }
             preview = try store.previewLiabilityReconciliation(
                 LiabilityReconciliationInput(
                     liabilityID: liability.id,
-                    asOf: FinancialDate(
-                        year: components.year,
-                        month: components.month,
-                        day: components.day
+                    asOf: try Self.financialDate(
+                        from: asOf,
+                        timeZone:
+                            financialReviewRoute?
+                                .timeZone
+                                ?? .current
                     ),
                     balance: Money(
                         amount,
@@ -146,6 +190,21 @@ struct LiabilityReconciliationView: View {
             preview = nil
             errorMessage = "无法安全生成差异预览，请检查输入。"
         }
+    }
+
+    static func financialDate(
+        from instant: Date,
+        timeZone: TimeZone
+    ) throws -> FinancialDate {
+        guard let date =
+                FinancialDate.businessDate(
+                    from: instant,
+                    timeZone: timeZone
+                ) else {
+            throw LiabilityReconciliationDraftError
+                .invalidDate
+        }
+        return date
     }
 
     private func confirm() {

@@ -323,7 +323,6 @@ Generation body must contain exactly the approved state-bearing fields:
   "reasoning": {"effort": "medium"},
   "store": false,
   "stream": false,
-  "background": false,
   "tools": [],
   "max_output_tokens": 4096,
   "instructions": "<versioned closed-template instructions>",

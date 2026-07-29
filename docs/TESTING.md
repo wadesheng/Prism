@@ -12,6 +12,44 @@ git diff --check
 
 `swift test` 覆盖金额与汇率、加密 SQLite 账本、CAS 并发写入、旧账本迁移、PBKDF2 + ChaChaPoly 加密备份/恢复、财务健康、持仓盈亏、收益率、风险、目标投影、再平衡、压力测试、版本化报告、行动计划/复盘和展示模型。
 
+## 分析工作区完整 Debug 数据
+
+```bash
+./script/build_and_run.sh --seed-analysis
+```
+
+该命令使用独立的 `Application Support/Prism Analysis QA` 数据目录，不读取或覆盖日常
+Debug 使用的 `Prism Development` 账本。每次启动会恢复固定的完整分析账本，覆盖财务
+健康、目标投影、收益与风险、逐资产盈亏、集中度与配置偏差、压力测试、完整月末基线、
+三个未来现金事项及 90 天现金安全预测，以及包含持续投入、目标支出和定期模拟再平衡的
+30 年长期财富投影。退出该模式后，普通 `run` / `--verify` 仍使用原 Debug 数据目录。
+
+## 五场景视觉发布门
+
+```bash
+./script/build_and_run.sh --scenario empty
+./script/build_and_run.sh --scenario partial
+./script/build_and_run.sh --scenario complete
+./script/build_and_run.sh --scenario stale
+./script/build_and_run.sh --scenario cloud-unavailable
+```
+
+五个命令分别恢复固定的空账本、部分数据、完整数据、数据过期和云端不可用场景，
+并继续使用与日常 Debug 隔离的 `Prism Analysis QA` 数据目录。每次启动都会恢复对应
+账本并清空顾问报告样例历史；`cloud-unavailable` 保留完整本地数据，但让连接测试和
+生成请求确定性返回“服务暂时不可用”，用于确认本地摘要、计划和记录不受影响。
+`--seed-analysis` 继续作为 `--scenario complete` 的兼容别名。
+
+月度复核的人工计时使用独立辅助场景，避免当前日期或既有基线让流程不可重复：
+
+```bash
+./script/build_and_run.sh --scenario monthly-review
+```
+
+该场景准备一个账户、一项未归属资产和一笔负债，三者都在 2026 年 6 月到期，
+且尚未生成 6 月基线。它用于验证开始、暂停、重启恢复、补充事实、完成、
+冻结月末基线和生成周期报告的完整路径，不替代上面的五场景视觉矩阵。
+
 ## 当前 GitHub 治理与验证边界
 
 自 2026-07-28 起，仓库公开可见但不是开源项目，只由 `@wadesheng` 开发。
@@ -94,7 +132,7 @@ Release 的 metadata 阶段先检查版本、tag 与既有 Release。重复 vers
 
 ## 多 Provider BYOK 云端顾问门禁
 
-当前 Beta 已实现显式选择 OpenAI 或 DeepSeek 的手动与显式授权每日财务顾问：两个 Provider 的独立数据库凭据记录、固定 `openai.responses` / `gpt-5.6-sol` 与 `deepseek.chat-completions` / `deepseek-v4-pro`、严格 Candidate、本地确定性模板渲染、匿名 Account 聚合证据、Provider 级合格 Daily Brief 事实联合分析、完整加密报告历史、版本化授权、北京时间应用内调度和最近 30 天最小执行日志。初始不选择 Provider，不开放自定义模型/Base URL，不自动回退，也没有 Ollama、本地模型、常驻后台进程、系统定时任务或自动重试。
+当前 Beta 已实现显式选择 OpenAI 或 DeepSeek 的手动与显式授权每日财务顾问：两个 Provider 的独立数据库凭据记录、固定 `openai.responses` / `gpt-5.6-sol` 与 `deepseek.chat-completions` / `deepseek-v4-pro`、严格 Candidate、本地确定性模板渲染、匿名 Account 聚合证据、Provider 级合格 Daily Brief 事实联合分析、完整加密报告历史、版本化授权、北京时间应用内调度和最近 30 天最小执行日志。初始不选择 Provider，不开放自定义模型；OpenAI API 根地址可选且留空使用官方默认值，DeepSeek 地址固定。两者都不自动回退，也没有 Ollama、本地模型、常驻后台进程、系统定时任务或自动重试。
 
 真实 BYOK 人工验收必须使用独立的临时 Application Support 根目录和临时主 SQLite 数据库。该数据库同时隔离 OpenAI 凭据、DeepSeek 凭据和云报告 epoch 状态；两个 Provider 的凭据仍是不同记录。验收结束必须通过 UI 分别删除 API Key，并删除完整临时应用数据目录；任何日志和证据都不得记录 Key、Authorization、请求/响应正文、DeepSeek `reasoning_content` 或真实财务数据。此路径只证明个人 Beta 功能级真实 API 闭环，不替代 Developer ID、公证、owner-only 权限或干净 Mac 验收。
 
@@ -106,7 +144,7 @@ ADR 0046 已取代 Prism 运行时使用 Keychain 的设计。本文后续出现
 | Complete disclosure | UI 必须披露完整字段路径、字段值类型和允许的匿名 metric ID，并明确请求会发送这些字段对应的脱敏数值、日期、布尔值和枚举状态，而不只是项目数量。UI 不承诺、也不展示本次请求的当前 exact 数值预览。覆盖范围包括根版本/修订/公式/币种/日期/摘要/字段清单，基础财务指标、Account 静态指标与不透明证据 ID 模式、类别配置字段、匿名目标字段、确定性提案引用字段、数据缺口、Cloud-Eligible News 最小事实和置信上限。字段路径、指标 ID、Builder allowlist 与 UI 列表必须来自同一个 `AdvisorAnalysisInputDisclosure` 注册表，禁止维护会漂移的第二份 UI 清单 |
 | Forbidden fields | 规范输入和最终 HTTP 请求体的负面测试必须排除资产、负债、目标、Account 与 Institution 名称，金融账号，证券标识，估值来源/备注，汇率来源，内部 UUID，逐 Account 余额，Transfer 明细及原始/归一化金额，本地路径、API Key、Authorization header，以及 `portfolioInput`、`canonicalInput`、`entityID`、`instrumentIdentifier`、`orderedTransactions`、`allocationPolicyID`、`snapshot`、`portfolioAnalysis` 等内部结构名 |
 | Trust boundary | 根 `AdvisorAnalysisInput` 只有受信 `AdvisorInputBuilder` 持有内部构造授权，类型仅 `Encodable` 且不实现 `Decodable`，外部 JSON 因而不能构造或恢复受信根。Provider JSON 只能先严格解码为 `AdvisorReportCandidate`；候选的结构有效性不授予引用权限。只有以创建候选时的精确受信输入建立证据目录，并校验 revision、formula、input digest、metric/news/proposal 引用、置信度和独立请求/响应模型审计后，才能得到验证后的 `AdvisorReport`。从持久化解码时也必须重新对相同受信输入授权，候选或自洽伪造目录不能成为信任根 |
-| Provider request | OpenAI 固定 `https://api.openai.com/v1/responses`、`openai.responses` / `gpt-5.6-sol`，请求必须含 `store:false`、`background:false`、`stream:false`、空 `tools`、medium reasoning 和 strict JSON Schema；DeepSeek 固定 `https://api.deepseek.com/chat/completions`、`deepseek.chat-completions` / `deepseek-v4-pro`，请求必须含 `thinking.type=enabled`、`reasoning_effort=high`、`response_format.type=json_object`、`stream:false`、空 `tools`，并在本地严格验证 Candidate。两者均拒绝重定向和超限输入/请求。资讯必须按目标 Provider 同时满足云端处理、长期证据保留、导出署名三项权限；DeepSeek 初始没有合格来源。原始 URL、作者、来源自由文本名称、许可文本、抓取元数据和未获准资讯必须排除 |
+| Provider request | OpenAI 留空 API 根地址时使用 `https://api.openai.com/v1/responses`，并以 `/models/gpt-5.6-sol` 测试官方连接；自定义根地址接受 HTTP 或 HTTPS 且不得包含凭据、查询参数或片段，再派生 `/responses` 与 `/models`，从有界模型列表严格确认 `gpt-5.6-sol` 存在。HTTP 明文风险必须在设置和确认流程可见，Debug 与发行包元数据必须允许相应请求。地址变化必须撤销连接成功状态、OpenAI 使用确认与每日自动授权。Provider/模型仍固定为 `openai.responses` / `gpt-5.6-sol`，请求必须含 `store:false`、`stream:false`、空 `tools`、medium reasoning 和 strict JSON Schema，并且不得包含 `background` 字段。动态 Schema 只暴露当前输入中满足本地模板语义的证据 ID；合法唯一的引用与段落在信任边界排序，重复、未知或语义不符仍 fail closed。兼容 Responses 封装可携带已审核的扩展元数据、空 reasoning content 和有界不透明 encrypted_content，但原始 reasoning 不解析、不展示、不保存。DeepSeek 固定 `https://api.deepseek.com/chat/completions`、`deepseek.chat-completions` / `deepseek-v4-pro`。两者均拒绝重定向和超限输入/请求。资讯必须按目标 Provider 同时满足云端处理、长期证据保留、导出署名三项权限；原始 URL、作者、来源自由文本名称、许可文本、抓取元数据和未获准资讯必须排除 |
 | Provider response | 最多 128 KiB；重复键、未知 envelope、非 JSON、非成功终态、refusal/incomplete、消息结构异常、工具输出、模型不匹配或 Candidate 不合法全部 fail closed。DeepSeek 仅解析最终 `content`，不得保存或显示 `reasoning_content`。日志和 UI 不暴露原始正文、响应 ID 或密钥；任一 Provider 失败都不重试也不回退 |
 | Local publication | Candidate 只能选择闭集模板和当前输入中的受信 ID；所有中文显示文本与数值在本地确定性渲染。Account 模板使用 renderer v2；已发布 renderer v1 的 23 项 literal 与组件 ID golden 保持冻结并可恢复旧报告。Account/Institution 名称仅在本地按不透明证据 ID 解析，并随最终报告保存生成时不可变快照；后续改名不得回写旧报告。无 Account 或覆盖不足时必须显式降级，不得编造账户洞察。生成前后重检同一账本修订和输入摘要，只有验证后报告可发布 |
 | Encrypted history | `advisor-history.enc` 保存最多 5,000 份不可编辑、可明确删除的最终报告，使用主数据库中的专用密钥且绝不自动淘汰；不保存失败 Candidate、原始输入或请求/响应正文。完整历史进入口令保护备份与版本化 JSON，单份可导出 Markdown/HTML，但不进入 CSV。错误密钥、篡改、未知版本和容量越界 fail closed；因报告 epoch 与密钥和报告目录处于同一整体回滚单元，不得把完整 Application Support 目录回滚宣称为可独立检测 |

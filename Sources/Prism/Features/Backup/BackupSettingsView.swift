@@ -68,7 +68,7 @@ struct BackupSettingsView: View {
                 Text("JSON 和 CSV 均包含完整账本；JSON 另包含完整 Advisor Report History，CSV 不承载顾问报告。")
                     .font(.callout)
                 Label(
-                    "JSON/CSV 均未加密，可能包含 Account/Institution 名称和敏感财务信息；JSON 还包含资讯引用。请只保存到可信位置。",
+                    "JSON/CSV 均未加密，可能包含账户/机构名称和敏感财务信息；JSON 还包含资讯引用。请只保存到可信位置。",
                     systemImage: "lock.open.trianglebadge.exclamationmark"
                 )
                 .font(.caption)

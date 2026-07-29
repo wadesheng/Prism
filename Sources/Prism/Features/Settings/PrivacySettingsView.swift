@@ -2,7 +2,7 @@ import SwiftUI
 
 enum PrivacySettingsCopy {
     static let networkBoundary =
-        "联网仅用于你启用的行情 Provider、参考汇率与经过许可复核的资讯来源。"
+        "联网仅用于你启用的行情服务、参考汇率与经过许可复核的资讯来源。"
     static let noTelemetry =
         "Prism 不上传或共享使用分析与诊断数据；加密诊断历史仅保存在当前 Mac，并可随时清除。"
 }

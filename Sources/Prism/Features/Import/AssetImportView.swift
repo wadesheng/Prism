@@ -1,6 +1,13 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum AssetImportDismissalDecision:
+    Equatable
+{
+    case allow
+    case denyWhileWorking
+}
+
 struct AssetImportView: View {
     private enum PreviewSection: String, CaseIterable {
         case accepted = "可导入"
@@ -9,6 +16,9 @@ struct AssetImportView: View {
 
     let store: AppStore
     let diagnostics: LocalDiagnosticsController?
+    let onboardingProgressAfterImport:
+        OnboardingProgress?
+    let onImported: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @State private var file: CSVImportFile?
     @State private var headers: [String] = []
@@ -23,6 +33,21 @@ struct AssetImportView: View {
     @State private var isWorking = false
     @State private var isExportingErrors = false
     @State private var errorMessage: String?
+
+    init(
+        store: AppStore,
+        diagnostics:
+            LocalDiagnosticsController?,
+        onboardingProgressAfterImport:
+            OnboardingProgress? = nil,
+        onImported: (() -> Void)? = nil
+    ) {
+        self.store = store
+        self.diagnostics = diagnostics
+        self.onboardingProgressAfterImport =
+            onboardingProgressAfterImport
+        self.onImported = onImported
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -40,6 +65,9 @@ struct AssetImportView: View {
             footer
         }
         .frame(minWidth: 760, idealWidth: 820, minHeight: 620, idealHeight: 680)
+        .interactiveDismissDisabled(
+            isDismissalDisabled
+        )
         .fileImporter(
             isPresented: $isChoosingFile,
             allowedContentTypes: [.commaSeparatedText, .plainText],
@@ -185,8 +213,14 @@ struct AssetImportView: View {
 
     private var footer: some View {
         HStack {
-            Button("取消", role: .cancel) { dismiss() }
+            Button("取消", role: .cancel) {
+                guard !isDismissalDisabled else {
+                    return
+                }
+                dismiss()
+            }
                 .keyboardShortcut(.cancelAction)
+                .disabled(isDismissalDisabled)
             if preview != nil {
                 Button("返回映射") {
                     preview = nil
@@ -222,6 +256,20 @@ struct AssetImportView: View {
             }
         }
         .padding(16)
+    }
+
+    static func dismissalDecision(
+        isWorking: Bool
+    ) -> AssetImportDismissalDecision {
+        isWorking
+            ? .denyWhileWorking
+            : .allow
+    }
+
+    private var isDismissalDisabled: Bool {
+        Self.dismissalDecision(
+            isWorking: isWorking
+        ) == .denyWhileWorking
     }
 
     private var canGeneratePreview: Bool {
@@ -325,17 +373,32 @@ struct AssetImportView: View {
                     existingActiveFileFingerprints: Set(activeBatches.map(\.fileFingerprint)),
                     createdAt: Date()
                 )
-                let saved = await store.applyAssetImport(proposal)
+                let saved =
+                    await store
+                        .applyAssetImport(
+                            proposal,
+                            advancingOnboardingTo:
+                                onboardingProgressAfterImport
+                        )
                 diagnostics?.enqueueRecord(
                     event: .assetImported,
                     result: saved ? .succeeded : .failed,
                     failure: saved ? nil : .validationFailed
                 )
                 if saved {
+                    onImported?()
                     dismiss()
                 } else {
-                    errorMessage = store.lastError?.userFacingDescription
-                        ?? "导入未完成，现有账本没有变化。"
+                    if case .repository =
+                            store.lastError {
+                        errorMessage =
+                            "导入尚未保存；现有账本、导入历史和首次设置进度均未更改。当前预览仍保留，可直接重试。"
+                    } else {
+                        errorMessage =
+                            store.lastError?
+                                .userFacingDescription
+                            ?? "导入未完成，现有账本没有变化；当前预览仍保留，可直接重试。"
+                    }
                 }
             } catch AssetImportProposalError.duplicateActiveFileFingerprint {
                 errorMessage = "这份文件已经导入且仍然生效。"

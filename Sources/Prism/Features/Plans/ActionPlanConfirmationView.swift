@@ -62,7 +62,7 @@ struct ActionPlanConfirmationView: View {
                     }
                     .formStyle(.grouped)
 
-                    Text("待复核类别")
+                    Text("需要确认的类别")
                         .font(.headline)
                     ForEach(proposal.tasks) { task in
                         HStack(spacing: 12) {

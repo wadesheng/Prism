@@ -10,8 +10,125 @@ struct CashSafetyForecastTests {
         day: 1
     )
     private let createdAt = Date(
-        timeIntervalSince1970: 1_783_076_400
+        timeIntervalSince1970: 1_782_907_200
     ) // 2026-07-01 12:00 UTC
+
+    @Test("Incomplete forecast recovery routes each evidence type to an executable destination")
+    func incompleteRecoveryDestinations() throws {
+        let assetID = UUID(
+            uuidString:
+                "00000000-0000-0000-0000-000000000001"
+        )!
+        let secondAssetID = UUID(
+            uuidString:
+                "00000000-0000-0000-0000-000000000002"
+        )!
+        let eventID = UUID()
+        let presenter =
+            CashSafetyRecoveryPresenter()
+
+        #expect(
+            presenter.destinations(
+                for: [.missingMonthEndBaseline]
+            ) == [.financialReview]
+        )
+        #expect(
+            presenter.destinations(
+                for: [
+                    .missingEventExchangeRate(
+                        eventVersionID: eventID,
+                        currency: .usd
+                    ),
+                ]
+            ) == [.marketDataSettings]
+        )
+        #expect(
+            presenter.destinations(
+                for: [
+                    .staleCashEvidence(assetID),
+                ]
+            ) == [.assetValuation(assetID)]
+        )
+        #expect(
+            presenter.destinations(
+                for: [
+                    .staleMonthEndBaseline(
+                        UUID()
+                    ),
+                    .incompleteMonthEndBaseline(
+                        UUID()
+                    ),
+                    .missingCashValuation(
+                        secondAssetID
+                    ),
+                    .staleCashEvidence(
+                        assetID
+                    ),
+                    .missingExchangeRate(
+                        assetID: assetID,
+                        currency: .hkd
+                    ),
+                    .missingEventExchangeRate(
+                        eventVersionID:
+                            eventID,
+                        currency: .usd
+                    ),
+                    .missingCashValuation(
+                        assetID
+                    ),
+                ]
+            ) == [
+                .financialReview,
+                .assetValuation(assetID),
+                .assetValuation(
+                    secondAssetID
+                ),
+                .marketDataSettings,
+            ]
+        )
+
+        let shanghai = try #require(
+            TimeZone(
+                identifier: "Asia/Shanghai"
+            )
+        )
+        let july29 = try #require(
+            Calendar(
+                identifier: .gregorian
+            ).date(
+                from: DateComponents(
+                    timeZone: shanghai,
+                    year: 2026,
+                    month: 7,
+                    day: 29,
+                    hour: 12
+                )
+            )
+        )
+        let period = try #require(
+            CashSafetyReviewPeriodResolver()
+                .previousClosedMonth(
+                    before: july29,
+                    timeZone: shanghai
+                )
+        )
+        #expect(
+            period.start
+                == (try FinancialDate(
+                    year: 2026,
+                    month: 6,
+                    day: 1
+                ))
+        )
+        #expect(
+            period.end
+                == (try FinancialDate(
+                    year: 2026,
+                    month: 6,
+                    day: 30
+                ))
+        )
+    }
 
     @Test("Intervals remain intervals and exactly zero is not a shortfall")
     func rangeAndZeroBoundary() throws {
@@ -64,7 +181,8 @@ struct CashSafetyForecastTests {
                 ledger: ledger,
                 analysisDate: analysisDate,
                 reportingCurrency: .cny,
-                createdAt: createdAt
+                createdAt: createdAt,
+                timeZone: .gmt
             )
 
         #expect(forecast.points[0].lowerBalance.amount == 1_000)
@@ -105,7 +223,8 @@ struct CashSafetyForecastTests {
                 ledger: ledgerWithRate,
                 analysisDate: analysisDate,
                 reportingCurrency: .cny,
-                createdAt: createdAt
+                createdAt: createdAt,
+                timeZone: .gmt
             )
         #expect(withRate.points[1].lowerBalance.amount == -140)
         #expect(withRate.points[1].upperBalance.amount == -70)
@@ -115,7 +234,8 @@ struct CashSafetyForecastTests {
                 ledger: try ledger(events: [converted]),
                 analysisDate: analysisDate,
                 reportingCurrency: .cny,
-                createdAt: createdAt
+                createdAt: createdAt,
+                timeZone: .gmt
             )
         #expect(
             withoutRate.gaps.contains(
@@ -190,11 +310,497 @@ struct CashSafetyForecastTests {
                 .first?.name == "Corrected"
         )
         #expect(
+            CashSafetyForecastSelector()
+                .availability(
+                    in: saved,
+                    analysisDate: analysisDate
+                ) == .stale
+        )
+        let dashboard = DashboardPresenter()
+            .present(
+                saved,
+                referenceDate: mutationTime
+            )
+        #expect(dashboard.cashSafety == nil)
+        #expect(
+            dashboard.cashSafetyNeedsRecalculation
+        )
+        let reminders =
+            FinancialReminderEngine()
+                .evaluate(
+                    ledger: saved,
+                    referenceDate:
+                        mutationTime,
+                    timeZone:
+                        TimeZone(
+                            secondsFromGMT: 0
+                        )!
+                )
+        #expect(
+            reminders.contains {
+                $0.kind == .cashForecastStale
+            }
+        )
+        #expect(
+            !reminders.contains {
+                $0.kind
+                    == .cashOverallShortfall
+                    || $0.kind
+                        == .cashAccountShortfall
+            }
+        )
+        let report = try PeriodicReportGenerator(
+            timeZone:
+                TimeZone(secondsFromGMT: 0)!
+        ).generate(
+            kind: .monthly,
+            ledger: saved,
+            generatedAt:
+                mutationTime.addingTimeInterval(60),
+            baseline: nil
+        )
+        #expect(report.cashSafetyFact == nil)
+        #expect(
+            report.dataGaps.contains(
+                .cashSafetyForecastMissing
+            )
+        )
+        #expect(
             try JSONDecoder().decode(
                 LedgerSnapshot.self,
                 from: JSONEncoder().encode(saved)
             ).cashSafetyForecastHistory == saved
                 .cashSafetyForecastHistory
+        )
+    }
+
+    @Test("Changing reporting currency expires the forecast everywhere")
+    @MainActor
+    func reportingCurrencyExpiresForecast() async throws {
+        let planned = try event(
+            name: "Planned expense",
+            direction: .outflow,
+            minimum: 100,
+            maximum: 100,
+            day: 10,
+            createdAt: createdAt
+        )
+        let mutationTime =
+            createdAt.addingTimeInterval(60)
+        let store = AppStore(
+            repository: InMemoryLedgerRepository(
+                snapshot: try ledger(
+                    events: [planned]
+                )
+            ),
+            clock:
+                CashSafetyFixedClock(
+                    mutationTime
+                )
+        )
+        await store.load()
+
+        #expect(
+            await store.generateCashSafetyForecast(
+                analysisDate: analysisDate,
+                reportingCurrency: .cny,
+                at: mutationTime
+            )
+        )
+        let generated = try #require(
+            store.snapshot
+        )
+        guard case .incomplete =
+                CashSafetyForecastSelector()
+                    .availability(
+                        in: generated,
+                        analysisDate: analysisDate
+                    ) else {
+            Issue.record(
+                "A compatible forecast without a month-end baseline should be incomplete, not stale."
+            )
+            return
+        }
+
+        #expect(
+            await store.updateReportingCurrency(
+                .usd
+            )
+        )
+        let switched = try #require(
+            store.snapshot
+        )
+        #expect(
+            CashSafetyForecastSelector()
+                .availability(
+                    in: switched,
+                    analysisDate: analysisDate
+                ) == .stale
+        )
+        let dashboard = DashboardPresenter()
+            .present(
+                switched,
+                referenceDate: mutationTime
+            )
+        #expect(dashboard.cashSafety == nil)
+        #expect(
+            dashboard.cashSafetyNeedsRecalculation
+        )
+        let reminders =
+            FinancialReminderEngine()
+                .evaluate(
+                    ledger: switched,
+                    referenceDate:
+                        mutationTime,
+                    timeZone:
+                        TimeZone(
+                            secondsFromGMT: 0
+                        )!
+                )
+        #expect(
+            reminders.contains {
+                $0.kind == .cashForecastStale
+            }
+        )
+        #expect(
+            !reminders.contains {
+                $0.kind
+                    == .cashOverallShortfall
+                    || $0.kind
+                        == .cashAccountShortfall
+            }
+        )
+        let report = try PeriodicReportGenerator(
+            timeZone:
+                TimeZone(secondsFromGMT: 0)!
+        ).generate(
+            kind: .monthly,
+            ledger: switched,
+            generatedAt:
+                mutationTime.addingTimeInterval(60),
+            baseline: nil
+        )
+        #expect(report.cashSafetyFact == nil)
+        #expect(
+            report.dataGaps.contains(
+                .cashSafetyForecastMissing
+            )
+        )
+    }
+
+    @Test("A newly generated forecast stays compatible across the Shanghai midnight boundary")
+    @MainActor
+    func shanghaiBusinessDateConsistency()
+        async throws
+    {
+        let shanghai = try #require(
+            TimeZone(
+                identifier: "Asia/Shanghai"
+            )
+        )
+        var calendar =
+            Calendar(identifier: .gregorian)
+        calendar.timeZone = shanghai
+        let localOneAM = try #require(
+            calendar.date(
+                from: DateComponents(
+                    year: 2026,
+                    month: 7,
+                    day: 1,
+                    hour: 1
+                )
+            )
+        )
+        let planned = try event(
+            name: "月初支出",
+            direction: .outflow,
+            minimum: 100,
+            maximum: 100,
+            day: 10,
+            createdAt: localOneAM
+        )
+        let store = AppStore(
+            repository:
+                InMemoryLedgerRepository(
+                    snapshot: try ledger(
+                        events: [planned]
+                    )
+                ),
+            clock:
+                CashSafetyFixedClock(
+                    localOneAM
+                )
+        )
+        await store.load()
+
+        #expect(
+            await store
+                .generateCashSafetyForecast(
+                    analysisDate:
+                        analysisDate,
+                    reportingCurrency:
+                        .cny,
+                    timeZone:
+                        shanghai,
+                    at: localOneAM
+                )
+        )
+        let saved = try #require(
+            store.snapshot
+        )
+        guard case .incomplete =
+                CashSafetyForecastSelector()
+                    .availability(
+                        in: saved,
+                        referenceDate:
+                            localOneAM,
+                        timeZone:
+                            shanghai
+                    ) else {
+            Issue.record(
+                "The selector must retain the same Shanghai business date and report only the independent baseline gap."
+            )
+            return
+        }
+        let reminders =
+            FinancialReminderEngine()
+                .evaluate(
+                    ledger: saved,
+                    referenceDate:
+                        localOneAM,
+                    timeZone:
+                        shanghai
+                )
+        #expect(
+            reminders.contains {
+                $0.kind
+                    == .cashForecastStale
+                    && $0.title.contains(
+                        "数据不完整"
+                    )
+            }
+        )
+        #expect(
+            !reminders.contains {
+                $0.title.contains(
+                    "已过期"
+                )
+            }
+        )
+    }
+
+    @Test("A Shanghai cash valuation from the same business day is available")
+    func shanghaiSameDayCashValuation()
+        throws
+    {
+        let shanghai = try #require(
+            TimeZone(
+                identifier: "Asia/Shanghai"
+            )
+        )
+        var calendar =
+            Calendar(identifier: .gregorian)
+        calendar.timeZone = shanghai
+        let valuationTime = try #require(
+            calendar.date(
+                from: DateComponents(
+                    year: 2026,
+                    month: 7,
+                    day: 1,
+                    hour: 20
+                )
+            )
+        )
+        let forecastTime = try #require(
+            calendar.date(
+                from: DateComponents(
+                    year: 2026,
+                    month: 7,
+                    day: 1,
+                    hour: 21
+                )
+            )
+        )
+        let cash = try cashAsset(
+            name: "当日现金",
+            amount: 1_000,
+            accessibility:
+                .immediatelyAvailable,
+            asOf: valuationTime
+        )
+
+        let forecast = try
+            CashSafetyForecastEngine()
+                .forecast(
+                    ledger: try ledger(
+                        assets: [cash.asset],
+                        valuations: [
+                            cash.valuation
+                        ],
+                        accounts: [
+                            cash.account
+                        ]
+                    ),
+                    analysisDate:
+                        analysisDate,
+                    reportingCurrency:
+                        .cny,
+                    createdAt:
+                        forecastTime,
+                    timeZone:
+                        shanghai
+                )
+
+        #expect(
+            forecast.points.first?
+                .lowerBalance.amount == 1_000
+        )
+        #expect(
+            !forecast.gaps.contains(
+                .missingCashValuation(
+                    cash.asset.id
+                )
+            )
+        )
+    }
+
+    @Test("An unconverted outflow never becomes a current cash safety conclusion")
+    @MainActor
+    func incompleteForecastSuppressesSafetyConclusions()
+        async throws
+    {
+        let outflow = try event(
+            name: "美元大额支出",
+            direction: .outflow,
+            minimum: 100_000,
+            maximum: 100_000,
+            day: 10,
+            currency: .usd,
+            createdAt: createdAt
+        )
+        let generatedAt =
+            createdAt.addingTimeInterval(60)
+        let store = AppStore(
+            repository:
+                InMemoryLedgerRepository(
+                    snapshot: try ledger(
+                        events: [outflow]
+                    )
+                ),
+            clock:
+                CashSafetyFixedClock(
+                    generatedAt
+                )
+        )
+        await store.load()
+
+        #expect(
+            await store
+                .generateCashSafetyForecast(
+                    analysisDate:
+                        analysisDate,
+                    reportingCurrency:
+                        .cny,
+                    timeZone: .gmt,
+                    at: generatedAt
+                )
+        )
+        let saved = try #require(
+            store.snapshot
+        )
+        let incompleteForecast:
+            CashSafetyForecast
+        switch CashSafetyForecastSelector()
+            .availability(
+                in: saved,
+                analysisDate: analysisDate
+            ) {
+        case .incomplete(let forecast):
+            incompleteForecast = forecast
+        case .current:
+            Issue.record(
+                "A forecast that omitted an unconverted outflow was exposed as current."
+            )
+            return
+        case .stale, .missing:
+            Issue.record(
+                "The persisted forecast should remain compatible but explicitly incomplete."
+            )
+            return
+        }
+        #expect(
+            incompleteForecast.gaps.contains(
+                .missingEventExchangeRate(
+                    eventVersionID: outflow.id,
+                    currency: .usd
+                )
+            )
+        )
+
+        let dashboard = DashboardPresenter()
+            .present(
+                saved,
+                referenceDate: generatedAt
+            )
+        #expect(dashboard.cashSafety == nil)
+        guard case .incomplete =
+                dashboard.cashSafetyAttention
+        else {
+            Issue.record(
+                "Dashboard should expose an incomplete-evidence state."
+            )
+            return
+        }
+
+        let reminders =
+            FinancialReminderEngine()
+                .evaluate(
+                    ledger: saved,
+                    referenceDate:
+                        generatedAt,
+                    timeZone: .gmt
+                )
+        #expect(
+            reminders.contains {
+                $0.kind
+                    == .cashForecastStale
+                    && $0.title.contains(
+                        "数据不完整"
+                    )
+            }
+        )
+        #expect(
+            !reminders.contains {
+                $0.kind
+                    == .cashOverallShortfall
+                    || $0.kind
+                        == .cashAccountShortfall
+            }
+        )
+
+        let report = try
+            PeriodicReportGenerator(
+                timeZone: .gmt
+            ).generate(
+                kind: .monthly,
+                ledger: saved,
+                generatedAt:
+                    generatedAt
+                        .addingTimeInterval(
+                            60
+                        ),
+                baseline: nil
+            )
+        #expect(report.cashSafetyFact == nil)
+        #expect(
+            report.dataGaps.contains(
+                .cashSafetyForecastIncomplete
+            )
+        )
+        #expect(
+            !report.dataGaps.contains(
+                .cashSafetyForecastMissing
+            )
         )
     }
 
@@ -205,7 +811,8 @@ struct CashSafetyForecastTests {
                 ledger: try ledger(),
                 analysisDate: analysisDate,
                 reportingCurrency: .cny,
-                createdAt: createdAt
+                createdAt: createdAt,
+                timeZone: .gmt
             )
         var object = try #require(
             JSONSerialization.jsonObject(
@@ -267,7 +874,8 @@ struct CashSafetyForecastTests {
                 ledger: base,
                 analysisDate: analysisDate,
                 reportingCurrency: .cny,
-                createdAt: createdAt
+                createdAt: createdAt,
+                timeZone: .gmt
             )
         let snapshot = try LedgerSnapshot(
             portfolio: base.portfolio,
@@ -383,7 +991,7 @@ struct CashSafetyForecastTests {
             createdAt:
                 createdAt.addingTimeInterval(-120)
         )
-        let occurrence = try ExpectedCashOccurrence(
+        let dueOccurrence = try ExpectedCashOccurrence(
             eventID: dueEvent.eventID,
             eventVersionID: dueEvent.id,
             scheduledDate: analysisDate,
@@ -396,6 +1004,40 @@ struct CashSafetyForecastTests {
             month: 7,
             day: 10
         )
+        let forecastEvent =
+            try ExpectedCashEventVersion(
+                version: 1,
+                name: "Forecast item",
+                direction: .outflow,
+                amount:
+                    ExpectedCashAmountRange(
+                        try Money(
+                            50,
+                            currency: .cny
+                        )
+                    ),
+                occurrenceDate: shortfallDate,
+                necessity: .necessary,
+                accountID: account.id,
+                createdAt:
+                    createdAt.addingTimeInterval(
+                        -119
+                    )
+            )
+        let forecastOccurrence =
+            try ExpectedCashOccurrence(
+                eventID:
+                    forecastEvent.eventID,
+                eventVersionID:
+                    forecastEvent.id,
+                scheduledDate:
+                    shortfallDate,
+                accountID: account.id,
+                createdAt:
+                    createdAt.addingTimeInterval(
+                        -59
+                    )
+            )
         let horizon = try FinancialDate(
             year: 2026,
             month: 9,
@@ -436,7 +1078,10 @@ struct CashSafetyForecastTests {
             analysisDate: analysisDate,
             reportingCurrency: .cny,
             createdAt: createdAt,
-            eventVersionIDs: [dueEvent.id],
+            eventVersionIDs:
+                [forecastEvent.id],
+            occurrenceIDs:
+                [forecastOccurrence.id],
             points: points,
             accountForecasts: [accountResult],
             gaps: []
@@ -450,11 +1095,17 @@ struct CashSafetyForecastTests {
             reportingCurrency: .cny,
             expectedCashEventHistory:
                 ExpectedCashEventHistory(
-                    versions: [dueEvent]
+                    versions: [
+                        dueEvent,
+                        forecastEvent,
+                    ]
                 ),
             expectedCashOccurrenceHistory:
                 ExpectedCashOccurrenceHistory(
-                    occurrences: [occurrence]
+                    occurrences: [
+                        dueOccurrence,
+                        forecastOccurrence,
+                    ]
                 ),
             cashSafetyForecastHistory:
                 CashSafetyForecastHistory(
@@ -502,7 +1153,8 @@ struct CashSafetyForecastTests {
             reminders.contains {
                 $0.kind
                     == .expectedCashOccurrenceDue
-                    && $0.entityID == occurrence.id
+                    && $0.entityID
+                        == dueOccurrence.id
             }
         )
 
@@ -597,7 +1249,8 @@ struct CashSafetyForecastTests {
     private func cashAsset(
         name: String,
         amount: Decimal,
-        accessibility: AccountAccessibility
+        accessibility: AccountAccessibility,
+        asOf: Date? = nil
     ) throws -> (
         asset: Asset,
         valuation: Valuation,
@@ -626,7 +1279,8 @@ struct CashSafetyForecastTests {
                     amount,
                     currency: .cny
                 ),
-                asOf: analysisDate.utcStartDate,
+                asOf: asOf
+                    ?? analysisDate.utcStartDate,
                 source: "test",
                 method: .manual
             ),

@@ -237,6 +237,7 @@ struct ExpectedCashOccurrenceTests {
                 ),
                 reportingCurrency: .cny,
                 createdAt: createdAt,
+                timeZone: .gmt,
                 occurrenceHistory: occurrences
             )
 
@@ -373,6 +374,7 @@ struct ExpectedCashOccurrenceTests {
                 analysisDate: analysisDate,
                 reportingCurrency: .cny,
                 createdAt: createdAt,
+                timeZone: .gmt,
                 occurrenceHistory: occurrences
             )
         let elapsed = start.duration(to: clock.now)

@@ -147,6 +147,7 @@ struct AccountsWorkspaceView: View {
     let query: String
     let presentation: AccountWorkspacePresentation
     @Binding var selection: UUID?
+    let workspaceSession: WorkspaceSession
     @State private var accountDraft: AccountEditorDraft?
     @State private var institutionDraft: InstitutionEditorDraft?
     @State private var lifecycleConfirmation: AccountLifecycleConfirmation?
@@ -158,6 +159,8 @@ struct AccountsWorkspaceView: View {
     @State private var reconciliationAccount: Account?
     @State private var csvReconciliationAccount: Account?
     @State private var securitiesReconciliationAccount: Account?
+    @State private var financialReviewEvidenceRoute:
+        FinancialReviewEvidenceRoute?
     @State private var showsTransferHistory = false
     private let formatter = MoneyFormatter()
 
@@ -183,6 +186,8 @@ struct AccountsWorkspaceView: View {
                 summary: presentation.summary,
                 formatter: formatter
             )
+            Divider()
+            financialReviewPanel
             Divider()
             accountActionBar
             if !matchingInstitutions.isEmpty && !accounts.isEmpty {
@@ -227,11 +232,18 @@ struct AccountsWorkspaceView: View {
         .sheet(isPresented: $showsTransferHistory) {
             TransferHistoryView(store: store)
         }
-        .sheet(item: $reconciliationAccount) { account in
+        .sheet(
+            item: $reconciliationAccount,
+            onDismiss: {
+                financialReviewEvidenceRoute = nil
+            }
+        ) { account in
             ManualCashReconciliationView(
                 store: store,
                 snapshot: snapshot,
-                account: account
+                account: account,
+                financialReviewRoute:
+                    financialReviewEvidenceRoute
             )
         }
         .sheet(item: $csvReconciliationAccount) { account in
@@ -240,10 +252,18 @@ struct AccountsWorkspaceView: View {
                 account: account
             )
         }
-        .sheet(item: $securitiesReconciliationAccount) { account in
+        .sheet(
+            item:
+                $securitiesReconciliationAccount,
+            onDismiss: {
+                financialReviewEvidenceRoute = nil
+            }
+        ) { account in
             SecuritiesReconciliationCSVView(
                 store: store,
-                account: account
+                account: account,
+                financialReviewRoute:
+                    financialReviewEvidenceRoute
             )
         }
         .sheet(isPresented: $showsArchivedHistory) {
@@ -282,6 +302,80 @@ struct AccountsWorkspaceView: View {
                 Text(lifecycleConfirmation.message)
             }
         }
+        .onAppear {
+            openPendingFinancialReviewEvidence()
+        }
+        .onChange(
+            of: workspaceSession
+                .pendingFinancialReviewEvidenceRoute
+        ) { _, _ in
+            openPendingFinancialReviewEvidence()
+        }
+    }
+
+    private func openPendingFinancialReviewEvidence() {
+        guard let pending = workspaceSession
+                .pendingFinancialReviewEvidenceRoute,
+              pending.subject.kind == .account,
+              let account = snapshot.accounts.first(
+                  where: {
+                      $0.id == pending.subject.id
+                          && !$0.isArchived
+                  }
+              ) else {
+            return
+        }
+        if account.type == .securities {
+            guard let route = workspaceSession
+                .consumePendingFinancialReviewEvidenceRoute(
+                    for: pending.subject
+                ) else {
+                return
+            }
+            financialReviewEvidenceRoute = route
+            securitiesReconciliationAccount =
+                account
+        } else if account.type
+            .supportsManualCashReconciliation {
+            guard let route = workspaceSession
+                .consumePendingFinancialReviewEvidenceRoute(
+                    for: pending.subject
+                ) else {
+                return
+            }
+            financialReviewEvidenceRoute = route
+            reconciliationAccount = account
+        }
+    }
+
+    @ViewBuilder
+    private var financialReviewPanel:
+        some View {
+        HStack(spacing: 10) {
+            VStack(
+                alignment: .leading,
+                spacing: 2
+            ) {
+                Text("财务复核")
+                    .font(
+                        .subheadline
+                            .weight(.semibold)
+                    )
+                Text(
+                    "复核范围、进度、暂停和事实确认统一在“需要处理”中管理；账户页仅负责对账和账户事实。"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("前往需要处理") {
+                workspaceSession
+                    .selectSection(.reminders)
+            }
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
     }
 
     private var accountActionBar: some View {
@@ -551,7 +645,7 @@ struct AccountsWorkspaceView: View {
                                         )
                                     )
                                     Text(
-                                        "\(status.displayName) · 来源 revision \(record.sourceLedgerRevision) → 结果 revision \(record.resultLedgerRevision)"
+                                        "\(status.displayName) · 来源账本版本 \(record.sourceLedgerRevision) → 结果账本版本 \(record.resultLedgerRevision)"
                                     )
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
@@ -590,7 +684,7 @@ struct AccountsWorkspaceView: View {
                                 Text(
                                     "未解决 \(record.unresolvedRowCount) · "
                                         + "错误 \(record.invalidRowCount) · "
-                                        + "revision \(record.sourceLedgerRevision) → \(record.resultLedgerRevision)"
+                                        + "账本版本 \(record.sourceLedgerRevision) → \(record.resultLedgerRevision)"
                                 )
                                 .font(.caption)
                                 .foregroundStyle(.secondary)

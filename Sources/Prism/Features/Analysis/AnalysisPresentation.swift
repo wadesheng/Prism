@@ -59,6 +59,10 @@ public struct HealthMetricPresentation: Identifiable, Equatable, Sendable {
     public let display: AnalysisMetricDisplay
     public let formulaExplanation: String
     public let severity: AnalysisPresentationSeverity
+
+    public var statusTitle: String {
+        display.isAvailable ? "已计算" : "需补数据"
+    }
 }
 
 public struct AnalysisChartPointPresentation: Identifiable, Equatable, Sendable {
@@ -136,6 +140,22 @@ public struct AnalysisPresentation: Equatable, Sendable {
     public let returnsAndRisk: ReturnsAndRiskPresentation
     public let profitLoss: [ProfitLossAnalysisPresentation]
     public let stress: StressAnalysisPresentation
+
+    public var financialHealthGuidance: String {
+        guard !healthMetrics.isEmpty else {
+            return "财务健康缺少账本或现金流输入。先补充现金流；如已填写，请检查资产估值和汇率。保存后会自动更新。"
+        }
+        let unavailableCount = healthMetrics.count(where: { !$0.display.isAvailable })
+        guard unavailableCount > 0 else {
+            return "\(healthMetrics.count) 项指标已按当前账本与现金流计算，无需再次评估；修改并保存数据后会自动更新。"
+        }
+        return "\(unavailableCount) 项指标缺少可计算输入。查看指标原因，补齐并保存后会自动更新，无需重新生成云端报告。"
+    }
+
+    public var financialHealthActionTitle: String {
+        healthMetrics.allSatisfy(\.display.isAvailable) && !healthMetrics.isEmpty
+            ? "修改现金流" : "补充现金流"
+    }
 }
 
 public struct AnalysisPresenter: Sendable {

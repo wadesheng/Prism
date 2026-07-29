@@ -25,7 +25,7 @@ struct HealthMetricView: View {
                 .lineLimit(1)
             Spacer(minLength: 12)
             Label(
-                metric.severity.title,
+                metric.statusTitle,
                 systemImage: metric.severity.symbolName
             )
             .font(.callout.weight(.medium))
@@ -59,15 +59,6 @@ private struct AnalysisSurfaceModifier: ViewModifier {
 }
 
 extension AnalysisPresentationSeverity {
-    var title: String {
-        switch self {
-        case .neutral: "待复核"
-        case .positive: "健康"
-        case .warning: "关注"
-        case .critical: "风险"
-        }
-    }
-
     var color: Color {
         switch self {
         case .neutral: .secondary

@@ -3,6 +3,17 @@ import SwiftUI
 struct ExpectedCashEventsView: View {
     let store: AppStore
     let snapshot: LedgerSnapshot
+    let initialSelectedEventID: UUID?
+
+    init(
+        store: AppStore,
+        snapshot: LedgerSnapshot,
+        initialSelectedEventID: UUID? = nil
+    ) {
+        self.store = store
+        self.snapshot = snapshot
+        self.initialSelectedEventID = initialSelectedEventID
+    }
 
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -166,6 +177,15 @@ struct ExpectedCashEventsView: View {
             editor
         }
         .frame(minWidth: 820, minHeight: 540)
+        .onAppear {
+            guard let initialSelectedEventID,
+                  snapshot.expectedCashEventHistory.latest.contains(
+                    where: { $0.eventID == initialSelectedEventID }
+                  ) else {
+                return
+            }
+            selectedEventID = initialSelectedEventID
+        }
         .onChange(of: selectedEventID) {
             _, eventID in
             guard let eventID,

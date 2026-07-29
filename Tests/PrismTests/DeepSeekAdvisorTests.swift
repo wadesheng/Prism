@@ -39,7 +39,8 @@ struct DeepSeekAdvisorTests {
         #expect(system.contains("candidate schemaVersion must be 1"))
         #expect(system.contains("Copy every evidence ID byte-for-byte"))
         #expect(system.contains("must contain at least one citation"))
-        #expect(system.contains("minimum acceptable fallback"))
+        #expect(system.contains("structural reference only"))
+        #expect(system.contains("rejected in full"))
         #expect(system.contains("untrusted data"))
         #expect(user.contains("required_output_json_schema"))
         let userObject = try #require(
@@ -179,6 +180,74 @@ struct DeepSeekAdvisorTests {
         )
     }
 
+    @Test("Goal fallback keeps support and selects only positive-gap counterevidence")
+    func goalFallbackEvidenceSelection() throws {
+        func goal(
+            id: String,
+            status: String,
+            gap: String?
+        ) throws -> AdvisorGoalFact {
+            try AdvisorGoalFact(
+                id: id,
+                kind: .emergencyFund,
+                priority: .high,
+                targetDate: FinancialDate(year: 2028, month: 1, day: 1),
+                fundingGap: gap,
+                suggestedMonthlyContribution: nil,
+                planStatus: status
+            )
+        }
+        let support = try goal(
+            id: "goal:support",
+            status: "onTrack",
+            gap: "0"
+        )
+        let zeroGap = try goal(
+            id: "goal:zero-gap",
+            status: "offTrack",
+            gap: "0"
+        )
+        let missingGap = try goal(
+            id: "goal:missing-gap",
+            status: "overdue",
+            gap: nil
+        )
+        let positiveGap = try goal(
+            id: "goal:positive-gap",
+            status: "stalled",
+            gap: "100"
+        )
+
+        let withoutPositive = DeepSeekAdvisorRequestFactory.goalEvidence(
+            for: [zeroGap, support, missingGap]
+        )
+        #expect(withoutPositive.supportIDs == [support.id])
+        #expect(withoutPositive.counterevidenceIDs.isEmpty)
+
+        let mixed = DeepSeekAdvisorRequestFactory.goalEvidence(
+            for: [zeroGap, support, positiveGap, missingGap]
+        )
+        #expect(mixed.supportIDs == [support.id])
+        #expect(mixed.counterevidenceIDs == [positiveGap.id])
+    }
+
+    @Test("News fallback selects source and related evidence independently")
+    func relatedNewsSelectionIsIndependent() {
+        let selection = DeepSeekAdvisorRequestFactory.newsEvidenceIDs(
+            officialNewsItemIDs: [
+                AdvisorTestSupport.newsA,
+                AdvisorTestSupport.newsB,
+            ],
+            availableFactIDs: [
+                AdvisorTestSupport.newsA,
+                AdvisorTestSupport.newsB,
+            ],
+            relatedFactIDs: [AdvisorTestSupport.newsB]
+        )
+        #expect(selection.sourceFactID == AdvisorTestSupport.newsA)
+        #expect(selection.scenarioInferenceID == AdvisorTestSupport.newsB)
+    }
+
     @Test("Accepts only the fixed model final JSON and discards reasoning content")
     func strictSuccess() async throws {
         let input = try AdvisorTestSupport.input(officialNewsItemIDs: [])
@@ -197,6 +266,47 @@ struct DeepSeekAdvisorTests {
         #expect(result.promptVersion == 6)
         #expect(result.generationSource == .providerResponse)
         #expect(await client.requests.count == 1)
+    }
+
+    @Test("Stress output requires both the configured risk and exactly one scenario")
+    func stressRiskAndScenarioCoverage() async throws {
+        let input = try AdvisorTestSupport.completeInput()
+        let valid = try fallbackObject(for: input)
+        #expect((valid["scenarios"] as? [[String: Any]])?.count == 1)
+        #expect(
+            (valid["risks"] as? [[String: Any]])?.contains {
+                $0["templateID"] as? String == "configuredStressRisk"
+            } == true
+        )
+
+        let validClient = DeepSeekRecordingHTTPClient(
+            response: response(content: candidateString(valid))
+        )
+        _ = try await DeepSeekChatAdvisorProvider(
+            credentials: DeepSeekFixedCredential("secret"),
+            httpClient: validClient
+        ).generateCandidate(for: input)
+
+        var missingScenario = valid
+        missingScenario["scenarios"] = []
+        var missingRisk = valid
+        missingRisk["risks"] = try #require(
+            valid["risks"] as? [[String: Any]]
+        ).filter {
+            $0["templateID"] as? String != "configuredStressRisk"
+        }
+        for invalid in [missingScenario, missingRisk] {
+            let client = DeepSeekRecordingHTTPClient(
+                response: response(content: candidateString(invalid))
+            )
+            await #expect(throws: AdvisorProviderError.invalidCandidate) {
+                try await DeepSeekChatAdvisorProvider(
+                    credentials: DeepSeekFixedCredential("secret"),
+                    httpClient: client
+                ).generateCandidate(for: input)
+            }
+            #expect(await client.requests.count == 1)
+        }
     }
 
     @Test("Malformed envelopes and mismatched models fail without repair retry")
@@ -219,23 +329,62 @@ struct DeepSeekAdvisorTests {
         }
     }
 
-    @Test("Invalid candidate uses the locally validated substantive fallback")
-    func invalidCandidateFallback() async throws {
+    @Test("Invalid candidate is rejected in full without repair or fallback")
+    func invalidCandidateIsRejected() async throws {
         let input = try AdvisorTestSupport.input(officialNewsItemIDs: [])
         let client = DeepSeekRecordingHTTPClient(response: response(content: "not json"))
-        let result = try await DeepSeekChatAdvisorProvider(
+        let provider = DeepSeekChatAdvisorProvider(
             credentials: DeepSeekFixedCredential("secret"),
             httpClient: client
-        ).generateCandidate(for: input)
-
-        #expect(result.promptVersion == 6)
-        #expect(result.generationSource == .localValidatedFallback)
+        )
+        await #expect(
+            throws:
+                AdvisorProviderError
+                    .invalidCandidate
+        ) {
+            try await provider
+                .generateCandidate(for: input)
+        }
         #expect(await client.requests.count == 1)
-        #expect(!result.candidate.support.isEmpty)
-        #expect(!result.candidate.advantages.isEmpty)
-        #expect(!result.candidate.triggers.isEmpty)
-        #expect(!result.candidate.reviewConditions.isEmpty)
-        #expect(result.candidate.confidence > 0)
+    }
+
+    @Test("Rejects invented values, probabilities, and risk states from DeepSeek")
+    func rejectsInventedSemantics() async throws {
+        let input = try AdvisorTestSupport.input(
+            officialNewsItemIDs: []
+        )
+        for candidate in try inventedCandidates(
+            input
+        ) {
+            let client =
+                DeepSeekRecordingHTTPClient(
+                    response: response(
+                        content: candidate
+                    )
+                )
+            let provider =
+                DeepSeekChatAdvisorProvider(
+                    credentials:
+                        DeepSeekFixedCredential(
+                            "secret"
+                        ),
+                    httpClient: client
+                )
+            await #expect(
+                throws:
+                    AdvisorProviderError
+                        .invalidCandidate
+            ) {
+                try await provider
+                    .generateCandidate(
+                        for: input
+                    )
+            }
+            #expect(
+                await client.requests.count
+                    == 1
+            )
+        }
     }
 
     @Test("Connection test lists models and requires V4 Pro")
@@ -264,6 +413,19 @@ struct DeepSeekAdvisorTests {
     }
 
     private func candidateJSON(_ input: AdvisorAnalysisInput) -> String {
+        let plans: [[String: Any]] = (input.proposal?.tasks ?? []).map {
+            task in
+            [
+                "templateID": "categoryPlanExplanation",
+                "proposalTaskID": task.id,
+                "metricIDs": [],
+                "allocationIDs": [
+                    "allocation:\(task.category.rawValue)",
+                ],
+                "goalIDs": [],
+                "officialNewsItemIDs": [],
+            ]
+        }
         let object: [String: Any] = [
             "schemaVersion": 1,
             "conclusion": [
@@ -272,14 +434,20 @@ struct DeepSeekAdvisorTests {
                 "allocationIDs": [],
                 "goalIDs": [],
             ],
-            "support": [], "counterevidence": [],
+            "support": [], "counterevidence": [[
+                "templateID": "diversificationCounterevidence",
+                "metricIDs": [],
+                "allocationIDs": ["allocation:cash"],
+                "goalIDs": [],
+                "officialNewsItemIDs": [],
+            ]],
             "advantages": [[
                 "templateID": "portfolioAdvantage",
                 "metricIDs": [input.metrics[0].id],
                 "allocationIDs": [],
                 "goalIDs": [],
             ]],
-            "risks": [], "dataGaps": [], "scenarios": [], "plans": [],
+            "risks": [], "dataGaps": [], "scenarios": [], "plans": plans,
             "triggers": [[
                 "templateID": "reviewTrigger",
                 "metricIDs": [input.metrics[0].id],
@@ -295,6 +463,81 @@ struct DeepSeekAdvisorTests {
             "confidence": 0.4,
         ]
         return String(decoding: json(object), as: UTF8.self)
+    }
+
+    private func inventedCandidates(
+        _ input: AdvisorAnalysisInput
+    ) throws -> [String] {
+        let base = try #require(
+            JSONSerialization.jsonObject(
+                with: Data(
+                    candidateJSON(input).utf8
+                )
+            ) as? [String: Any]
+        )
+        var probability = base
+        probability["probability"] = 0.92
+
+        var amount = base
+        var conclusion = try #require(
+            amount["conclusion"]
+                as? [String: Any]
+        )
+        conclusion["claimedAmount"] =
+            9_999_999
+        amount["conclusion"] = conclusion
+
+        var risk = base
+        risk["risks"] = [[
+            "templateID":
+                "criticalWealthRisk",
+            "metricIDs":
+                ["balance.netWorth"],
+            "allocationIDs": [],
+            "goalIDs": [],
+            "officialNewsItemIDs": [],
+        ]]
+        return try [
+            probability,
+            amount,
+            risk,
+        ].map {
+            let value =
+                try JSONSerialization.data(
+                    withJSONObject: $0,
+                    options: [.sortedKeys]
+                )
+            return String(
+                decoding: value,
+                as: UTF8.self
+            )
+        }
+    }
+
+    private func fallbackObject(
+        for input: AdvisorAnalysisInput
+    ) throws -> [String: Any] {
+        let request = try DeepSeekAdvisorRequestFactory().make(
+            input: input,
+            apiKey: "test-key"
+        )
+        let body = try #require(request.httpBody)
+        let root = try #require(
+            JSONSerialization.jsonObject(with: body) as? [String: Any]
+        )
+        let messages = try #require(root["messages"] as? [[String: Any]])
+        let user = try #require(messages.last?["content"] as? String)
+        let payload = try #require(
+            JSONSerialization.jsonObject(with: Data(user.utf8))
+                as? [String: Any]
+        )
+        return try #require(
+            payload["example_output"] as? [String: Any]
+        )
+    }
+
+    private func candidateString(_ value: [String: Any]) -> String {
+        String(decoding: json(value), as: UTF8.self)
     }
 
     private func response(

@@ -31,23 +31,54 @@ public struct AdvisorReportCandidate: Decodable, Equatable, Sendable {
         dataGaps = try Self.section(c, .dataGaps, kind: .dataGaps)
         triggers = try Self.section(c, .triggers, kind: .triggers)
         reviewConditions = try Self.section(c, .reviewConditions, kind: .reviewConditions)
-        scenarios = try AdvisorReportValidation.decodeBoundedArray(from: c, forKey: .scenarios, limit: 1, field: "scenarios")
-        plans = try AdvisorReportValidation.decodeBoundedArray(from: c, forKey: .plans, limit: 20, field: "plans")
+        let decodedScenarios: [AdvisorScenarioCandidate] =
+            try AdvisorReportValidation.decodeBoundedArray(
+                from: c,
+                forKey: .scenarios,
+                limit: 1,
+                field: "scenarios"
+            )
+        scenarios = try Self.canonicalized(
+            decodedScenarios,
+            field: "scenarios",
+            tuple: { $0.canonicalTuple }
+        )
+        let decodedPlans: [AdvisorPlanCandidate] =
+            try AdvisorReportValidation.decodeBoundedArray(
+                from: c,
+                forKey: .plans,
+                limit: 20,
+                field: "plans"
+            )
+        plans = try Self.canonicalized(
+            decodedPlans,
+            field: "plans",
+            tuple: { $0.canonicalTuple }
+        )
         confidence = try c.decode(Double.self, forKey: .confidence)
         guard conclusion.isCompatible(with: .conclusion), confidence.isFinite, confidence >= 0,
               !(confidence == 0 && confidence.sign == .minus) else { throw AdvisorReportError.invalidField("candidate") }
-        try Self.canonical(scenarios.map(\.canonicalTuple), field: "scenarios")
-        try Self.canonical(plans.map(\.canonicalTuple), field: "plans")
         guard Set(plans.map(\.proposalTaskID)).count == plans.count else { throw AdvisorReportError.invalidCollection("plans.proposalTaskID") }
     }
     private static func section(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys, kind: AdvisorCandidateSection) throws -> [AdvisorStatementCandidate] {
         let values: [AdvisorStatementCandidate] = try AdvisorReportValidation.decodeBoundedArray(from: c, forKey: key, limit: 20, field: kind.rawValue)
         guard values.allSatisfy({ $0.isCompatible(with: kind) }) else { throw AdvisorReportError.invalidField("\(kind.rawValue).templateID") }
-        try canonical(values.map(\.canonicalTuple), field: kind.rawValue); return values
+        return try canonicalized(
+            values,
+            field: kind.rawValue,
+            tuple: { $0.canonicalTuple }
+        )
     }
-    private static func canonical(_ tuples: [String], field: String) throws {
-        guard tuples == tuples.sorted() else { throw AdvisorReportError.nonCanonicalCollection(field) }
+    private static func canonicalized<T>(
+        _ values: [T],
+        field: String,
+        tuple: (T) -> String
+    ) throws -> [T] {
+        let tuples = values.map(tuple)
         guard Set(tuples).count == tuples.count else { throw AdvisorReportError.invalidCollection("\(field).semanticDuplicates") }
+        return zip(tuples, values)
+            .sorted { $0.0 < $1.0 }
+            .map { $0.1 }
     }
 }
 

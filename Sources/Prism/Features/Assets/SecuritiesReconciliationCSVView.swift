@@ -6,6 +6,20 @@ struct SecuritiesReconciliationCSVView: View {
 
     let store: AppStore
     let account: Account
+    let financialReviewRoute:
+        FinancialReviewEvidenceRoute?
+
+    init(
+        store: AppStore,
+        account: Account,
+        financialReviewRoute:
+            FinancialReviewEvidenceRoute? = nil
+    ) {
+        self.store = store
+        self.account = account
+        self.financialReviewRoute =
+            financialReviewRoute
+    }
 
     @State private var file: CSVImportFile?
     @State private var headers: [String] = []
@@ -73,6 +87,15 @@ struct SecuritiesReconciliationCSVView: View {
             LabeledContent("账户", value: account.name)
             LabeledContent("类型", value: account.type.displayName)
             LabeledContent("账户主币种", value: account.baseCurrency.isoCode)
+            if let route =
+                financialReviewRoute {
+                Label(
+                    "本次导入用于截至 \(route.cutoffLabel) 的财务复核；请确认文件日期列记录该截止日或更早的期末事实。",
+                    systemImage: "calendar.badge.clock"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
             Text("只处理这个活跃证券账户；Prism 不会根据文件名、账户号或持仓内容猜测目标账户。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -171,7 +194,7 @@ struct SecuritiesReconciliationCSVView: View {
                     "文件持仓市值（仅交叉检查）",
                     value: snapshotTotals(preview)
                 )
-                Text("该合计不会成为可编辑的 Account Total；账户总额仍由 Asset 最新估值派生。")
+                Text("该合计不会成为可编辑的账户总额；账户总额仍由资产最新估值派生。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -219,7 +242,7 @@ struct SecuritiesReconciliationCSVView: View {
 
         if !preview.cashRows.isEmpty {
             Section("账户内现金") {
-                Text("现金行复用现金对账路径，并单独确认；确认后需重新生成持仓预览以取得最新 revision。")
+                Text("现金行复用现金对账路径，并单独确认；确认后请基于最新账本数据重新生成持仓预览。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 TextField(
@@ -797,7 +820,7 @@ struct SecuritiesReconciliationCSVView: View {
         case .name: "证券名称"
         case .market: "市场 / 交易所命名空间"
         case .code: "证券代码"
-        case .externalID: "稳定 Instrument Identifier"
+        case .externalID: "稳定证券标识"
         case .currency: "币种"
         case .quantity: "数量"
         case .currentValue: "当前市值 / 现金余额"
@@ -814,7 +837,7 @@ struct SecuritiesReconciliationCSVView: View {
         switch error {
         case .invalidFileFingerprint: "文件指纹无效"
         case .invalidTargetAccount: "目标不是活跃证券账户"
-        case .invalidSourceRevision: "账本 revision 无效"
+        case .invalidSourceRevision: "账本版本无效"
         case .emptyFile: "文件为空"
         case .parseFailure: "CSV 格式错误或超出安全上限"
         case .mappedColumnOutOfRange: "映射列不存在"

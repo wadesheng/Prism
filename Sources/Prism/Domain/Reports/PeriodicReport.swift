@@ -1014,6 +1014,10 @@ public struct PeriodicReportHistory: Codable, Equatable, Sendable {
                 guard baseline.kind == report.kind,
                       baseline.reportingCurrency == report.reportingCurrency,
                       baseline.generatedAt < report.generatedAt,
+                      financialReviewDatePrecedes(
+                          baseline.period.end,
+                          report.period.start
+                      ),
                       comparison == PeriodicReportComparison.derive(
                           current: report.snapshot,
                           baseline: baseline

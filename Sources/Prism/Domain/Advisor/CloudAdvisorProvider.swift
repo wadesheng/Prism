@@ -69,7 +69,7 @@ enum CloudAdvisorProviderID: String, CaseIterable, Codable, Hashable, Identifiab
 
 struct CloudAdvisorProviderUseConfirmation: Codable, Equatable, Sendable {
     static let currentSchemaVersion = 1
-    static let currentDisclosureVersion = 1
+    static let currentDisclosureVersion = 2
     static let currentPrivacyVersion = 1
 
     let schemaVersion: Int
@@ -77,13 +77,19 @@ struct CloudAdvisorProviderUseConfirmation: Codable, Equatable, Sendable {
     let disclosureVersion: Int
     let privacyVersion: Int
     let confirmedAt: Date
+    let destinationIdentity: String?
 
-    init(providerID: CloudAdvisorProviderID, confirmedAt: Date) {
+    init(
+        providerID: CloudAdvisorProviderID,
+        confirmedAt: Date,
+        destinationIdentity: String? = nil
+    ) {
         schemaVersion = Self.currentSchemaVersion
         self.providerID = providerID
         disclosureVersion = Self.currentDisclosureVersion
         privacyVersion = Self.currentPrivacyVersion
         self.confirmedAt = confirmedAt
+        self.destinationIdentity = destinationIdentity
     }
 
     var isCurrent: Bool {
@@ -91,5 +97,9 @@ struct CloudAdvisorProviderUseConfirmation: Codable, Equatable, Sendable {
             && disclosureVersion == Self.currentDisclosureVersion
             && privacyVersion == Self.currentPrivacyVersion
             && BusinessDateValidator.isSupportedUTCInstant(confirmedAt)
+            && (
+                providerID != .openAIResponses
+                    || destinationIdentity?.isEmpty == false
+            )
     }
 }

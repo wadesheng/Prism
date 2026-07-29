@@ -7,11 +7,13 @@ struct CashSafetyForecastCommand {
     func run(
         analysisDate: FinancialDate,
         reportingCurrency: Currency,
+        timeZone: TimeZone = .current,
         at generatedAt: Date
     ) async -> Bool {
         await store.generateCashSafetyForecast(
             analysisDate: analysisDate,
             reportingCurrency: reportingCurrency,
+            timeZone: timeZone,
             at: generatedAt
         )
     }

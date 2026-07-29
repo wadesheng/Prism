@@ -918,6 +918,27 @@ struct AppStoreTests {
         #expect(await maximumRepository.saves().isEmpty)
     }
 
+    @Test("A stale repository revision tells the user how to recover")
+    func staleRevisionRecoveryMessage() {
+        let message =
+            AppStoreError.repository(
+                .staleRevision(
+                    current: 8,
+                    attempted: 7
+                )
+            ).userFacingDescription
+
+        #expect(
+            message.contains("未保存")
+        )
+        #expect(
+            message.contains("重新载入")
+        )
+        #expect(
+            message.contains("重试")
+        )
+    }
+
     @Test("Concurrent restore is rejected while the first atomic save is pending")
     @MainActor
     func concurrentRestoreIsBusy() async throws {
@@ -981,29 +1002,39 @@ struct AppStoreTests {
         #expect(try await capture.value == current)
     }
 
-    @Test("Onboarding currency and five-dimension risk profile save in one revision")
+    @Test("Completing onboarding saves currency, clears progress, and does not invent a risk profile")
     @MainActor
     func onboardingConfigurationIsAtomic() async throws {
-        let original = try makeSnapshot(revision: 4)
+        let base = try makeSnapshot(revision: 4)
+        let original = try LedgerSnapshot(
+            portfolio: base.portfolio,
+            exchangeRateBook:
+                base.exchangeRateBook,
+            reportingCurrency:
+                base.reportingCurrency,
+            onboardingProgress:
+                OnboardingProgress(step: 3),
+            revision: base.revision,
+            updatedAt: base.updatedAt
+        )
         let repository = ControllableRepository(loadBehavior: .succeed(original))
         let store = AppStore(repository: repository, clock: FixedClock(date: mutationDate))
         await store.load()
-        let profile = try RiskProfileVersion(
-            questionnaireVersion: "prism-onboarding-v1",
-            effectiveAt: mutationDate,
-            riskCapacityScore: 60,
-            riskWillingnessScore: 40,
-            investmentHorizonYears: 10,
-            liquidityNeedScore: 70,
-            maximumAcceptableDrawdown: 0.2
-        )
 
-        #expect(await store.applyOnboardingConfiguration(
-            reportingCurrency: .usd,
-            riskProfile: profile
-        ))
+        #expect(
+            await store.completeOnboarding(
+                reportingCurrency: .usd
+            )
+        )
         #expect(store.snapshot?.reportingCurrency == .usd)
-        #expect(store.snapshot?.analysisInputState.riskProfileVersion == profile)
+        #expect(
+            store.snapshot?.onboardingProgress
+                == nil
+        )
+        #expect(
+            store.snapshot?.analysisInputState
+                .riskProfileVersion == nil
+        )
         #expect(store.snapshot?.revision == 5)
         #expect(await repository.saves().count == 1)
         #expect(await repository.saveExpectations() == [4])

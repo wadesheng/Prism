@@ -55,6 +55,30 @@ struct BackupRestorePreviewTests {
             destination: activeAccount.id,
             voided: true
         )
+        let reviewSession =
+            try FinancialReviewSession(
+                period:
+                    FinancialReviewPeriod(
+                        start: FinancialDate(
+                            year: 2023,
+                            month: 11,
+                            day: 1
+                        ),
+                        end: FinancialDate(
+                            year: 2023,
+                            month: 11,
+                            day: 30
+                        )
+                    ),
+                initialAccountIDs:
+                    [activeAccount.id],
+                sourceLedgerRevision: 12,
+                status: .paused,
+                startedAt: Date(
+                    timeIntervalSince1970:
+                        1_700_000_000
+                )
+            )
         let snapshot = try LedgerSnapshot(
             portfolio: Portfolio(
                 assets: [activeAsset, archivedAsset],
@@ -70,6 +94,10 @@ struct BackupRestorePreviewTests {
                 transactions: [transaction],
                 goals: [goal]
             ),
+            financialReviewSessionHistory:
+                FinancialReviewSessionHistory(
+                    sessions: [reviewSession]
+                ),
             institutions: [activeInstitution, archivedInstitution],
             accounts: [activeAccount, archivedAccount],
             transfers: [effectiveTransfer, voidedTransfer],
@@ -105,6 +133,20 @@ struct BackupRestorePreviewTests {
         #expect(preview.valuationCount == 1)
         #expect(preview.transactionCount == 1)
         #expect(preview.goalCount == 1)
+        #expect(
+            preview.financialReviewSessionCount
+                == 1
+        )
+        #expect(
+            preview
+                .openFinancialReviewSessionCount
+                == 1
+        )
+        #expect(
+            preview
+                .completedFinancialReviewSessionCount
+                == 0
+        )
         #expect(preview.activeInstitutionCount == 1)
         #expect(preview.archivedInstitutionCount == 1)
         #expect(preview.activeAccountCount == 1)
@@ -120,7 +162,8 @@ struct BackupRestorePreviewTests {
             "报告币种", "使用中资产", "已归档资产", "使用中负债",
             "已归档负债", "使用中机构", "已归档机构", "使用中账户",
             "已归档账户", "已归属资产", "未归属资产", "有效转账",
-            "已作废转账", "估值记录", "交易记录", "财务目标", "顾问报告",
+            "已作废转账", "估值记录", "交易记录", "财务目标",
+            "财务复核会话", "未完成复核会话", "已完成复核会话", "顾问报告",
             "顾问报告日期范围",
         ])
         #expect(preview.rows.last?.value == "2026-07-14 08:00 – 2026-07-15 08:00")

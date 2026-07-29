@@ -46,6 +46,286 @@ struct MarketRefreshServiceTests {
         #expect(await repository.saveCount == 1)
     }
 
+    @Test(
+        "A latest USD cash event requests FX and becomes a current forecast after persistence"
+    )
+    @MainActor
+    func expectedCashEventFXRecovery()
+        async throws
+    {
+        let analysisDate = try FinancialDate(
+            year: 2026,
+            month: 7,
+            day: 11
+        )
+        let cash = try Asset(
+            name: "CNY cash",
+            category: .cash,
+            market: .notApplicable,
+            currency: .cny,
+            liquidity: .high
+        )
+        let valuation = try Valuation(
+            assetID: cash.id,
+            value: Money(
+                1_000,
+                currency: .cny
+            ),
+            asOf:
+                now.addingTimeInterval(-60),
+            source: "test",
+            method: .manual
+        )
+        let baselineValuation = try Valuation(
+            assetID: cash.id,
+            value: Money(
+                1_000,
+                currency: .cny
+            ),
+            asOf: FinancialDate(
+                year: 2026,
+                month: 6,
+                day: 30
+            ).utcStartDate,
+            source: "test baseline",
+            method: .manual
+        )
+        let baselineFact = MonthEndAssetFact(
+            asset: cash,
+            ownership:
+                MonthEndAccountOwnership(
+                    accountID: nil,
+                    accountName: nil,
+                    institutionID: nil,
+                    institutionName: nil
+                ),
+            valuation: baselineValuation,
+            evidenceDate: try FinancialDate(
+                year: 2026,
+                month: 6,
+                day: 30
+            ),
+            reviewCadence: .monthly,
+            status: .reconciled,
+            reviewConfirmation: nil,
+            convertedValue: try Money(
+                1_000,
+                currency: .cny
+            )
+        )
+        let baseline =
+            try MonthEndFinancialBaseline(
+                cutoff: FinancialDate(
+                    year: 2026,
+                    month: 6,
+                    day: 30
+                ),
+                reportingCurrency: .cny,
+                sourceLedgerRevision: 4,
+                version: 1,
+                createdAt:
+                    analysisDate.utcStartDate,
+                assets: [baselineFact],
+                liabilities: [],
+                exchangeRates: [],
+                coverage: MonthEndCoverage(
+                    objectCount: 1,
+                    convertedObjectCount: 1,
+                    convertedAssetValue:
+                        Money(
+                            1_000,
+                            currency: .cny
+                        ),
+                    convertedLiabilityValue:
+                        Money.zero(
+                            currency: .cny
+                        ),
+                    unconvertedValues: []
+                )
+            )
+        let eventID = UUID()
+        let firstVersion =
+            try ExpectedCashEventVersion(
+                eventID: eventID,
+                version: 1,
+                name: "Original HKD payment",
+                direction: .outflow,
+                amount:
+                    ExpectedCashAmountRange(
+                        Money(
+                            10,
+                            currency: .hkd
+                        )
+                    ),
+                occurrenceDate:
+                    FinancialDate(
+                        year: 2026,
+                        month: 7,
+                        day: 20
+                    ),
+                necessity: .necessary,
+                createdAt:
+                    now.addingTimeInterval(
+                        -7_200
+                    )
+            )
+        let latestVersion =
+            try ExpectedCashEventVersion(
+                eventID: eventID,
+                version: 2,
+                name: "Corrected USD payment",
+                direction: .outflow,
+                amount:
+                    ExpectedCashAmountRange(
+                        Money(
+                            10,
+                            currency: .usd
+                        )
+                    ),
+                occurrenceDate:
+                    firstVersion
+                    .occurrenceDate,
+                necessity: .necessary,
+                createdAt:
+                    now.addingTimeInterval(
+                        -3_600
+                    )
+            )
+        let snapshot = try LedgerSnapshot(
+            portfolio: Portfolio(
+                assets: [cash],
+                valuations: [valuation]
+            ),
+            exchangeRateBook:
+                ExchangeRateBook(
+                    rates: [],
+                    snapshotDate:
+                        now.addingTimeInterval(
+                            -3_600
+                        )
+                ),
+            reportingCurrency: .cny,
+            monthEndBaselineHistory:
+                MonthEndBaselineHistory(
+                    baselines: [baseline]
+                ),
+            expectedCashEventHistory:
+                ExpectedCashEventHistory(
+                    versions: [
+                        firstVersion,
+                        latestVersion,
+                    ]
+                ),
+            revision: 4,
+            updatedAt: now
+        )
+        let activeCurrencies = Set<Currency>(
+            snapshot.portfolio
+                .activeAssets.map(\.currency)
+        )
+        #expect(activeCurrencies == [.cny])
+        #expect(
+            snapshot.portfolio
+                .activeLiabilities.isEmpty
+        )
+        #expect(
+            CashSafetyForecastSelector()
+                .availability(
+                    in: snapshot,
+                    analysisDate:
+                        analysisDate
+                ) == .missing
+        )
+        let requestedPair = try CurrencyPair(
+            base: .usd,
+            quote: .cny
+        )
+        let recorder =
+            RefreshFXPairRecorder()
+        let fx = try makeFXRate(
+            base: .usd,
+            quote: .cny,
+            rate: 7.2
+        )
+        let service = try MarketRefreshService(
+            fxProvider:
+                RecordingRefreshFXProvider(
+                    rates: [fx],
+                    recorder: recorder
+                )
+        )
+
+        let proposal = try await service
+            .refresh(
+                snapshot: snapshot,
+                now: now
+            )
+
+        #expect(
+            await recorder.requestedPairs()
+                == [requestedPair]
+        )
+        #expect(
+            proposal.fxRateUpdates.compactMap {
+                try? CurrencyPair(
+                    base: $0.rate.base,
+                    quote: $0.rate.quote
+                )
+            } == [requestedPair]
+        )
+        let repository =
+            RefreshLedgerRepository(
+                snapshot: snapshot
+            )
+        let store = AppStore(
+            repository: repository,
+            clock: RefreshClock(now)
+        )
+        await store.load()
+        #expect(
+            await store.applyMarketData(
+                proposal
+            )
+        )
+        let didPersistRate =
+            store.snapshot?
+                .exchangeRateBook.rates
+                .contains {
+                    $0.base == Currency.usd
+                        && $0.quote == Currency.cny
+                }
+                ?? false
+        #expect(didPersistRate)
+        #expect(
+            await store
+                .generateCashSafetyForecast(
+                    analysisDate:
+                        analysisDate,
+                    reportingCurrency:
+                        Currency.cny,
+                    timeZone:
+                        TimeZone.gmt,
+                    at: now
+                )
+        )
+        let saved = try #require(
+            store.snapshot
+        )
+        let forecast = try #require(
+            saved.cashSafetyForecastHistory
+                .forecasts.last
+        )
+        #expect(forecast.gaps.isEmpty)
+        #expect(
+            CashSafetyForecastSelector()
+                .availability(
+                    in: saved,
+                    analysisDate:
+                        analysisDate
+                ) == .current(forecast)
+        )
+    }
+
     @Test("Same-timestamp valuation and reciprocal FX evidence are replaced, not duplicated")
     @MainActor
     func sameTimestampEvidenceIsReplaced() async throws {
@@ -702,6 +982,74 @@ private struct RefreshFXProvider: FXRateProvider {
         for pairs: [CurrencyPair],
         now: Date
     ) throws -> Date? { nil }
+}
+
+private actor RefreshFXPairRecorder {
+    private var pairs:
+        [CurrencyPair] = []
+
+    func record(
+        _ values: [CurrencyPair]
+    ) {
+        pairs.append(contentsOf: values)
+    }
+
+    func requestedPairs()
+        -> [CurrencyPair]
+    {
+        pairs
+    }
+}
+
+private struct RecordingRefreshFXProvider:
+    FXRateProvider
+{
+    let descriptor: ProviderDescriptor
+    let ratesByPair:
+        [CurrencyPair: ExternalFXRate]
+    let recorder: RefreshFXPairRecorder
+
+    init(
+        rates: [ExternalFXRate],
+        recorder: RefreshFXPairRecorder
+    ) throws {
+        descriptor = try ProviderDescriptor(
+            providerID: "fake-fx",
+            displayName:
+                "Recording Fake FX",
+            quoteTTLSeconds: nil,
+            fxTTLSeconds: 3_600
+        )
+        ratesByPair = try Dictionary(
+            uniqueKeysWithValues:
+                rates.map {
+                    (
+                        try CurrencyPair(
+                            base: $0.base,
+                            quote: $0.quote
+                        ),
+                        $0
+                    )
+                }
+        )
+        self.recorder = recorder
+    }
+
+    func rates(
+        for pairs: [CurrencyPair]
+    ) async throws -> [ExternalFXRate] {
+        await recorder.record(pairs)
+        return pairs.compactMap {
+            ratesByPair[$0]
+        }
+    }
+
+    func commercialUseValidThrough(
+        for pairs: [CurrencyPair],
+        now: Date
+    ) throws -> Date? {
+        nil
+    }
 }
 
 private actor RefreshBatchRecorder {

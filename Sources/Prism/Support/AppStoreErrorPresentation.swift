@@ -3,6 +3,10 @@ extension AppStoreError {
         switch self {
         case .busy:
             "账本正在执行另一项操作，请稍后再试。"
+        case .repository(
+            .staleRevision
+        ):
+            "账本已在其他窗口更新，本次操作未保存。请重新载入最新数据后重试。"
         case .repository:
             "本地账本操作失败，现有数据未被更改。"
         case .assetCurrencyChangeRequiresMigration:
@@ -132,6 +136,45 @@ extension AppStoreError {
             "找不到所选长期情景版本，请刷新后重试。"
         case .invalidLongTermWealth:
             "长期情景的基线、假设、版本或投影结果无效，账本未被更改。"
+        case .noAccountsDueForFinancialReview:
+            "所选期间没有到期的账户、资产或负债。请调整期间，或先设置复核频率。"
+        case .missingFinancialReviewSession:
+            "找不到这次财务复核会话，请刷新后重新开始。"
+        case .invalidFinancialReviewSession:
+            "财务复核的期间、范围或状态无效，账本未被更改。"
+        case let .staleFinancialReview(
+            expected,
+            actual
+        ):
+            "这次已完成的财务复核基于账本版本 \(expected)，当前已是版本 \(actual)。请基于当前账本开始同一期间的新复核并完成后，再冻结或更正基线。"
+        case .financialReviewNotComplete:
+            "本期财务复核还有对象缺少证据，全部完成后才能冻结月末基线。"
+        case .financialReviewPeriodMismatch:
+            "复核会话的结束日期与所选月末不一致，请选择对应月份。"
+        case let .financialReviewReportingCurrencyMismatch(
+            expected,
+            _
+        ):
+            "月末基线必须使用当前账本报告币种 \(expected.isoCode)。如需变更，请先在设置中更改报告币种，再重新完成本期复核。"
+        case let .financialReviewConfirmationBlocked(
+            _,
+            _,
+            blocker
+        ):
+            switch blocker {
+            case .missingValuation:
+                "截至本期末仍缺少估值。请先录入本期末或更早日期的估值；“事实无变化”不能代替缺失的金额。"
+            case .missingLiabilityObservation:
+                "截至本期末仍缺少负债余额。请先录入本期末或更早日期的余额；“事实无变化”不能代替缺失的金额。"
+            case .missingExchangeRate:
+                "当前事实缺少换算为账本报告币种所需的汇率。请先补齐本期末或更早日期的汇率，再确认无变化。"
+            }
+        case .financialReviewSubjectInOpenSession:
+            "该对象仍在未完成的财务复核范围中。请先完成本期事实确认，再归档。"
+        case .monthEndBaselineCoverageIncomplete:
+            "复核虽已完成，但仍有估值或汇率覆盖缺口；补齐后才能冻结完整月末基线。"
+        case .invalidManualExchangeRate:
+            "参考汇率无效或日期晚于今天，账本未被更改。请检查币种、正数汇率、日期和来源。"
         case .duplicateImportFile:
             "这份文件已导入且仍然生效，无需重复导入。"
         case .duplicateImportBatch, .invalidImportProposal:

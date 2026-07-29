@@ -17,22 +17,150 @@ struct AdvisorAnalysisPresentation: Equatable, Sendable {
     static let cancellationDisclosure =
         "取消仅停止本地等待，请求已接收仍可能产生 API 用量。"
 
-    static func privacyDisclosure(for provider: CloudAdvisorProviderID) -> String {
-        "Prism 只向 \(provider.shortName) 发送脱敏结构化财务指标、匿名 Account 聚合证据，"
-            + "以及针对该 Provider 经过三重许可复核的有界官方资讯事实；"
-            + "不发送资讯 URL、作者、自由文本来源名、许可文本、抓取元数据、资产名称、"
-            + "证券代码、交易明细、Account/Institution 名称、逐 Account 余额、"
-            + "Transfer 明细、金融账号、内部 UUID、备注或本地路径。"
-            + provider.privacyDisclosure
+    static func privacyDisclosure(
+        for provider: CloudAdvisorProviderID,
+        openAIBaseURLString: String = ""
+    ) -> String {
+        dataScopeDisclosure(for: provider)
+            + providerDataPolicyDisclosure(
+                for: provider,
+                openAIBaseURLString:
+                    openAIBaseURLString
+            )
     }
 
-    static func analysisDisclosure(for provider: CloudAdvisorProviderID) -> String {
-        let storageText = provider == .openAIResponses
-            ? "请求设置 store:false；" : "适用 DeepSeek 数据处理规则；"
-        let retryText = provider == .deepSeekChatCompletions
-            ? "响应未通过结构校验时，不追加 API 调用，改用发送前已验证的本地安全报告；"
-            : ""
-        return "发送脱敏结构化财务指标、匿名 Account 聚合证据与预览中列明数量的合格资讯事实；\(storageText)\(retryText)用量计入你的 \(provider.shortName) 账户。"
+    static func billingDisclosure(
+        for provider: CloudAdvisorProviderID,
+        openAIBaseURLString: String
+    ) -> String {
+        guard provider == .openAIResponses,
+              normalizedCustomOpenAIBaseURL(
+                  from: openAIBaseURLString
+              ) != nil else {
+            return provider.billingDisclosure
+        }
+        return "自定义地址的账户归属、API 用量与费用由该地址运营方的规则决定；"
+            + "OpenAI 官方账户的计费方式不构成该运营方的费用保证，"
+            + "Prism 不代收 API 费用。"
+    }
+
+    private static func dataScopeDisclosure(
+        for provider: CloudAdvisorProviderID
+    ) -> String {
+        let destination = provider == .openAIResponses
+            ? "当前配置的云端接收地址"
+            : provider.shortName
+        return "Prism 只向\(destination)发送脱敏结构化财务指标、匿名账户聚合证据，"
+            + "以及针对该云端服务经过三重许可复核的有界官方资讯事实；"
+            + "不发送资讯 URL、作者、自由文本来源名、许可文本、抓取元数据、资产名称、"
+            + "证券代码、交易明细、账户/机构名称、逐账户余额、"
+            + "转账明细、金融账号、内部 UUID、备注或本地路径。"
+    }
+
+    private static func providerDataPolicyDisclosure(
+        for provider: CloudAdvisorProviderID,
+        openAIBaseURLString: String
+    ) -> String {
+        guard provider == .openAIResponses,
+              normalizedCustomOpenAIBaseURL(
+                  from: openAIBaseURLString
+              ) != nil else {
+            return provider.privacyDisclosure
+        }
+        return "Prism 请求仍会携带 store:false，"
+            + "但该字段与 OpenAI 官方的数据处理和保留政策"
+            + "不构成自定义地址运营方的保证；"
+            + "该运营方是否遵守、如何处理及保留数据，以其自身规则为准，"
+            + "并且可能与 OpenAI 不同。"
+    }
+
+    static func providerUseConfirmationDisclosure(
+        for provider: CloudAdvisorProviderID,
+        openAIBaseURLString: String
+    ) -> String {
+        [
+            dataScopeDisclosure(for: provider),
+            destinationDisclosure(
+                for: provider,
+                openAIBaseURLString: openAIBaseURLString
+            ),
+            providerDataPolicyDisclosure(
+                for: provider,
+                openAIBaseURLString:
+                    openAIBaseURLString
+            ),
+            billingDisclosure(
+                for: provider,
+                openAIBaseURLString:
+                    openAIBaseURLString
+            ),
+        ]
+        .filter { !$0.isEmpty }
+        .joined(separator: " ")
+    }
+
+    static func destinationDisclosure(
+        for provider: CloudAdvisorProviderID,
+        openAIBaseURLString: String
+    ) -> String {
+        guard provider == .openAIResponses else { return "" }
+
+        let customBaseURL = normalizedCustomOpenAIBaseURL(
+            from: openAIBaseURLString
+        )
+        let targetBaseURL =
+            customBaseURL
+            ?? OpenAIAdvisorConfiguration.defaultBaseURL
+        let targetText =
+            "当前 OpenAI Base URL：\(targetBaseURL.absoluteString)。"
+
+        guard customBaseURL != nil else {
+            return targetText
+                + "这是 Prism 使用的 OpenAI 官方默认 API 地址，数据接收方为 OpenAI。"
+        }
+
+        let operatorBoundary =
+            "这是自定义数据接收地址，已离开 Prism 可确认的 OpenAI 官方运营边界；"
+            + "不能假定其由 OpenAI 运营，数据接收方是该地址的运营方（可能是第三方），"
+            + "Prism 不验证其身份。"
+        guard targetBaseURL.scheme?.lowercased() == "http" else {
+            return targetText + operatorBoundary
+        }
+        return targetText
+            + operatorBoundary
+            + "该地址使用 HTTP，传输未加密；"
+            + "API Key 与分析数据可能被网络中的第三方读取或篡改。"
+    }
+
+    static func analysisDisclosure(
+        for provider: CloudAdvisorProviderID,
+        openAIBaseURLString: String = ""
+    ) -> String {
+        let usesCustomOpenAIEndpoint =
+            provider == .openAIResponses
+            && normalizedCustomOpenAIBaseURL(
+                from: openAIBaseURLString
+            ) != nil
+        let storageText = if usesCustomOpenAIEndpoint {
+            "请求仍携带 store:false，但运营方是否支持及如何处理以其规则为准；"
+        } else if provider == .openAIResponses {
+            "请求设置 store:false；"
+        } else {
+            "适用 DeepSeek 数据处理规则；"
+        }
+        let validationText =
+            "响应未通过证据与结构校验时，整份拒绝且不保存；"
+        let billingText = usesCustomOpenAIEndpoint
+            ? "用量与费用由自定义地址运营方规则决定。"
+            : "用量计入你的 \(provider.shortName) 账户。"
+        return "发送脱敏结构化财务指标、匿名账户聚合证据与预览中列明数量的合格资讯事实；\(storageText)\(validationText)\(billingText)"
+    }
+
+    private static func normalizedCustomOpenAIBaseURL(
+        from rawValue: String
+    ) -> URL? {
+        try? OpenAIAdvisorConfiguration
+            .normalizedCustomBaseURL(from: rawValue)
     }
 
     let phase: AdvisorAnalysisPhase
@@ -167,7 +295,7 @@ struct AdvisorAnalysisPresentation: Equatable, Sendable {
                 keyStatus: keyStatus,
                 message: selectedProvider.map {
                     "需要先在设置中保存 \($0.shortName) API Key。"
-                } ?? "需要先在设置中选择云端顾问 Provider。"
+                } ?? "需要先在设置中选择云端服务。"
             )
         case .loading where isPreparing, .loading:
             return state(.loading, keyStatus: keyStatus, message: "正在准备云端分析服务…")
@@ -188,18 +316,24 @@ struct AdvisorAnalysisPresentation: Equatable, Sendable {
 
     static func message(for error: AdvisorUserError) -> String {
         switch error {
-        case .providerNotSelected: "尚未选择云端顾问 Provider，请前往设置。"
-        case .providerConfirmationRequired: "首次使用当前 Provider 前，需要确认其数据处理与费用说明。"
-        case .missingKey: "尚未配置当前 Provider 的 API Key，请前往设置。"
+        case .providerNotSelected: "尚未选择云端服务，请前往设置。"
+        case .providerConfirmationRequired: "首次使用当前云端服务前，需要确认其数据处理与费用说明。"
+        case .missingKey: "尚未配置当前云端服务的 API Key，请前往设置。"
         case .invalidKey: "API Key 无效，请在设置中更新后重试。"
-        case .permissionDenied: "当前凭证没有所需权限，请检查 Provider 账户权限。"
-        case .rateLimitedOrQuota: "已达到速率或额度限制，请稍后重试并检查 Provider 账户用量。"
-        case .timeout: "请求超时，请检查网络后重试。"
-        case .networkUnavailable: "网络不可用，请恢复连接后重试。"
-        case .serviceUnavailable: "云端 Provider 服务暂时不可用，请稍后重试。"
-        case .refusal: "本次请求未能生成分析，可稍后重试。"
-        case .incompleteResponse: "收到的分析不完整，未保存本次结果。"
-        case .invalidResponse: "收到的结构不符合安全模板，未保存本次结果。"
+        case .permissionDenied: "当前凭证没有所需权限，请检查云端服务账户权限。"
+        case .rateLimitedOrQuota: "已达到速率或额度限制，请稍后重试并检查云端服务账户用量。"
+        case .timeout:
+            "请求超时，本次结果未保存；已有历史报告不变，本地分析不受影响。请检查网络后重试。"
+        case .networkUnavailable:
+            "网络不可用，本次结果未保存；已有历史报告不变，本地分析不受影响。恢复连接后重试。"
+        case .serviceUnavailable:
+            "云端服务暂时不可用，本次结果未保存；已有历史报告不变，本地分析不受影响。请稍后重试。"
+        case .refusal:
+            "云端未生成可用解释，本次结果未保存；已有历史报告不变，本地分析不受影响。可稍后重试。"
+        case .incompleteResponse:
+            "收到的解释不完整，本次结果未保存；已有历史报告不变，本地分析不受影响。可重新生成。"
+        case .invalidResponse:
+            "收到的结构不符合安全模板，本次结果未保存；已有历史报告不变，本地分析不受影响。请重新生成或切换云端服务。"
         case .staleData: "生成期间账本已变化，请基于最新账本重新生成。"
         case .secureStorage: "无法安全保存或读取报告，请检查本地存储后重试。"
         case .historyCapacityReached: "报告历史已达到 5,000 份上限；请先手动删除旧报告。"
@@ -256,23 +390,63 @@ struct AdvisorReportPresentation: Codable, Equatable, Sendable {
     }
 
     var decisionEvidence: [AdvisorReportItemPresentation] {
-        items(in: [.sourceFacts, .assetRelationships, .support, .advantages])
+        narrativeItems(
+            in: [.sourceFacts, .assetRelationships, .support, .advantages]
+        )
     }
 
     var risksAndLimitations: [AdvisorReportItemPresentation] {
-        items(in: [
+        narrativeItems(in: [
             .counterevidence, .risks, .dataGaps, .scenarios, .scenarioInferences,
         ])
     }
 
     var nextSteps: [AdvisorReportItemPresentation] {
-        items(in: [.categoryPlans, .triggers, .reviewConditions])
+        narrativeItems(in: [.categoryPlans, .triggers, .reviewConditions])
     }
 
-    private func items(
+    var impactItems:
+        [AdvisorReportItemPresentation]
+    {
+        risksAndLimitations
+    }
+
+    var actionItems:
+        [AdvisorReportItemPresentation]
+    {
+        let plannedActions =
+            narrativeItems(in: [.categoryPlans])
+        if !plannedActions.isEmpty {
+            return plannedActions
+        }
+        let reviewActions =
+            narrativeItems(
+                in: [
+                    .reviewConditions,
+                    .triggers,
+                ]
+            )
+        return reviewActions
+    }
+
+    var completionConditions:
+        [AdvisorReportItemPresentation]
+    {
+        narrativeItems(in: [.reviewConditions])
+    }
+
+    var reassessmentConditions:
+        [AdvisorReportItemPresentation]
+    {
+        narrativeItems(in: [.triggers])
+    }
+
+    private func narrativeItems(
         in kinds: Set<AdvisorReportSectionKind>
     ) -> [AdvisorReportItemPresentation] {
-        sections.filter { kinds.contains($0.kind) }.flatMap(\.items)
+        sections.filter { kinds.contains($0.kind) }
+            .flatMap(\.items)
+            .map { $0.promotingEvidenceIntoSummary() }
     }
 
     init(
@@ -397,13 +571,13 @@ struct AdvisorReportPresentation: Codable, Equatable, Sendable {
         modelText = "\(providerName) · 模型 \(report.audit.responseModelID)\(sourceText)"
         accountEvidenceText = switch report.labelSnapshot.availability {
         case .available:
-            "Account 匿名聚合证据覆盖完整；可读账户与机构名称只在本地恢复，并已保存为生成时名称快照。"
+            "匿名账户聚合证据覆盖完整；可读账户与机构名称只在本地恢复，并已保存为生成时名称快照。"
         case .insufficientCoverage:
-            "Account 估值或汇率覆盖不足；报告只呈现已覆盖的匿名聚合事实，不推断完整账户集中度。"
+            "账户估值或汇率覆盖不足；报告只呈现已覆盖的匿名聚合事实，不推断完整账户集中度。"
         case .noAccountData:
             "当前账本没有活跃账户；报告未解析账户身份，也未生成账户集中度洞察。"
         case .notRecorded:
-            "此报告生成时未记录 Account 名称快照；不会从当前账本补写历史名称。"
+            "此报告生成时未记录账户名称快照；不会从当前账本补写历史名称。"
         }
         newsCoverageText = switch report.newsCoverage.status {
         case .included:
@@ -411,7 +585,7 @@ struct AdvisorReportPresentation: Codable, Equatable, Sendable {
                 report.newsCoverage,
                 citedCount: report.newsEvidence.count
             )
-        case .noBrief: "生成时没有可复用的北京时间当天 Daily Brief；本报告仅使用财务证据。"
+        case .noBrief: "生成时没有可复用的北京时间当天每日简报；本报告仅使用财务证据。"
         case .noEligibleNews:
             "生成时许可过滤或字节预算后没有合格资讯；本报告仅使用财务证据。\(Self.newsCoverageGapText(report.newsCoverage))"
         case .unavailable: "生成时资讯读取失败；资讯故障未阻塞财务分析，本报告仅使用财务证据。"
@@ -500,8 +674,8 @@ struct AdvisorInputDisclosurePresentation: Equatable, Sendable {
     let valueDisclosure = AdvisorAnalysisInputDisclosure.valueDisclosure
     let releaseBoundaryDisclosure = AdvisorAnalysisInputDisclosure.releaseBoundaryDisclosure
     let privacyText = "0 个资讯 URL、作者、自由文本来源名、许可文本、抓取元数据、"
-        + "资产名称、证券代码、Account/Institution 名称、逐 Account 余额、"
-        + "Transfer 明细、金融账号、内部 UUID、备注或路径。"
+        + "资产名称、证券代码、账户/机构名称、逐账户余额、"
+        + "转账明细、金融账号、内部 UUID、备注或路径。"
 }
 
 struct AdvisorReportSectionPresentation: Codable, Equatable, Sendable, Identifiable {

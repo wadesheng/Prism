@@ -311,7 +311,9 @@ public struct ReviewCadenceEvaluator: Sendable {
                 cadence: ledger.reviewCadence(for: account),
                 evidence: accountEvidence(
                     accountID: account.id,
-                    ledger: ledger
+                    ledger: ledger,
+                    reference: reference,
+                    timeZone: timeZone
                 ),
                 reference: reference,
                 timeZone: timeZone,
@@ -326,7 +328,9 @@ public struct ReviewCadenceEvaluator: Sendable {
                 cadence: ledger.reviewCadence(for: liability),
                 evidence: liabilityEvidence(
                     liabilityID: liability.id,
-                    ledger: ledger
+                    ledger: ledger,
+                    reference: reference,
+                    timeZone: timeZone
                 ),
                 reference: reference,
                 timeZone: timeZone,
@@ -343,7 +347,7 @@ public struct ReviewCadenceEvaluator: Sendable {
                 evidence: assetEvidence(
                     assetID: asset.id,
                     ledger: ledger,
-                    referenceDate: referenceDate,
+                    reference: reference,
                     timeZone: timeZone
                 ),
                 reference: reference,
@@ -422,13 +426,29 @@ public struct ReviewCadenceEvaluator: Sendable {
 
     private func accountEvidence(
         accountID: UUID,
-        ledger: LedgerSnapshot
+        ledger: LedgerSnapshot,
+        reference: FinancialDate,
+        timeZone: TimeZone
     ) -> ReviewEvidence? {
         var events: [(date: FinancialDate, createdAt: Date, partial: Bool)] =
             ledger.reconciliationHistory.records.compactMap {
-                guard $0.accountID == accountID else { return nil }
-                let status = ledger.reconciliationWorkflowHistory
-                    .status(for: $0.id) ?? $0.status
+                guard $0.accountID == accountID,
+                      isAvailable(
+                          evidenceDate:
+                              $0.snapshot.asOf,
+                          createdAt: $0.createdAt,
+                          reference: reference,
+                          timeZone: timeZone
+                      ) else {
+                    return nil
+                }
+                let status = workflowStatus(
+                    recordID: $0.id,
+                    fallback: $0.status,
+                    ledger: ledger,
+                    reference: reference,
+                    timeZone: timeZone
+                )
                 guard status != .undone,
                       status != .superseded else {
                     return nil
@@ -441,15 +461,34 @@ public struct ReviewCadenceEvaluator: Sendable {
             }
         events += ledger.securitiesReconciliationHistory.records
             .compactMap { record in
-                let status = ledger
-                    .reconciliationWorkflowHistory.status(
-                        for: record.id
-                    ) ?? record.status
                 guard record.accountID == accountID,
-                      status != .undone,
-                      status != .superseded,
-                      let date = record.decisions
+                      isAvailable(
+                          createdAt:
+                              record.createdAt,
+                          reference: reference,
+                          timeZone: timeZone
+                      )
+                else {
+                    return nil
+                }
+                let status = workflowStatus(
+                    recordID: record.id,
+                    fallback: record.status,
+                    ledger: ledger,
+                    reference: reference,
+                    timeZone: timeZone
+                )
+                let eligibleDates =
+                    record.decisions
                         .map(\.snapshot.asOf)
+                        .filter { date in
+                            !date.isAfter(
+                                reference
+                            )
+                        }
+                guard status != .undone,
+                      status != .superseded,
+                      let date = eligibleDates
                         .max(by: financialDatePrecedes)
                 else {
                     return nil
@@ -476,43 +515,103 @@ public struct ReviewCadenceEvaluator: Sendable {
 
     private func liabilityEvidence(
         liabilityID: UUID,
-        ledger: LedgerSnapshot
+        ledger: LedgerSnapshot,
+        reference: FinancialDate,
+        timeZone: TimeZone
     ) -> ReviewEvidence? {
-        guard let record = ledger.liabilityBalanceHistory
-            .reconciliationRecords.filter({
-                guard $0.liabilityID == liabilityID else {
-                    return false
+        let candidates = ledger
+            .liabilityBalanceHistory
+            .reconciliationRecords
+            .compactMap { record -> (
+                observation:
+                    LiabilityBalanceObservation,
+                status: ReconciliationStatus
+            )? in
+                guard record.liabilityID
+                        == liabilityID,
+                      isAvailable(
+                          createdAt:
+                              record.createdAt,
+                          reference: reference,
+                          timeZone: timeZone
+                      ),
+                      let observation =
+                        ledger
+                            .liabilityBalanceHistory
+                            .observations
+                            .first(where: {
+                                $0.id
+                                    == record
+                                        .observationID
+                            }),
+                      isAvailable(
+                          evidenceDate:
+                              observation.asOf,
+                          createdAt:
+                              observation.createdAt,
+                          reference: reference,
+                          timeZone: timeZone
+                      )
+                else {
+                    return nil
                 }
-                let status = ledger.reconciliationWorkflowHistory
-                    .status(for: $0.id) ?? .reconciled
-                return status != .undone
-                    && status != .superseded
-            }).max(by: {
-                if $0.createdAt != $1.createdAt {
-                    return $0.createdAt < $1.createdAt
+                let status = workflowStatus(
+                    recordID: record.id,
+                    fallback: .reconciled,
+                    ledger: ledger,
+                    reference: reference,
+                    timeZone: timeZone
+                )
+                guard status != .undone,
+                      status != .superseded else {
+                    return nil
                 }
-                return $0.id.uuidString < $1.id.uuidString
-            }),
-        let observation = ledger.liabilityBalanceHistory.observations
-            .first(where: { $0.id == record.observationID }) else {
+                return (
+                    observation,
+                    status
+                )
+            }
+        guard let latest = candidates.max(by: {
+            if $0.observation.asOf
+                != $1.observation.asOf {
+                return financialDatePrecedes(
+                    $0.observation.asOf,
+                    $1.observation.asOf
+                )
+            }
+            if $0.observation.createdAt
+                != $1.observation.createdAt {
+                return $0.observation.createdAt
+                    < $1.observation.createdAt
+            }
+            return $0.observation.id.uuidString
+                < $1.observation.id.uuidString
+        }) else {
             return nil
         }
         return ReviewEvidence(
-            date: observation.asOf,
-            isPartial: false
+            date: latest.observation.asOf,
+            isPartial:
+                latest.status != .reconciled
         )
     }
 
     private func assetEvidence(
         assetID: UUID,
         ledger: LedgerSnapshot,
-        referenceDate: Date,
+        reference: FinancialDate,
         timeZone: TimeZone
     ) -> ReviewEvidence? {
         guard let valuation = ledger.portfolio.valuations
             .filter({
-                $0.assetID == assetID
-                    && $0.asOf <= referenceDate
+                guard $0.assetID == assetID,
+                      let date = financialDate(
+                          $0.asOf,
+                          timeZone: timeZone
+                      ) else {
+                    return false
+                }
+                return !date.isAfter(reference)
             })
             .max(by: { $0.asOf < $1.asOf }),
         let date = financialDate(
@@ -522,6 +621,47 @@ public struct ReviewCadenceEvaluator: Sendable {
             return nil
         }
         return ReviewEvidence(date: date, isPartial: false)
+    }
+
+    private func workflowStatus(
+        recordID: UUID,
+        fallback: ReconciliationStatus,
+        ledger: LedgerSnapshot,
+        reference: FinancialDate,
+        timeZone: TimeZone
+    ) -> ReconciliationStatus {
+        ledger.reconciliationWorkflowHistory
+            .events.filter {
+                $0.recordID == recordID
+                    && isAvailable(
+                        createdAt:
+                            $0.occurredAt,
+                        reference: reference,
+                        timeZone: timeZone
+                    )
+            }
+            .max(by: {
+                $0.sequence < $1.sequence
+            })?.status ?? fallback
+    }
+
+    private func isAvailable(
+        evidenceDate: FinancialDate? = nil,
+        createdAt: Date,
+        reference: FinancialDate,
+        timeZone: TimeZone
+    ) -> Bool {
+        if let evidenceDate,
+           evidenceDate.isAfter(reference) {
+            return false
+        }
+        guard let createdDate = financialDate(
+            createdAt,
+            timeZone: timeZone
+        ) else {
+            return false
+        }
+        return !createdDate.isAfter(reference)
     }
 
     private func financialDate(
@@ -582,7 +722,7 @@ public extension LedgerSnapshot {
     }
 }
 
-private extension AccountType {
+extension AccountType {
     var defaultReviewCadence: ReviewCadence {
         switch self {
         case .bank, .cash, .electronicWallet: .monthly
@@ -593,7 +733,7 @@ private extension AccountType {
     }
 }
 
-private extension LiabilityKind {
+extension LiabilityKind {
     var defaultReviewCadence: ReviewCadence {
         switch self {
         case .creditCard: .monthly
@@ -604,7 +744,7 @@ private extension LiabilityKind {
     }
 }
 
-private extension AssetCategory {
+extension AssetCategory {
     var defaultReviewCadence: ReviewCadence {
         switch self {
         case .cash: .monthly

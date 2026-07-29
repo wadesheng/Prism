@@ -73,7 +73,17 @@ public struct AdvisorCandidateValidator: Sendable {
         let allowedAllocationIDs = Set(catalog.allowedAllocationIDs)
         let allowedGoalIDs = Set(catalog.allowedGoalIDs)
         let allowedProposalIDs = Set(catalog.proposalTaskIDs)
+        let proposalTasksByID = Dictionary(
+            uniqueKeysWithValues:
+                (input.proposal?.tasks ?? []).map { ($0.id, $0) }
+        )
         let allowedNewsIDs = Set(input.officialNewsItemIDs)
+        let newsFactsByID = Dictionary(
+            uniqueKeysWithValues:
+                input.officialNewsFacts.map {
+                    ($0.newsItemID, $0)
+                }
+        )
         func refs(
             _ metricIDs: [String],
             _ allocationIDs: [String],
@@ -92,15 +102,42 @@ public struct AdvisorCandidateValidator: Sendable {
             let hasFinancial = !statement.metricIDs.isEmpty
                 || !statement.allocationIDs.isEmpty || !statement.goalIDs.isEmpty
             switch statement.templateID {
-            case .newsSourceFact, .newsAssetRelationship:
+            case .newsSourceFact:
                 guard statement.officialNewsItemIDs.count == 1 else {
                     throw AdvisorReportError.invalidCollection("statement.newsCitations")
                 }
                 if hasFinancial {
                     throw AdvisorReportError.invalidCollection("newsFact.financialCitations")
                 }
+            case .newsAssetRelationship:
+                guard statement
+                        .officialNewsItemIDs.count
+                        == 1,
+                      !hasFinancial,
+                      let newsID =
+                        statement
+                            .officialNewsItemIDs
+                            .first,
+                      newsFactsByID[newsID]?
+                        .relationships.isEmpty
+                        == false else {
+                    throw AdvisorReportError
+                        .invalidCollection(
+                            "newsRelationship.citations"
+                        )
+                }
             case .newsScenarioInference:
-                guard statement.officialNewsItemIDs.count == 1, hasFinancial else {
+                guard statement
+                        .officialNewsItemIDs.count
+                        == 1,
+                      hasFinancial,
+                      let newsID =
+                        statement
+                            .officialNewsItemIDs
+                            .first,
+                      newsFactsByID[newsID]?
+                        .relationships.isEmpty
+                        == false else {
                     throw AdvisorReportError.invalidCollection("scenarioInference.citations")
                 }
             default:
@@ -150,8 +187,42 @@ public struct AdvisorCandidateValidator: Sendable {
                 v.officialNewsItemIDs,
                 field: "plan"
             )
-            guard allowedProposalIDs.contains(v.proposalTaskID) else {
+            guard allowedProposalIDs.contains(v.proposalTaskID),
+                  let task = proposalTasksByID[v.proposalTaskID] else {
                 throw AdvisorReportError.unknownReference("plan.proposalTaskID")
+            }
+            guard v.metricIDs.isEmpty,
+                  v.goalIDs.isEmpty,
+                  v.officialNewsItemIDs.isEmpty,
+                  v.allocationIDs == ["allocation:\(task.category.rawValue)"] else {
+                throw AdvisorReportError.invalidCollection("plan.categoryEvidence")
+            }
+        }
+        if rendererVersion >= 6 {
+            guard Set(candidate.plans.map(\.proposalTaskID))
+                    == allowedProposalIDs else {
+                throw AdvisorReportError.invalidCollection(
+                    "plans.proposalCoverage"
+                )
+            }
+            let requirements = AdvisorCandidateSectionRequirements(input: input)
+            let counterevidenceTemplates = Set(
+                candidate.counterevidence.map(\.templateID)
+            )
+            let riskTemplates = Set(candidate.risks.map(\.templateID))
+            let dataGapTemplates = Set(candidate.dataGaps.map(\.templateID))
+            guard requirements.counterevidenceTemplates.isSubset(
+                    of: counterevidenceTemplates
+                  ),
+                  requirements.riskTemplates.isSubset(of: riskTemplates),
+                  requirements.dataGapTemplates.isSubset(of: dataGapTemplates),
+                  candidate.scenarios.count
+                    == requirements.configuredStressScenarioCount,
+                  !candidate.triggers.isEmpty,
+                  !candidate.reviewConditions.isEmpty else {
+                throw AdvisorReportError.invalidCollection(
+                    "candidate.riskAndLimitations"
+                )
             }
         }
         let rendered = try AdvisorTemplateRenderer.render(
@@ -164,5 +235,120 @@ public struct AdvisorCandidateValidator: Sendable {
             rendererVersion: rendererVersion,
             rendered: rendered
         )
+    }
+}
+
+struct AdvisorCandidateSectionRequirements {
+    let counterevidenceTemplates: Set<AdvisorStatementTemplateID>
+    let riskTemplates: Set<AdvisorStatementTemplateID>
+    let dataGapTemplates: Set<AdvisorStatementTemplateID>
+    let configuredStressScenarioCount: Int
+
+    init(input: AdvisorAnalysisInput) {
+        func decimal(_ value: String) -> Decimal? {
+            Decimal(
+                string: value,
+                locale: Locale(identifier: "en_US_POSIX")
+            )
+        }
+        let metrics = input.metrics
+        let allocations = input.allocations
+        let goals = input.goals
+        let hasNegativeCashFlow = metrics.contains {
+            $0.id == "cashFlow.netCashFlow"
+                && (decimal($0.value).map { $0 < 0 } ?? false)
+        }
+        let hasDebtPressure = metrics.contains {
+            guard let value = decimal($0.value) else { return false }
+            if $0.id == "health.debtRatio" {
+                return value > 0.5
+            }
+            if $0.id == "health.debtServicePressure" {
+                return value > 0.4
+            }
+            return false
+        }
+        let hasQualityGap = metrics.contains {
+            $0.id.hasPrefix("quality.")
+                && (decimal($0.value).map { $0 > 0 } ?? false)
+        }
+        let hasAccountGap = metrics.contains {
+            AdvisorAnalysisInputDisclosure.isAccountGapMetricID($0.id)
+                && (decimal($0.value).map { $0 > 0 } ?? false)
+        }
+        let hasLiquidityCounterevidence = allocations.contains {
+            $0.category == .cash && $0.status == "belowMinimum"
+        }
+        let hasDiversificationCounterevidence = allocations.contains {
+            let bounds = [
+                $0.minimumWeight,
+                $0.targetWeight,
+                $0.maximumWeight,
+            ].compactMap { $0.flatMap(decimal) }
+            let isBounded = bounds.count == 3
+                && bounds.contains { $0 > 0 }
+                && (decimal($0.currentWeight).map { $0 > 0 } ?? false)
+            return isBounded && $0.status != "withinRange"
+        }
+        let counterGoalStatuses = Set(["offTrack", "stalled", "overdue"])
+        let hasGoalCounterevidence = goals.contains {
+            counterGoalStatuses.contains($0.planStatus)
+                && ($0.fundingGap.flatMap(decimal).map { $0 > 0 } ?? false)
+        }
+        var counterevidenceTemplates: Set<AdvisorStatementTemplateID> = []
+        if hasNegativeCashFlow {
+            counterevidenceTemplates.insert(.cashFlowCounterevidence)
+        }
+        if hasDebtPressure {
+            counterevidenceTemplates.insert(.debtCounterevidence)
+        }
+        if hasLiquidityCounterevidence {
+            counterevidenceTemplates.insert(.liquidityCounterevidence)
+        }
+        if hasDiversificationCounterevidence {
+            counterevidenceTemplates.insert(.diversificationCounterevidence)
+        }
+        if hasGoalCounterevidence {
+            counterevidenceTemplates.insert(.goalCounterevidence)
+        }
+        if hasQualityGap {
+            counterevidenceTemplates.insert(.dataQualityCounterevidence)
+        }
+        self.counterevidenceTemplates = counterevidenceTemplates
+
+        let hasNegativeNetWorth = metrics.contains {
+            $0.id == "balance.netWorth"
+                && (decimal($0.value).map { $0 < 0 } ?? false)
+        }
+        let hasRelatedNews = input.officialNewsFacts.contains {
+            !$0.relationships.isEmpty
+        }
+        let hasFinancialEvidence = !metrics.isEmpty
+            || !allocations.isEmpty
+            || !goals.isEmpty
+        let hasConfiguredStress = metrics.contains {
+            $0.id.hasPrefix("stress.")
+        }
+        var riskTemplates: Set<AdvisorStatementTemplateID> = []
+        if hasNegativeNetWorth {
+            riskTemplates.insert(.portfolioRisk)
+        }
+        if hasConfiguredStress {
+            riskTemplates.insert(.configuredStressRisk)
+        }
+        if hasRelatedNews && hasFinancialEvidence {
+            riskTemplates.insert(.newsScenarioInference)
+        }
+        self.riskTemplates = riskTemplates
+
+        var dataGapTemplates: Set<AdvisorStatementTemplateID> = []
+        if hasQualityGap {
+            dataGapTemplates.insert(.dataGap)
+        }
+        if hasAccountGap {
+            dataGapTemplates.insert(.accountDataGap)
+        }
+        self.dataGapTemplates = dataGapTemplates
+        configuredStressScenarioCount = hasConfiguredStress ? 1 : 0
     }
 }

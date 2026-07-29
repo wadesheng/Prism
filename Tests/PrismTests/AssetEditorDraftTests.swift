@@ -18,6 +18,162 @@ struct AssetEditorDraftTests {
         #expect(draft.valuationMethod == .manual)
         #expect(draft.valuationSource == "手动录入")
         #expect(draft.valuationNote.isEmpty)
+        #expect(draft.reviewCadence == nil)
+    }
+
+    @Test("Unassigned assets carry an optional advanced review cadence without requiring an account")
+    func unassignedAdvancedCadence() throws {
+        var draft = AssetEditorDraft()
+        draft.name = "未归属黄金"
+        draft.category = .other
+        draft.currentValue = "20000"
+        draft.reviewCadence = .annual
+
+        let unassigned = try draft.build()
+        #expect(unassigned.asset.accountID == nil)
+        #expect(
+            unassigned.reviewCadence
+                == .annual
+        )
+
+        draft.accountID = UUID()
+        let assigned = try draft.build()
+        #expect(
+            assigned.reviewCadence == nil
+        )
+    }
+
+    @Test("Asset, valuation, and advanced cadence save atomically for an unassigned asset")
+    @MainActor
+    func advancedCadenceStoreSave() async throws {
+        let now = Date(
+            timeIntervalSinceReferenceDate:
+                1_000
+        )
+        let initial = try LedgerSnapshot(
+            portfolio: Portfolio(),
+            exchangeRateBook:
+                ExchangeRateBook(
+                    rates: [],
+                    snapshotDate: now
+                ),
+            reportingCurrency: .cny,
+            revision: 0,
+            updatedAt: now
+        )
+        let store = AppStore(
+            repository:
+                InMemoryLedgerRepository(
+                    snapshot: initial
+                )
+        )
+        await store.load()
+        var draft = AssetEditorDraft()
+        draft.name = "未归属定期存款"
+        draft.category = .deposit
+        draft.currentValue = "10000"
+        draft.reviewCadence = .monthly
+        let result = try draft.build()
+
+        await store.addAsset(
+            result.asset,
+            initialValuation:
+                result.valuation,
+            reviewCadence:
+                result.reviewCadence
+        )
+
+        let saved = try #require(
+            store.snapshot
+        )
+        #expect(saved.revision == 1)
+        #expect(
+            saved.portfolio.assets
+                == [result.asset]
+        )
+        #expect(
+            saved.portfolio.valuations
+                == [result.valuation]
+        )
+        #expect(
+            saved.reviewCadence(
+                for: result.asset
+            ) == .monthly
+        )
+    }
+
+    @Test("Editing round-trips every advanced value even when disclosure state is not part of the draft")
+    func advancedValuesRoundTrip() throws {
+        let maturity = try FinancialDate(
+            year: 2030,
+            month: 6,
+            day: 30
+        )
+        let identifier =
+            try InstrumentIdentifier(
+                venue: .nasdaq,
+                symbol: "BND"
+            )
+        let asset = try Asset(
+            name: "债券基金",
+            category: .bond,
+            market: .unitedStates,
+            currency: .usd,
+            liquidity: .medium,
+            instrumentIdentifier: identifier,
+            quantity: 12,
+            costBasis: Money(
+                900,
+                currency: .usd
+            ),
+            maturityDate: maturity
+        )
+        let valuation = try Valuation(
+            assetID: asset.id,
+            value: Money(
+                1_000,
+                currency: .usd
+            ),
+            asOf: Date(
+                timeIntervalSinceReferenceDate:
+                    900
+            ),
+            source: "券商月结单",
+            method: .marketPrice,
+            note: "高级字段回填"
+        )
+        var draft = AssetEditorDraft(
+            asset: asset,
+            valuation: valuation
+        )
+        draft.reviewCadence = .quarterly
+
+        let rebuilt = try draft.build()
+        #expect(
+            rebuilt.asset
+                .instrumentIdentifier
+                == identifier
+        )
+        #expect(
+            rebuilt.asset.costBasis
+                == asset.costBasis
+        )
+        #expect(
+            rebuilt.asset.quantity
+                == asset.quantity
+        )
+        #expect(
+            rebuilt.asset.maturityDate
+                == maturity
+        )
+        #expect(
+            rebuilt.valuation.note
+                == valuation.note
+        )
+        #expect(
+            rebuilt.reviewCadence
+                == .quarterly
+        )
     }
 
     @Test("New drafts build distinct asset and valuation identifiers")
@@ -166,6 +322,134 @@ struct AssetEditorDraftTests {
         draft.currentValue = "2100000"
 
         #expect(try draft.build().valuation.id == valuation.id)
+    }
+
+    @Test("A valuation-update draft appends dated evidence instead of replacing history")
+    func valuationUpdateAppendsEvidence() throws {
+        let asset = try Asset(
+            name: "自住房",
+            category: .realEstate,
+            market: .notApplicable,
+            currency: .cny,
+            liquidity: .illiquid
+        )
+        let original = try Valuation(
+            assetID: asset.id,
+            value: Money(
+                2_000_000,
+                currency: .cny
+            ),
+            asOf: Date(
+                timeIntervalSinceReferenceDate:
+                    456
+            ),
+            source: "旧评估报告",
+            method: .appraisal
+        )
+        let updateDate = Date(
+            timeIntervalSinceReferenceDate:
+                9_999
+        )
+        var draft = AssetEditorDraft(
+            asset: asset,
+            valuation: original,
+            appendingValuationAt:
+                updateDate
+        )
+        draft.currentValue = "2100000"
+
+        let updated = try draft.build()
+            .valuation
+
+        #expect(updated.id != original.id)
+        #expect(updated.asOf == updateDate)
+        #expect(
+            updated.value.amount
+                == 2_100_000
+        )
+        #expect(updated.source == original.source)
+    }
+
+    @Test("Saving a valuation-update draft keeps the prior ledger evidence")
+    @MainActor
+    func valuationUpdatePreservesLedgerHistory()
+        async throws
+    {
+        let asset = try Asset(
+            name: "现金储备",
+            category: .cash,
+            market: .notApplicable,
+            currency: .cny,
+            liquidity: .high
+        )
+        let original = try Valuation(
+            assetID: asset.id,
+            value: Money(
+                100_000,
+                currency: .cny
+            ),
+            asOf: Date(
+                timeIntervalSinceReferenceDate:
+                    1_000
+            ),
+            source: "上期对账单",
+            method: .manual
+        )
+        let snapshot = try LedgerSnapshot(
+            portfolio: Portfolio(
+                assets: [asset],
+                valuations: [original]
+            ),
+            exchangeRateBook:
+                ExchangeRateBook(
+                    rates: [],
+                    snapshotDate:
+                        original.asOf
+                ),
+            reportingCurrency: .cny,
+            revision: 1,
+            updatedAt: original.asOf
+        )
+        let store = AppStore(
+            repository:
+                InMemoryLedgerRepository(
+                    snapshot: snapshot
+                )
+        )
+        await store.load()
+        var draft = AssetEditorDraft(
+            asset: asset,
+            valuation: original,
+            appendingValuationAt: Date(
+                timeIntervalSinceReferenceDate:
+                    2_000
+            )
+        )
+        draft.currentValue = "105000"
+        let update = try draft.build()
+
+        await store.updateAsset(
+            update.asset,
+            valuation: update.valuation
+        )
+
+        let saved = try #require(
+            store.snapshot
+        )
+        #expect(
+            saved.portfolio.valuations
+                .contains(original)
+        )
+        #expect(
+            saved.portfolio.valuations
+                .contains(update.valuation)
+        )
+        #expect(
+            saved.portfolio.valuations
+                .filter {
+                    $0.assetID == asset.id
+                }.count == 2
+        )
     }
 
     @Test("Edited valuation evidence appears in the built valuation")

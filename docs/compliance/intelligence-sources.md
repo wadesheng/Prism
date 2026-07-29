@@ -16,7 +16,7 @@ OpenAI Responses API 与 DeepSeek Chat Completions API 是用户显式二选一�
 
 将来的合格来源也只能从北京时间当天 Daily Brief 提供不透明资讯 ID、审核后的来源 ID、有界标题与最多 1,024 UTF-8 字节的截断摘要、发布时间，以及本地确定的关系类型、强度和匿名敞口引用；最多 20 条且合计不超过 24 KiB。原始 URL、作者、来源自由文本名称、许可文本、抓取元数据和未获准资讯不会发送。联合分析先尝试资讯，但资讯刷新或证据加载失败不阻塞纯财务报告。引用 URL、作者与 Account 名称快照只在本地报告渲染、历史保存和用户主动导出中出现。
 
-OpenAI 请求固定模型 `gpt-5.6-sol`，明确设置 `store:false` 并拒绝重定向；`store:false` 不能被描述为 OpenAI 关闭全部数据保留。DeepSeek 请求固定模型 `deepseek-v4-pro`、思考强度 `high` 与 JSON Object，不保存或展示 `reasoning_content`，且不能声称存在与 `store:false` 等价的数据控制。商业发布前必须分别复核两家 Provider 当日条款、数据控制、费用披露和本文件的 Provider 专属资讯许可。
+OpenAI 请求固定模型 `gpt-5.6-sol`，明确设置 `store:false` 并拒绝重定向；默认 API 根地址为官方 `https://api.openai.com/v1`。用户指定自定义 HTTP 或 HTTPS 根地址时，OpenAI API Key、脱敏财务输入与任何合格资讯事实都将发送到该主机，不能继续把其数据处理方默认描述为 OpenAI；HTTP 不提供传输加密，明文读取与篡改风险必须在设置和确认流程中显式披露。地址变化必须撤销既有连接状态、Provider 使用确认与每日自动授权。`store:false` 也不能被描述为 OpenAI 关闭全部数据保留。DeepSeek 请求固定模型 `deepseek-v4-pro`、思考强度 `high` 与 JSON Object，不保存或展示 `reasoning_content`，且不能声称存在与 `store:false` 等价的数据控制。商业发布前必须分别复核两家 Provider 当日条款、数据控制、费用披露和本文件的 Provider 专属资讯许可。
 
 ## SEC 新闻稿
 

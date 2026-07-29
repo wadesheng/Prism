@@ -277,7 +277,7 @@ struct AdvisorReportExportService: Sendable {
         var lines = [
             "# Prism 顾问报告",
             "",
-            "> 此文件未加密，可能包含 Account/Institution 名称和敏感财务信息。请只保存到可信位置。",
+            "> 此文件未加密，可能包含账户/机构名称和敏感财务信息。请只保存到可信位置。",
             "",
             "**报告来源：** \(originText(record.origin))",
             "**生成时间（北京时间）：** \(beijingTimestamp(record.summary.generatedAt))",
@@ -289,7 +289,7 @@ struct AdvisorReportExportService: Sendable {
         appendMarkdownItem(presentation.conclusion, to: &lines)
         lines.append(contentsOf: [
             "",
-            "## Account 证据覆盖",
+            "## 账户证据覆盖",
             "",
             escapeMarkdown(presentation.accountEvidenceText),
             "",
@@ -325,7 +325,7 @@ struct AdvisorReportExportService: Sendable {
             "",
             "## 审计摘要",
             "",
-            "- Provider：\(escapeMarkdown(record.storedReport.audit.providerID))",
+            "- 云端服务：\(escapeMarkdown(record.storedReport.audit.providerID))",
             "- 请求模型：\(escapeMarkdown(record.storedReport.audit.requestModelID))",
             "- 响应模型：\(escapeMarkdown(record.storedReport.audit.responseModelID))",
             "- Prompt 版本：\(record.storedReport.audit.promptVersion)",
@@ -361,7 +361,7 @@ struct AdvisorReportExportService: Sendable {
         var body = """
         <header>
           <h1>Prism 顾问报告</h1>
-          <p class="warning">此文件未加密，可能包含 Account/Institution 名称和敏感财务信息。请只保存到可信位置。</p>
+          <p class="warning">此文件未加密，可能包含账户/机构名称和敏感财务信息。请只保存到可信位置。</p>
           <dl>
             <dt>报告来源</dt><dd>\(htmlEscape(originText(record.origin)))</dd>
             <dt>生成时间（北京时间）</dt><dd>\(htmlEscape(beijingTimestamp(record.summary.generatedAt)))</dd>
@@ -370,7 +370,7 @@ struct AdvisorReportExportService: Sendable {
         </header>
         <main>
           <section><h2>概览</h2>\(htmlItem(presentation.conclusion))</section>
-          <section><h2>Account 证据覆盖</h2><p>\(htmlEscape(presentation.accountEvidenceText))</p></section>
+          <section><h2>账户证据覆盖</h2><p>\(htmlEscape(presentation.accountEvidenceText))</p></section>
           <section><h2>资讯覆盖</h2><p>\(htmlEscape(presentation.newsCoverageText))</p></section>
         """
         for section in presentation.sections {
@@ -402,7 +402,7 @@ struct AdvisorReportExportService: Sendable {
           </section>
           <section><h2>审计摘要</h2>
             <dl>
-              <dt>Provider</dt><dd>\(htmlEscape(record.storedReport.audit.providerID))</dd>
+              <dt>云端服务</dt><dd>\(htmlEscape(record.storedReport.audit.providerID))</dd>
               <dt>请求模型</dt><dd>\(htmlEscape(record.storedReport.audit.requestModelID))</dd>
               <dt>响应模型</dt><dd>\(htmlEscape(record.storedReport.audit.responseModelID))</dd>
               <dt>Prompt 版本</dt><dd>\(record.storedReport.audit.promptVersion)</dd>

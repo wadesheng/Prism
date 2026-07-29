@@ -180,12 +180,26 @@ public struct DashboardPresentation: Equatable, Sendable {
     public let reviewDue: DashboardReviewDueSummary
     public let cashSafety:
         DashboardCashSafetySummary?
+    public let cashSafetyAttention:
+        DashboardCashSafetyAttention?
+    public var cashSafetyNeedsRecalculation:
+        Bool {
+        cashSafetyAttention != nil
+    }
     public let longTerm: DashboardLongTermSummary?
     public let allocation: DashboardAllocationPresentation
     public let activeAccountCount: Int
     public let unassignedAssetCount: Int
     public let updatedAt: Date
     public let isEmpty: Bool
+}
+
+public enum DashboardCashSafetyAttention:
+    Equatable,
+    Sendable
+{
+    case stale
+    case incomplete(gapCount: Int)
 }
 
 public struct DashboardAllocation: Identifiable, Equatable, Sendable {
@@ -238,6 +252,12 @@ public struct DashboardPresenter: Sendable {
         } else {
             .unavailableDueToCoverage
         }
+        let cashSafetyAvailability =
+            CashSafetyForecastSelector()
+                .availability(
+                    in: snapshot,
+                    referenceDate: referenceDate
+                )
 
         return DashboardPresentation(
             assets: assetResult.coverage,
@@ -249,7 +269,13 @@ public struct DashboardPresenter: Sendable {
                 count: dueReviews.count,
                 earliest: dueReviews.first
             ),
-            cashSafety: cashSafety(snapshot),
+            cashSafety: cashSafety(
+                cashSafetyAvailability
+            ),
+            cashSafetyAttention:
+                cashSafetyAttention(
+                    cashSafetyAvailability
+                ),
             longTerm: longTerm(snapshot),
             allocation: allocation,
             activeAccountCount: snapshot.accounts.count { !$0.isArchived },
@@ -261,14 +287,11 @@ public struct DashboardPresenter: Sendable {
     }
 
     private func cashSafety(
-        _ snapshot: LedgerSnapshot
+        _ availability:
+            CashSafetyForecastAvailability
     ) -> DashboardCashSafetySummary? {
-        guard let forecast = snapshot
-            .cashSafetyForecastHistory.forecasts
-            .reversed().first(where: {
-                $0.reportingCurrency
-                    == snapshot.reportingCurrency
-            }) else {
+        guard case let .current(forecast) =
+                availability else {
             return nil
         }
         return DashboardCashSafetySummary(
@@ -284,6 +307,22 @@ public struct DashboardPresenter: Sendable {
                     $0.earliestShortfallDate != nil
                 }
         )
+    }
+
+    private func cashSafetyAttention(
+        _ availability:
+            CashSafetyForecastAvailability
+    ) -> DashboardCashSafetyAttention? {
+        switch availability {
+        case .stale:
+            return .stale
+        case .incomplete(let forecast):
+            return .incomplete(
+                gapCount: forecast.gaps.count
+            )
+        case .current, .missing:
+            return nil
+        }
     }
 
     private func longTerm(
@@ -312,10 +351,7 @@ public struct DashboardPresenter: Sendable {
             )
         }
         let status: DashboardLongTermCoverageStatus
-        if projection.gaps.contains(.baselineIncomplete)
-            || projection.gaps.contains(
-                .unconvertedBaselineFacts
-            ) {
+        if projection.hasBlockingEvidenceGaps {
             status = .incomplete
         } else if let coverage = snapshot
             .longTermWealthHistory.fundingCoverage.last(

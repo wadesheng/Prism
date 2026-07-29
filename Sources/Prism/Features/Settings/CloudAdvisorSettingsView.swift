@@ -15,6 +15,8 @@ struct CloudAdvisorSettingsView: View {
     let retryInitialization: () async -> Void
 
     @State private var apiKeyDraft = ""
+    @State private var openAIBaseURLDraft = ""
+    @State private var openAIBaseURLErrorText: String?
     @State private var isKeyOperationInFlight = false
     @State private var hasViewedLatestPreview = false
     @State private var showsAutomaticConfirmation = false
@@ -26,23 +28,156 @@ struct CloudAdvisorSettingsView: View {
     var body: some View {
         Form {
             Section("云分析服务") {
-                Picker("Provider", selection: providerSelectionBinding) {
-                    Text("未选择").tag(Optional<CloudAdvisorProviderID>.none)
-                    ForEach(CloudAdvisorProviderID.allCases) { provider in
-                        Text(provider.displayName).tag(Optional(provider))
+                VStack(
+                    alignment: .leading,
+                    spacing: 6
+                ) {
+                    Text("云端服务")
+                        .font(.callout)
+                        .fontWeight(.medium)
+                    Picker(
+                        "云端服务",
+                        selection:
+                            providerSelectionBinding
+                    ) {
+                        Text("未选择")
+                            .tag(
+                                Optional<
+                                    CloudAdvisorProviderID
+                                >.none
+                            )
+                        ForEach(
+                            CloudAdvisorProviderID
+                                .allCases
+                        ) { provider in
+                            Text(
+                                provider.displayName
+                            )
+                            .tag(
+                                Optional(provider)
+                            )
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .disabled(
+                        !canChangeProvider
+                    )
+                }
+                VStack(
+                    alignment: .leading,
+                    spacing: 4
+                ) {
+                    Text("固定模型")
+                        .font(.callout)
+                        .fontWeight(.medium)
+                    Text(
+                        selectedProvider?.modelID
+                            ?? "—"
+                    )
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                }
+                if selectedProvider == .openAIResponses {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Base URL")
+                            .font(.callout)
+                            .fontWeight(.medium)
+                        Text(
+                            "留空使用 "
+                                + OpenAIAdvisorConfiguration
+                                .defaultBaseURL
+                                .absoluteString
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(
+                            horizontal: false,
+                            vertical: true
+                        )
+                        TextField(
+                            "OpenAI API 根地址",
+                            text: $openAIBaseURLDraft
+                        )
+                        .labelsHidden()
+                        .accessibilityLabel(
+                            "OpenAI Base URL"
+                        )
+                        .textContentType(.URL)
+                        .onSubmit { saveOpenAIBaseURL() }
+                        .disabled(!canChangeOpenAIBaseURL)
+
+                        HStack(spacing: 10) {
+                            Button("保存 Base URL") {
+                                saveOpenAIBaseURL()
+                            }
+                            .disabled(!canChangeOpenAIBaseURL)
+
+                            Button("恢复 OpenAI 默认地址") {
+                                openAIBaseURLDraft = ""
+                                saveOpenAIBaseURL()
+                            }
+                            .disabled(
+                                !canChangeOpenAIBaseURL
+                                    || (controller?.openAIBaseURLString.isEmpty == true
+                                        && openAIBaseURLDraft
+                                            .trimmingCharacters(
+                                                in: .whitespacesAndNewlines
+                                            )
+                                            .isEmpty)
+                            )
+                            Spacer()
+                        }
+
+                        if let openAIBaseURLErrorText {
+                            Label(
+                                openAIBaseURLErrorText,
+                                systemImage: "exclamationmark.triangle.fill"
+                            )
+                            .font(.callout)
+                            .foregroundStyle(.orange)
+                        }
+                        Text(
+                            "接受 HTTPS 或 HTTP API 根地址，不要填写 /responses、/models 或具体模型路径。"
+                                + "使用自定义地址时，API Key 与脱敏财务数据会发送到该主机；"
+                                + "Prism 不验证其是否由 OpenAI 运营。"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(
+                            horizontal: false,
+                            vertical: true
+                        )
+                        if isUsingInsecureOpenAIBaseURL {
+                            Label(
+                                "HTTP 不加密传输，API Key 与分析数据可能被网络中的第三方读取或篡改。",
+                                systemImage: "exclamationmark.shield.fill"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .fixedSize(
+                                horizontal: false,
+                                vertical: true
+                            )
+                        }
                     }
                 }
-                .disabled(!canChangeProvider)
-                LabeledContent(
-                    "固定模型",
-                    value: selectedProvider?.modelID ?? "—"
-                )
-                LabeledContent("凭证状态") {
+                VStack(
+                    alignment: .leading,
+                    spacing: 4
+                ) {
+                    Text("凭证状态")
+                        .font(.callout)
+                        .fontWeight(.medium)
                     Label(keyStatusText, systemImage: keyStatusSymbol)
                         .foregroundStyle(keyStatusColor)
                 }
 
-                SecureField(selectedProvider?.apiKeyFieldLabel ?? "请先选择 Provider", text: $apiKeyDraft)
+                SecureField(
+                    selectedProvider?.apiKeyFieldLabel
+                        ?? "请先选择云端服务",
+                    text: $apiKeyDraft
+                )
                     .textContentType(.password)
                     .onSubmit { saveKey() }
                     .disabled(isKeyOperationInFlight || selectedProvider == nil)
@@ -70,8 +205,6 @@ struct CloudAdvisorSettingsView: View {
                             || controller?.keyStatus == .loading
                     )
 
-                    Spacer()
-
                     Button("测试连接") {
                         Task { await controller?.testConnection() }
                     }
@@ -87,19 +220,53 @@ struct CloudAdvisorSettingsView: View {
                 Text("API Key 加密保存到当前数据空间的 owner-only 本地数据库。输入框只保留本次编辑草稿；保存、离开页面或重新打开设置时不会回显密钥。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(
+                        horizontal: false,
+                        vertical: true
+                    )
             }
 
             Section("隐私边界") {
                 if let selectedProvider {
                     Label(
-                        AdvisorAnalysisPresentation.privacyDisclosure(for: selectedProvider),
+                        AdvisorAnalysisPresentation.privacyDisclosure(
+                            for: selectedProvider,
+                            openAIBaseURLString:
+                                controller?.openAIBaseURLString
+                                ?? ""
+                        ),
                         systemImage: "hand.raised.fill"
                     )
                     .fixedSize(horizontal: false, vertical: true)
-                    Text(selectedProvider.billingDisclosure)
+                    Text(
+                        AdvisorAnalysisPresentation.billingDisclosure(
+                            for: selectedProvider,
+                            openAIBaseURLString:
+                                controller?.openAIBaseURLString
+                                ?? ""
+                        )
+                    )
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                    LabeledContent("Provider 使用确认") {
+                        .fixedSize(
+                            horizontal: false,
+                            vertical: true
+                        )
+                    if selectedProvider == .openAIResponses,
+                       let customBaseURL = controller?.openAIBaseURLString,
+                       !customBaseURL.isEmpty {
+                        Label(
+                            "当前自定义数据接收地址：\(customBaseURL)",
+                            systemImage: "network.badge.shield.half.filled"
+                        )
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                        .fixedSize(
+                            horizontal: false,
+                            vertical: true
+                        )
+                    }
+                    LabeledContent("云端服务使用确认") {
                         Label(
                             controller?.hasCurrentProviderUseConfirmation == true
                                 ? "已确认" : "尚未确认",
@@ -117,7 +284,7 @@ struct CloudAdvisorSettingsView: View {
                         }
                     }
                 } else {
-                    Label("选择 Provider 后可查看并确认对应的数据处理说明。", systemImage: "hand.raised")
+                    Label("选择云端服务后可查看并确认对应的数据处理说明。", systemImage: "hand.raised")
                         .foregroundStyle(.secondary)
                 }
                 Label(
@@ -231,6 +398,7 @@ struct CloudAdvisorSettingsView: View {
         .formStyle(.grouped)
         .task {
             if let controller {
+                openAIBaseURLDraft = controller.openAIBaseURLString
                 await controller.refreshKeyStatus()
             } else if !isPreparing {
                 await retryInitialization()
@@ -238,6 +406,8 @@ struct CloudAdvisorSettingsView: View {
         }
         .onDisappear {
             apiKeyDraft = AdvisorKeyDraftPolicy.clearedOnDisappear(apiKeyDraft)
+            openAIBaseURLDraft = controller?.openAIBaseURLString ?? ""
+            openAIBaseURLErrorText = nil
         }
         .confirmationDialog(
             "确认开启每日自动分析？",
@@ -259,14 +429,14 @@ struct CloudAdvisorSettingsView: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text(
-                "Prism 将每天自动向 \(selectedProvider?.shortName ?? "当前 Provider") "
+                "Prism 将每天自动向 \(selectedProvider?.shortName ?? "当前云端服务") "
                     + "发送刚刚预览的脱敏结构化财务数据和合格资讯事实。"
                     + "API 用量与费用由你的 "
-                    + "\(selectedProvider?.shortName ?? "Provider") 账户承担。"
+                    + "\(selectedProvider?.shortName ?? "云端服务") 账户承担。"
             )
         }
         .confirmationDialog(
-            "切换云端顾问 Provider？",
+            "切换云端服务？",
             isPresented: $showsProviderChangeConfirmation,
             titleVisibility: .visible
         ) {
@@ -281,10 +451,10 @@ struct CloudAdvisorSettingsView: View {
                 pendingProviderSelection = nil
             }
         } message: {
-            Text("切换会关闭每日自动分析，但不会删除任何 API Key、Provider 使用确认或历史报告。")
+            Text("切换会关闭每日自动分析，但不会删除任何 API Key、云端服务使用确认或历史报告。")
         }
         .confirmationDialog(
-            "确认使用 \(selectedProvider?.shortName ?? "当前 Provider")？",
+            "确认使用 \(selectedProvider?.shortName ?? "当前云端服务")？",
             isPresented: $showsProviderUseConfirmation,
             titleVisibility: .visible
         ) {
@@ -295,9 +465,13 @@ struct CloudAdvisorSettingsView: View {
         } message: {
             if let selectedProvider {
                 Text(
-                    AdvisorAnalysisPresentation.privacyDisclosure(for: selectedProvider)
-                        + " "
-                        + selectedProvider.billingDisclosure
+                    AdvisorAnalysisPresentation
+                        .providerUseConfirmationDisclosure(
+                            for: selectedProvider,
+                            openAIBaseURLString:
+                                controller?.openAIBaseURLString
+                                ?? ""
+                        )
                 )
             }
         }
@@ -309,6 +483,10 @@ struct CloudAdvisorSettingsView: View {
             && !isKeyOperationInFlight
             && controller?.keyStatus != .loading
             && !apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var canChangeOpenAIBaseURL: Bool {
+        controller?.canChangeOpenAIBaseURL == true && !isKeyOperationInFlight
     }
 
     private var canTestConnection: Bool {
@@ -334,7 +512,7 @@ struct CloudAdvisorSettingsView: View {
         if !hasCompletedOnboarding { requirements.append("完成首次引导") }
         if controller?.keyStatus != .configured { requirements.append("配置 API Key") }
         if controller?.connectionStatus != .succeeded { requirements.append("成功测试连接") }
-        if controller?.hasCurrentProviderUseConfirmation != true { requirements.append("确认 Provider 使用说明") }
+        if controller?.hasCurrentProviderUseConfirmation != true { requirements.append("确认云端服务使用说明") }
         if !hasViewedLatestPreview { requirements.append("查看最新发送预览") }
         return "开启前需要：\(requirements.joined(separator: "、"))。"
     }
@@ -398,7 +576,7 @@ struct CloudAdvisorSettingsView: View {
         case .idle: nil
         case .testing:
             (
-                "正在验证 \(selectedProvider?.shortName ?? "Provider") 连接…",
+                "正在验证 \(selectedProvider?.shortName ?? "云端服务") 连接…",
                 "arrow.triangle.2.circlepath",
                 .secondary
             )
@@ -420,6 +598,29 @@ struct CloudAdvisorSettingsView: View {
             defer { isKeyOperationInFlight = false }
             await controller?.saveKey(operation.captured)
         }
+    }
+
+    private func saveOpenAIBaseURL() {
+        guard canChangeOpenAIBaseURL else { return }
+        do {
+            guard try controller?.setOpenAIBaseURL(openAIBaseURLDraft) == true else {
+                return
+            }
+            openAIBaseURLDraft = controller?.openAIBaseURLString ?? ""
+            openAIBaseURLErrorText = nil
+            hasViewedLatestPreview = false
+        } catch {
+            openAIBaseURLErrorText =
+                "Base URL 无效。请输入 HTTP 或 HTTPS API 根地址，"
+                + "不要填写 /responses、/models、具体模型路径、账号、查询参数或片段。"
+        }
+    }
+
+    private var isUsingInsecureOpenAIBaseURL: Bool {
+        openAIBaseURLDraft
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .hasPrefix("http://")
     }
 
     private var selectedProvider: CloudAdvisorProviderID? { controller?.selectedProvider }
@@ -446,6 +647,8 @@ struct CloudAdvisorSettingsView: View {
 
     private func applyProviderSelection(_ provider: CloudAdvisorProviderID?) {
         apiKeyDraft = AdvisorKeyDraftPolicy.clearedOnDisappear(apiKeyDraft)
+        openAIBaseURLDraft = controller?.openAIBaseURLString ?? ""
+        openAIBaseURLErrorText = nil
         hasViewedLatestPreview = false
         guard controller?.selectProvider(provider) == true else { return }
         Task { await controller?.refreshKeyStatus() }

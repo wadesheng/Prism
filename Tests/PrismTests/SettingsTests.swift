@@ -50,24 +50,87 @@ struct SettingsTests {
         #expect(preferences.hasCompletedOnboarding)
     }
 
-    @Test("Onboarding draft builds all five risk dimensions without an AI configuration")
-    func onboardingDraftValidation() throws {
-        var draft = OnboardingDraft()
-        draft.riskCapacityScore = 65
-        draft.riskWillingnessScore = 45
-        draft.investmentHorizonYears = 10
-        draft.liquidityNeedScore = 70
-        draft.maximumAcceptableDrawdown = 0.2
-
-        let profile = try draft.makeRiskProfile(
-            effectiveAt: Date(timeIntervalSince1970: 1_800_000_000)
+    @Test("An in-progress first-run draft does not masquerade as an existing completed ledger")
+    @MainActor
+    func onboardingProgressIsNotAdopted() throws {
+        let fixture = try DefaultsFixture()
+        defer { fixture.remove() }
+        let preferences = AppPreferences(
+            defaults: fixture.defaults
         )
-        #expect(profile.riskCapacityScore == 65)
-        #expect(profile.riskWillingnessScore == 45)
-        #expect(profile.investmentHorizonYears == 10)
-        #expect(profile.liquidityNeedScore == 70)
-        #expect(profile.maximumAcceptableDrawdown == 0.2)
+        let snapshot = try LedgerSnapshot(
+            portfolio: Portfolio(),
+            exchangeRateBook: ExchangeRateBook(
+                rates: [],
+                snapshotDate: Date(
+                    timeIntervalSince1970:
+                        1_700_000_000
+                )
+            ),
+            reportingCurrency: .cny,
+            onboardingProgress:
+                OnboardingProgress(step: 2),
+            revision: 1,
+            updatedAt: Date(
+                timeIntervalSince1970:
+                    1_700_000_000
+            )
+        )
 
+        #expect(
+            preferences
+                .adoptExistingLedgerIfNeeded(
+                    snapshot
+                ) == false
+        )
+        #expect(
+            preferences.hasCompletedOnboarding
+                == false
+        )
+    }
+
+    @Test("A saved first fact with step-three progress still resumes onboarding")
+    @MainActor
+    func savedFirstFactDoesNotBypassFirstResult() throws {
+        let fixture = try DefaultsFixture()
+        defer { fixture.remove() }
+        let preferences = AppPreferences(
+            defaults: fixture.defaults
+        )
+        let date = Date(
+            timeIntervalSince1970:
+                1_700_000_000
+        )
+        let asset = try Asset(
+            name: "首项资产",
+            category: .cash,
+            market: .notApplicable,
+            currency: .cny,
+            liquidity: .high
+        )
+        let snapshot = try LedgerSnapshot(
+            portfolio: Portfolio(assets: [asset]),
+            exchangeRateBook: ExchangeRateBook(
+                rates: [],
+                snapshotDate: date
+            ),
+            reportingCurrency: .cny,
+            onboardingProgress:
+                OnboardingProgress(step: 3),
+            revision: 2,
+            updatedAt: date
+        )
+
+        #expect(
+            preferences
+                .adoptExistingLedgerIfNeeded(
+                    snapshot
+                ) == false
+        )
+        #expect(
+            preferences.hasCompletedOnboarding
+                == false
+        )
     }
 
     @Test("An invalid stored currency falls back to CNY and repairs persistence")

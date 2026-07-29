@@ -50,6 +50,14 @@ public struct PeriodicReportGenerator: Sendable {
             kind: kind,
             generatedAt: generatedAt
         )
+        if let baseline,
+           !financialReviewDatePrecedes(
+               baseline.period.end,
+               period.start
+           ) {
+            throw PeriodicReportError
+                .baselineNotEarlier
+        }
         let analysis = try AnalysisPipeline().run(
             ledger: ledger,
             referenceDate: generatedAt,
@@ -86,20 +94,35 @@ public struct PeriodicReportGenerator: Sendable {
         let quality = PeriodicDataQualitySummary(issues: analysis.snapshot.qualityIssues)
         let generatedFinancialDate =
             try financialDate(generatedAt)
-        let cashSafetyForecast = ledger
-            .cashSafetyForecastHistory.forecasts
-            .reversed().first {
-                $0.reportingCurrency
-                    == ledger.reportingCurrency
-                    && $0.createdAt <= generatedAt
-                    && !$0.analysisDate.isAfter(
+        let cashSafetyAvailability =
+            CashSafetyForecastSelector()
+                .availability(
+                    in: ledger,
+                    analysisDate:
                         generatedFinancialDate
-                    )
+                )
+        let cashSafetyForecast:
+            CashSafetyForecast?
+        let cashSafetyIsIncomplete:
+            Bool
+        if case let .current(forecast) =
+            cashSafetyAvailability,
+           forecast.createdAt <= generatedAt {
+            cashSafetyForecast = forecast
+            cashSafetyIsIncomplete = false
+        } else {
+            cashSafetyForecast = nil
+            if case .incomplete =
+                cashSafetyAvailability {
+                cashSafetyIsIncomplete = true
+            } else {
+                cashSafetyIsIncomplete = false
             }
+        }
         let cashSafetyFact = cashSafetyForecast.map(
             PeriodicCashSafetyFact.init
         )
-        let longTermProjection = ledger
+        let candidateLongTermProjection = ledger
             .longTermWealthHistory
             .primaryScenarioVersionID.flatMap {
                 primaryID in
@@ -110,6 +133,14 @@ public struct PeriodicReportGenerator: Sendable {
                                 <= generatedAt
                     }
             }
+        let longTermProjectionIsIncomplete =
+            candidateLongTermProjection?
+                .hasBlockingEvidenceGaps
+                == true
+        let longTermProjection =
+            longTermProjectionIsIncomplete
+                ? nil
+                : candidateLongTermProjection
         let longTermComparisonMode:
             LongTermComparisonMode?
         if let previous = baseline?.longTermFact,
@@ -173,8 +204,16 @@ public struct PeriodicReportGenerator: Sendable {
         if analysis.snapshot.qualityIssues.contains(where: { $0.kind == .staleValuation }) {
             gaps.insert(.staleData)
         }
-        if !ledger.expectedCashEventHistory
-            .latest.isEmpty,
+        if cashSafetyIsIncomplete {
+            gaps.insert(
+                .cashSafetyForecastIncomplete
+            )
+        } else if (
+            !ledger.expectedCashEventHistory
+                .latest.isEmpty
+                || !ledger.cashSafetyForecastHistory
+                    .forecasts.isEmpty
+        ),
            cashSafetyForecast == nil {
             gaps.insert(.cashSafetyForecastMissing)
         }
@@ -185,15 +224,10 @@ public struct PeriodicReportGenerator: Sendable {
         }
         if ledger.longTermWealthHistory
             .primaryScenarioVersionID != nil,
-           longTermProjection == nil {
+           candidateLongTermProjection == nil {
             gaps.insert(.longTermProjectionMissing)
         }
-        if longTermProjection?.gaps.contains(
-            where: {
-                $0 == .baselineIncomplete
-                    || $0 == .unconvertedBaselineFacts
-            }
-        ) == true {
+        if longTermProjectionIsIncomplete {
             gaps.insert(.longTermProjectionIncomplete)
         }
         let orderedGaps = gaps.sorted { $0.rawValue < $1.rawValue }
@@ -227,24 +261,18 @@ public struct PeriodicReportGenerator: Sendable {
     private func financialDate(
         _ date: Date
     ) throws -> FinancialDate {
-        guard let components =
-                BusinessDateValidator.supportedComponents(
-                    for: date,
-                    calendar:
-                        BusinessDateValidator
-                            .utcGregorianCalendar()
+        guard let financialDate =
+                FinancialDate.businessDate(
+                    from: date,
+                    timeZone: timeZone
                 ) else {
             throw PeriodicReportError
                 .invalidGeneratedAt
         }
-        return try FinancialDate(
-            year: components.year,
-            month: components.month,
-            day: components.day
-        )
+        return financialDate
     }
 
-    private func period(
+    func period(
         kind: PeriodicReportKind,
         generatedAt: Date
     ) throws -> PeriodicReportPeriod {

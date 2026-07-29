@@ -172,7 +172,7 @@ struct LiabilityWorkspaceView: View {
                                 spacing: 3
                             ) {
                                 Text(
-                                    "\(status.displayName) · revision \(record.sourceLedgerRevision) → \(record.resultLedgerRevision)"
+                                    "\(status.displayName) · 账本版本 \(record.sourceLedgerRevision) → \(record.resultLedgerRevision)"
                                 )
                                 .font(.caption)
                                 .foregroundStyle(.secondary)

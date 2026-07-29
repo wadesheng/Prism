@@ -9,11 +9,16 @@ private struct TransferClock: AppClock {
 
 @Suite("Atomic Transfer workflow")
 struct TransferStoreTests {
-    @Test("Saving a Transfer uses Beijing today and never changes Assets or Valuations")
+    @Test("Saving a Transfer uses the explicit business time zone and never changes Assets or Valuations")
     @MainActor
     func savesOnlyOccurredTransferFacts() async throws {
         let now = try #require(
             ISO8601DateFormatter().date(from: "2026-07-14T16:30:00Z")
+        )
+        let shanghai = try #require(
+            TimeZone(
+                identifier: "Asia/Shanghai"
+            )
         )
         let source = try makeAccount(name: "来源", currency: .cny)
         let destination = try makeAccount(name: "目标", currency: .usd)
@@ -52,11 +57,21 @@ struct TransferStoreTests {
             receivedAmount: Money(100, currency: .usd)
         )
 
-        #expect(await store.addTransfer(transfer))
+        #expect(
+            await store.addTransfer(
+                transfer,
+                timeZone: shanghai
+            )
+        )
         #expect(store.snapshot?.transfers == [transfer])
         #expect(store.snapshot?.portfolio == original.portfolio)
         #expect(store.snapshot?.revision == 1)
-        #expect(!(await store.addTransfer(transfer)))
+        #expect(
+            !(await store.addTransfer(
+                transfer,
+                timeZone: shanghai
+            ))
+        )
         #expect(store.lastError == .duplicateTransfer(transfer.id))
         #expect(store.snapshot?.revision == 1)
 
@@ -67,7 +82,12 @@ struct TransferStoreTests {
             sentAmount: Money(1, currency: .cny),
             receivedAmount: Money(1, currency: .cny)
         )
-        #expect(!(await store.addTransfer(future)))
+        #expect(
+            !(await store.addTransfer(
+                future,
+                timeZone: shanghai
+            ))
+        )
         #expect(store.lastError == .futureTransferDate)
 
         let inactive = try Transfer(
@@ -77,7 +97,12 @@ struct TransferStoreTests {
             sentAmount: Money(1, currency: .cny),
             receivedAmount: Money(1, currency: .usd)
         )
-        #expect(!(await store.addTransfer(inactive)))
+        #expect(
+            !(await store.addTransfer(
+                inactive,
+                timeZone: shanghai
+            ))
+        )
         #expect(store.lastError == .inactiveAccount(archived.id))
         #expect(store.snapshot?.transfers == [transfer])
         #expect(store.snapshot?.portfolio == original.portfolio)

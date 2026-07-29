@@ -7,6 +7,12 @@ private let presentationGoalID = UUID(
     uuidString: "60000000-0000-0000-0000-000000000001"
 )!
 
+private struct AnalysisFixedClock: AppClock {
+    let value: Date
+
+    func now() -> Date { value }
+}
+
 private func presentationMoney(
     _ amount: Decimal,
     currency: Currency = .cny
@@ -134,6 +140,12 @@ struct AnalysisPresentationTests {
         #expect(available.healthMetrics.map(\.id) == FinancialHealthMetricID.allCases)
         #expect(available.healthMetrics.allSatisfy { $0.display.isAvailable })
         #expect(available.healthMetrics.allSatisfy { !$0.formulaExplanation.isEmpty })
+        #expect(available.healthMetrics.allSatisfy { $0.statusTitle == "已计算" })
+        #expect(
+            available.financialHealthGuidance
+                == "4 项指标已按当前账本与现金流计算，无需再次评估；修改并保存数据后会自动更新。"
+        )
+        #expect(available.financialHealthActionTitle == "修改现金流")
 
         let zeroIncome = AnalysisPresenter().present(
             try presentationReport(monthlyIncome: 0)
@@ -142,10 +154,16 @@ struct AnalysisPresentationTests {
             zeroIncome.healthMetrics.first { $0.id == .debtServicePressure }
         )
         #expect(debtService.severity == .warning)
+        #expect(debtService.statusTitle == "需补数据")
         #expect(
             debtService.display
                 == .unavailable(explanation: "没有可用月收入，无法计算该比例。")
         )
+        #expect(
+            zeroIncome.financialHealthGuidance
+                == "2 项指标缺少可计算输入。查看指标原因，补齐并保存后会自动更新，无需重新生成云端报告。"
+        )
+        #expect(zeroIncome.financialHealthActionTitle == "补充现金流")
     }
 
     @Test("Concentration and rebalancing charts use stable financial order")
@@ -235,6 +253,16 @@ struct AnalysisPresentationTests {
         #expect(report.status == .complete)
         #expect(report.dataGaps.isEmpty)
         #expect(presentation.completeness.allSatisfy { $0.isComplete })
+        #expect(presentation.healthMetrics.count ==
+            FinancialHealthMetricID.allCases.count)
+        #expect(presentation.healthMetrics.allSatisfy {
+            $0.display.isAvailable
+        })
+        #expect(presentation.goals.count == 1)
+        #expect(presentation.goals.allSatisfy {
+            $0.fundingGap != nil
+                && $0.suggestedMonthlyContribution != nil
+        })
         #expect(presentation.returnsAndRisk.metrics.allSatisfy {
             $0.display.isAvailable
         })
@@ -246,5 +274,88 @@ struct AnalysisPresentationTests {
         #expect(presentation.stress.display.isAvailable)
         #expect(presentation.stress.dataGapCount == 0)
         #expect(presentation.stress.assumptions.count >= 5)
+        let baseline = try #require(
+            ledger.monthEndBaselineHistory.baselines.last
+        )
+        #expect(baseline.status == .complete)
+        #expect(
+            ledger.expectedCashEventHistory.latest.count == 3
+        )
+        let forecast = try #require(
+            ledger.cashSafetyForecastHistory.forecasts.last
+        )
+        #expect(forecast.baselineID == baseline.id)
+        #expect(forecast.eventVersionIDs.count == 3)
+        #expect(forecast.gaps.isEmpty)
+        let scenario = try #require(
+            ledger.longTermWealthHistory.scenarios.last
+        )
+        let projection = try #require(
+            ledger.longTermWealthHistory.projections.last
+        )
+        #expect(
+            ledger.longTermWealthHistory
+                .primaryScenarioVersionID == scenario.id
+        )
+        #expect(
+            projection.scenarioVersionID == scenario.id
+        )
+        #expect(projection.annual.count == 31)
+        #expect(
+            !projection.gaps.contains(.baselineIncomplete)
+        )
+    }
+
+    @Test("Debug seed survives store restore and remains fully analyzable")
+    @MainActor
+    func debugSeedRestore() async throws {
+        let now = PreviewData.completeAnalysisReferenceDate
+        let empty = try LedgerSnapshot(
+            portfolio: Portfolio(),
+            exchangeRateBook: ExchangeRateBook(
+                rates: [],
+                snapshotDate: now
+            ),
+            reportingCurrency: .cny,
+            revision: 0,
+            updatedAt: now.addingTimeInterval(-60)
+        )
+        let store = AppStore(
+            repository:
+                InMemoryLedgerRepository(snapshot: empty),
+            clock: AnalysisFixedClock(value: now)
+        )
+        await store.load()
+        let fixture = try PreviewData
+            .completeAnalysisSnapshot()
+
+        #expect(
+            await store.restoreLedger(
+                from: fixture
+            )
+        )
+        let saved = try #require(store.snapshot)
+        #expect(saved.revision == 1)
+        #expect(
+            saved.cashSafetyForecastHistory
+                .forecasts.count == 1
+        )
+        #expect(
+            saved.longTermWealthHistory
+                .projections.count == 1
+        )
+
+        let report = try AnalysisPipeline().run(
+            ledger: saved,
+            referenceDate: now,
+            staleAfterDays: 30,
+            evidence:
+                PreviewData.completeAnalysisEvidence(
+                    snapshot: saved,
+                    referenceDate: now
+                )
+        )
+        #expect(report.status == .complete)
+        #expect(report.dataGaps.isEmpty)
     }
 }

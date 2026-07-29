@@ -2,9 +2,22 @@
 set -euo pipefail
 
 MODE="${1:-run}"
+SCENARIO=""
 APP_NAME="Prism"
 BUNDLE_ID="com.wadesheng.Prism"
 MIN_SYSTEM_VERSION="26.0"
+
+if [[ "$MODE" == "--scenario" || "$MODE" == "scenario" ]]; then
+  SCENARIO="${2:-}"
+  case "$SCENARIO" in
+    empty|partial|complete|stale|cloud-unavailable|monthly-review)
+      ;;
+    *)
+      echo "usage: $0 --scenario empty|partial|complete|stale|cloud-unavailable|monthly-review" >&2
+      exit 2
+      ;;
+  esac
+fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
@@ -65,6 +78,11 @@ cat >"$INFO_PLIST" <<PLIST
   <string>$MIN_SYSTEM_VERSION</string>
   <key>NSPrincipalClass</key>
   <string>NSApplication</string>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsArbitraryLoads</key>
+    <true/>
+  </dict>
   <key>UTExportedTypeDeclarations</key>
   <array>
     <dict>
@@ -92,6 +110,17 @@ open_app() {
     /usr/bin/open -n \
       --env "PRISM_LOAD_COMPLETE_ANALYSIS_FIXTURE=1" \
       "$APP_BUNDLE"
+  elif [[ -n "$SCENARIO" ]]; then
+    if [[ "$SCENARIO" == "empty" ]]; then
+      /usr/bin/open -n \
+        --env "PRISM_RELEASE_SCENARIO=$SCENARIO" \
+        "$APP_BUNDLE" \
+        --args -onboardingCompleted NO
+    else
+      /usr/bin/open -n \
+        --env "PRISM_RELEASE_SCENARIO=$SCENARIO" \
+        "$APP_BUNDLE"
+    fi
   else
     /usr/bin/open -n "$APP_BUNDLE"
   fi
@@ -124,8 +153,13 @@ case "$MODE" in
     sleep 1
     [[ "$(pgrep -x "$APP_NAME" | wc -l | tr -d ' ')" == "1" ]]
     ;;
+  --scenario|scenario)
+    open_app
+    sleep 1
+    [[ "$(pgrep -x "$APP_NAME" | wc -l | tr -d ' ')" == "1" ]]
+    ;;
   *)
-    echo "usage: $0 [run|--debug|--logs|--telemetry|--verify|--seed-analysis|--release]" >&2
+    echo "usage: $0 [run|--debug|--logs|--telemetry|--verify|--seed-analysis|--scenario empty|partial|complete|stale|cloud-unavailable|monthly-review|--release]" >&2
     exit 2
     ;;
 esac
