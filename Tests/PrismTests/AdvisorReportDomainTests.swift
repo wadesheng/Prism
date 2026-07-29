@@ -45,7 +45,11 @@ struct AdvisorReportDomainTests {
             statement("dataQualitySupport", metrics: ["quality.issueCount"]),
             statement("cashFlowSupport", metrics: ["cashflow.monthlyNet"])
         ]
-        #expect(throws: AdvisorReportError.self) { try decodeCandidate(noncanonical) }
+        let normalized = try decodeCandidate(noncanonical)
+        #expect(
+            normalized.support.map(\.templateID)
+                == [.cashFlowSupport, .dataQualitySupport]
+        )
     }
 
     @Test("guarded report round trips by exact rerender and rejects replay")
@@ -57,7 +61,7 @@ struct AdvisorReportDomainTests {
         let report = try AdvisorReport.finalize(guarded: guarded, audit: audit)
         #expect(!(AdvisorReport.self is any Decodable.Type))
         #expect(report.id == "advisor:\(input.canonicalDigest)")
-        #expect(report.rendererVersion == 4)
+        #expect(report.rendererVersion == 6)
         #expect(report.conclusion.officialNewsItemIDs.isEmpty)
         #expect(report.support.allSatisfy { $0.officialNewsItemIDs.isEmpty })
         #expect(try AdvisorReport.decode(from: JSONEncoder().encode(report), against: input, audit: audit) == report)
@@ -90,7 +94,10 @@ struct AdvisorReportDomainTests {
     func candidateBounds() throws {
         var root = try candidateObject(); var conclusion = root["conclusion"] as! [String: Any]
         conclusion["metricIDs"] = ["concentration.hhi", "balance.netWorth"]; root["conclusion"] = conclusion
-        #expect(throws: AdvisorReportError.self) { try decodeCandidate(root) }
+        #expect(
+            try decodeCandidate(root).conclusion.metricIDs
+                == ["balance.netWorth", "concentration.hhi"]
+        )
         root = try candidateObject(); conclusion = root["conclusion"] as! [String: Any]
         conclusion["metricIDs"] = Array(repeating: "balance.netWorth", count: 21); root["conclusion"] = conclusion
         #expect(throws: AdvisorReportError.self) { try decodeCandidate(root) }
@@ -218,10 +225,33 @@ struct AdvisorReportDomainTests {
     }
 
     private func candidateObject() throws -> [String: Any] {
-        ["schemaVersion": 1, "conclusion": statement("overallBalance", metrics: ["balance.netWorth"]),
+        let input = try AdvisorTestSupport.input()
+        let plans = (input.proposal?.tasks ?? []).map { task in
+            [
+                "templateID": "categoryPlanExplanation",
+                "proposalTaskID": task.id,
+                "metricIDs": [],
+                "allocationIDs": [
+                    "allocation:\(task.category.rawValue)",
+                ],
+                "goalIDs": [],
+            ] as [String: Any]
+        }
+        return ["schemaVersion": 1, "conclusion": statement("overallBalance", metrics: ["balance.netWorth"]),
          "support": [statement("liquiditySupport", allocations: ["allocation:cash"])],
-         "counterevidence": [], "advantages": [], "risks": [], "dataGaps": [],
-         "scenarios": [], "plans": [], "triggers": [], "reviewConditions": [], "confidence": 0.4]
+         "counterevidence": [statement(
+            "diversificationCounterevidence",
+            allocations: ["allocation:cash"]
+         )], "advantages": [], "risks": [], "dataGaps": [],
+         "scenarios": [], "plans": plans,
+         "triggers": [statement(
+            "reviewTrigger",
+            metrics: ["balance.netWorth"]
+         )],
+         "reviewConditions": [statement(
+            "reviewCondition",
+            metrics: ["balance.netWorth"]
+         )], "confidence": 0.4]
     }
     private func statement(_ template: String, metrics: [String] = [], allocations: [String] = [], goals: [String] = []) -> [String: Any] {
         ["templateID": template, "metricIDs": metrics, "allocationIDs": allocations, "goalIDs": goals]

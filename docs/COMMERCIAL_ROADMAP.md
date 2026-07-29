@@ -38,7 +38,7 @@
 ## Phase D — OpenAI BYOK 云端分析与安全守卫
 
 - 产品采用 cloud API-only，不提供 Ollama、本地模型、局域网模型发现或自动 Provider 回退
-- 初始不选择 Provider；用户显式选择固定 OpenAI Responses API 或 DeepSeek Chat Completions API 并自备对应 API Key，两把凭据以独立记录保存在当前构建 owner-only 的主 SQLite 数据库
+- 初始不选择 Provider；用户显式选择固定 OpenAI Responses API 或 DeepSeek Chat Completions API 并自备对应 API Key，两把凭据以独立记录保存在当前构建 owner-only 的主 SQLite 数据库；OpenAI 可选设置 HTTP 或 HTTPS API 根地址，留空使用官方 HTTPS 默认地址，HTTP 明文传输风险必须可见，修改后必须重新测试并确认数据接收边界
 - 只在用户手动请求或完成版本化显式授权的每日任务中发送脱敏、结构化的确定性分析输入；不发送资产名称、证券代码、交易明细、Account/Institution 名称、备注或本地路径
 - 使用严格 Structured Outputs、引用/数值/策略守卫与本地确定性模板渲染；云端候选不直接提供展示文案
 - 首个可用版本优先交付 API Key 保存、手动财务分析、报告展示、基础错误处理和当前 Mac 加密保存

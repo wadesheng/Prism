@@ -31,6 +31,120 @@ private actor ImportRecordingRepository: LedgerRepository {
     func saves() -> [LedgerSnapshot] { saved }
 }
 
+private actor ImportFailOnceRepository:
+    LedgerRepository
+{
+    private var snapshot: LedgerSnapshot
+    private var remainingFailures = 1
+    private var saveAttempts = 0
+    private var saved: [LedgerSnapshot] = []
+
+    init(snapshot: LedgerSnapshot) {
+        self.snapshot = snapshot
+    }
+
+    func load() async throws -> LedgerSnapshot {
+        snapshot
+    }
+
+    func save(
+        _ proposed: LedgerSnapshot,
+        expectedRevision: Int
+    ) async throws {
+        saveAttempts += 1
+        guard snapshot.revision
+                == expectedRevision else {
+            throw LedgerRepositoryError
+                .staleRevision(
+                    current: snapshot.revision,
+                    attempted:
+                        expectedRevision
+                )
+        }
+        guard remainingFailures == 0 else {
+            remainingFailures -= 1
+            throw LedgerRepositoryError
+                .saveFailed
+        }
+        snapshot = proposed
+        saved.append(proposed)
+    }
+
+    func state() -> LedgerSnapshot {
+        snapshot
+    }
+
+    func attempts() -> Int {
+        saveAttempts
+    }
+
+    func saves() -> [LedgerSnapshot] {
+        saved
+    }
+}
+
+private actor ImportBlockingRepository:
+    LedgerRepository
+{
+    private var snapshot: LedgerSnapshot
+    private var saveContinuation:
+        CheckedContinuation<Void, Never>?
+    private var saveStarted = false
+    private var saveAttempts = 0
+
+    init(snapshot: LedgerSnapshot) {
+        self.snapshot = snapshot
+    }
+
+    func load() async throws
+        -> LedgerSnapshot
+    {
+        snapshot
+    }
+
+    func save(
+        _ proposed: LedgerSnapshot,
+        expectedRevision: Int
+    ) async throws {
+        saveAttempts += 1
+        saveStarted = true
+        await withCheckedContinuation {
+            saveContinuation = $0
+        }
+        guard snapshot.revision
+                == expectedRevision else {
+            throw LedgerRepositoryError
+                .staleRevision(
+                    current:
+                        snapshot.revision,
+                    attempted:
+                        expectedRevision
+                )
+        }
+        snapshot = proposed
+    }
+
+    func waitUntilSaveIsBlocked() async {
+        while !saveStarted
+                || saveContinuation == nil {
+            await Task.yield()
+        }
+    }
+
+    func resumeSave() {
+        saveContinuation?.resume()
+        saveContinuation = nil
+    }
+
+    func state() -> LedgerSnapshot {
+        snapshot
+    }
+
+    func attempts() -> Int {
+        saveAttempts
+    }
+}
+
 @Suite("Atomic asset imports")
 struct AssetImportStoreTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_100)
@@ -64,6 +178,291 @@ struct AssetImportStoreTests {
         #expect(store.snapshot?.portfolio.valuations.isEmpty == true)
         #expect(store.snapshot?.importHistory.batches.first?.isReverted == true)
         #expect(await repository.saves().count == 2)
+    }
+
+    @Test("Onboarding import advances its durable step in the same save")
+    @MainActor
+    func onboardingImportIsAtomic()
+        async throws
+    {
+        let original = try snapshot()
+        let repository =
+            ImportRecordingRepository(
+                snapshot: original
+            )
+        let store = AppStore(
+            repository: repository,
+            clock: ImportFixedClock(
+                date: now
+            )
+        )
+        await store.load()
+        let proposal = try makeProposal()
+        let progress = OnboardingProgress(
+            step: 3,
+            path: .importSnapshot
+        )
+
+        #expect(
+            await store.applyAssetImport(
+                proposal,
+                advancingOnboardingTo:
+                    progress
+            )
+        )
+        #expect(
+            store.snapshot?.importHistory
+                .batches == [proposal.batch]
+        )
+        #expect(
+            store.snapshot?
+                .onboardingProgress
+                == progress
+        )
+        #expect(
+            await repository.saves()
+                .count == 1
+        )
+
+        let reopened = AppStore(
+            repository: repository,
+            clock: ImportFixedClock(
+                date: now
+            )
+        )
+        await reopened.load()
+        #expect(
+            reopened.snapshot?
+                .onboardingProgress
+                == progress
+        )
+        #expect(
+            reopened.snapshot?
+                .importHistory.batches
+                == [proposal.batch]
+        )
+    }
+
+    @Test(
+        "Failed onboarding import changes no durable domain and the same proposal can be retried"
+    )
+    @MainActor
+    func failedOnboardingImportIsRetryable()
+        async throws
+    {
+        let importStep =
+            OnboardingProgress(
+                step: 2,
+                path: .importSnapshot
+            )
+        let original = try LedgerSnapshot(
+            portfolio: Portfolio(),
+            exchangeRateBook:
+                ExchangeRateBook(
+                    rates: [],
+                    snapshotDate: now
+                ),
+            reportingCurrency: .cny,
+            onboardingProgress:
+                importStep,
+            revision: 4,
+            updatedAt: now
+        )
+        let repository =
+            ImportFailOnceRepository(
+                snapshot: original
+            )
+        let store = AppStore(
+            repository: repository,
+            clock: ImportFixedClock(
+                date: now
+            )
+        )
+        await store.load()
+        let proposal = try makeProposal()
+        var completedProgress = importStep
+        completedProgress.step = 3
+
+        #expect(
+            await store.applyAssetImport(
+                proposal,
+                advancingOnboardingTo:
+                    completedProgress
+            ) == false
+        )
+        #expect(
+            store.lastError
+                == .repository(.saveFailed)
+        )
+        #expect(
+            store.snapshot?.portfolio
+                == original.portfolio
+        )
+        #expect(
+            store.snapshot?.importHistory
+                == original.importHistory
+        )
+        #expect(
+            store.snapshot?
+                .onboardingProgress
+                == importStep
+        )
+        #expect(
+            await repository.state()
+                == original
+        )
+
+        #expect(
+            await store.applyAssetImport(
+                proposal,
+                advancingOnboardingTo:
+                    completedProgress
+            )
+        )
+        #expect(
+            store.snapshot?.portfolio.assets
+                == proposal.batch
+                    .acceptedRows.map(\.asset)
+        )
+        #expect(
+            store.snapshot?.importHistory
+                .batches == [proposal.batch]
+        )
+        #expect(
+            store.snapshot?
+                .onboardingProgress
+                == completedProgress
+        )
+        #expect(
+            await repository.attempts() == 2
+        )
+        #expect(
+            await repository.saves().count
+                == 1
+        )
+    }
+
+    @Test(
+        "A truly blocked import cannot be dismissed and exposes no partial ledger state"
+    )
+    @MainActor
+    func blockedImportIsPresentedAsNonDismissible()
+        async throws
+    {
+        let importStep =
+            OnboardingProgress(
+                step: 2,
+                path: .importSnapshot
+            )
+        let original = try LedgerSnapshot(
+            portfolio: Portfolio(),
+            exchangeRateBook:
+                ExchangeRateBook(
+                    rates: [],
+                    snapshotDate: now
+                ),
+            reportingCurrency: .cny,
+            onboardingProgress:
+                importStep,
+            revision: 5,
+            updatedAt: now
+        )
+        let repository =
+            ImportBlockingRepository(
+                snapshot: original
+            )
+        let store = AppStore(
+            repository: repository,
+            clock: ImportFixedClock(
+                date: now
+            )
+        )
+        await store.load()
+        let proposal = try makeProposal()
+        var completedProgress = importStep
+        completedProgress.step = 3
+        let saveTask = Task { @MainActor in
+            await store.applyAssetImport(
+                proposal,
+                advancingOnboardingTo:
+                    completedProgress
+            )
+        }
+        await repository
+            .waitUntilSaveIsBlocked()
+
+        #expect(
+            AssetImportView
+                .dismissalDecision(
+                    isWorking: true
+                ) == .denyWhileWorking
+        )
+        #expect(store.snapshot == original)
+        #expect(
+            await repository.state()
+                == original
+        )
+
+        await repository.resumeSave()
+        #expect(await saveTask.value)
+        #expect(
+            AssetImportView
+                .dismissalDecision(
+                    isWorking: false
+                ) == .allow
+        )
+        #expect(
+            store.snapshot?
+                .portfolio.assets
+                == proposal.batch
+                    .acceptedRows.map(\.asset)
+        )
+        #expect(
+            store.snapshot?
+                .onboardingProgress
+                == completedProgress
+        )
+        #expect(
+            await repository.attempts() == 1
+        )
+    }
+
+    @Test(
+        "Importer source binds cancel and interactive dismissal to the same working-state guard"
+    )
+    func importerDismissalSourceShape()
+        throws
+    {
+        let root = URL(
+            fileURLWithPath: #filePath
+        )
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        let source = try String(
+            contentsOf:
+                root.appending(
+                    path:
+                        "Sources/Prism/Features/Import/AssetImportView.swift"
+                ),
+            encoding: .utf8
+        )
+
+        #expect(
+            source.contains(
+                ".interactiveDismissDisabled(\n            isDismissalDisabled\n        )"
+            )
+        )
+        #expect(
+            source.contains(
+                "guard !isDismissalDisabled else"
+            )
+        )
+        #expect(
+            source.contains(
+                ".disabled(isDismissalDisabled)"
+            )
+        )
     }
 
     @Test("Account ownership applies and safely reverts without creating containers")

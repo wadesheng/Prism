@@ -396,14 +396,16 @@ extension AdvisorTestSupport {
     static func completeInput(adverse: Bool = false,
                               omitGoalPlan: Bool = false,
                               allocationWithinRange: Bool = false,
-                              accountMetrics: [AdvisorMetric] = []) throws -> AdvisorAnalysisInput {
+                              accountMetrics: [AdvisorMetric] = [],
+                              officialNewsFacts: [AdvisorOfficialNewsFact] = []) throws -> AdvisorAnalysisInput {
         let fixture = try AdvisorBuilderFixture(
             staleValuation: adverse, adverse: adverse, omitGoalPlan: omitGoalPlan,
             allocationWithinRange: allocationWithinRange
         )
         return try AdvisorInputBuilder().build(
             report: fixture.report(), proposal: allocationWithinRange ? nil : fixture.proposal(),
-            officialNewsItemIDs: [], generatedAt: advisorReferenceDate,
+            officialNewsItemIDs: [], officialNewsFacts: officialNewsFacts,
+            generatedAt: advisorReferenceDate,
             accountMetrics: accountMetrics
         )
     }

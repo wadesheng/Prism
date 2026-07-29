@@ -84,6 +84,45 @@ private func financialGoal(
 
 @Suite("PlanningModelTests")
 struct PlanningModelTests {
+    @Test("Business dates preserve the user's local calendar day")
+    func businessDateUsesExplicitTimeZone()
+        throws
+    {
+        let shanghai = try #require(
+            TimeZone(
+                identifier: "Asia/Shanghai"
+            )
+        )
+        let localInstant = try businessInstant(
+            year: 2026,
+            month: 6,
+            day: 30,
+            hour: 1,
+            timeZone: shanghai
+        )
+
+        #expect(
+            FinancialDate.businessDate(
+                from: localInstant,
+                timeZone: shanghai
+            ) == (try FinancialDate(
+                year: 2026,
+                month: 6,
+                day: 30
+            ))
+        )
+        #expect(
+            FinancialDate.businessDate(
+                from: localInstant,
+                timeZone: .gmt
+            ) == (try FinancialDate(
+                year: 2026,
+                month: 6,
+                day: 29
+            ))
+        )
+    }
+
     @Test("Cash flow totals use Money arithmetic")
     func cashFlowComputesTotals() throws {
         let profile = try cashFlowProfile()

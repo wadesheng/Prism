@@ -65,8 +65,12 @@ final class AppPreferences {
 
     @discardableResult
     func adoptExistingLedgerIfNeeded(_ snapshot: LedgerSnapshot) -> Bool {
-        guard !hasCompletedOnboarding else { return false }
-        let hasExistingState = snapshot.revision > 0
+        guard !hasCompletedOnboarding,
+              snapshot.onboardingProgress == nil else {
+            return false
+        }
+        let hasExistingState =
+            snapshot.revision > 0
             || !snapshot.portfolio.assets.isEmpty
             || !snapshot.portfolio.liabilities.isEmpty
             || !snapshot.portfolio.valuations.isEmpty

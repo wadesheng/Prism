@@ -30,17 +30,41 @@ struct AdvisorReportView: View {
                 )
             }
 
-            narrativeSection("风险与缺口", symbol: "exclamationmark.triangle") {
+            narrativeSection("影响", symbol: "exclamationmark.triangle") {
                 itemSummaries(
-                    report.risksAndLimitations,
-                    emptyText: "本次报告没有提供额外风险或数据限制；仍应结合本地指标独立复核。"
+                    report.impactItems,
+                    emptyText:
+                        "当前本地证据没有支持额外影响；这不代表未录入范围不存在风险。"
                 )
             }
 
             narrativeSection("下一步", symbol: "arrow.right.circle") {
                 itemSummaries(
-                    report.nextSteps,
-                    emptyText: "当前没有可验证的后续任务；账本变化后可重新生成报告。"
+                    report.actionItems,
+                    emptyText:
+                        "先处理本地分析或数据补全中心列出的首项问题；在资产、负债、现金流、目标或估值变化前，无需重复生成报告。"
+                )
+            }
+
+            narrativeSection(
+                "完成条件",
+                symbol: "checkmark.circle"
+            ) {
+                itemSummaries(
+                    report.completionConditions,
+                    emptyText:
+                        "本次没有独立完成条件；请以本地分析和数据补全中心的完成条件为准。"
+                )
+            }
+
+            narrativeSection(
+                "重新评估条件",
+                symbol: "arrow.clockwise.circle"
+            ) {
+                itemSummaries(
+                    report.reassessmentConditions,
+                    emptyText:
+                        "资产、负债、现金流、目标、估值或本地证据发生变化后，再重新生成解释。"
                 )
             }
 

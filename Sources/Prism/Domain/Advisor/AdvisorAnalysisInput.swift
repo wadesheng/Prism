@@ -419,9 +419,9 @@ struct AdvisorAnalysisInputDisclosureGroup: Equatable, Sendable, Identifiable {
 
 enum AdvisorAnalysisInputDisclosure {
     static let valueDisclosure =
-        "发送这些字段对应的脱敏数值、日期、布尔值和枚举状态，包括匿名 Account 数量、聚合占比、聚合金额、覆盖度与不透明证据 ID；不是只发送项目数量。"
+        "发送这些字段对应的脱敏数值、日期、布尔值和枚举状态，包括匿名账户数量、聚合占比、聚合金额、覆盖度与不透明证据 ID；不是只发送项目数量。"
     static let releaseBoundaryDisclosure =
-        "如当天 Daily Brief 含有经过三重许可复核的官方资讯，最多发送 20 条、合计 24 KiB 的最小资讯事实；URL、作者、来源自由文本名称、许可文本和抓取元数据始终留在本地。"
+        "如当天每日简报含有经过三重许可复核的官方资讯，最多发送 20 条、合计 24 KiB 的最小资讯事实；URL、作者、来源自由文本名称、许可文本和抓取元数据始终留在本地。"
 
     static let metricIDs: Set<String> = Set([
         "balance.totalAssets", "balance.totalLiabilities", "balance.netWorth",
@@ -516,7 +516,7 @@ enum AdvisorAnalysisInputDisclosure {
             }.sorted()
         ),
         AdvisorAnalysisInputDisclosureGroup(
-            title: "匿名 Account 洞察",
+            title: "匿名账户洞察",
             fieldPaths: [
                 "metrics", "metrics[]", "metrics[].id", "metrics[].value", "metrics[].unit",
             ],

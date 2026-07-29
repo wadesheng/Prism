@@ -9,6 +9,10 @@ struct PeriodicReportMarkdownExporter: Sendable {
 
     func export(_ report: PeriodicReport) throws -> Data {
         var lines: [String] = []
+        let evidence =
+            PeriodicReportEvidencePresentation(
+                report: report
+            )
         lines.append("# Prism \(kindTitle(report.kind))")
         lines.append("")
         lines.append("- 报告期间：\(date(report.period.start)) 至 \(date(report.period.end))")
@@ -31,7 +35,12 @@ struct PeriodicReportMarkdownExporter: Sendable {
         lines.append("- 净资产：\(money(report.snapshot.netWorth))")
         lines.append("- 月度净现金流：\(money(report.snapshot.netCashFlow))")
         lines.append("- 应急资金覆盖：\(decimal(report.snapshot.emergencyFundMonths, suffix: " 个月"))")
-        if let cash = report.cashSafetyFact {
+        if let notice = evidence.cashSafetyNotice {
+            lines.append("")
+            lines.append("## 90 天现金安全")
+            lines.append("")
+            lines.append("> \(notice)")
+        } else if let cash = evidence.cashSafetyFact {
             lines.append("")
             lines.append("## 90 天现金安全")
             lines.append("")
@@ -55,7 +64,12 @@ struct PeriodicReportMarkdownExporter: Sendable {
                 "> 逐账户不足只表示资金位置需要复核，不等同于总体破产，也不假设会执行账户间转账。"
             )
         }
-        if let wealth = report.longTermFact {
+        if let notice = evidence.longTermNotice {
+            lines.append("")
+            lines.append("## 长期财富覆盖")
+            lines.append("")
+            lines.append("> \(notice)")
+        } else if let wealth = evidence.longTermFact {
             lines.append("")
             lines.append("## 长期财富覆盖")
             lines.append("")
@@ -79,7 +93,7 @@ struct PeriodicReportMarkdownExporter: Sendable {
             )
             lines.append("")
             lines.append(
-                "> 本节冻结引用生成时已有 Projection Result，不重新计算，也不对差异作市场、执行或行为归因。"
+                "> 本节冻结引用生成时已有长期投影，不重新计算，也不对差异作市场、执行或行为归因。"
             )
         }
 

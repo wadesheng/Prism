@@ -16,6 +16,8 @@ struct ContentView: View {
     let reminderPreferences: ReminderPreferences
     let reminderNotificationController: ReminderNotificationController
     @State private var workspaceSession = WorkspaceSession()
+    @State private var analysisSession =
+        AnalysisEvidenceSession()
     @State private var showAssetEditor = false
     @State private var showAssetImport = false
     @State private var showCommandPalette = false
@@ -31,18 +33,18 @@ struct ContentView: View {
                     get: {
                         workspaceSession.section.primaryWorkspace
                     },
-                    set: {
+                    set: { workspace in
+                        guard let workspace else {
+                            return
+                        }
                         workspaceSession.selectSection(
-                            $0.defaultSection
+                            workspace.defaultSection
                         )
                     }
                 ),
                 reminderCount: financialReminders.count,
                 onOpenReview: {
                     workspaceSession.selectSection(.reminders)
-                },
-                onOpenDataQuality: {
-                    workspaceSession.selectSection(.dataQuality)
                 }
             )
         } detail: {
@@ -52,6 +54,16 @@ struct ContentView: View {
                         section: section,
                         ledgerMode: section == .assets ? workspaceSession.ledgerMode : nil,
                         plansMode: section == .plans ? workspaceSession.plansMode : nil,
+                        analysisMode: section == .analysis
+                            ? workspaceSession.analysisMode
+                            : nil,
+                        recordsMode:
+                            section == .reports
+                                || section
+                                    == .intelligence
+                                ? workspaceSession
+                                    .recordsMode
+                                : nil,
                         query: queryBinding(for: section)
                     )
                 )
@@ -97,7 +109,13 @@ struct ContentView: View {
                 title: "添加资产",
                 accounts: store.snapshot?.accounts ?? []
             ) { result in
-                await store.addAsset(result.asset, initialValuation: result.valuation)
+                await store.addAsset(
+                    result.asset,
+                    initialValuation:
+                        result.valuation,
+                    reviewCadence:
+                        result.reviewCadence
+                )
                 return store.lastError?.userFacingDescription
             }
         }
@@ -163,14 +181,13 @@ struct ContentView: View {
                     workspaceSession.selectSection(.assets)
                 },
                 generateReport: {
-                    workspaceSession.selectSection(.reports)
+                    workspaceSession.selectRecordsMode(
+                        .periodicReports
+                    )
                 },
                 refresh: refresh,
                 openReminders: {
                     workspaceSession.selectSection(.reminders)
-                },
-                openDataQuality: {
-                    workspaceSession.selectSection(.dataQuality)
                 }
             )
         )
@@ -215,15 +232,20 @@ struct ContentView: View {
                                 workspaceSession.selectSection(.assets)
                             },
                             onOpenReports: {
-                                workspaceSession.selectSection(.reports)
+                                workspaceSession
+                                    .drillDownToRecordsMode(
+                                        .periodicReports
+                                    )
                             },
                             onOpenDataQuality: {
-                                workspaceSession.selectSection(.dataQuality)
+                                workspaceSession
+                                    .drillDownToDataCompletionCenter()
                             },
                             onOpenCashSafety: {
-                                workspaceSession.selectSection(
-                                    .analysis
-                                )
+                                workspaceSession
+                                    .drillDownToPlansMode(
+                                        .cash
+                                    )
                             },
                             onOpenLongTerm: { id in
                                 workspaceSession.drillDown(
@@ -248,12 +270,13 @@ struct ContentView: View {
                             store: store,
                             snapshot: snapshot,
                             referenceDate: referenceDate,
-                            query: workspaceSession.currentQuery,
                             diagnostics: localDiagnosticsController,
                             advisorController: advisorController,
                             advisorFailureMessage: advisorFailureMessage,
                             isPreparingAdvisor: isPreparingAdvisor,
-                            retryAdvisor: retryAdvisor
+                            retryAdvisor: retryAdvisor,
+                            analysisSession: analysisSession,
+                            session: workspaceSession
                         )
                     case .plans:
                         PlansWorkspaceView(
@@ -265,7 +288,16 @@ struct ContentView: View {
                         )
                     case .reminders:
                         FinancialReminderCenterView(
+                            store: store,
                             reminders: financialReminders,
+                            dataCompletionItems:
+                                DataCompletionPresenter()
+                                .items(
+                                    for: snapshot,
+                                    referenceDate: referenceDate,
+                                    analysisEvidence:
+                                        analysisSession.evidence
+                                ),
                             referenceDate: referenceDate,
                             session: workspaceSession
                         )
@@ -281,16 +313,7 @@ struct ContentView: View {
                                 intelligenceFailureMessage,
                             retryIntelligence: retryIntelligence,
                             marketDataController: marketDataController,
-                            session: workspaceSession,
-                            onOpenAnalysis: {
-                                workspaceSession.selectSection(.analysis)
-                            }
-                        )
-                    case .dataQuality:
-                        DataQualityView(
-                            snapshot: snapshot,
-                            referenceDate: referenceDate,
-                            marketData: marketDataController?.presentation
+                            session: workspaceSession
                         )
                     default: ComingSoonView(section: workspaceSession.section)
                     }
@@ -316,6 +339,9 @@ struct ContentView: View {
     private func queryBinding(for section: AppSection) -> Binding<String> {
         let ledgerMode = section == .assets ? workspaceSession.ledgerMode : nil
         let plansMode = section == .plans ? workspaceSession.plansMode : nil
+        let analysisMode =
+            section == .analysis
+                ? workspaceSession.analysisMode : nil
         return Binding(
             get: {
                 if let ledgerMode {
@@ -324,6 +350,11 @@ struct ContentView: View {
                 if let plansMode {
                     return workspaceSession.plansQuery(for: plansMode)
                 }
+                if let analysisMode {
+                    return workspaceSession.analysisQuery(
+                        for: analysisMode
+                    )
+                }
                 return workspaceSession.query(for: section)
             },
             set: { query in
@@ -331,6 +362,11 @@ struct ContentView: View {
                     workspaceSession.updateLedgerQuery(query, for: ledgerMode)
                 } else if let plansMode {
                     workspaceSession.updatePlansQuery(query, for: plansMode)
+                } else if let analysisMode {
+                    workspaceSession.updateAnalysisQuery(
+                        query,
+                        for: analysisMode
+                    )
                 } else {
                     workspaceSession.updateQuery(query, for: section)
                 }
@@ -386,6 +422,8 @@ private struct SectionSearchModifier: ViewModifier {
     let section: AppSection
     let ledgerMode: LedgerWorkspaceMode?
     let plansMode: PlansWorkspaceMode?
+    let analysisMode: AnalysisWorkspaceMode?
+    let recordsMode: RecordsWorkspaceMode?
     @Binding var query: String
 
     @ViewBuilder
@@ -403,7 +441,31 @@ private struct SectionSearchModifier: ViewModifier {
 
     private var searchPrompt: String? {
         if section == .plans, let plansMode {
-            return plansMode == .goals ? "搜索目标、优先级或风险" : "搜索行动计划或类别"
+            switch plansMode {
+            case .cash:
+                return nil
+            case .goals:
+                return "搜索目标、优先级或风险"
+            case .actions:
+                return "搜索行动计划或类别"
+            case .wealth:
+                return "搜索长期情景、版本或状态"
+            }
+        }
+        if section == .analysis,
+           analysisMode == .localMetrics {
+            return nil
+        }
+        if section == .reports,
+           let recordsMode {
+            switch recordsMode {
+            case .advisorReports:
+                return "搜索顾问报告正文"
+            case .periodicReports:
+                return "搜索周期报告类型、期间或状态"
+            case .intelligenceEvidence:
+                return nil
+            }
         }
         guard section == .assets, let ledgerMode else {
             return section.searchPrompt

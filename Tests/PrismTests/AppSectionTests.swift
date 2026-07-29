@@ -8,7 +8,7 @@ func initialSectionIsDashboard() {
 
 @Test("Every internal route has stable presentation metadata")
 func internalRoutesHavePresentationMetadata() {
-    #expect(AppSection.allCases.count == 9)
+    #expect(AppSection.allCases.count == 8)
     #expect(AppSection.allCases.allSatisfy { !$0.title.isEmpty })
     #expect(AppSection.allCases.allSatisfy { !$0.systemImage.isEmpty })
 }
@@ -29,7 +29,8 @@ func primaryWorkspacesAreCanonical() {
 @Test("Search is exposed only where the query changes visible content")
 func searchScopeIsExplicit() {
     let searchableSections: [AppSection] = [
-        .assets, .analysis, .intelligence, .plans, .reports,
+        .assets, .intelligence, .plans,
+        .reports,
     ]
 
     #expect(AppSection.allCases.filter(\.supportsSearch) == searchableSections)
@@ -48,16 +49,15 @@ func internalRoutesMapToPrimaryWorkspaces() {
     #expect(AppSection.plans.primaryWorkspace == .planning)
     #expect(AppSection.reports.primaryWorkspace == .records)
     #expect(AppSection.intelligence.primaryWorkspace == .records)
-    #expect(AppSection.reminders.primaryWorkspace == .records)
-    #expect(AppSection.dataQuality.primaryWorkspace == .records)
+    #expect(AppSection.reminders.primaryWorkspace == nil)
 }
 
 @Test("Workspace names and search prompts use canonical language")
 func workspacePresentationUsesCanonicalLanguage() {
     #expect(AppSection.reports.title == "周期报告")
-    #expect(AppSection.reminders.title == "财务提醒")
-    #expect(AppSection.reports.searchPrompt == "搜索周期报告类型、期间或状态")
-    #expect(AppSection.analysis.searchPrompt == "搜索顾问报告正文")
+    #expect(AppSection.reminders.title == "需要处理")
+    #expect(AppSection.reports.searchPrompt == "搜索记录正文、期间或状态")
+    #expect(AppSection.analysis.searchPrompt == nil)
     #expect(AppSection.dashboard.searchPrompt == nil)
 }
 
@@ -74,12 +74,13 @@ func globalToolbarScopeIsExplicit() {
     #expect(AppSection.dashboard.showsGlobalAddAsset)
 }
 
-@Test("Plans workspace keeps goals, action plans, and long-term wealth as explicit modes")
+@Test("Plans workspace keeps cash, goals, action plans, and long-term wealth as explicit modes")
 func plansWorkspaceModesAreStable() {
     #expect(
         PlansWorkspaceMode.allCases
-            == [.goals, .actions, .wealth]
+            == [.cash, .goals, .actions, .wealth]
     )
+    #expect(PlansWorkspaceMode.cash.rawValue == "现金安全")
     #expect(PlansWorkspaceMode.goals.rawValue == "财务目标")
     #expect(PlansWorkspaceMode.actions.rawValue == "行动计划")
     #expect(PlansWorkspaceMode.wealth.rawValue == "长期财富")

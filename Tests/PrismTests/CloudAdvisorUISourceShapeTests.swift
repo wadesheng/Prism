@@ -8,7 +8,9 @@ struct CloudAdvisorUISourceShapeTests {
         let source = try source("Sources/Prism/Features/Settings/CloudAdvisorSettingsView.swift")
         #expect(source.contains("SecureField("))
         #expect(source.contains("@State private var apiKeyDraft = \"\""))
-        #expect(!source.contains("TextField("))
+        #expect(source.components(separatedBy: "TextField(").count - 1 == 1)
+        #expect(source.contains("text: $openAIBaseURLDraft"))
+        #expect(!source.contains("TextField(\"API Key"))
         #expect(!source.contains("@AppStorage"))
         #expect(source.contains("apiKeyDraft = \"\""))
         #expect(source.contains(".onDisappear"))
@@ -21,18 +23,111 @@ struct CloudAdvisorUISourceShapeTests {
         #expect(source.contains("测试连接"))
     }
 
+    @Test("Base URL editor stays readable at the minimum settings width")
+    func adaptiveBaseURLEditor() throws {
+        let source = try source(
+            "Sources/Prism/Features/Settings/CloudAdvisorSettingsView.swift"
+        )
+
+        #expect(
+            source.contains(
+                "Text(\"Base URL\")"
+            )
+        )
+        #expect(
+            source.contains(
+                "\"OpenAI API 根地址\","
+            )
+        )
+        #expect(
+            source.contains(
+                ".labelsHidden()"
+            )
+        )
+        #expect(
+            source.contains(
+                "Text(\"云端服务\")"
+            )
+        )
+        #expect(
+            source.contains(
+                "Text(\"固定模型\")"
+            )
+        )
+        #expect(
+            !source.contains(
+                """
+                LabeledContent(
+                                    "固定模型",
+                """
+            )
+        )
+        #expect(
+            !source.contains(
+                "TextField(\n                            \"Base URL（留空使用"
+            )
+        )
+    }
+
     @Test("Card computes one presentation and follows the deterministic header")
     func singlePresentationAndLayoutOrder() throws {
         let card = try source("Sources/Prism/Features/Analysis/AdvisorAnalysisCard.swift")
         let analysis = try source("Sources/Prism/Features/Analysis/AnalysisView.swift")
         #expect(card.contains("let presentation = makePresentation()"))
         #expect(!card.contains("private var presentation"))
-        let header = try #require(analysis.range(of: "header(report: report"))
+        let summary = try #require(
+            analysis.range(of: "AnalysisSummaryView(")
+        )
         let advisor = try #require(analysis.range(of: "AdvisorAnalysisCard("))
-        #expect(header.lowerBound < advisor.lowerBound)
+        #expect(summary.lowerBound < advisor.lowerBound)
         #expect(card.contains("固定结构化字段范围（本地预览）"))
         #expect(!card.contains("aggregateCountText"))
         #expect(!card.contains("本次发送范围"))
+    }
+
+    @Test("Local summary precedes cloud analysis and exposes actionable evidence")
+    func localSummaryPrecedesCloudAnalysis() throws {
+        let analysis = try source(
+            "Sources/Prism/Features/Analysis/AnalysisView.swift"
+        )
+        let summary = try source(
+            "Sources/Prism/Features/Analysis/AnalysisSummaryView.swift"
+        )
+        let local = try #require(
+            analysis.range(
+                of: "AnalysisSummaryView("
+            )
+        )
+        let cloud = try #require(
+            analysis.range(
+                of: "AdvisorAnalysisCard("
+            )
+        )
+
+        #expect(local.lowerBound < cloud.lowerBound)
+        for label in [
+            "本地分析摘要", "总体结论", "优先处理",
+            "实际影响", "完成条件", "本地依据",
+            "无需云端分析", "无需手动重复评估",
+            "查看完整影响、完成条件与本地依据",
+        ] {
+            #expect(summary.contains(label))
+        }
+        #expect(
+            summary.contains(
+                "presentation.issues.enumerated()"
+            )
+        )
+        #expect(
+            summary.contains(
+                "session.drillDown("
+            )
+        )
+        #expect(
+            summary.contains(
+                ".dataQualityIssue("
+            )
+        )
     }
 
     @Test("Analysis card never renders wire field paths or identifier enums as report content")
@@ -49,30 +144,81 @@ struct CloudAdvisorUISourceShapeTests {
         #expect(report.contains("report.keyMetrics"))
     }
 
-    @Test("Cloud advisor separates control, latest report, and history surfaces")
+    @Test("Analysis keeps cloud control and compact result while records own report bodies")
     func advisorInformationHierarchy() throws {
         let card = try source("Sources/Prism/Features/Analysis/AdvisorAnalysisCard.swift")
-        #expect(card.contains("云端顾问控制"))
-        #expect(card.contains("最新分析报告"))
-        #expect(card.contains("AdvisorReportHistoryView("))
+        let records = try source(
+            "Sources/Prism/Features/Reports/RecordsWorkspaceView.swift"
+        )
+        let history = try source(
+            "Sources/Prism/Features/Analysis/AdvisorReportHistoryView.swift"
+        )
+        #expect(
+            card.contains(
+                "让云端顾问解释这份分析"
+            )
+        )
+        #expect(card.contains("最近一次云端解释"))
+        #expect(
+            card.contains(
+                "在记录中查看完整报告"
+            )
+        )
         #expect(card.contains("controlPanel(presentation)"))
+        #expect(!card.contains("AdvisorReportView("))
+        #expect(
+            !card.contains(
+                "AdvisorReportHistoryView("
+            )
+        )
+        #expect(
+            records.contains(
+                "AdvisorReportHistoryView("
+            )
+        )
+        #expect(history.contains("AdvisorReportView("))
+        #expect(
+            history.contains(
+                "AdvisorReportHistoryQuery"
+            )
+        )
     }
 
-    @Test("Advisor summary follows the four decision questions")
+    @Test("Advisor report follows the six decision questions")
     func advisorDecisionNarrative() throws {
         let report = try source("Sources/Prism/Features/Analysis/AdvisorReportView.swift")
-        for title in ["结论", "依据", "风险与缺口", "下一步", "查看报告依据"] {
+        for title in [
+            "结论", "依据", "影响", "下一步",
+            "完成条件", "重新评估条件",
+            "查看报告依据",
+        ] {
             #expect(report.contains("\"\(title)\""))
         }
         #expect(report.contains("report.decisionEvidence"))
-        #expect(report.contains("report.risksAndLimitations"))
-        #expect(report.contains("report.nextSteps"))
+        #expect(report.contains("report.impactItems"))
+        #expect(report.contains("report.actionItems"))
+        #expect(
+            report.contains(
+                "report.completionConditions"
+            )
+        )
+        #expect(
+            report.contains(
+                "report.reassessmentConditions"
+            )
+        )
     }
 
-    @Test("Local analysis always explains required and optional completeness")
+    @Test("Local analysis summarizes gaps and links to the completion center")
     func localCompletenessAndAllocationLayout() throws {
         let analysis = try source("Sources/Prism/Features/Analysis/AnalysisView.swift")
-        #expect(analysis.contains("Label(\"数据完整性\""))
+        #expect(analysis.contains("\"数据补全\""))
+        #expect(
+            analysis.contains(
+                ".drillDownToDataCompletionCenter()"
+            )
+        )
+        #expect(analysis.contains("打开数据补全中心"))
         #expect(analysis.contains("选填（增强分析）") == false)
         #expect(analysis.contains("ViewThatFits(in: .horizontal)"))
         #expect(analysis.contains("当前配置均在目标区间内"))
@@ -83,6 +229,176 @@ struct CloudAdvisorUISourceShapeTests {
         #expect(presentation.contains("title: \"选填（增强分析）\""))
     }
 
+    @Test("Asset targets wait for the wealth workspace and preserve their editor intent")
+    func assetTargetsDeferEditorPresentation() throws {
+        let assets = try source(
+            "Sources/Prism/Features/Assets/AssetsView.swift"
+        )
+
+        #expect(
+            assets.contains(
+                "private enum PendingAssetEditorIntent"
+            )
+        )
+        #expect(assets.contains("case valuation"))
+        #expect(assets.contains("case details"))
+        #expect(
+            assets.contains(
+                "@State private var pendingAssetEditorRequest:"
+            )
+        )
+        #expect(
+            assets.contains(
+                ".task(id: pendingAssetEditorRequest)"
+            )
+        )
+        #expect(
+            assets.contains(
+                "await Task.yield()"
+            )
+        )
+        #expect(
+            assets.contains(
+                "intent: .valuation"
+            )
+        )
+        #expect(
+            assets.contains(
+                "intent: .details"
+            )
+        )
+        #expect(
+            assets.contains(
+                "onDismiss: finishPendingValuationEditor"
+            )
+        )
+        #expect(
+            assets.contains(
+                ".consumePendingFinancialReviewEvidenceRoute("
+            )
+        )
+    }
+
+    @Test("Asset editor advanced fields expose a real keyboard-operable button")
+    func assetEditorAdvancedFieldsAreAccessible() throws {
+        let editor = try source(
+            "Sources/Prism/Features/Assets/AssetEditor.swift"
+        )
+        let normalizedEditor = editor
+            .components(
+                separatedBy:
+                    .whitespacesAndNewlines
+            )
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+
+        #expect(!editor.contains("DisclosureGroup("))
+        #expect(
+            editor.contains(
+                "showsAdvanced.toggle()"
+            )
+        )
+        #expect(
+            editor.contains(
+                ".accessibilityValue("
+            )
+        )
+        #expect(
+            normalizedEditor.contains(
+                "showsAdvanced ? \"已展开\" : \"已折叠\""
+            )
+        )
+    }
+
+    @Test("Financial health explains status and provides a contextual input action")
+    func financialHealthGuidance() throws {
+        let analysis = try source("Sources/Prism/Features/Analysis/AnalysisView.swift")
+        let metric = try source("Sources/Prism/Features/Analysis/HealthMetricView.swift")
+        #expect(analysis.contains("presentation.financialHealthGuidance"))
+        #expect(analysis.contains("presentation.financialHealthActionTitle"))
+        #expect(analysis.contains("showInputEditor = true"))
+        #expect(metric.contains("metric.statusTitle"))
+        #expect(!metric.contains("case .neutral: \"待复核\""))
+    }
+
+    @Test("Long-term wealth chart defines readable axes and interpretation notes")
+    func longTermWealthChartAxes() throws {
+        let plans = try source(
+            "Sources/Prism/Features/Plans/LongTermWealthView.swift"
+        )
+        let presentation = try source(
+            "Sources/Prism/Features/Analysis/LongTermWealthChartPresentation.swift"
+        )
+        let combined = plans + presentation
+        #expect(plans.contains(".chartXAxis"))
+        #expect(plans.contains(".chartYAxis"))
+        #expect(combined.contains("longTermChartYearLabel"))
+        #expect(combined.contains("longTermChartAmountLabel"))
+        #expect(combined.contains("横轴：年份（年龄）"))
+        #expect(combined.contains("纵轴：净资产"))
+        #expect(combined.contains("名义净资产未扣除通胀"))
+        #expect(combined.contains("实际购买力已按情景通胀折算"))
+    }
+
+    @Test("Complete local capabilities have one owning workspace")
+    func localCapabilityOwnership() throws {
+        let analysis = try source(
+            "Sources/Prism/Features/Analysis/AnalysisView.swift"
+        )
+        let cash = try source(
+            "Sources/Prism/Features/Plans/CashSafetyPlanningView.swift"
+        )
+        let wealth = try source(
+            "Sources/Prism/Features/Plans/LongTermWealthView.swift"
+        )
+
+        #expect(
+            analysis.contains(
+                "case .summary:"
+            )
+        )
+        #expect(
+            analysis.contains(
+                "case .localMetrics:"
+            )
+        )
+        #expect(
+            analysis.contains(
+                "\"返回分析摘要\""
+            )
+        )
+        #expect(
+            !analysis.contains(
+                "private var cashSafetySection"
+            )
+        )
+        #expect(
+            !analysis.contains(
+                "private var longTermWealthSection"
+            )
+        )
+        #expect(
+            analysis.contains(
+                "\"现金安全结论\""
+            )
+        )
+        #expect(
+            analysis.contains(
+                "\"长期财富资金覆盖\""
+            )
+        )
+        #expect(cash.contains("\"生成预测\""))
+        #expect(cash.contains("\"逐账户资金位置\""))
+        #expect(
+            wealth.contains(
+                "\"财富与退休覆盖曲线\""
+            )
+        )
+        #expect(
+            wealth.contains("\"逐年结果\"")
+        )
+    }
+
     @Test("Settings and analysis disclose the complete reviewed cloud boundary")
     func disclosures() throws {
         let settings = try source("Sources/Prism/Features/Settings/CloudAdvisorSettingsView.swift")
@@ -91,7 +407,11 @@ struct CloudAdvisorUISourceShapeTests {
         let analysis = try source("Sources/Prism/Features/Analysis/AdvisorAnalysisCard.swift")
             + (try source("Sources/Prism/Features/Analysis/AdvisorAnalysisPresentation.swift"))
 
-        #expect(tabs.contains("Label(\"云分析\""))
+        #expect(
+            tabs.contains(
+                "case .cloudAdvisor: \"云端解释\""
+            )
+        )
         for required in [
             "OpenAI Responses API", "DeepSeek Chat Completions API",
             "OpenAIAdvisorConfiguration.requestModelID", "DeepSeekAdvisorConfiguration.requestModelID",
@@ -101,9 +421,9 @@ struct CloudAdvisorUISourceShapeTests {
         ] {
             #expect(settings.contains(required))
         }
-        #expect(analysis.contains("匿名 Account 聚合证据"))
-        #expect(analysis.contains("逐 Account 余额"))
-        #expect(analysis.contains("Transfer 明细"))
+        #expect(analysis.contains("匿名账户聚合证据"))
+        #expect(analysis.contains("逐账户余额"))
+        #expect(analysis.contains("转账明细"))
         #expect(analysis.contains("内部 UUID"))
         #expect(analysis.contains("store:false"))
         #expect(analysis.contains("请求已接收仍可能产生 API 用量"))
@@ -126,6 +446,85 @@ struct CloudAdvisorUISourceShapeTests {
         #expect(!analysis.contains(".task { await advisorController?.generate()"))
     }
 
+    @Test("Cloud control names service, model, state, and explanation scope")
+    func cloudExplanationScope() throws {
+        let card = try source(
+            "Sources/Prism/Features/Analysis/AdvisorAnalysisCard.swift"
+        )
+        let disclosure = try source(
+            "Sources/Prism/Features/Analysis/AdvisorAnalysisPresentation.swift"
+        )
+        for copy in [
+            "让云端顾问解释这份分析",
+            "当前服务", "当前模型",
+        ] {
+            #expect(card.contains(copy))
+        }
+        #expect(
+            disclosure.contains(
+                "整份拒绝且不保存"
+            )
+        )
+        #expect(
+            disclosure.contains(
+                "本地分析不受影响"
+            )
+        )
+    }
+
+    @Test("Settings and manual generation share the destination-aware confirmation copy")
+    func sharedDestinationConfirmation() throws {
+        let settings = try source(
+            "Sources/Prism/Features/Settings/CloudAdvisorSettingsView.swift"
+        )
+        let card = try source(
+            "Sources/Prism/Features/Analysis/AdvisorAnalysisCard.swift"
+        )
+        let presentation = try source(
+            "Sources/Prism/Features/Analysis/AdvisorAnalysisPresentation.swift"
+        )
+
+        for surface in [settings, card] {
+            #expect(
+                surface.contains(
+                    ".providerUseConfirmationDisclosure("
+                )
+            )
+            #expect(
+                surface.contains(
+                    "controller?.openAIBaseURLString"
+                )
+            )
+        }
+        #expect(
+            !settings.contains(
+                "customBaseURLConfirmationDisclosure"
+            )
+        )
+        #expect(
+            settings.contains(
+                "AdvisorAnalysisPresentation.privacyDisclosure("
+            )
+        )
+        #expect(
+            settings.contains(
+                "AdvisorAnalysisPresentation.billingDisclosure("
+            )
+        )
+        for required in [
+            "当前配置的云端接收地址",
+            "当前 OpenAI Base URL",
+            "OpenAI 官方默认 API 地址",
+            "不能假定其由 OpenAI 运营",
+            "可能是第三方",
+            "传输未加密",
+            "OpenAI 官方的数据处理和保留政策",
+            "API 用量与费用由该地址运营方的规则决定",
+        ] {
+            #expect(presentation.contains(required))
+        }
+    }
+
     @Test("Analysis UI includes only the approved manual action surface")
     func approvedSurface() throws {
         let source = try source("Sources/Prism/Features/Analysis/AdvisorAnalysisCard.swift")
@@ -144,12 +543,24 @@ struct CloudAdvisorUISourceShapeTests {
         let report = try source("Sources/Prism/Features/Analysis/AdvisorReportView.swift")
         let content = try source("Sources/Prism/Views/ContentView.swift")
         let analysis = try source("Sources/Prism/Features/Analysis/AnalysisView.swift")
+        let records = try source(
+            "Sources/Prism/Features/Reports/RecordsWorkspaceView.swift"
+        )
         let resolver = try source("Sources/Prism/Features/Analysis/AdvisorProposalResolver.swift")
 
         #expect(report.contains("查看确定性计划"))
         #expect(report.contains("数据已变化"))
         #expect(analysis.contains("ActionPlanConfirmationView"))
-        #expect(analysis.contains("advisorProposal"))
+        #expect(
+            records.contains(
+                "ActionPlanConfirmationView"
+            )
+        )
+        #expect(
+            records.contains(
+                "pendingProposal = $0"
+            )
+        )
         #expect(!content.contains("pendingActionPlanRoute"))
         #expect(!content.contains("selection = .plans"))
         #expect(!resolver.contains("actionPlanHistory"))
@@ -181,7 +592,7 @@ struct CloudAdvisorUISourceShapeTests {
 
         for required in [
             "导出单份 Markdown…", "导出单份离线 HTML…", "导出完整历史 JSON…",
-            "文件未加密", "Account/Institution 名称", "敏感财务信息",
+            "文件未加密", "账户/机构名称", "敏感财务信息",
             ".fileExporter(", "AdvisorReportMarkdownDocument",
             "AdvisorReportHTMLDocument", "writeHistoryJSON(",
             "ExportSavePanel.destination(",

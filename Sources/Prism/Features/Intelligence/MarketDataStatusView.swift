@@ -1,5 +1,31 @@
 import SwiftUI
 
+extension MarketDataOverallStatus {
+    var systemImage: String {
+        switch self {
+        case .available:
+            "checkmark.circle.fill"
+        case .partial:
+            "circle.lefthalf.filled"
+        case .stale:
+            "clock.badge.exclamationmark"
+        case .unavailable:
+            "wifi.slash"
+        case .unlicensed:
+            "lock.trianglebadge.exclamationmark"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .available: .green
+        case .partial, .stale: .orange
+        case .unavailable: .secondary
+        case .unlicensed: .red
+        }
+    }
+}
+
 struct MarketDataStatusView: View {
     let controller: MarketDataController?
     let failureMessage: String?
@@ -37,7 +63,7 @@ struct MarketDataStatusView: View {
                             : "exclamationmark.triangle",
                         description: Text(
                             failureMessage
-                                ?? "本地账本保持可用；行情缓存与 Provider 正在初始化。"
+                                ?? "本地账本保持可用；行情缓存与行情服务正在初始化。"
                         )
                     )
                     if failureMessage != nil, let retry {
@@ -138,7 +164,7 @@ struct MarketDataStatusView: View {
                 if row.isDelayed == true {
                     detailRow(
                         "延迟",
-                        row.delaySeconds.map { "约 \($0 / 60) 分钟" } ?? "Provider 标记为延迟"
+                        row.delaySeconds.map { "约 \($0 / 60) 分钟" } ?? "行情服务标记为延迟"
                     )
                 }
             }
@@ -180,15 +206,15 @@ private extension ProviderError {
     var userFacingTitle: String {
         switch self {
         case .timeout: "请求超时"
-        case .rateLimited: "Provider 限流"
+        case .rateLimited: "行情服务限流"
         case .unauthorized: "API Key 缺失或无效"
         case .licenseNotPermitted: "缺少商业展示授权"
-        case .malformedResponse: "Provider 响应无法验证"
-        case .unsupportedInstrument: "Provider 不支持该标的"
+        case .malformedResponse: "行情服务响应无法验证"
+        case .unsupportedInstrument: "行情服务不支持该标的"
         case .cancelled: "请求已取消"
         case .batchTooLarge: "请求批次过大"
         case .transportUnavailable: "网络不可用"
-        case .serviceUnavailable: "Provider 服务不可用"
+        case .serviceUnavailable: "行情服务不可用"
         }
     }
 }
@@ -200,7 +226,7 @@ extension MarketDataOverallStatus {
         case .partial: "部分行情可用"
         case .stale: "仅有过期缓存"
         case .unavailable: "行情不可用"
-        case .unlicensed: "报价 Provider 未获商业授权"
+        case .unlicensed: "报价服务未获商业授权"
         }
     }
 }

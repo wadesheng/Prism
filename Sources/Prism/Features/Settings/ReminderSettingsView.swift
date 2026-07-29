@@ -19,7 +19,7 @@ struct ReminderSettingsView: View {
                     "Prism 通知",
                     value: preferences.systemNotificationsEnabled ? "已启用" : "关闭"
                 )
-                Text("通知只显示待复核事项数量，不包含资产名称、金额、目标或具体财务状况。")
+                Text("通知只显示需要处理的事项数量，不包含资产名称、金额、目标或具体财务状况。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 

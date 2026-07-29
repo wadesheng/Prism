@@ -24,26 +24,17 @@ struct DeepSeekChatAdvisorProvider: AdvisorCandidateProviding, Sendable {
         catch { throw mapCredential(error) }
         try Self.requireActiveTask()
         let initialRequest = try requestFactory.make(input: input, apiKey: key)
-        let resolved: (candidate: AdvisorReportCandidate, model: String)
-        let generationSource: AdvisorGenerationSource
-        do {
-            resolved = try await candidate(from: initialRequest, input: input)
-            generationSource = .providerResponse
-        } catch AdvisorProviderError.invalidCandidate {
-            try Self.requireActiveTask()
-            resolved = (
-                try requestFactory.locallyValidatedFallback(for: input),
-                DeepSeekAdvisorConfiguration.requestModelID
-            )
-            generationSource = .localValidatedFallback
-        }
+        let resolved = try await candidate(
+            from: initialRequest,
+            input: input
+        )
         return AdvisorCandidateResult(
             candidate: resolved.candidate,
             providerID: providerID,
             requestModelID: DeepSeekAdvisorConfiguration.requestModelID,
             responseModelID: resolved.model,
             promptVersion: DeepSeekAdvisorRequestFactory.promptVersion,
-            generationSource: generationSource
+            generationSource: .providerResponse
         )
     }
 

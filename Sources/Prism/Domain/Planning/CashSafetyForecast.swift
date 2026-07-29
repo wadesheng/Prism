@@ -225,7 +225,9 @@ public struct CashSafetyForecast:
             throw CashSafetyForecastError.invalidRevision
         }
         guard analysisDate.utcStartDate
-                <= createdAt else {
+                .addingTimeInterval(
+                    -14 * 60 * 60
+                ) <= createdAt else {
             throw CashSafetyForecastError
                 .invalidAnalysisDate
         }
@@ -545,6 +547,190 @@ public struct CashSafetyForecastHistory:
     }
 }
 
+public enum CashSafetyForecastAvailability:
+    Equatable,
+    Sendable
+{
+    case current(CashSafetyForecast)
+    case incomplete(CashSafetyForecast)
+    case stale
+    case missing
+}
+
+public struct CashSafetyForecastSelector: Sendable {
+    public init() {}
+
+    public func availability(
+        in ledger: LedgerSnapshot,
+        referenceDate: Date,
+        timeZone: TimeZone = .current
+    ) -> CashSafetyForecastAvailability {
+        guard let analysisDate =
+                FinancialDate.businessDate(
+                    from: referenceDate,
+                    timeZone: timeZone
+                ) else {
+            return ledger.cashSafetyForecastHistory
+                .forecasts.isEmpty
+                ? .missing
+                : .stale
+        }
+        return availability(
+            in: ledger,
+            analysisDate: analysisDate
+        )
+    }
+
+    public func availability(
+        in ledger: LedgerSnapshot,
+        analysisDate: FinancialDate
+    ) -> CashSafetyForecastAvailability {
+        guard !ledger.cashSafetyForecastHistory
+                .forecasts.isEmpty else {
+            return .missing
+        }
+        if let forecast = ledger
+            .cashSafetyForecastHistory.forecasts
+            .reversed().first(where: {
+                isCurrent(
+                    $0,
+                    in: ledger,
+                    analysisDate: analysisDate
+                )
+            }) {
+            return forecast.gaps.isEmpty
+                ? .current(forecast)
+                : .incomplete(forecast)
+        }
+        return .stale
+    }
+
+    public func isCurrent(
+        _ forecast: CashSafetyForecast,
+        in ledger: LedgerSnapshot,
+        analysisDate: FinancialDate
+    ) -> Bool {
+        guard forecast.analysisDate == analysisDate,
+              forecast.reportingCurrency
+                == ledger.reportingCurrency,
+              sourceRevisionMatches(
+                  forecast,
+                  ledger: ledger
+              ),
+              forecast.baselineID
+                == latestBaselineID(
+                    ledger: ledger,
+                    analysisDate: analysisDate,
+                    reportingCurrency:
+                        ledger.reportingCurrency
+                ),
+              let horizon =
+                CashSafetyDateMath.addingDays(
+                    CashSafetyForecast.horizonDays,
+                    to: analysisDate
+                ) else {
+            return false
+        }
+        let identity = expectedEventIdentity(
+            ledger: ledger,
+            analysisDate: analysisDate,
+            horizon: horizon
+        )
+        return Set(forecast.eventVersionIDs)
+                == identity.eventVersionIDs
+            && Set(forecast.occurrenceIDs)
+                == identity.occurrenceIDs
+    }
+
+    private func sourceRevisionMatches(
+        _ forecast: CashSafetyForecast,
+        ledger: LedgerSnapshot
+    ) -> Bool {
+        if forecast.sourceLedgerRevision
+            == ledger.revision {
+            return true
+        }
+        let (persistedRevision, overflow) =
+            forecast.sourceLedgerRevision
+                .addingReportingOverflow(1)
+        return !overflow
+            && persistedRevision == ledger.revision
+            && ledger.cashSafetyForecastHistory
+                .forecasts.contains {
+                    $0.id == forecast.id
+                }
+    }
+
+    private func expectedEventIdentity(
+        ledger: LedgerSnapshot,
+        analysisDate: FinancialDate,
+        horizon: FinancialDate
+    ) -> (
+        eventVersionIDs: Set<UUID>,
+        occurrenceIDs: Set<UUID>
+    ) {
+        let latestVersionIDs = Set(
+            ledger.expectedCashEventHistory
+                .latest.map(\.id)
+        )
+        let occurrenceHistory =
+            ledger.expectedCashOccurrenceHistory
+        if !occurrenceHistory.occurrences.isEmpty {
+            let occurrences =
+                occurrenceHistory.occurrences.filter {
+                    latestVersionIDs.contains(
+                        $0.eventVersionID
+                    )
+                        && occurrenceHistory.status(
+                            for: $0,
+                            on: analysisDate
+                        ) == .futurePending
+                        && $0.scheduledDate.isAfter(
+                            analysisDate
+                        )
+                        && !$0.scheduledDate.isAfter(
+                            horizon
+                        )
+                }
+            return (
+                Set(occurrences.map(\.eventVersionID)),
+                Set(occurrences.map(\.id))
+            )
+        }
+        let versions = ledger
+            .expectedCashEventHistory.latest.filter {
+                $0.occurrenceDate.isAfter(
+                    analysisDate
+                )
+                    && !$0.occurrenceDate.isAfter(
+                        horizon
+                    )
+            }
+        return (
+            Set(versions.map(\.id)),
+            []
+        )
+    }
+
+    private func latestBaselineID(
+        ledger: LedgerSnapshot,
+        analysisDate: FinancialDate,
+        reportingCurrency: Currency
+    ) -> UUID? {
+        ledger.monthEndBaselineHistory.baselines
+            .filter {
+                $0.reportingCurrency
+                    == reportingCurrency
+                    && !$0.cutoff.isAfter(analysisDate)
+                    && !ledger.monthEndBaselineHistory
+                        .isSuperseded($0.id)
+            }.max {
+                cashSafetyDateKey($0.cutoff)
+                    < cashSafetyDateKey($1.cutoff)
+            }?.id
+    }
+}
+
 public struct CashSafetyForecastEngine: Sendable {
     public static let maximumEvidenceAgeDays = 45
 
@@ -555,9 +741,17 @@ public struct CashSafetyForecastEngine: Sendable {
         analysisDate: FinancialDate,
         reportingCurrency: Currency,
         createdAt: Date,
+        timeZone: TimeZone = .current,
         occurrenceHistory:
             ExpectedCashOccurrenceHistory? = nil
     ) throws -> CashSafetyForecast {
+        guard FinancialDate.businessDate(
+            from: createdAt,
+            timeZone: timeZone
+        ) == analysisDate else {
+            throw CashSafetyForecastError
+                .invalidAnalysisDate
+        }
         let horizon = CashSafetyDateMath.addingDays(
             CashSafetyForecast.horizonDays,
             to: analysisDate
@@ -613,8 +807,7 @@ public struct CashSafetyForecastEngine: Sendable {
             guard let valuation = ledger.portfolio
                 .valuations.filter({
                     $0.assetID == asset.id
-                        && $0.asOf
-                            <= analysisDate.utcStartDate
+                        && $0.asOf <= createdAt
                 }).max(by: {
                     $0.asOf < $1.asOf
                 }) else {
@@ -814,9 +1007,16 @@ public struct CashSafetyForecastEngine: Sendable {
                     ledger.expectedCashEventHistory
                         .versions.map { ($0.id, $0) }
             )
+            let latestVersionIDs = Set(
+                ledger.expectedCashEventHistory
+                    .latest.map(\.id)
+            )
             return occurrenceHistory.occurrences
                 .compactMap { occurrence in
-                    guard occurrenceHistory.status(
+                    guard latestVersionIDs.contains(
+                        occurrence.eventVersionID
+                    ),
+                    occurrenceHistory.status(
                         for: occurrence,
                         on: analysisDate
                     ) == .futurePending,

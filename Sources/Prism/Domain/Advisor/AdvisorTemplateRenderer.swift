@@ -7,13 +7,15 @@ struct AdvisorRenderedComponentAuthorization: Sendable {
 }
 
 public enum AdvisorTemplateRenderer {
-    public static let currentVersion = 4
-    public static let supportedVersions = [1, 2, 3, 4]
+    public static let currentVersion = 6
+    public static let supportedVersions = [1, 2, 3, 4, 5, 6]
 
     public static let versionOneLiteralCatalog = RendererRegistry.versionOneOrderedLiterals
     public static let versionTwoLiteralCatalog = RendererRegistry.versionTwoOrderedLiterals
     public static let versionThreeLiteralCatalog = RendererRegistry.versionThreeOrderedLiterals
     public static let versionFourLiteralCatalog = RendererRegistry.versionThreeOrderedLiterals
+    public static let versionFiveLiteralCatalog = RendererRegistry.versionFiveOrderedLiterals
+    public static let versionSixLiteralCatalog = RendererRegistry.versionSixOrderedLiterals
 
     static func versionOneLiteral(for id: AdvisorStatementTemplateID) -> String {
         RendererRegistry.literal(for: id)
@@ -43,6 +45,18 @@ public enum AdvisorTemplateRenderer {
         RendererRegistry.literal(for: id)
     }
 
+    static func versionFiveLiteral(for id: AdvisorStatementTemplateID) -> String {
+        RendererRegistry.currentLiteral(for: id)
+    }
+
+    static func versionFiveLiteral(for id: AdvisorScenarioTemplateID) -> String {
+        RendererRegistry.currentLiteral(for: id)
+    }
+
+    static func versionFiveLiteral(for id: AdvisorPlanTemplateID) -> String {
+        RendererRegistry.currentLiteral(for: id)
+    }
+
     static func render(candidate: AdvisorReportCandidate, input: AdvisorAnalysisInput) throws -> AdvisorRenderedReport {
         try render(candidate: candidate, input: input, version: currentVersion)
     }
@@ -50,6 +64,13 @@ public enum AdvisorTemplateRenderer {
     static func render(candidate: AdvisorReportCandidate, input: AdvisorAnalysisInput,
                        version: Int,
                        labelSnapshot: AdvisorReportLabelSnapshot = .notRecorded) throws -> AdvisorRenderedReport {
+        if version < 6, candidate.risks.contains(where: {
+            $0.templateID == .configuredStressRisk
+        }) {
+            throw AdvisorReportError.invalidField(
+                "rendererVersion.configuredStressRisk"
+            )
+        }
         switch version {
         case 1:
             guard !candidate.usesAccountTemplates, !candidate.usesNewsTemplates else {
@@ -71,7 +92,14 @@ public enum AdvisorTemplateRenderer {
                 rendererVersion: 2,
                 labelSnapshot: labelSnapshot
             )
-        case 3, 4:
+        case 3, 4, 5:
+            return try RendererRegistry.render(
+                candidate: candidate,
+                input: input,
+                rendererVersion: version,
+                labelSnapshot: labelSnapshot
+            )
+        case 6:
             return try RendererRegistry.render(
                 candidate: candidate,
                 input: input,
@@ -101,7 +129,10 @@ public enum AdvisorTemplateRenderer {
                     ),
                     templateID: value.templateID, rendererVersion: rendererVersion,
                     text: renderText(templateID: value.templateID,
-                                     literal: literal(for: value.templateID), metrics: value.metricIDs,
+                                     literal: literal(
+                                        for: value.templateID,
+                                        rendererVersion: rendererVersion
+                                     ), metrics: value.metricIDs,
                                      allocations: value.allocationIDs, goals: value.goalIDs,
                                      news: value.officialNewsItemIDs, input: input,
                                      labelSnapshot: labelSnapshot,
@@ -129,7 +160,10 @@ public enum AdvisorTemplateRenderer {
                     ),
                     templateID: value.templateID, rendererVersion: rendererVersion,
                     scenarioID: "stress:configured",
-                    text: renderText(literal: literal(for: value.templateID), metrics: value.metricIDs,
+                    text: renderText(literal: literal(
+                                        for: value.templateID,
+                                        rendererVersion: rendererVersion
+                                     ), metrics: value.metricIDs,
                                      allocations: [], goals: [], news: [], input: input,
                                      labelSnapshot: labelSnapshot,
                                      rendererVersion: rendererVersion),
@@ -150,7 +184,10 @@ public enum AdvisorTemplateRenderer {
                         rendererVersion: rendererVersion
                     ),
                     templateID: value.templateID, rendererVersion: rendererVersion,
-                    text: renderText(literal: literal(for: value.templateID), metrics: [],
+                    text: renderText(literal: literal(
+                                        for: value.templateID,
+                                        rendererVersion: rendererVersion
+                                     ), metrics: [],
                                      allocations: value.allocationIDs, goals: [], news: [], input: input,
                                      labelSnapshot: labelSnapshot,
                                      rendererVersion: rendererVersion),
@@ -259,6 +296,8 @@ public enum AdvisorTemplateRenderer {
             case .overallAttention, .portfolioRisk:
                 let facts = onlyMetrics { $0 == "balance.netWorth" }
                 valid = facts?.allSatisfy { decimal($0).map { $0 < 0 } ?? false } == true
+            case .configuredStressRisk:
+                valid = onlyMetrics { $0.hasPrefix("stress.") } != nil
             case .overallBalance, .overallResilience, .portfolioAdvantage:
                 let facts = onlyMetrics { $0 == "balance.netWorth" }
                 valid = facts?.allSatisfy { decimal($0).map { $0 >= 0 } ?? false } == true
@@ -697,6 +736,7 @@ public enum AdvisorTemplateRenderer {
         static let versionOneOrderedLiterals =
             AdvisorStatementTemplateID.allCases.filter {
                 $0 != .accountFact && $0 != .accountDataGap
+                    && $0 != .configuredStressRisk
                     && ![.newsSourceFact, .newsAssetRelationship, .newsScenarioInference].contains($0)
             }.map(literal)
             + AdvisorScenarioTemplateID.allCases.map(literal)
@@ -704,15 +744,51 @@ public enum AdvisorTemplateRenderer {
 
         static let versionTwoOrderedLiterals =
             AdvisorStatementTemplateID.allCases.filter {
-                ![.newsSourceFact, .newsAssetRelationship, .newsScenarioInference].contains($0)
+                $0 != .configuredStressRisk
+                    && ![.newsSourceFact, .newsAssetRelationship, .newsScenarioInference].contains($0)
             }.map(literal)
             + AdvisorScenarioTemplateID.allCases.map(literal)
             + AdvisorPlanTemplateID.allCases.map(literal)
 
         static let versionThreeOrderedLiterals =
-            AdvisorStatementTemplateID.allCases.map(literal)
+            AdvisorStatementTemplateID.allCases.filter {
+                $0 != .configuredStressRisk
+            }.map(literal)
             + AdvisorScenarioTemplateID.allCases.map(literal)
             + AdvisorPlanTemplateID.allCases.map(literal)
+
+        static let versionFiveOrderedLiterals =
+            AdvisorStatementTemplateID.allCases.filter {
+                $0 != .configuredStressRisk
+            }.map(currentLiteral)
+            + AdvisorScenarioTemplateID.allCases.map(currentLiteral)
+            + AdvisorPlanTemplateID.allCases.map(currentLiteral)
+
+        static let versionSixOrderedLiterals =
+            AdvisorStatementTemplateID.allCases.map(currentLiteral)
+            + AdvisorScenarioTemplateID.allCases.map(currentLiteral)
+            + AdvisorPlanTemplateID.allCases.map(currentLiteral)
+
+        static func literal(
+            for id: AdvisorStatementTemplateID,
+            rendererVersion: Int
+        ) -> String {
+            rendererVersion >= 5 ? currentLiteral(for: id) : literal(for: id)
+        }
+
+        static func literal(
+            for id: AdvisorScenarioTemplateID,
+            rendererVersion: Int
+        ) -> String {
+            rendererVersion >= 5 ? currentLiteral(for: id) : literal(for: id)
+        }
+
+        static func literal(
+            for id: AdvisorPlanTemplateID,
+            rendererVersion: Int
+        ) -> String {
+            rendererVersion >= 5 ? currentLiteral(for: id) : literal(for: id)
+        }
 
         static func literal(for id: AdvisorStatementTemplateID) -> String {
             switch id {
@@ -738,6 +814,8 @@ public enum AdvisorTemplateRenderer {
             case .dataQualityCounterevidence: "数据缺口降低了判断可靠度。"
             case .portfolioAdvantage: "该证据体现当前财务结构的一项优势。"
             case .portfolioRisk: "该证据体现当前财务结构的一项风险。"
+            case .configuredStressRisk:
+                "配置压力情景揭示了需要关注的承受边界。"
             case .dataGap: "该证据提示需要补充或更新数据。"
             case .accountDataGap: "账户洞察存在估值或汇率覆盖缺口。"
             case .reviewTrigger: "当该证据发生变化时应重新分析。"
@@ -754,6 +832,79 @@ public enum AdvisorTemplateRenderer {
         static func literal(for id: AdvisorPlanTemplateID) -> String {
             switch id {
             case .categoryPlanExplanation: "此类别计划用于复核已生成的确定性调整提案，执行前仍需确认。"
+            }
+        }
+
+        static func currentLiteral(for id: AdvisorStatementTemplateID) -> String {
+            switch id {
+            case .overallBalance:
+                "当前净资产为非负，即资产不低于负债；这不代表现金安全、配置和目标进度都合理。"
+            case .overallResilience:
+                "当前净资产为非负，资产至少覆盖已录入负债；这只体现账面缓冲，不代表现金流、偿债或配置具备承受力。"
+            case .overallAttention:
+                "当前净资产为负，资产不足以覆盖负债；应优先处理现金安全和偿债安排。"
+            case .overallDataLimitation:
+                "关键数据缺失，当前只能确认已有事实，不能可靠判断对应风险。"
+            case .liquiditySupport:
+                "现金配置没有低于你设定的最低比例；仍需结合未来 90 天必要支出判断是否够用。"
+            case .cashFlowSupport:
+                "当前月度净现金流为非负，收入能够覆盖已录入的月度支出。"
+            case .debtSupport:
+                "已引用的负债指标没有超过报告采用的复核阈值。"
+            case .diversificationSupport:
+                "该资产类别位于你设定的目标范围内，目前不需要仅因配置比例调整。"
+            case .goalSupport:
+                "该目标按现有金额、期限和月度投入测算仍在计划内。"
+            case .dataQualitySupport:
+                "本项判断所需的数据问题计数为零。"
+            case .accountFact:
+                "账户聚合数据可用于检查资金分布；账户名称只在本地显示。"
+            case .newsSourceFact:
+                "下列内容是本次输入中可核对的资讯事实，不代表已经影响你的资产。"
+            case .newsAssetRelationship:
+                "下列资讯与持仓或资产类别存在规则匹配关系，但关系本身不证明价格影响。"
+            case .newsScenarioInference:
+                "这是一种需要观察的可能情景，不表示影响已经发生，也不是交易建议。"
+            case .liquidityCounterevidence:
+                "现金配置低于你设定的最低比例；先核对未来 90 天必要支出和可立即使用的现金。"
+            case .cashFlowCounterevidence:
+                "当前月度净现金流为负；如果持续，应先减少非必要支出或确认可持续收入来源。"
+            case .debtCounterevidence:
+                "已引用的负债指标超过报告采用的复核阈值；优先检查月偿债是否挤压必要支出和应急储备。"
+            case .diversificationCounterevidence:
+                "该资产类别偏离你设定的目标范围；先确认目标仍适用，再决定是否调整。"
+            case .goalCounterevidence:
+                "该目标按当前资金安排存在缺口；需要复核目标金额、期限或每月投入。"
+            case .dataQualityCounterevidence:
+                "下列数据问题会削弱相关结论；受影响部分暂时不能可靠判断。"
+            case .portfolioAdvantage:
+                "资产目前不低于负债，这是财务结构的基础，但不能单独证明风险可控。"
+            case .portfolioRisk:
+                "资产目前不足以覆盖负债；应优先核对负债余额、月偿债额和可访问现金。"
+            case .configuredStressRisk:
+                "已配置的压力情景显示不利变化下的财务承受结果；先核对冲击假设，再判断是否需要调整计划。"
+            case .dataGap:
+                "缺少或过期的数据会阻止相关风险判断；补齐这些数据后再生成报告。"
+            case .accountDataGap:
+                "部分账户缺少估值或汇率，账户集中度和可用资金分布暂时不能完整判断。"
+            case .reviewTrigger:
+                "仅当这项数据发生变化、出现新事实或达到计划复核时间时，再生成报告；相同数据无需重复评估。"
+            case .reviewCondition:
+                "下一次复核先确认这项数据仍准确；如果没有变化，不需要重新生成报告。"
+            }
+        }
+
+        static func currentLiteral(for id: AdvisorScenarioTemplateID) -> String {
+            switch id {
+            case .configuredStressInterpretation:
+                "在你已设置的压力情景下，结果如下；请检查净资产、现金或偿债能力是否跌破可承受范围。"
+            }
+        }
+
+        static func currentLiteral(for id: AdvisorPlanTemplateID) -> String {
+            switch id {
+            case .categoryPlanExplanation:
+                "该类别偏离你设定的配置范围；打开本地调整计划核对目标金额，确认后再决定是否执行，Prism 不会代替你调整资产。"
             }
         }
     }

@@ -143,6 +143,34 @@ struct FinancialReminderEngineTests {
         })
         #expect(reminders.contains { $0.kind == .staleData && $0.entityID == asset.id })
         #expect(!reminders.contains { $0.title.contains("涨") || $0.title.contains("跌") })
+
+        let completionItems =
+            DataCompletionPresenter().items(
+                for: ledger,
+                referenceDate:
+                    referenceDate
+            )
+        let deduplicated =
+            AttentionItemDeduplicator
+                .reminders(
+                    reminders,
+                    dataCompletionItems:
+                        completionItems
+                )
+        #expect(
+            !deduplicated.contains {
+                $0.kind == .staleData
+                    && $0.entityID
+                        == asset.id
+            }
+        )
+        #expect(
+            deduplicated.contains {
+                $0.kind == .goalReview
+                    && $0.entityID
+                        == goal.id
+            }
+        )
     }
 
     @Test("Existing health and allocation engines provide evidence-backed reminders")

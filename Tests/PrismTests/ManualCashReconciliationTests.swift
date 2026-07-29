@@ -226,6 +226,46 @@ struct ManualCashReconciliationTests {
         #expect(input.newCashAssetName == "现金备用金")
     }
 
+    @Test(
+        "A local early-morning date keeps its Shanghai business day"
+    )
+    func shanghaiBusinessDate() throws {
+        let timeZone = try #require(
+            TimeZone(
+                identifier: "Asia/Shanghai"
+            )
+        )
+        var calendar =
+            Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let instant = try #require(
+            calendar.date(
+                from: DateComponents(
+                    year: 2026,
+                    month: 6,
+                    day: 30,
+                    hour: 1
+                )
+            )
+        )
+        let input =
+            try ManualCashReconciliationDraft(
+                asOf: instant,
+                currency: .cny,
+                balanceText: "100"
+            ).build(
+                accountID: UUID(),
+                timeZone: timeZone
+            )
+
+        let expected = try FinancialDate(
+            year: 2026,
+            month: 6,
+            day: 30
+        )
+        #expect(input.asOf == expected)
+    }
+
     @Test("A preview is bound to its source revision and cannot be confirmed twice")
     @MainActor
     func rejectsStaleAndRepeatedConfirmation() async throws {

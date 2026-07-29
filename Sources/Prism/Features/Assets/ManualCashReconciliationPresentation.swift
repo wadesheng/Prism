@@ -12,6 +12,8 @@ struct ManualCashReconciliationView: View {
     let store: AppStore
     let snapshot: LedgerSnapshot
     let account: Account
+    let financialReviewRoute:
+        FinancialReviewEvidenceRoute?
 
     @State private var draft: ManualCashReconciliationDraft
     @State private var preview: ManualCashReconciliationPreview?
@@ -19,12 +21,23 @@ struct ManualCashReconciliationView: View {
     @State private var isConfirming = false
     private let formatter = MoneyFormatter()
 
-    init(store: AppStore, snapshot: LedgerSnapshot, account: Account) {
+    init(
+        store: AppStore,
+        snapshot: LedgerSnapshot,
+        account: Account,
+        financialReviewRoute:
+            FinancialReviewEvidenceRoute? = nil
+    ) {
         self.store = store
         self.snapshot = snapshot
         self.account = account
+        self.financialReviewRoute =
+            financialReviewRoute
         _draft = State(initialValue: ManualCashReconciliationDraft(
-            asOf: Date(),
+            asOf:
+                financialReviewRoute?
+                    .cutoffDate()
+                    ?? Date(),
             currency: account.baseCurrency
         ))
     }
@@ -54,12 +67,42 @@ struct ManualCashReconciliationView: View {
                     LabeledContent("账户总额", value: "由下属 Asset 最新 Valuation 派生")
                 }
                 Section("对账快照") {
-                    DatePicker(
-                        "对账日",
-                        selection: $draft.asOf,
-                        in: ...Date(),
-                        displayedComponents: .date
-                    )
+                    if let route =
+                        financialReviewRoute {
+                        Text(
+                            "本次对账用于截至 \(route.cutoffLabel) 的财务复核；保存的快照日期不得晚于该截止日。"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(
+                            .secondary
+                        )
+                        DatePicker(
+                            "截至 \(route.cutoffLabel) 的对账日",
+                            selection:
+                                $draft.asOf,
+                            in:
+                                ...(
+                                    route
+                                        .cutoffDate()
+                                        ?? draft.asOf
+                                ),
+                            displayedComponents:
+                                .date
+                        )
+                        .environment(
+                            \.timeZone,
+                            route.timeZone
+                        )
+                    } else {
+                        DatePicker(
+                            "对账日",
+                            selection:
+                                $draft.asOf,
+                            in: ...Date(),
+                            displayedComponents:
+                                .date
+                        )
+                    }
                     Picker("币种", selection: $draft.currency) {
                         ForEach(Currency.allCases, id: \.self) {
                             Text($0.isoCode).tag($0)
@@ -147,7 +190,13 @@ struct ManualCashReconciliationView: View {
     private func buildPreview() {
         do {
             preview = try store.previewManualCashReconciliation(
-                draft.build(accountID: account.id)
+                draft.build(
+                    accountID: account.id,
+                    timeZone:
+                        financialReviewRoute?
+                            .timeZone
+                            ?? .current
+                )
             )
             errorMessage = nil
         } catch ManualCashReconciliationDraftError.invalidBalance {
@@ -200,7 +249,10 @@ public struct ManualCashReconciliationDraft: Equatable, Sendable {
         self.newCashAssetName = newCashAssetName
     }
 
-    public func build(accountID: UUID) throws -> ManualCashReconciliationInput {
+    public func build(
+        accountID: UUID,
+        timeZone: TimeZone = .current
+    ) throws -> ManualCashReconciliationInput {
         let text = balanceText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.range(
             of: #"^(?:\d+(?:\.\d*)?|\.\d+)$"#,
@@ -214,20 +266,11 @@ public struct ManualCashReconciliationDraft: Equatable, Sendable {
         amount >= 0 else {
             throw ManualCashReconciliationDraftError.invalidBalance
         }
-        guard let components = BusinessDateValidator.supportedComponents(
-            for: asOf,
-            calendar: BusinessDateValidator.utcGregorianCalendar()
-        ) else {
-            throw ManualCashReconciliationDraftError.invalidDate
-        }
-        let date: FinancialDate
-        do {
-            date = try FinancialDate(
-                year: components.year,
-                month: components.month,
-                day: components.day
-            )
-        } catch {
+        guard let date =
+                FinancialDate.businessDate(
+                    from: asOf,
+                    timeZone: timeZone
+                ) else {
             throw ManualCashReconciliationDraftError.invalidDate
         }
         let name = normalizedLedgerName(newCashAssetName)

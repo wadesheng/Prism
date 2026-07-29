@@ -25,6 +25,7 @@ public enum MonthEndObjectStatus:
 {
     case due
     case reconciled
+    case confirmed
     case partial
     case notDue
     case overdue
@@ -67,6 +68,8 @@ public struct MonthEndAssetFact:
     public let evidenceDate: FinancialDate?
     public let reviewCadence: ReviewCadence
     public let status: MonthEndObjectStatus
+    public let reviewConfirmation:
+        FinancialReviewFactConfirmation?
     public let convertedValue: Money?
 }
 
@@ -83,6 +86,8 @@ public struct MonthEndLiabilityFact:
     public let evidenceDate: FinancialDate?
     public let reviewCadence: ReviewCadence
     public let status: MonthEndObjectStatus
+    public let reviewConfirmation:
+        FinancialReviewFactConfirmation?
     public let convertedValue: Money?
 }
 
@@ -230,10 +235,40 @@ public struct MonthEndFinancialBaseline:
                     || $0.convertedValue?.currency
                         == reportingCurrency
               }),
+              assets.allSatisfy({
+                  guard let confirmation =
+                          $0.reviewConfirmation else {
+                      return $0.status != .confirmed
+                  }
+                  let subjectMatches =
+                      confirmation.subjectKind
+                          == .asset
+                          && confirmation.subjectID
+                              == $0.id
+                      || confirmation.subjectKind
+                          == .account
+                          && confirmation.subjectID
+                              == $0.ownership
+                                  .accountID
+                  return $0.status == .confirmed
+                      && subjectMatches
+              }),
               liabilities.allSatisfy({
                   $0.convertedValue?.currency == nil
                     || $0.convertedValue?.currency
                         == reportingCurrency
+              }),
+              liabilities.allSatisfy({
+                  guard let confirmation =
+                          $0.reviewConfirmation else {
+                      return $0.status != .confirmed
+                  }
+                  return $0.status == .confirmed
+                      && confirmation
+                          .subjectKind
+                          == .liability
+                      && confirmation
+                          .subjectID == $0.id
               }) else {
             throw MonthEndBaselineError.invalidCoverage
         }
@@ -268,10 +303,18 @@ public struct MonthEndFinancialBaseline:
         guard coverage.coverageRatio == Decimal(1) else {
             return false
         }
-        return (assets.map(\.status)
-            + liabilities.map(\.status)).allSatisfy {
-                $0 == .reconciled || $0 == .notDue
-            }
+        let statuses =
+            assets.map(\.status)
+                + liabilities.map(\.status)
+        let completeStatuses:
+            Set<MonthEndObjectStatus> = [
+                .reconciled,
+                .confirmed,
+                .notDue,
+            ]
+        return statuses.allSatisfy(
+            completeStatuses.contains
+        )
     }
 
     private static func isMonthEnd(

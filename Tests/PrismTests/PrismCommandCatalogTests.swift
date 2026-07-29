@@ -10,7 +10,7 @@ struct PrismCommandCatalogTests {
             actions: inertActions
         )
 
-        #expect(items.count == 12)
+        #expect(items.count == 11)
         #expect(
             Array(items.prefix(5).map(\.id))
                 == PrimaryWorkspace.allCases.map {
@@ -18,7 +18,7 @@ struct PrismCommandCatalogTests {
                 }
         )
         #expect(items.filter { $0.group == "操作" }.count == 5)
-        #expect(items.filter { $0.group == "复核" }.count == 2)
+        #expect(items.filter { $0.group == "需要处理" }.count == 1)
         #expect(
             items.first { $0.id == "review.reminders" }?.subtitle
                 == "3 项由当前事实触发"
@@ -44,19 +44,16 @@ struct PrismCommandCatalogTests {
                 refresh: { invokedActions.append("refresh") },
                 openReminders: {
                     invokedActions.append("openReminders")
-                },
-                openDataQuality: {
-                    invokedActions.append("openDataQuality")
                 }
             )
         )
 
         items.first { $0.id == "workspace.wealth" }?.action()
         items.first { $0.id == "operation.reconcile" }?.action()
-        items.first { $0.id == "review.quality" }?.action()
+        items.first { $0.id == "review.reminders" }?.action()
 
         #expect(selectedWorkspace == .wealth)
-        #expect(invokedActions == ["reconcileAccount", "openDataQuality"])
+        #expect(invokedActions == ["reconcileAccount", "openReminders"])
     }
 
     private var inertActions: PrismCommandActions {
@@ -67,8 +64,7 @@ struct PrismCommandCatalogTests {
             reconcileAccount: {},
             generateReport: {},
             refresh: {},
-            openReminders: {},
-            openDataQuality: {}
+            openReminders: {}
         )
     }
 }

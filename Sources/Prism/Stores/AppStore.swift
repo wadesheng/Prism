@@ -62,6 +62,7 @@ public enum AppStoreError: Error, Equatable, Sendable {
     case invalidAnalysisInput
     case marketDataRevisionMismatch(expected: Int, actual: Int)
     case invalidMarketDataProposal
+    case invalidManualExchangeRate
     case duplicateImportBatch(UUID)
     case duplicateImportFile(String)
     case missingImportBatch(UUID)
@@ -106,6 +107,29 @@ public enum AppStoreError: Error, Equatable, Sendable {
     case invalidCashSafetyForecast
     case missingLongTermScenario(UUID)
     case invalidLongTermWealth
+    case noAccountsDueForFinancialReview
+    case missingFinancialReviewSession(UUID)
+    case invalidFinancialReviewSession
+    case staleFinancialReview(
+        expected: Int,
+        actual: Int
+    )
+    case financialReviewNotComplete(UUID)
+    case financialReviewPeriodMismatch
+    case financialReviewReportingCurrencyMismatch(
+        expected: Currency,
+        actual: Currency
+    )
+    case financialReviewConfirmationBlocked(
+        FinancialReviewSubjectKind,
+        UUID,
+        FinancialReviewConfirmationBlocker
+    )
+    case financialReviewSubjectInOpenSession(
+        FinancialReviewSubjectKind,
+        UUID
+    )
+    case monthEndBaselineCoverageIncomplete
     case invalidReviewCadenceSubject(
         ReviewSubjectKind,
         UUID
@@ -204,45 +228,141 @@ public final class AppStore {
     public func generatePeriodicReport(
         kind: PeriodicReportKind,
         at generatedAt: Date = Date(),
-        timeZone: TimeZone = .current
+        timeZone: TimeZone = .current,
+        monthEndBaselineID:
+            UUID? = nil
     ) async -> Bool {
         await mutate { current in
-            let latest = current.reportHistory.reports.reversed().first {
-                $0.kind == kind
-                    && $0.reportingCurrency == current.reportingCurrency
+            let monthEndBaseline:
+                MonthEndFinancialBaseline?
+            if let monthEndBaselineID {
+                guard kind == .monthly,
+                      let target =
+                        current
+                            .monthEndBaselineHistory
+                            .baselines.first(
+                                where: {
+                                    $0.id
+                                        == monthEndBaselineID
+                                }
+                            ),
+                      !current
+                        .monthEndBaselineHistory
+                        .isSuperseded(
+                            monthEndBaselineID
+                        ) else {
+                    throw AppStoreError
+                        .missingMonthEndBaseline(
+                            monthEndBaselineID
+                        )
+                }
+                guard target.reportingCurrency
+                        == current
+                            .reportingCurrency,
+                      target.createdAt
+                        <= generatedAt else {
+                    throw AppStoreError
+                        .invalidPeriodicReport
+                }
+                monthEndBaseline = target
+            } else {
+                monthEndBaseline =
+                    kind == .monthly
+                    ? current
+                        .monthEndBaselineHistory
+                        .baselines.reversed()
+                        .first {
+                            $0.reportingCurrency
+                                == current
+                                    .reportingCurrency
+                                && $0.createdAt
+                                    <= generatedAt
+                                && !current
+                                    .monthEndBaselineHistory
+                                    .isSuperseded(
+                                        $0.id
+                                    )
+                        }
+                    : nil
             }
-            let baseline = current.reportHistory.reports.reversed().first {
-                $0.kind == kind
-                    && $0.reportingCurrency == current.reportingCurrency
-                    && $0.generatedAt < generatedAt
-            }
-            let monthEndBaseline = kind == .monthly
-                ? current.monthEndBaselineHistory.baselines
-                    .reversed().first {
-                        $0.reportingCurrency
-                            == current.reportingCurrency
-                            && $0.createdAt <= generatedAt
-                            && !current.monthEndBaselineHistory
-                                .isSuperseded($0.id)
+            let generator =
+                PeriodicReportGenerator(
+                    timeZone: timeZone
+                )
+            let targetPeriod =
+                try monthEndBaseline.map {
+                    try PeriodicReportPeriod(
+                        start: FinancialDate(
+                            year:
+                                $0.cutoff.year,
+                            month:
+                                $0.cutoff.month,
+                            day: 1
+                        ),
+                        end: $0.cutoff
+                    )
+                } ?? generator.period(
+                    kind: kind,
+                    generatedAt: generatedAt
+                )
+            let baselineCandidates =
+                current.reportHistory.reports
+                    .filter { candidate in
+                        candidate.kind == kind
+                            && candidate
+                                .reportingCurrency
+                                == current
+                                    .reportingCurrency
+                            && candidate.generatedAt
+                                < generatedAt
+                            && financialReviewDatePrecedes(
+                                candidate
+                                    .period.end,
+                                targetPeriod.start
+                            )
                     }
-                : nil
-            let report = try PeriodicReportGenerator(timeZone: timeZone).generate(
+            let baseline =
+                baselineCandidates.max {
+                    if $0.period.end
+                        != $1.period.end {
+                        return financialReviewDatePrecedes(
+                            $0.period.end,
+                            $1.period.end
+                        )
+                    }
+                    return $0.generatedAt
+                        < $1.generatedAt
+                }
+            let report = try generator.generate(
                 kind: kind,
                 ledger: current,
                 generatedAt: generatedAt,
                 baseline: baseline,
                 monthEndBaseline: monthEndBaseline
             )
-            if let latest,
-               latest.period == report.period,
-               latest.snapshot == report.snapshot,
-               latest.cashSafetyFact
-                    == report.cashSafetyFact,
-               latest.longTermFact
-                    == report.longTermFact,
-               latest.monthEndBaselineID
-                    == report.monthEndBaselineID,
-               latest.intrinsicDataGaps == report.intrinsicDataGaps {
+            if current.reportHistory.reports
+                .contains(where: {
+                    $0.kind == report.kind
+                        && $0.reportingCurrency
+                            == report
+                                .reportingCurrency
+                        && $0.period
+                            == report.period
+                        && $0.snapshot
+                            == report.snapshot
+                        && $0.cashSafetyFact
+                            == report
+                                .cashSafetyFact
+                        && $0.longTermFact
+                            == report
+                                .longTermFact
+                        && $0.monthEndBaselineID
+                            == report
+                                .monthEndBaselineID
+                        && $0.intrinsicDataGaps
+                            == report
+                                .intrinsicDataGaps
+                }) {
                 return current
             }
             return try self.replacingSnapshot(
@@ -257,9 +377,73 @@ public final class AppStore {
         cutoff: FinancialDate,
         reportingCurrency: Currency,
         correcting baselineID: UUID? = nil,
+        reviewSessionID: UUID,
+        timeZone _: TimeZone = .current,
         at createdAt: Date = Date()
     ) async -> Bool {
         await mutate { current in
+            guard reportingCurrency
+                    == current.reportingCurrency else {
+                throw AppStoreError
+                    .financialReviewReportingCurrencyMismatch(
+                        expected:
+                            current.reportingCurrency,
+                        actual:
+                            reportingCurrency
+                    )
+            }
+            guard let reviewSession =
+                    current
+                        .financialReviewSessionHistory
+                        .sessions.first(
+                            where: {
+                                $0.id
+                                    == reviewSessionID
+                            }
+                        ) else {
+                throw AppStoreError
+                    .missingFinancialReviewSession(
+                        reviewSessionID
+                    )
+            }
+            let reviewTimeZone =
+                reviewSession.businessTimeZone
+            guard let today =
+                    FinancialDate.businessDate(
+                        from: self.clock.now(),
+                        timeZone:
+                            reviewTimeZone
+                    ),
+                  today.isAfter(cutoff) else {
+                throw AppStoreError
+                    .invalidFinancialReviewSession
+            }
+            guard reviewSession.status
+                    == .completed else {
+                throw AppStoreError
+                    .financialReviewNotComplete(
+                        reviewSessionID
+                    )
+            }
+            guard reviewSession
+                    .completionLedgerRevision
+                    == current.revision else {
+                throw AppStoreError
+                    .staleFinancialReview(
+                        expected:
+                            reviewSession
+                                .completionLedgerRevision
+                                ?? reviewSession
+                                    .sourceLedgerRevision,
+                        actual:
+                            current.revision
+                    )
+            }
+            guard reviewSession.period.end
+                    == cutoff else {
+                throw AppStoreError
+                    .financialReviewPeriodMismatch
+            }
             let original: MonthEndFinancialBaseline?
             if let baselineID {
                 guard let found = current
@@ -281,8 +465,16 @@ public final class AppStore {
                     cutoff: cutoff,
                     reportingCurrency: reportingCurrency,
                     createdAt: createdAt,
+                    timeZone:
+                        reviewTimeZone,
+                    reviewSession:
+                        reviewSession,
                     correcting: original
                 )
+            if baseline.status != .complete {
+                throw AppStoreError
+                    .monthEndBaselineCoverageIncomplete
+            }
             return try self.replacingSnapshot(
                 in: current,
                 monthEndBaselineHistory:
@@ -302,6 +494,7 @@ public final class AppStore {
         recurrence:
             ExpectedCashRecurrenceRule? = nil,
         accountID: UUID? = nil,
+        timeZone: TimeZone = .current,
         at createdAt: Date = Date()
     ) async -> Bool {
         await saveExpectedCashEvent(
@@ -313,6 +506,7 @@ public final class AppStore {
             necessity: necessity,
             recurrence: recurrence,
             accountID: accountID,
+            timeZone: timeZone,
             at: createdAt
         )
     }
@@ -328,6 +522,7 @@ public final class AppStore {
         recurrence:
             ExpectedCashRecurrenceRule? = nil,
         accountID: UUID? = nil,
+        timeZone: TimeZone = .current,
         at createdAt: Date = Date()
     ) async -> Bool {
         await saveExpectedCashEvent(
@@ -339,6 +534,7 @@ public final class AppStore {
             necessity: necessity,
             recurrence: recurrence,
             accountID: accountID,
+            timeZone: timeZone,
             at: createdAt
         )
     }
@@ -347,6 +543,7 @@ public final class AppStore {
     public func generateCashSafetyForecast(
         analysisDate: FinancialDate,
         reportingCurrency: Currency,
+        timeZone: TimeZone = .current,
         at createdAt: Date = Date()
     ) async -> Bool {
         await mutate { current in
@@ -366,6 +563,7 @@ public final class AppStore {
                     analysisDate: analysisDate,
                     reportingCurrency: reportingCurrency,
                     createdAt: createdAt,
+                    timeZone: timeZone,
                     occurrenceHistory: refreshed
                 )
             return try self.replacingSnapshot(
@@ -388,12 +586,14 @@ public final class AppStore {
         necessity: ExpectedCashEventNecessity,
         recurrence: ExpectedCashRecurrenceRule?,
         accountID: UUID?,
+        timeZone: TimeZone,
         at createdAt: Date
     ) async -> Bool {
         await mutate { current in
             guard let createdDate =
                     try? self.liabilityObservationDate(
-                        at: createdAt
+                        at: createdAt,
+                        timeZone: timeZone
                     ),
                   occurrenceDate.isAfter(createdDate) else {
                 throw AppStoreError
@@ -488,6 +688,7 @@ public final class AppStore {
         occurrenceID: UUID,
         as status: ExpectedCashOccurrenceStatus,
         rescheduledTo newDate: FinancialDate? = nil,
+        timeZone: TimeZone = .current,
         at occurredAt: Date = Date()
     ) async -> Bool {
         await mutate { current in
@@ -511,7 +712,8 @@ public final class AppStore {
                 )
             let today =
                 try self.liabilityObservationDate(
-                    at: occurredAt
+                    at: occurredAt,
+                    timeZone: timeZone
                 )
             let refreshed = try resolved.refreshing(
                 eventHistory:
@@ -548,6 +750,10 @@ public final class AppStore {
                 throw AppStoreError
                     .missingMonthEndBaseline(baselineID)
             }
+            guard baseline.status == .complete else {
+                throw AppStoreError
+                    .monthEndBaselineCoverageIncomplete
+            }
             let familyID: UUID
             let version: Int
             if let parentVersionID {
@@ -579,6 +785,11 @@ public final class AppStore {
                     baseline: baseline,
                     sourceLedgerRevision:
                         current.revision,
+                    riskProfileVersionID:
+                        current
+                            .analysisInputState
+                            .riskProfileVersion?
+                            .id,
                     assumptions: assumptions,
                     changedFields: changedFields,
                     createdAt: createdAt
@@ -622,6 +833,10 @@ public final class AppStore {
                     .missingMonthEndBaseline(
                         resolvedBaselineID
                     )
+            }
+            guard baseline.status == .complete else {
+                throw AppStoreError
+                    .monthEndBaselineCoverageIncomplete
             }
             let projection =
                 try LongTermProjectionEngine().project(
@@ -709,6 +924,10 @@ public final class AppStore {
                 throw AppStoreError.missingMonthEndBaseline(
                     resolvedBaselineID
                 )
+            }
+            guard baseline.status == .complete else {
+                throw AppStoreError
+                    .monthEndBaselineCoverageIncomplete
             }
             let solved =
                 try LongTermFundingCoverageSolver()
@@ -822,6 +1041,14 @@ public final class AppStore {
                     imported.cashSafetyForecastHistory,
                 longTermWealthHistory:
                     imported.longTermWealthHistory,
+                financialReviewSessionHistory:
+                    imported
+                        .financialReviewSessionHistory,
+                onboardingProgress:
+                    .some(
+                        imported
+                            .onboardingProgress
+                    ),
                 institutions: imported.institutions,
                 accounts: imported.accounts,
                 transfers: imported.transfers,
@@ -1169,6 +1396,11 @@ public final class AppStore {
                 throw AppStoreError.missingAccount(id)
             }
             guard !current.accounts[index].isArchived else { return current }
+            try self.requireOutsideOpenFinancialReview(
+                subjectKind: .account,
+                subjectID: id,
+                in: current
+            )
             let activeAssetCount = current.portfolio.activeAssets.count {
                 $0.accountID == id
             }
@@ -1257,6 +1489,265 @@ public final class AppStore {
                 reviewCadenceHistory:
                     current.reviewCadenceHistory.appending(setting)
             )
+        }
+    }
+
+    @discardableResult
+    public func startFinancialReview(
+        period: FinancialReviewPeriod,
+        timeZone: TimeZone = .current
+    ) async -> Bool {
+        await mutate { current in
+            if current.financialReviewSessionHistory
+                .openSession(for: period) != nil {
+                return current
+            }
+            if current
+                .financialReviewSessionHistory
+                .sessions.reversed()
+                .contains(where: {
+                    $0.period == period
+                        && $0.status
+                            == .completed
+                        && $0
+                            .completionLedgerRevision
+                            == current.revision
+                }) {
+                return current
+            }
+            var calendar =
+                Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
+            guard let referenceDate =
+                    BusinessDateValidator.startOfDay(
+                        year: period.end.year,
+                        month: period.end.month,
+                        day: period.end.day,
+                        calendar: calendar
+                    ) else {
+                throw AppStoreError
+                    .invalidFinancialReviewSession
+            }
+            guard let today =
+                    FinancialDate.businessDate(
+                        from: self.clock.now(),
+                        timeZone: timeZone
+                    ),
+                  today.isAfter(period.end) else {
+                throw AppStoreError
+                    .invalidFinancialReviewSession
+            }
+            let dueFacts =
+                ReviewCadenceEvaluator()
+                    .dueReviews(
+                        ledger: current,
+                        referenceDate: referenceDate,
+                        timeZone: timeZone
+                    )
+                    .filter {
+                        !$0.dueDate.isAfter(
+                            period.end
+                        )
+                    }
+            let dueAccountIDs = dueFacts
+                .filter {
+                    $0.subjectKind == .account
+                }.map(\.subjectID)
+            let dueAssetIDs = dueFacts
+                .filter {
+                    $0.subjectKind
+                        == .unassignedAsset
+                }.map(\.subjectID)
+            let dueLiabilityIDs = dueFacts
+                .filter {
+                    $0.subjectKind == .liability
+                }.map(\.subjectID)
+            let now = max(
+                self.clock.now(),
+                current.updatedAt
+            )
+            let (
+                completionLedgerRevision,
+                revisionOverflow
+            ) = current.revision
+                .addingReportingOverflow(1)
+            guard !revisionOverflow else {
+                throw AppStoreError
+                    .revisionOverflow
+            }
+            let session =
+                try FinancialReviewSession(
+                    period: period,
+                    initialAccountIDs:
+                        dueAccountIDs,
+                    initialAssetIDs:
+                        dueAssetIDs,
+                    initialLiabilityIDs:
+                        dueLiabilityIDs,
+                    sourceValuationIDs:
+                        current.portfolio
+                            .valuations.map(\.id),
+                    sourceLiabilityObservationIDs:
+                        current
+                            .liabilityBalanceHistory
+                            .observations.map(\.id),
+                    sourceLedgerRevision:
+                        current.revision,
+                    completionLedgerRevision:
+                        dueFacts.isEmpty
+                            ? completionLedgerRevision
+                            : nil,
+                    timeZoneIdentifier:
+                        timeZone.identifier,
+                    status: dueFacts.isEmpty
+                        ? .completed
+                        : .inProgress,
+                    startedAt: now,
+                    selectedAccountID:
+                        dueAccountIDs.first
+                )
+            return try self.replacingSnapshot(
+                in: current,
+                financialReviewSessionHistory:
+                    current
+                        .financialReviewSessionHistory
+                        .replacing(session)
+            )
+        }
+    }
+
+    @discardableResult
+    public func pauseFinancialReview(
+        sessionID: UUID
+    ) async -> Bool {
+        await updateFinancialReviewSession(
+            id: sessionID
+        ) { session, now, _ in
+            try session.pausing(at: now)
+        }
+    }
+
+    @discardableResult
+    public func resumeFinancialReview(
+        sessionID: UUID
+    ) async -> Bool {
+        await updateFinancialReviewSession(
+            id: sessionID
+        ) { session, now, _ in
+            try session.resuming(at: now)
+        }
+    }
+
+    @discardableResult
+    public func selectFinancialReviewAccount(
+        sessionID: UUID,
+        accountID: UUID
+    ) async -> Bool {
+        await updateFinancialReviewSession(
+            id: sessionID
+        ) { session, now, _ in
+            try session.selecting(
+                accountID: accountID,
+                at: now
+            )
+        }
+    }
+
+    @discardableResult
+    public func confirmFinancialReviewFact(
+        sessionID: UUID,
+        accountID: UUID,
+        timeZone _: TimeZone = .current
+    ) async -> Bool {
+        await updateFinancialReviewSession(
+            id: sessionID
+        ) { session, now, current in
+            guard session.initialAccountIDs
+                    .contains(accountID),
+                  current.accounts.contains(
+                      where: {
+                          $0.id == accountID
+                              && !$0.isArchived
+                      }
+                  ) else {
+                throw AppStoreError
+                    .invalidFinancialReviewSession
+            }
+            try self
+                .validateFinancialReviewConfirmation(
+                    subject:
+                        FinancialReviewSubject(
+                            kind: .account,
+                            id: accountID
+                        ),
+                    session: session,
+                    snapshot: current,
+                    availableAt: now,
+                    timeZone:
+                        session
+                            .businessTimeZone
+                )
+            let evidenceRevision =
+                try self
+                    .financialReviewEvidenceRevision(
+                        for: session,
+                        in: current
+                    )
+            return try session.confirmingFact(
+                accountID: accountID,
+                evidenceLedgerRevision:
+                    evidenceRevision,
+                confirmedAt: now
+            )
+        }
+    }
+
+    @discardableResult
+    public func confirmFinancialReviewAssetFact(
+        sessionID: UUID,
+        assetID: UUID,
+        timeZone _: TimeZone = .current
+    ) async -> Bool {
+        await updateFinancialReviewSession(
+            id: sessionID
+        ) { session, now, current in
+            guard session.initialAssetIDs
+                    .contains(assetID),
+                  current.portfolio.activeAssets
+                    .contains(where: {
+                        $0.id == assetID
+                            && $0.accountID == nil
+                    }) else {
+                throw AppStoreError
+                    .invalidFinancialReviewSession
+            }
+            try self
+                .validateFinancialReviewConfirmation(
+                    subject:
+                        FinancialReviewSubject(
+                            kind: .asset,
+                            id: assetID
+                        ),
+                    session: session,
+                    snapshot: current,
+                    availableAt: now,
+                    timeZone:
+                        session
+                            .businessTimeZone
+                )
+            let evidenceRevision =
+                try self
+                    .financialReviewEvidenceRevision(
+                        for: session,
+                        in: current
+                    )
+            return try session
+                .confirmingAssetFact(
+                    assetID: assetID,
+                    evidenceLedgerRevision:
+                        evidenceRevision,
+                    confirmedAt: now
+                )
         }
     }
 
@@ -1779,7 +2270,10 @@ public final class AppStore {
     }
 
     @discardableResult
-    public func addTransfer(_ transfer: Transfer) async -> Bool {
+    public func addTransfer(
+        _ transfer: Transfer,
+        timeZone: TimeZone = .current
+    ) async -> Bool {
         await mutate { current in
             guard !transfer.isVoided else {
                 throw AppStoreError.voidedTransfer(transfer.id)
@@ -1803,7 +2297,10 @@ public final class AppStore {
                     throw AppStoreError.inactiveAccount(accountID)
                 }
             }
-            guard try self.isTransferDateAllowed(transfer.date) else {
+            guard try self.isTransferDateAllowed(
+                transfer.date,
+                timeZone: timeZone
+            ) else {
                 throw AppStoreError.futureTransferDate
             }
             return try self.replacingSnapshot(
@@ -1828,26 +2325,49 @@ public final class AppStore {
         }
     }
 
-    public func addAsset(_ asset: Asset, initialValuation: Valuation) async {
+    public func addAsset(
+        _ asset: Asset,
+        initialValuation: Valuation,
+        reviewCadence: ReviewCadence? = nil
+    ) async {
         await mutate { current in
-            try self.requireAssignableAccount(for: asset, in: current)
-            guard initialValuation.assetID == asset.id,
-                  initialValuation.value.currency == asset.currency else {
-                throw AppStoreError.valuationAssetMismatch
-            }
-            guard !current.portfolio.assets.contains(where: { $0.id == asset.id }) else {
-                throw AppStoreError.duplicateAsset(asset.id)
-            }
-            return try self.replacingPortfolio(
+            try self.snapshotAddingAsset(
+                asset,
+                initialValuation:
+                    initialValuation,
+                reviewCadence:
+                    reviewCadence,
                 in: current,
-                assets: current.portfolio.assets + [asset],
-                valuations: current.portfolio.valuations + [initialValuation]
+                advancingOnboardingTo: nil
+            )
+        }
+    }
+
+    @discardableResult
+    public func addOnboardingAsset(
+        _ asset: Asset,
+        initialValuation: Valuation,
+        reviewCadence: ReviewCadence? = nil,
+        advancingTo progress:
+            OnboardingProgress
+    ) async -> Bool {
+        await mutate { current in
+            try self.snapshotAddingAsset(
+                asset,
+                initialValuation:
+                    initialValuation,
+                reviewCadence:
+                    reviewCadence,
+                in: current,
+                advancingOnboardingTo:
+                    progress
             )
         }
     }
 
     public func previewManualCashReconciliation(
-        _ input: ManualCashReconciliationInput
+        _ input: ManualCashReconciliationInput,
+        timeZone: TimeZone = .current
     ) throws -> ManualCashReconciliationPreview {
         guard let current = snapshot else {
             throw AppStoreError.noSnapshot
@@ -1864,17 +2384,13 @@ public final class AppStore {
         guard account.type.supportsManualCashReconciliation else {
             throw AppStoreError.unsupportedCashReconciliationAccountType(account.type)
         }
-        guard let today = BusinessDateValidator.supportedComponents(
-            for: clock.now(),
-            calendar: BusinessDateValidator.utcGregorianCalendar()
-        ) else {
+        guard let todayDate =
+                FinancialDate.businessDate(
+                    from: clock.now(),
+                    timeZone: timeZone
+                ) else {
             throw AppStoreError.invalidSnapshot
         }
-        let todayDate = try FinancialDate(
-            year: today.year,
-            month: today.month,
-            day: today.day
-        )
         guard !input.asOf.isAfter(todayDate) else {
             throw AppStoreError.futureReconciliationDate
         }
@@ -2116,7 +2632,8 @@ public final class AppStore {
     }
 
     public func previewLiabilityReconciliation(
-        _ input: LiabilityReconciliationInput
+        _ input: LiabilityReconciliationInput,
+        timeZone: TimeZone = .current
     ) throws -> LiabilityReconciliationPreview {
         guard let current = snapshot else {
             throw AppStoreError.noSnapshot
@@ -2135,7 +2652,10 @@ public final class AppStore {
                 actual: input.balance.currency
             )
         }
-        let today = try liabilityObservationDate(at: clock.now())
+        let today = try liabilityObservationDate(
+            at: clock.now(),
+            timeZone: timeZone
+        )
         guard !input.asOf.isAfter(today) else {
             throw AppStoreError.futureLiabilityObservationDate
         }
@@ -2348,7 +2868,12 @@ public final class AppStore {
     }
 
     @discardableResult
-    public func applyAssetImport(_ proposal: AssetImportProposal) async -> Bool {
+    public func applyAssetImport(
+        _ proposal: AssetImportProposal,
+        advancingOnboardingTo
+            onboardingProgress:
+                OnboardingProgress? = nil
+    ) async -> Bool {
         await mutate { current in
             let batch = proposal.batch
             guard !current.importHistory.batches.contains(where: {
@@ -2391,7 +2916,11 @@ public final class AppStore {
                 return try self.replacingSnapshot(
                     in: current,
                     portfolio: portfolio,
-                    importHistory: history
+                    importHistory: history,
+                    onboardingProgress:
+                        onboardingProgress.map {
+                            Optional.some($0)
+                        }
                 )
             } catch is ImportHistoryError {
                 throw AppStoreError.invalidImportProposal
@@ -2863,7 +3392,11 @@ public final class AppStore {
         }
     }
 
-    public func updateAsset(_ asset: Asset, valuation: Valuation) async {
+    public func updateAsset(
+        _ asset: Asset,
+        valuation: Valuation,
+        reviewCadence: ReviewCadence? = nil
+    ) async {
         await mutate { current in
             guard valuation.assetID == asset.id,
                   valuation.value.currency == asset.currency else {
@@ -2905,10 +3438,23 @@ public final class AppStore {
             let valuations = current.portfolio.valuations.filter {
                 $0.id != valuation.id
             } + [valuation]
-            return try self.replacingPortfolio(
-                in: current,
+            let portfolio = try Portfolio(
                 assets: assets,
+                liabilities:
+                    current.portfolio.liabilities,
                 valuations: valuations
+            )
+            return try self.replacingSnapshot(
+                in: current,
+                portfolio: portfolio,
+                reviewCadenceHistory:
+                    try self
+                        .reviewCadenceHistory(
+                            in: current,
+                            asset: asset,
+                            cadence:
+                                reviewCadence
+                        )
             )
         }
     }
@@ -2919,6 +3465,11 @@ public final class AppStore {
                 throw AppStoreError.missingAsset(id)
             }
             let asset = current.portfolio.assets[index]
+            try self.requireOutsideOpenFinancialReview(
+                subjectKind: .asset,
+                subjectID: id,
+                in: current
+            )
             var assets = current.portfolio.assets
             assets[index] = try Asset(
                 id: asset.id,
@@ -2939,37 +3490,42 @@ public final class AppStore {
         }
     }
 
-    public func addLiability(_ liability: Liability) async {
+    public func addLiability(
+        _ liability: Liability,
+        timeZone: TimeZone = .current
+    ) async {
         await mutate { current in
-            guard !current.portfolio.liabilities.contains(where: { $0.id == liability.id }) else {
-                throw AppStoreError.duplicateLiability(liability.id)
-            }
-            let now = self.clock.now()
-            let asOf = try self.liabilityObservationDate(at: now)
-            let observation = try LiabilityBalanceObservation(
-                liabilityID: liability.id,
-                asOf: asOf,
-                balance: liability.balance,
-                sourceType: .creation,
-                sourceLabel: nil,
-                createdAt: now
-            )
-            let history = try LiabilityBalanceHistory(
-                observations:
-                    current.liabilityBalanceHistory.observations
-                        + [observation],
-                reconciliationRecords:
-                    current.liabilityBalanceHistory.reconciliationRecords
-            )
-            return try self.replacingPortfolio(
+            try self.snapshotAddingLiability(
+                liability,
                 in: current,
-                liabilities: current.portfolio.liabilities + [liability],
-                liabilityBalanceHistory: history
+                timeZone: timeZone,
+                advancingOnboardingTo: nil
             )
         }
     }
 
-    public func updateLiability(_ liability: Liability) async {
+    @discardableResult
+    public func addOnboardingLiability(
+        _ liability: Liability,
+        timeZone: TimeZone = .current,
+        advancingTo progress:
+            OnboardingProgress
+    ) async -> Bool {
+        await mutate { current in
+            try self.snapshotAddingLiability(
+                liability,
+                in: current,
+                timeZone: timeZone,
+                advancingOnboardingTo:
+                    progress
+            )
+        }
+    }
+
+    public func updateLiability(
+        _ liability: Liability,
+        timeZone: TimeZone = .current
+    ) async {
         await mutate { current in
             guard let index = current.portfolio.liabilities.firstIndex(where: { $0.id == liability.id }) else {
                 throw AppStoreError.missingLiability(liability.id)
@@ -2984,7 +3540,11 @@ public final class AppStore {
             var history = current.liabilityBalanceHistory
             if original.balance != liability.balance {
                 let now = self.clock.now()
-                let asOf = try self.liabilityObservationDate(at: now)
+                let asOf = try self
+                    .liabilityObservationDate(
+                        at: now,
+                        timeZone: timeZone
+                    )
                 let observation = try LiabilityBalanceObservation(
                     liabilityID: liability.id,
                     asOf: asOf,
@@ -3014,6 +3574,11 @@ public final class AppStore {
                 throw AppStoreError.missingLiability(id)
             }
             let liability = current.portfolio.liabilities[index]
+            try self.requireOutsideOpenFinancialReview(
+                subjectKind: .liability,
+                subjectID: id,
+                in: current
+            )
             var liabilities = current.portfolio.liabilities
             liabilities[index] = try Liability(
                 id: liability.id,
@@ -3376,6 +3941,62 @@ public final class AppStore {
     }
 
     @discardableResult
+    public func setOnboardingProgress(
+        _ progress: OnboardingProgress
+    ) async -> Bool {
+        await mutate { current in
+            guard current.onboardingProgress
+                    != progress else {
+                return current
+            }
+            return try self.replacingSnapshot(
+                in: current,
+                onboardingProgress: .some(
+                    progress
+                )
+            )
+        }
+    }
+
+    @discardableResult
+    public func applyOnboardingReportingCurrency(
+        _ reportingCurrency: Currency,
+        advancingTo progress:
+            OnboardingProgress
+    ) async -> Bool {
+        await mutate { current in
+            guard current.reportingCurrency
+                    != reportingCurrency
+                    || current
+                        .onboardingProgress
+                        != progress else {
+                return current
+            }
+            return try self.replacingSnapshot(
+                in: current,
+                reportingCurrency:
+                    reportingCurrency,
+                onboardingProgress:
+                    .some(progress)
+            )
+        }
+    }
+
+    @discardableResult
+    public func completeOnboarding(
+        reportingCurrency: Currency
+    ) async -> Bool {
+        await mutate { current in
+            try self.replacingSnapshot(
+                in: current,
+                reportingCurrency:
+                    reportingCurrency,
+                onboardingProgress: .some(nil)
+            )
+        }
+    }
+
+    @discardableResult
     public func updateReportingCurrency(_ currency: Currency) async -> Bool {
         guard operation == .none else {
             recordBusy()
@@ -3393,6 +4014,54 @@ public final class AppStore {
             try self.replacingSnapshot(
                 in: current,
                 reportingCurrency: currency
+            )
+        }
+    }
+
+    @discardableResult
+    public func recordManualExchangeRate(
+        _ rate: ExchangeRate
+    ) async -> Bool {
+        await mutate { current in
+            let now = self.clock.now()
+            guard BusinessDateValidator
+                    .isSupportedUTCInstant(
+                        rate.asOf
+                    ),
+                  rate.asOf <= now else {
+                throw AppStoreError
+                    .invalidManualExchangeRate
+            }
+            let rates =
+                current.exchangeRateBook
+                    .rates.filter {
+                        guard $0.asOf
+                                == rate.asOf else {
+                            return true
+                        }
+                        let sameDirection =
+                            $0.base == rate.base
+                                && $0.quote
+                                    == rate.quote
+                        let reciprocalDirection =
+                            $0.base == rate.quote
+                                && $0.quote
+                                    == rate.base
+                        return !sameDirection
+                            && !reciprocalDirection
+                    } + [rate]
+            let book = try ExchangeRateBook(
+                rates: rates,
+                snapshotDate: max(
+                    current
+                        .exchangeRateBook
+                        .snapshotDate,
+                    rate.asOf
+                )
+            )
+            return try self.replacingSnapshot(
+                in: current,
+                exchangeRateBook: book
             )
         }
     }
@@ -3641,7 +4310,9 @@ public final class AppStore {
                  .invalidExpectedCashEvent,
                  .invalidExpectedCashOccurrence,
                  .invalidCashSafetyForecast,
-                 .invalidLongTermWealth:
+                 .invalidLongTermWealth,
+                 .invalidFinancialReviewSession,
+                 .invalidOnboardingProgress:
                 fail(.invalidSnapshot)
             }
         } catch is AnalysisInputStateError {
@@ -3674,6 +4345,8 @@ public final class AppStore {
             fail(.invalidCashSafetyForecast)
         } catch is LongTermWealthError {
             fail(.invalidLongTermWealth)
+        } catch is FinancialReviewSessionError {
+            fail(.invalidFinancialReviewSession)
         } catch {
             fail(mapRepositoryError(error, fallback: .saveFailed))
         }
@@ -3699,6 +4372,125 @@ public final class AppStore {
         )
     }
 
+    private func snapshotAddingAsset(
+        _ asset: Asset,
+        initialValuation: Valuation,
+        reviewCadence: ReviewCadence?,
+        in current: LedgerSnapshot,
+        advancingOnboardingTo
+            onboardingProgress:
+                OnboardingProgress?
+    ) throws -> LedgerSnapshot {
+        try requireAssignableAccount(
+            for: asset,
+            in: current
+        )
+        guard initialValuation.assetID
+                == asset.id,
+              initialValuation.value.currency
+                == asset.currency else {
+            throw AppStoreError
+                .valuationAssetMismatch
+        }
+        guard !current.portfolio.assets
+            .contains(where: {
+                $0.id == asset.id
+            }) else {
+            throw AppStoreError
+                .duplicateAsset(asset.id)
+        }
+        let portfolio = try Portfolio(
+            assets:
+                current.portfolio.assets
+                    + [asset],
+            liabilities:
+                current.portfolio.liabilities,
+            valuations:
+                current.portfolio.valuations
+                    + [initialValuation]
+        )
+        return try replacingSnapshot(
+            in: current,
+            portfolio: portfolio,
+            reviewCadenceHistory:
+                try reviewCadenceHistory(
+                    in: current,
+                    asset: asset,
+                    cadence:
+                        reviewCadence
+                ),
+            onboardingProgress:
+                onboardingProgress.map {
+                    Optional.some($0)
+                }
+        )
+    }
+
+    private func snapshotAddingLiability(
+        _ liability: Liability,
+        in current: LedgerSnapshot,
+        timeZone: TimeZone,
+        advancingOnboardingTo
+            onboardingProgress:
+                OnboardingProgress?
+    ) throws -> LedgerSnapshot {
+        guard !current.portfolio
+            .liabilities.contains(where: {
+                $0.id == liability.id
+            }) else {
+            throw AppStoreError
+                .duplicateLiability(
+                    liability.id
+                )
+        }
+        let now = clock.now()
+        let asOf = try liabilityObservationDate(
+            at: now,
+            timeZone: timeZone
+        )
+        let observation =
+            try LiabilityBalanceObservation(
+                liabilityID:
+                    liability.id,
+                asOf: asOf,
+                balance: liability.balance,
+                sourceType: .creation,
+                sourceLabel: nil,
+                createdAt: now
+            )
+        let history =
+            try LiabilityBalanceHistory(
+                observations:
+                    current
+                        .liabilityBalanceHistory
+                        .observations
+                        + [observation],
+                reconciliationRecords:
+                    current
+                        .liabilityBalanceHistory
+                        .reconciliationRecords
+            )
+        let portfolio = try Portfolio(
+            assets:
+                current.portfolio.assets,
+            liabilities:
+                current.portfolio.liabilities
+                    + [liability],
+            valuations:
+                current.portfolio.valuations
+        )
+        return try replacingSnapshot(
+            in: current,
+            portfolio: portfolio,
+            liabilityBalanceHistory:
+                history,
+            onboardingProgress:
+                onboardingProgress.map {
+                    Optional.some($0)
+                }
+        )
+    }
+
     private func requireAssignableAccount(
         for asset: Asset,
         preserving originalAccountID: UUID? = nil,
@@ -3714,36 +4506,73 @@ public final class AppStore {
         }
     }
 
-    private func isTransferDateAllowed(_ date: FinancialDate) throws -> Bool {
-        guard let timeZone = TimeZone(identifier: "Asia/Shanghai") else {
-            throw AppStoreError.invalidSnapshot
+    private func reviewCadenceHistory(
+        in current: LedgerSnapshot,
+        asset: Asset,
+        cadence: ReviewCadence?
+    ) throws -> ReviewCadenceHistory {
+        guard asset.accountID == nil,
+              let cadence else {
+            return current.reviewCadenceHistory
         }
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = timeZone
-        guard let today = BusinessDateValidator.supportedComponents(
-            for: clock.now(),
-            calendar: calendar
-        ) else {
+        let latest =
+            current.reviewCadenceHistory.latest(
+                subjectKind:
+                    .unassignedAsset,
+                subjectID: asset.id
+            )
+        guard latest?.cadence != cadence else {
+            return current.reviewCadenceHistory
+        }
+        let setting =
+            try ReviewCadenceSetting(
+                subjectID: asset.id,
+                subjectKind:
+                    .unassignedAsset,
+                version:
+                    (latest?.version ?? 0) + 1,
+                cadence: cadence,
+                configuredAt: max(
+                    clock.now(),
+                    current.updatedAt
+                )
+            )
+        return try current.reviewCadenceHistory
+            .appending(setting)
+    }
+
+    private func isTransferDateAllowed(
+        _ date: FinancialDate,
+        timeZone: TimeZone
+    ) throws -> Bool {
+        guard let today =
+                FinancialDate.businessDate(
+                    from: clock.now(),
+                    timeZone: timeZone
+                ) else {
             throw AppStoreError.invalidSnapshot
         }
         let transferKey = date.year * 10_000 + date.month * 100 + date.day
-        let todayKey = today.year * 10_000 + today.month * 100 + today.day
+        let todayKey =
+            today.year * 10_000
+            + today.month * 100
+            + today.day
         return transferKey <= todayKey
     }
 
-    private func liabilityObservationDate(at instant: Date) throws
+    private func liabilityObservationDate(
+        at instant: Date,
+        timeZone: TimeZone
+    ) throws
         -> FinancialDate {
-        guard let components = BusinessDateValidator.supportedComponents(
-            for: instant,
-            calendar: BusinessDateValidator.utcGregorianCalendar()
-        ) else {
+        guard let date =
+                FinancialDate.businessDate(
+                    from: instant,
+                    timeZone: timeZone
+                ) else {
             throw AppStoreError.invalidSnapshot
         }
-        return try FinancialDate(
-            year: components.year,
-            month: components.month,
-            day: components.day
-        )
+        return date
     }
 
     private func cashPlanningDate(
@@ -3800,6 +4629,10 @@ public final class AppStore {
             CashSafetyForecastHistory? = nil,
         longTermWealthHistory:
             LongTermWealthHistory? = nil,
+        financialReviewSessionHistory:
+            FinancialReviewSessionHistory? = nil,
+        onboardingProgress:
+            OnboardingProgress?? = nil,
         institutions: [Institution]? = nil,
         accounts: [Account]? = nil,
         transfers: [Transfer]? = nil,
@@ -3853,6 +4686,13 @@ public final class AppStore {
             longTermWealthHistory:
                 longTermWealthHistory
                     ?? current.longTermWealthHistory,
+            financialReviewSessionHistory:
+                financialReviewSessionHistory
+                    ?? current
+                        .financialReviewSessionHistory,
+            onboardingProgress:
+                onboardingProgress
+                    ?? current.onboardingProgress,
             institutions: institutions ?? current.institutions,
             accounts: accounts ?? current.accounts,
             transfers: transfers ?? current.transfers,
@@ -3868,6 +4708,159 @@ public final class AppStore {
                 restoredHistorySourceUpdatedAt
                     ?? current.restoredHistorySourceUpdatedAt
         )
+    }
+
+    private func requireOutsideOpenFinancialReview(
+        subjectKind:
+            FinancialReviewSubjectKind,
+        subjectID: UUID,
+        in snapshot: LedgerSnapshot
+    ) throws {
+        let isInOpenSession =
+            snapshot
+                .financialReviewSessionHistory
+                .sessions
+                .contains { session in
+                    guard session.status.isOpen
+                    else {
+                        return false
+                    }
+                    switch subjectKind {
+                    case .account:
+                        return session
+                            .initialAccountIDs
+                            .contains(subjectID)
+                    case .asset:
+                        return session
+                            .initialAssetIDs
+                            .contains(subjectID)
+                    case .liability:
+                        return session
+                            .initialLiabilityIDs
+                            .contains(subjectID)
+                    }
+                }
+        guard !isInOpenSession else {
+            throw AppStoreError
+                .financialReviewSubjectInOpenSession(
+                    subjectKind,
+                    subjectID
+                )
+        }
+    }
+
+    private func financialReviewEvidenceRevision(
+        for session: FinancialReviewSession,
+        in snapshot: LedgerSnapshot
+    ) throws -> Int {
+        let (localRevision, localOverflow) =
+            snapshot.revision
+                .addingReportingOverflow(1)
+        let (sessionRevision, sessionOverflow) =
+            session.sourceLedgerRevision
+                .addingReportingOverflow(1)
+        guard !localOverflow,
+              !sessionOverflow else {
+            throw AppStoreError.revisionOverflow
+        }
+        return max(
+            localRevision,
+            sessionRevision
+        )
+    }
+
+    private func validateFinancialReviewConfirmation(
+        subject: FinancialReviewSubject,
+        session: FinancialReviewSession,
+        snapshot: LedgerSnapshot,
+        availableAt: Date,
+        timeZone: TimeZone
+    ) throws {
+        if let blocker =
+                MonthEndBaselineBuilder()
+                    .confirmationBlocker(
+                        ledger: snapshot,
+                        period: session.period,
+                        reportingCurrency:
+                            snapshot.reportingCurrency,
+                        subject: subject,
+                        availableAt: availableAt,
+                        timeZone: timeZone
+                    ) {
+            throw AppStoreError
+                .financialReviewConfirmationBlocked(
+                    subject.kind,
+                    subject.id,
+                    blocker
+                )
+        }
+    }
+
+    private func updateFinancialReviewSession(
+        id sessionID: UUID,
+        transform: (
+            FinancialReviewSession,
+            Date,
+            LedgerSnapshot
+        ) throws -> FinancialReviewSession
+    ) async -> Bool {
+        await mutate { current in
+            guard let session =
+                    current
+                        .financialReviewSessionHistory
+                        .sessions.first(
+                            where: {
+                                $0.id == sessionID
+                            }
+                        ) else {
+                throw AppStoreError
+                    .missingFinancialReviewSession(
+                        sessionID
+                    )
+            }
+            let now = max(
+                self.clock.now(),
+                current.updatedAt
+            )
+            let updated = try transform(
+                session,
+                now,
+                current
+            )
+            let maximumEvidenceRevision =
+                updated.confirmations
+                    .map(
+                        \.evidenceLedgerRevision
+                    )
+                    .max()
+                    ?? current.revision
+            let requiredHistoryCeiling = max(
+                current
+                    .restoredHistorySourceRevisionCeiling
+                    ?? current.revision,
+                maximumEvidenceRevision
+            )
+            let (nextRevision, overflow) =
+                current.revision
+                    .addingReportingOverflow(1)
+            guard !overflow else {
+                throw AppStoreError
+                    .revisionOverflow
+            }
+            return try self.replacingSnapshot(
+                in: current,
+                financialReviewSessionHistory:
+                    current
+                        .financialReviewSessionHistory
+                        .replacing(updated),
+                restoredHistorySourceRevisionCeiling:
+                    requiredHistoryCeiling
+                        > nextRevision
+                        ? requiredHistoryCeiling
+                        : current
+                            .restoredHistorySourceRevisionCeiling
+            )
+        }
     }
 
     private func mapRepositoryError(

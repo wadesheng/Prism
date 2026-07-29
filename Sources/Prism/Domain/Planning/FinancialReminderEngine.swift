@@ -243,13 +243,46 @@ public struct FinancialReminderEngine: Sendable {
                 )
             )
         }
-        guard let forecast = ledger
-            .cashSafetyForecastHistory.forecasts
-            .reversed().first(where: {
-                $0.reportingCurrency
-                    == ledger.reportingCurrency
-                    && $0.createdAt <= referenceDate
-            }) else {
+        let availability =
+            CashSafetyForecastSelector()
+                .availability(
+                    in: ledger,
+                    analysisDate: today
+                )
+        let forecast: CashSafetyForecast
+        switch availability {
+        case .current(let value):
+            forecast = value
+        case .incomplete(let value):
+            reminders.append(
+                FinancialReminder(
+                    discriminator:
+                        value.id.uuidString,
+                    kind: .cashForecastStale,
+                    severity: .warning,
+                    title:
+                        "现金安全预测数据不完整",
+                    detail:
+                        "有 \(value.gaps.count) 项现金估值、汇率或基线证据缺口；缺失金额不会按 0 处理，因此暂不显示总体或逐账户安全结论。请在现金安全中补齐数据后重新计算。",
+                    entityID: value.id
+                )
+            )
+            return
+        case .stale:
+            reminders.append(
+                FinancialReminder(
+                    discriminator: "stale-input",
+                    kind: .cashForecastStale,
+                    severity: .warning,
+                    title: "现金安全预测已过期",
+                    detail:
+                        "现金事项、报告币种、账本版本或预测日期已经变化。请重新计算；旧预测只保留为历史事实，不再生成总体或逐账户不足提醒。",
+                    entityID:
+                        Self.portfolioEntityID
+                )
+            )
+            return
+        case .missing:
             if !ledger.expectedCashEventHistory
                 .latest.isEmpty {
                 reminders.append(
@@ -259,7 +292,7 @@ public struct FinancialReminderEngine: Sendable {
                         severity: .warning,
                         title: "现金安全预测待生成",
                         detail:
-                            "已有明确现金事项，但没有兼容的 90 天预测。请在分析中生成；Prism 不会猜测未来现金流。",
+                            "已有明确现金事项，但没有兼容的 90 天预测。请在现金安全中生成；Prism 不会猜测未来现金流。",
                         entityID:
                             Self.portfolioEntityID
                     )
@@ -267,26 +300,7 @@ public struct FinancialReminderEngine: Sendable {
             }
             return
         }
-        let isOutdated =
-            ledger.revision
-                - forecast.sourceLedgerRevision > 1
-                || !forecast.gaps.isEmpty
-        if isOutdated {
-            reminders.append(
-                FinancialReminder(
-                    discriminator:
-                        forecast.id.uuidString,
-                    kind: .cashForecastStale,
-                    severity: .warning,
-                    title: "现金安全预测需要复核",
-                    detail:
-                        "预测输入或证据已变化/不完整，请重新生成。旧结果仍保留为历史事实，不会静默重算。",
-                    entityID: forecast.id
-                )
-            )
-        }
-        if forecast.gaps.isEmpty,
-           let date =
+        if let date =
             forecast.earliestShortfallDate {
             reminders.append(
                 FinancialReminder(
@@ -318,7 +332,7 @@ public struct FinancialReminderEngine: Sendable {
                     severity: .warning,
                     title: "账户资金位置需要复核：\(name)",
                     detail:
-                        "该账户保守余额最早在 \(format(date)) 低于 0；总体现金可能仍充足，Prism 不会自动创建 Transfer。",
+                        "该账户保守余额最早在 \(format(date)) 低于 0；总体现金可能仍充足，Prism 不会自动创建转账。",
                     entityID: account.accountID,
                     dueDate: date
                 )
@@ -363,7 +377,7 @@ public struct FinancialReminderEngine: Sendable {
                     discriminator: "assumptions",
                     kind: .longTermScenarioReview,
                     severity: .info,
-                    title: "长期情景假设待复核",
+                    title: "长期情景假设需要更新",
                     detail:
                         "主要情景的冻结假设已超过一年；如需修改，请复制成新版本，旧版本与投影不会被覆盖。",
                     entityID: scenario.id

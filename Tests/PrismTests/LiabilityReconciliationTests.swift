@@ -7,6 +7,43 @@ struct LiabilityReconciliationTests {
     private let initialInstant = Date(timeIntervalSince1970: 1_767_225_600)
     private let confirmationInstant = Date(timeIntervalSince1970: 1_767_312_000)
 
+    @Test(
+        "The liability picker keeps the Shanghai business date before 08:00"
+    )
+    @MainActor
+    func shanghaiBusinessDate() throws {
+        let timeZone = try #require(
+            TimeZone(
+                identifier: "Asia/Shanghai"
+            )
+        )
+        var calendar =
+            Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let instant = try #require(
+            calendar.date(
+                from: DateComponents(
+                    year: 2026,
+                    month: 6,
+                    day: 30,
+                    hour: 1
+                )
+            )
+        )
+
+        let actual = try LiabilityReconciliationView
+            .financialDate(
+                from: instant,
+                timeZone: timeZone
+            )
+        let expected = try FinancialDate(
+            year: 2026,
+            month: 6,
+            day: 30
+        )
+        #expect(actual == expected)
+    }
+
     @Test("Legacy liability balance migrates once into a deterministic initial observation")
     func migratesLegacyBalanceIdempotently() throws {
         let liability = try makeLiability(balance: 8_000)

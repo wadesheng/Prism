@@ -6,16 +6,23 @@ struct DeepSeekAdvisorRequestFactory: Sendable {
     static let promptVersion = 6
     static let instructions = [
         "Prism advisor prompt version 6; candidate schemaVersion must be 1.",
+        "Explain the supplied local deterministic analysis; do not create an",
+        "independent financial assessment, financial value, probability, risk state,",
+        "source fact, or asset relationship.",
         "Return exactly one JSON object that conforms to the supplied JSON Schema.",
         "Produce a useful evidence-based assessment, not a conclusion-only response:",
         "include every applicable cash-flow, debt, allocation, goal, data-quality,",
         "Account, scenario, and plan section supported by the supplied identifiers;",
+        "when stress.* metrics exist, include configuredStressRisk and the configured",
+        "stress scenario; include exactly one categoryPlanExplanation per proposal",
+        "task, citing only that task's allocation and leaving metric, goal, and News",
+        "citations empty; include every schema-required counterevidence, risk, data",
+        "gap, trigger, and review condition;",
         "include at least one non-conclusion assessment item, one review trigger,",
         "and one review condition; confidence must be positive and must not exceed",
         "validation_constraints.maximum_allowed_confidence.",
-        "The locally validated example_output is the minimum acceptable fallback",
-        "and already contains substantive sections; never remove its cited sections",
-        "when falling back.",
+        "The locally validated example_output is a structural reference only.",
+        "An invalid response is rejected in full and is never repaired or replaced.",
         "Copy every evidence ID byte-for-byte from a schema enum, never invent or",
         "transform an ID, and sort every citation array and section lexicographically.",
         "Every emitted statement, scenario, and plan must contain at least one citation;",
@@ -143,6 +150,43 @@ struct DeepSeekAdvisorRequestFactory: Sendable {
         }
     }
 
+    static func goalEvidence(
+        for goals: [AdvisorGoalFact]
+    ) -> (supportIDs: [String], counterevidenceIDs: [String]) {
+        let locale = Locale(identifier: "en_US_POSIX")
+        let supportStatuses = Set([
+            "alreadyFunded",
+            "onTrack",
+            "withinAcceptableDelay",
+        ])
+        let counterStatuses = Set(["offTrack", "stalled", "overdue"])
+        let supportIDs = goals.filter {
+            supportStatuses.contains($0.planStatus)
+        }.map(\.id).sorted().prefix(20)
+        let counterevidenceIDs = goals.filter {
+            counterStatuses.contains($0.planStatus)
+                && ($0.fundingGap.flatMap {
+                    Decimal(string: $0, locale: locale)
+                }.map { $0 > 0 } ?? false)
+        }.map(\.id).sorted().prefix(20)
+        return (Array(supportIDs), Array(counterevidenceIDs))
+    }
+
+    static func newsEvidenceIDs(
+        officialNewsItemIDs: [String],
+        availableFactIDs: Set<String>,
+        relatedFactIDs: Set<String>
+    ) -> (sourceFactID: String?, scenarioInferenceID: String?) {
+        (
+            officialNewsItemIDs.first {
+                availableFactIDs.contains($0)
+            },
+            officialNewsItemIDs.first {
+                relatedFactIDs.contains($0)
+            }
+        )
+    }
+
     private func validatedExampleOutput(
         for input: AdvisorAnalysisInput
     ) throws -> [String: Any] {
@@ -221,10 +265,13 @@ struct DeepSeekAdvisorRequestFactory: Sendable {
             ))
         }
 
-        if let accountMetric = input.metrics.first(where: {
+        let accountMetric = input.metrics.first {
+            AdvisorAnalysisInputDisclosure.isOpaqueAccountEvidenceID($0.id)
+        } ?? input.metrics.first {
             AdvisorAnalysisInputDisclosure.isAccountMetricID($0.id)
                 && !AdvisorAnalysisInputDisclosure.isAccountGapMetricID($0.id)
-        }) {
+        }
+        if let accountMetric {
             support.append(statement(.accountFact, metricIDs: [accountMetric.id]))
         }
 
@@ -236,14 +283,42 @@ struct DeepSeekAdvisorRequestFactory: Sendable {
             else { counterevidence.append(value) }
         }
 
-        if let goal = input.goals.first(where: {
-            ["alreadyFunded", "onTrack", "withinAcceptableDelay"].contains($0.planStatus)
+        if let allocation = input.allocations.first(where: {
+            let bounds = [
+                $0.minimumWeight,
+                $0.targetWeight,
+                $0.maximumWeight,
+            ].compactMap {
+                $0.flatMap {
+                    Decimal(string: $0, locale: locale)
+                }
+            }
+            return bounds.count == 3
+                && bounds.contains { $0 > 0 }
+                && (Decimal(
+                    string: $0.currentWeight,
+                    locale: locale
+                ).map { $0 > 0 } ?? false)
+                && $0.status != "withinRange"
         }) {
-            support.append(statement(.goalSupport, goalIDs: [goal.id]))
-        } else if let goal = input.goals.first(where: {
-            ["offTrack", "stalled", "overdue"].contains($0.planStatus)
-        }) {
-            counterevidence.append(statement(.goalCounterevidence, goalIDs: [goal.id]))
+            counterevidence.append(statement(
+                .diversificationCounterevidence,
+                allocationIDs: [allocation.id]
+            ))
+        }
+
+        let goalEvidence = Self.goalEvidence(for: input.goals)
+        if !goalEvidence.supportIDs.isEmpty {
+            support.append(statement(
+                .goalSupport,
+                goalIDs: goalEvidence.supportIDs
+            ))
+        }
+        if !goalEvidence.counterevidenceIDs.isEmpty {
+            counterevidence.append(statement(
+                .goalCounterevidence,
+                goalIDs: goalEvidence.counterevidenceIDs
+            ))
         }
 
         if conclusion.template == .overallBalance {
@@ -255,12 +330,89 @@ struct DeepSeekAdvisorRequestFactory: Sendable {
             risks.append(statement(.portfolioRisk, metricIDs: [conclusion.metricID]))
         }
 
+        let newsFactsByID = Dictionary(
+            uniqueKeysWithValues: input.officialNewsFacts.map {
+                ($0.newsItemID, $0)
+            }
+        )
+        let newsEvidence = Self.newsEvidenceIDs(
+            officialNewsItemIDs: input.officialNewsItemIDs,
+            availableFactIDs: Set(newsFactsByID.keys),
+            relatedFactIDs: Set(newsFactsByID.values.compactMap {
+                $0.relationships.isEmpty ? nil : $0.newsItemID
+            })
+        )
+        if let newsID = newsEvidence.sourceFactID {
+            support.append(statement(
+                .newsSourceFact,
+                metricIDs: [],
+                allocationIDs: [],
+                goalIDs: [],
+                officialNewsItemIDs: [newsID]
+            ))
+        }
+        if let relatedNewsID = newsEvidence.scenarioInferenceID {
+            risks.append(statement(
+                .newsScenarioInference,
+                metricIDs: [conclusion.metricID],
+                officialNewsItemIDs: [relatedNewsID]
+            ))
+        }
+
+        let stressMetricIDs = input.metrics.filter {
+            $0.id.hasPrefix("stress.")
+        }.map(\.id).sorted().prefix(20)
+        let boundedStressMetricIDs = Array(stressMetricIDs)
+        if !boundedStressMetricIDs.isEmpty {
+            risks.append(statement(
+                .configuredStressRisk,
+                metricIDs: boundedStressMetricIDs
+            ))
+        }
+
+        if let accountGap = input.metrics.first(where: {
+            AdvisorAnalysisInputDisclosure.isAccountGapMetricID($0.id)
+                && (Decimal(
+                    string: $0.value,
+                    locale: locale
+                ).map { $0 > 0 } ?? false)
+        }) {
+            dataGaps.append(statement(
+                .accountDataGap,
+                metricIDs: [accountGap.id]
+            ))
+        }
+
         let trigger = statement(.reviewTrigger, metricIDs: [conclusion.metricID])
         let reviewCondition = statement(
             .reviewCondition,
             metricIDs: [conclusion.metricID]
         )
 
+        let scenarios: [[String: Any]] = boundedStressMetricIDs.isEmpty ? [] : [[
+            "templateID":
+                AdvisorScenarioTemplateID.configuredStressInterpretation
+                    .rawValue,
+            "scenarioKind": AdvisorScenarioKind.configuredStress.rawValue,
+            "metricIDs": boundedStressMetricIDs,
+            "allocationIDs": [],
+            "goalIDs": [],
+            "officialNewsItemIDs": [],
+        ]]
+        let plans: [[String: Any]] = (input.proposal?.tasks ?? []).map {
+            task in
+            [
+                "templateID":
+                    AdvisorPlanTemplateID.categoryPlanExplanation.rawValue,
+                "proposalTaskID": task.id,
+                "metricIDs": [],
+                "allocationIDs": [
+                    "allocation:\(task.category.rawValue)",
+                ],
+                "goalIDs": [],
+                "officialNewsItemIDs": [],
+            ]
+        }
         let output: [String: Any] = [
             "schemaVersion": AdvisorReport.currentSchemaVersion,
             "conclusion": statement(
@@ -272,8 +424,8 @@ struct DeepSeekAdvisorRequestFactory: Sendable {
             "advantages": sortedStatements(advantages),
             "risks": sortedStatements(risks),
             "dataGaps": sortedStatements(dataGaps),
-            "scenarios": [],
-            "plans": [],
+            "scenarios": scenarios,
+            "plans": plans,
             "triggers": [trigger],
             "reviewConditions": [reviewCondition],
             "confidence": min(0.5, input.maximumAllowedConfidence),
@@ -301,14 +453,15 @@ struct DeepSeekAdvisorRequestFactory: Sendable {
         _ template: AdvisorStatementTemplateID,
         metricIDs: [String] = [],
         allocationIDs: [String] = [],
-        goalIDs: [String] = []
+        goalIDs: [String] = [],
+        officialNewsItemIDs: [String] = []
     ) -> [String: Any] {
         [
             "templateID": template.rawValue,
             "metricIDs": metricIDs.sorted(),
             "allocationIDs": allocationIDs.sorted(),
             "goalIDs": goalIDs.sorted(),
-            "officialNewsItemIDs": [],
+            "officialNewsItemIDs": officialNewsItemIDs.sorted(),
         ]
     }
 

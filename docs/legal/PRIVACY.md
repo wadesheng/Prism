@@ -41,7 +41,7 @@ Prism 不接受审核目录之外的 RSS/Atom 端点，不发现局域网新闻�
 
 资讯功能先在本地生成并展示确定性事实简报。云端财务分析初始不选择 Provider；用户必须显式选择 OpenAI 或 DeepSeek，并在首次手动生成前确认该 Provider 的版本化数据处理与费用披露。Provider 只能在分析、连接测试和凭证操作均空闲时切换或取消选择；切换会保留两边 API Key 和历史报告，但撤销每日自动分析授权。用户可在完成引导、成功测试当前 API Key、完成 Provider 使用确认、查看最新发送预览并确认自付 API 费用后，另行显式开启每日自动分析。自动分析只复用北京时间当天 Daily Brief 中针对当前 Provider 经过许可复核的有界事实；资讯刷新失败不阻止纯财务报告。它只在 Prism 运行且处于活动状态时调度，不创建常驻后台进程或系统定时任务，不自动重试，也不发送系统通知。授权、北京时间设置和最近 30 天最小执行状态仅保存在当前 Mac，不进入备份或可读导出；删除当前 Provider 的 API Key 会撤销授权。
 
-用户自备所选 Provider 的 API Key，并负责对应账户产生的用量与费用。Prism 固定支持 `openai.responses` / `gpt-5.6-sol` 与 `deepseek.chat-completions` / `deepseek-v4-pro`；不开放自定义模型、Base URL 或兼容代理，也不在请求失败时自动改用另一 Provider。Prism 向当前 Provider 发送以下结构化字段及其对应的脱敏数值、日期、布尔值和枚举状态，不只是项目数量：
+用户自备所选 Provider 的 API Key，并负责对应账户产生的用量与费用。Prism 固定支持 `openai.responses` / `gpt-5.6-sol` 与 `deepseek.chat-completions` / `deepseek-v4-pro`，不开放自定义模型，也不在请求失败时自动改用另一 Provider。OpenAI API 根地址可选：留空使用官方 `https://api.openai.com/v1`；自定义时接受 HTTP 或 HTTPS 根地址。使用自定义地址会把 OpenAI API Key 与下述脱敏数据发送到该主机，Prism 不验证其是否由 OpenAI 运营，其运营方的数据处理与费用规则可能不同于 OpenAI。HTTP 不提供传输加密，API Key 与分析数据可能被网络中的第三方读取或篡改。地址变化会撤销连接成功状态、OpenAI Provider 使用确认和每日自动分析授权，要求用户重新测试与确认。Prism 向当前 Provider 发送以下结构化字段及其对应的脱敏数值、日期、布尔值和枚举状态，不只是项目数量：
 
 - 根元数据与审计：Schema 版本、来源账本修订、公式版本、报告币种、生成时间、规范摘要和发送字段清单；
 - 匿名聚合指标：净资产/现金流/财务健康/收益风险/集中度/压力测试/数据质量的白名单指标 ID、值和单位；
@@ -54,7 +54,7 @@ Prism 不接受审核目录之外的 RSS/Atom 端点，不发现局域网新闻�
 
 只有资讯来源针对当前 Provider 同时获得云端处理、长期证据保留和导出署名三项独立许可，且资讯已进入北京时间当天 Daily Brief，最小事实才可参与顾问请求；一个 Provider 的复核不适用于另一个 Provider。发送字段仅限不透明资讯 ID、审核后的来源 ID、有界标题与截断摘要、发布时间，以及本地确定的关系类型、强度和匿名敞口引用；摘要最多 1,024 UTF-8 字节，全部资讯字段受 20 条和 24 KiB 上限约束。资讯原始 URL、作者、来源自由文本名称、许可文本、抓取元数据和未获准资讯不发送。当前内置来源的三项权限全部关闭，DeepSeek 初始没有任何合格来源，所以默认请求不携带资讯；将来只有经过 Provider 专属合规变更、测试与用户可见披露的 Cloud-Eligible News 才可能进入。
 
-云端只返回由应用模板枚举和受信证据 ID 组成的结构化候选；展示文案、Account 名称快照、资讯 URL、作者和数值在本地确定性渲染。OpenAI Responses 请求明确设置 `store:false`、`background:false`、`stream:false` 和空工具列表；`store:false` 不代表 OpenAI 的所有数据保留均关闭。DeepSeek Chat Completions 请求固定开启 `high` 思考、JSON Object、非流式和空工具列表；Prism 只解析最终 `content`，不保存或展示 `reasoning_content`，且不声称 DeepSeek 提供与 `store:false` 等价的数据控制。两者都拒绝全部 HTTP 重定向，并在本地执行字段白名单、严格解码、引用与候选校验；空内容、非 JSON、模型身份不符或无效候选均不保存，也不自动发起第二次收费请求。对应 Provider 的条款和隐私政策仍可能适用。
+云端只返回由应用模板枚举和受信证据 ID 组成的结构化候选；展示文案、Account 名称快照、资讯 URL、作者和数值在本地确定性渲染。OpenAI Responses 请求明确设置 `store:false`、`stream:false` 和空工具列表，并且不发送 `background` 字段；`store:false` 不代表 OpenAI 的所有数据保留均关闭。DeepSeek Chat Completions 请求固定开启 `high` 思考、JSON Object、非流式和空工具列表；Prism 只解析最终 `content`，不保存或展示 `reasoning_content`，且不声称 DeepSeek 提供与 `store:false` 等价的数据控制。两者都拒绝全部 HTTP 重定向，并在本地执行字段白名单、严格解码、引用与候选校验；空内容、非 JSON、模型身份不符或无效候选均不保存，也不自动发起第二次收费请求。对应 Provider 的条款和隐私政策仍可能适用。
 
 应用内“具体会发送什么”列表与实际 Builder allowlist 共用同一个版本化字段/指标注册表，并展示完整字段路径、字段值类型和全部允许的匿名指标 ID；它说明会发送相应的脱敏数值、日期、布尔值和枚举状态，但不展示本次请求的当前 exact 数值预览。若注册表变化，必须同时改变编码边界、披露和测试，避免实际请求与说明漂移。
 

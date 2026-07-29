@@ -55,6 +55,101 @@ struct AdvisorAnalysisControllerTests {
         #expect(controller.latestReport == report)
     }
 
+    @Test("Changing OpenAI Base URL revokes destination-dependent readiness")
+    func baseURLChangeRevokesReadiness() async throws {
+        let providerDefaults = isolatedDefaults("provider")
+        let automationDefaults = isolatedDefaults("automation")
+        let preferences = CloudAdvisorProviderPreferences(
+            defaults: providerDefaults,
+            defaultSelection: .openAIResponses
+        )
+        preferences.confirmUse(
+            of: .openAIResponses,
+            at: Date(timeIntervalSince1970: 1_783_737_600)
+        )
+        let dailyPreferences = AdvisorDailyAnalysisPreferences(
+            defaults: automationDefaults,
+            providerID: CloudAdvisorProviderID.openAIResponses.rawValue
+        )
+        try dailyPreferences.enable(
+            providerID: CloudAdvisorProviderID.openAIResponses.rawValue,
+            disclosureVersion: AdvisorAutomaticAuthorization.currentDisclosureVersion,
+            privacyVersion: AdvisorAutomaticAuthorization.currentPrivacyVersion,
+            enabledAt: Date(timeIntervalSince1970: 1_783_737_601)
+        )
+        let credentials = ControllerCredentialStore(initial: "configured")
+        let controller = AdvisorAnalysisController(
+            credentialsByProvider: [
+                .openAIResponses: credentials,
+                .deepSeekChatCompletions: ControllerCredentialStore(),
+            ],
+            providerPreferences: preferences,
+            provider: ControllerProvider(),
+            service: ControllerAdvisorService(),
+            dailyPreferences: dailyPreferences
+        )
+        await controller.refreshKeyStatus()
+        await controller.testConnection()
+        #expect(controller.connectionStatus == .succeeded)
+        #expect(controller.hasCurrentProviderUseConfirmation)
+        #expect(dailyPreferences.isEnabled)
+
+        #expect(
+            try controller.setOpenAIBaseURL(
+                "http://gateway.example.com/openai/v1"
+            )
+        )
+
+        #expect(
+            controller.openAIBaseURLString
+                == "http://gateway.example.com/openai/v1"
+        )
+        #expect(controller.connectionStatus == .idle)
+        #expect(!controller.hasCurrentProviderUseConfirmation)
+        #expect(!dailyPreferences.isEnabled)
+    }
+
+    @Test("Generation refuses a persisted confirmation for a different OpenAI destination")
+    func generationRequiresDestinationConfirmation() async throws {
+        let defaults = isolatedDefaults("destination-confirmation")
+        let initial = CloudAdvisorProviderPreferences(
+            defaults: defaults,
+            defaultSelection: .openAIResponses
+        )
+        initial.confirmUse(
+            of: .openAIResponses,
+            at: Date(timeIntervalSince1970: 1_783_737_600)
+        )
+        defaults.set(
+            "http://gateway.example.com/openai/v1",
+            forKey: CloudAdvisorProviderPreferences.StorageKey.openAIBaseURL
+        )
+        let restored = CloudAdvisorProviderPreferences(
+            defaults: defaults,
+            defaultSelection: .openAIResponses
+        )
+        let service = CountingControllerAdvisorService()
+        let controller = AdvisorAnalysisController(
+            credentialsByProvider: [
+                .openAIResponses: ControllerCredentialStore(
+                    initial: "configured"
+                ),
+                .deepSeekChatCompletions: ControllerCredentialStore(),
+            ],
+            providerPreferences: restored,
+            provider: ControllerProvider(),
+            service: service
+        )
+
+        await controller.generate()
+
+        #expect(
+            controller.generationStatus
+                == .failed(.providerConfirmationRequired)
+        )
+        #expect(await service.generateCount == 0)
+    }
+
     @Test("Restore distinguishes current, stale, and absent reports")
     func restoreStates() async throws {
         let report = try Self.report()
@@ -671,10 +766,15 @@ struct AdvisorAnalysisControllerTests {
         )
         let query = try AdvisorReportHistoryQuery(
             origin: .manual,
-            text: "整体财务结构"
+            text: "当前净资产为非负"
         )
 
         await controller.applyHistoryQuery(query)
+        #expect(
+            controller.historyPage.reports
+                .map(\.id)
+                == [second.id, first.id]
+        )
         await controller.selectHistoryRecord(id: second.id)
         await controller.deleteHistory(ids: [second.id])
 
@@ -787,24 +887,8 @@ struct AdvisorAnalysisControllerTests {
             officialNewsItemIDs: [],
             generatedAt: generatedAt
         )
-        let object: [String: Any] = [
-            "schemaVersion": 1,
-            "conclusion": ["templateID": "overallBalance", "metricIDs": ["balance.netWorth"], "allocationIDs": [], "goalIDs": []],
-            "support": [], "counterevidence": [],
-            "advantages": [[
-                "templateID": "portfolioAdvantage",
-                "metricIDs": ["balance.netWorth"],
-                "allocationIDs": [],
-                "goalIDs": [],
-            ]],
-            "risks": [],
-            "dataGaps": [], "scenarios": [], "plans": [], "triggers": [],
-            "reviewConditions": [], "confidence": 0.5
-        ]
-        let candidate = try JSONDecoder().decode(
-            AdvisorReportCandidate.self,
-            from: JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
-        )
+        let candidate = try DeepSeekAdvisorRequestFactory()
+            .locallyValidatedFallback(for: input)
         let guarded = try AdvisorCandidateValidator().validate(candidate: candidate, against: input)
         let audit = try AdvisorAuditMetadata(
             providerID: OpenAIAdvisorConfiguration.providerID,
@@ -816,6 +900,13 @@ struct AdvisorAnalysisControllerTests {
             inputDigest: input.canonicalDigest
         )
         return try AdvisorReport.finalize(guarded: guarded, audit: audit)
+    }
+
+    private func isolatedDefaults(_ suffix: String) -> UserDefaults {
+        let suite = "AdvisorAnalysisControllerTests.\(suffix).\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        return defaults
     }
 
     private static func historyRecord(

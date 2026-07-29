@@ -5,22 +5,21 @@ struct AnalysisView: View {
     let store: AppStore
     let snapshot: LedgerSnapshot
     let referenceDate: Date
-    let query: String
     let diagnostics: LocalDiagnosticsController?
     let advisorController: AdvisorAnalysisController?
     let advisorFailureMessage: String?
     let isPreparingAdvisor: Bool
     let retryAdvisor: () async -> Void
+    let analysisSession: AnalysisEvidenceSession
+    let session: WorkspaceSession
 
-    @State private var evidence = AnalysisEvidenceInput.empty
-    @State private var evidenceRevision = 0
     @State private var report: DeterministicAnalysisReport?
     @State private var errorText: String?
     @State private var showInputEditor = false
+    @State private var inputEditorSection:
+        AnalysisInputEditorSection = .cashFlow
     @State private var showStressEditor = false
     @State private var showActionPlanConfirmation = false
-    @State private var advisorProposal: ActionPlanProposal?
-    @State private var isGeneratingCashForecast = false
 
     private let moneyFormatter = MoneyFormatter()
 
@@ -42,6 +41,8 @@ struct AnalysisView: View {
         .toolbar {
             ToolbarItem {
                 Button {
+                    inputEditorSection =
+                        .cashFlow
                     showInputEditor = true
                 } label: {
                     Label("编辑分析输入", systemImage: "slider.horizontal.3")
@@ -50,7 +51,11 @@ struct AnalysisView: View {
             }
         }
         .sheet(isPresented: $showInputEditor) {
-            AnalysisInputEditor(store: store, initialSection: .cashFlow)
+            AnalysisInputEditor(
+                store: store,
+                initialSection:
+                    inputEditorSection
+            )
         }
         .sheet(isPresented: $showStressEditor) {
             StressScenarioEditor(
@@ -62,7 +67,7 @@ struct AnalysisView: View {
             }
         }
         .sheet(isPresented: $showActionPlanConfirmation) {
-            if let proposal = advisorProposal ?? actionPlanProposal {
+            if let proposal = actionPlanProposal {
                 ActionPlanConfirmationView(
                     store: store,
                     proposal: proposal,
@@ -78,14 +83,11 @@ struct AnalysisView: View {
                 .frame(minWidth: 520, minHeight: 360)
             }
         }
-        .onChange(of: showActionPlanConfirmation) { _, isPresented in
-            if !isPresented { advisorProposal = nil }
-        }
         .task(
             id: AnalysisViewTaskID(
                 revision: snapshot.revision,
                 referenceDate: referenceDate,
-                evidenceRevision: evidenceRevision
+                evidenceRevision: analysisSession.revision
             )
         ) {
             await recompute()
@@ -96,32 +98,172 @@ struct AnalysisView: View {
         .onChange(of: referenceDate) { _, _ in
             clearExternalEvidence()
         }
+        .onAppear { applyPendingTarget() }
+        .onChange(of: session.pendingTarget) { _, _ in
+            applyPendingTarget()
+        }
     }
 
-    private func reportContent(_ report: DeterministicAnalysisReport) -> some View {
-        let presentation = AnalysisPresenter().present(report)
+    @ViewBuilder
+    private func reportContent(
+        _ report: DeterministicAnalysisReport
+    ) -> some View {
+        switch session.analysisMode {
+        case .summary:
+            summaryContent(report)
+        case .localMetrics:
+            localMetricsContent(report)
+        }
+    }
+
+    private func summaryContent(
+        _ report: DeterministicAnalysisReport
+    ) -> some View {
+        let dataCompletionItems =
+            DataCompletionPresenter().items(
+                for: snapshot,
+                referenceDate: referenceDate,
+                analysisEvidence:
+                    analysisSession.evidence
+            )
+        let reminders = FinancialReminderEngine()
+            .evaluate(
+                ledger: snapshot,
+                referenceDate: referenceDate,
+                timeZone: .current
+            )
+        let summary = AnalysisSummaryPresenter()
+            .present(
+                report: report,
+                ledger: snapshot,
+                dataCompletionItems:
+                    dataCompletionItems,
+                reminders: reminders
+        )
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                header(report: report, presentation: presentation)
+                AnalysisSummaryView(
+                    presentation: summary,
+                    session: session
+                )
+                Button {
+                    session.selectAnalysisMode(
+                        .localMetrics
+                    )
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(
+                            systemName:
+                                "chart.bar.doc.horizontal"
+                        )
+                        .font(.title2)
+                        VStack(
+                            alignment: .leading,
+                            spacing: 4
+                        ) {
+                            Text("查看完整本地分析")
+                                .font(.headline)
+                            Text(
+                                "财务健康、目标、收益风险、盈亏、配置与压力测试"
+                            )
+                            .font(.callout)
+                            .foregroundStyle(
+                                .secondary
+                            )
+                        }
+                        Spacer()
+                        Image(
+                            systemName:
+                                "chevron.right"
+                        )
+                        .foregroundStyle(.secondary)
+                    }
+                    .padding(16)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .analysisSurface()
                 AdvisorAnalysisCard(
                     controller: advisorController,
                     initializationFailureMessage: advisorFailureMessage,
                     isPreparing: isPreparingAdvisor,
                     ledgerSnapshot: snapshot,
-                    historySearchText: query,
                     retryInitialization: retryAdvisor,
-                    openDeterministicProposal: { proposal in
-                        advisorProposal = proposal
-                        showActionPlanConfirmation = true
+                    openAdvisorRecords: {
+                        session.drillDownToRecordsMode(
+                            .advisorReports
+                        )
                     }
                 )
+            }
+            .padding(24)
+            .frame(
+                maxWidth: 1180,
+                alignment: .leading
+            )
+            .frame(maxWidth: .infinity)
+        }
+    }
 
-                Text("财务健康")
-                    .font(.title3.weight(.semibold))
+    private func localMetricsContent(
+        _ report: DeterministicAnalysisReport
+    ) -> some View {
+        let presentation =
+            AnalysisPresenter().present(report)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                header(
+                    report: report,
+                    presentation: presentation
+                )
+                HStack(spacing: 10) {
+                    Label(
+                        "完整本地指标",
+                        systemImage:
+                            "chart.bar.doc.horizontal"
+                    )
+                    .font(.headline)
+                    Spacer()
+                    Button {
+                        session.selectAnalysisMode(
+                            .summary
+                        )
+                    } label: {
+                        Label(
+                            "返回分析摘要",
+                            systemImage:
+                                "arrow.uturn.backward"
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .padding(14)
+                .background(.bar)
+
+                HStack(alignment: .top, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("财务健康")
+                            .font(.title3.weight(.semibold))
+                        Text(presentation.financialHealthGuidance)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 12)
+                    Button {
+                        inputEditorSection =
+                            .cashFlow
+                        showInputEditor = true
+                    } label: {
+                        Label(
+                            presentation.financialHealthActionTitle,
+                            systemImage: "slider.horizontal.3"
+                        )
+                    }
+                }
                 if presentation.healthMetrics.isEmpty {
                     unavailableBlock(
                         "财务健康暂不可用",
-                        detail: "请先在分析输入中完善现金流。"
+                        detail: "财务健康需要现金流、资产估值和汇率；请按上方提示补齐。"
                     )
                 } else {
                     VStack(spacing: 0) {
@@ -146,15 +288,15 @@ struct AnalysisView: View {
                     }
                 }
 
+                goalsSection(presentation.goals)
                 ReturnsAndRiskView(presentation: presentation.returnsAndRisk)
                 profitLossSection(presentation.profitLoss)
                 allocationSection(presentation)
                 StressScenarioView(presentation: presentation.stress) {
                     showStressEditor = true
                 }
-                cashSafetySection
-                longTermWealthSection
-                completenessSection(presentation.completeness)
+                planningOwnershipSummaries
+                dataCompletionSummary
             }
             .padding(24)
             .frame(maxWidth: 1180, alignment: .leading)
@@ -202,6 +344,116 @@ struct AnalysisView: View {
                 Spacer()
             }
         }
+    }
+
+    private func goalsSection(
+        _ goals: [GoalAnalysisPresentation]
+    ) -> some View {
+        return VStack(alignment: .leading, spacing: 14) {
+            Label("财务目标", systemImage: "target")
+                .font(.title3.weight(.semibold))
+            if goals.isEmpty {
+                unavailableBlock(
+                    "目标分析暂不可用",
+                    detail: "在分析输入中添加财务目标后，可查看资金缺口与投入计划判断。"
+                )
+            } else {
+                LazyVGrid(
+                    columns: [
+                        GridItem(
+                            .adaptive(minimum: 260),
+                            spacing: 12
+                        ),
+                    ],
+                    alignment: .leading,
+                    spacing: 12
+                ) {
+                    ForEach(goals) { goal in
+                        VStack(
+                            alignment: .leading,
+                            spacing: 10
+                        ) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(goal.name)
+                                    .font(.headline)
+                                    .lineLimit(1)
+                                Spacer()
+                                Label(
+                                    goal.statusTitle,
+                                    systemImage:
+                                        goal.severity.symbolName
+                                )
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(
+                                    goal.severity.color
+                                )
+                            }
+                            Text(goal.explanation)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(
+                                    horizontal: false,
+                                    vertical: true
+                                )
+                            Divider()
+                            LabeledContent(
+                                "目标日期",
+                                value:
+                                    financialDateText(
+                                        goal.targetDate
+                                    )
+                            )
+                            LabeledContent(
+                                "资金缺口",
+                                value: goal.fundingGap.map {
+                                    moneyFormatter.string(
+                                        from: $0
+                                    )
+                                } ?? "不可用"
+                            )
+                            LabeledContent(
+                                "建议月投入",
+                                value: goal
+                                    .suggestedMonthlyContribution
+                                    .map {
+                                        moneyFormatter.string(
+                                            from: $0
+                                        )
+                                    } ?? "无需追加或暂不可用"
+                            )
+                        }
+                        .font(.caption)
+                        .frame(
+                            maxWidth: .infinity,
+                            minHeight: 170,
+                            alignment: .topLeading
+                        )
+                        .padding(14)
+                        .background(
+                            goal.severity.color.opacity(0.07),
+                            in: RoundedRectangle(
+                                cornerRadius: 12
+                            )
+                        )
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke(
+                                    goal.severity.color
+                                        .opacity(0.18),
+                                    lineWidth: 1
+                                )
+                        }
+                    }
+                }
+                Text(
+                    "目标判断来自本地确定性投影，不假设投资收益；长期财富情景只使用用户明确纳入的目标。"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+        }
+        .padding(18)
+        .analysisSurface()
     }
 
     private func profitLossSection(
@@ -286,55 +538,210 @@ struct AnalysisView: View {
         return proposal
     }
 
-    private func completenessSection(
-        _ groups: [AnalysisCompletenessPresentation]
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Label("数据完整性", systemImage: "checkmark.shield")
-                .font(.title3.weight(.semibold))
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 310), spacing: 12)],
-                alignment: .leading,
-                spacing: 12
+    private var planningOwnershipSummaries:
+        some View
+    {
+        ViewThatFits(in: .horizontal) {
+            HStack(
+                alignment: .top,
+                spacing: 14
             ) {
-                ForEach(groups) { group in
-                    VStack(alignment: .leading, spacing: 9) {
-                        HStack {
-                            Text(group.title)
-                                .font(.headline)
-                            Spacer()
-                            Label(
-                                group.isComplete ? "已完整" : "缺少 \(group.missingItems.count) 项",
-                                systemImage: group.isComplete
-                                    ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
-                            )
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(group.isComplete ? .green : .orange)
-                        }
-                        Text(group.detail)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        ForEach(group.missingItems) { gap in
-                            HStack(alignment: .top, spacing: 8) {
-                                Image(systemName: "circle.dashed")
-                                    .foregroundStyle(.orange)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(gap.title).font(.callout.weight(.medium))
-                                    Text(gap.explanation)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
-                    .padding(13)
-                    .background(
-                        .quaternary.opacity(0.45),
-                        in: RoundedRectangle(cornerRadius: 12)
-                    )
+                cashSafetySummary
+                longTermCoverageSummary
+            }
+            VStack(
+                alignment: .leading,
+                spacing: 14
+            ) {
+                cashSafetySummary
+                longTermCoverageSummary
+            }
+        }
+    }
+
+    private var cashSafetySummary: some View {
+        let availability =
+            CashSafetyForecastSelector()
+                .availability(
+                    in: snapshot,
+                    referenceDate: referenceDate
+                )
+        let value: String
+        let detail: String
+        switch availability {
+        case .current(let forecast):
+            value = forecast.earliestShortfallDate
+                .map {
+                    "最早不足 \(financialDateText($0))"
+                } ?? "90 天内未见总体不足"
+            detail =
+                "最低余额区间 \(cashRange(lower: forecast.minimumLowerBalance, upper: forecast.minimumUpperBalance))。完整现金事项、逐账户预测和生成操作在计划工作区。"
+        case .incomplete(let forecast):
+            value = "证据不完整，暂不判断"
+            detail =
+                "有 \(forecast.gaps.count) 项现金估值、汇率或月末基线缺口；缺失金额不会按 0 处理，因此不显示最低余额或“未见不足”。请在计划工作区补齐后重新计算。"
+        case .stale:
+            value = "预测已过期"
+            detail =
+                "现金事项、报告币种、账本版本或预测日期已经变化；请在计划工作区重新计算后再查看现金安全结论。"
+        case .missing:
+            value = "尚未生成预测"
+            detail =
+                "先在计划工作区维护现金事项，再生成 90 天确定性预测。"
+        }
+        return planningSummaryCard(
+            title: "现金安全结论",
+            value: value,
+            detail: detail,
+            systemImage:
+                "chart.line.uptrend.xyaxis",
+            actionTitle: "打开现金安全"
+        ) {
+            session.drillDownToPlansMode(
+                .cash
+            )
+        }
+    }
+
+    private var longTermCoverageSummary:
+        some View
+    {
+        let summary = DashboardPresenter()
+            .present(
+                snapshot,
+                referenceDate: referenceDate
+            ).longTerm
+        let value: String
+        let detail: String
+        switch summary?.status {
+        case .covered:
+            value = "规划期内未见资金不足"
+            detail = completeLongTermDetail(
+                scenarioVersionID:
+                    summary?.scenarioVersionID
+            )
+        case .shortfall(let year):
+            value = "预计 \(year) 年开始不足"
+            detail = completeLongTermDetail(
+                scenarioVersionID:
+                    summary?.scenarioVersionID
+            )
+        case .contributionGap(let amount):
+            value =
+                "每月投入仍差 \(moneyFormatter.string(from: amount))"
+            detail = completeLongTermDetail(
+                scenarioVersionID:
+                    summary?.scenarioVersionID
+            )
+        case .incomplete:
+            value = "关键证据不完整，暂不判断"
+            detail =
+                "主要情景缺少完整月末基线或换算汇率；缺失金额不会按 0 处理，因此不显示“未见资金不足”或退休资产金额。请在计划工作区补齐后重新生成。"
+        case .notGenerated:
+            value = "主要情景尚未生成投影"
+            detail =
+                "已选择主要情景，但还没有与该情景匹配的投影。请在计划工作区生成后再查看资金覆盖结论。"
+        case nil:
+            value = "尚未选择主要情景"
+            detail =
+                "先在计划工作区创建并明确选择主要情景；其他情景的旧投影不会代替当前结论。"
+        }
+        return planningSummaryCard(
+            title: "长期财富资金覆盖",
+            value: value,
+            detail: detail,
+            systemImage: "chart.xyaxis.line",
+            actionTitle: "打开长期财富"
+        ) {
+            session.drillDown(
+                to: .longTermPlanning
+            )
+        }
+    }
+
+    private func completeLongTermDetail(
+        scenarioVersionID: UUID?
+    ) -> String {
+        guard let scenarioVersionID,
+              let projection = snapshot
+                .longTermWealthHistory
+                .projections.reversed()
+                .first(where: {
+                    $0.scenarioVersionID
+                        == scenarioVersionID
+                }) else {
+            return "完整情景、曲线、假设和逐年明细在计划工作区。"
+        }
+        return
+            "退休时实际净资产 \(moneyFormatter.string(from: projection.retirementRealNetWorth))。完整情景、曲线、假设和逐年明细在计划工作区。"
+    }
+
+    private func planningSummaryCard(
+        title: String,
+        value: String,
+        detail: String,
+        systemImage: String,
+        actionTitle: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(title, systemImage: systemImage)
+                .font(.title3.weight(.semibold))
+            Text(value)
+                .font(.headline)
+                .monospacedDigit()
+            Text(detail)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(
+                    horizontal: false,
+                    vertical: true
+                )
+            Button(actionTitle, action: action)
+                .buttonStyle(.bordered)
+        }
+        .frame(
+            maxWidth: .infinity,
+            alignment: .leading
+        )
+        .padding(18)
+        .analysisSurface()
+    }
+
+    private var dataCompletionSummary: some View {
+        let items = DataCompletionPresenter().items(
+            for: snapshot,
+            referenceDate: referenceDate,
+            analysisEvidence: analysisSession.evidence
+        )
+        let blockingCount = items.count {
+            $0.requirement == .blocking
+        }
+        let enhancementCount = items.count {
+            $0.requirement == .enhancement
+        }
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label(
+                    "数据补全",
+                    systemImage: items.isEmpty
+                        ? "checkmark.shield.fill"
+                        : "checkmark.shield"
+                )
+                .font(.title3.weight(.semibold))
+                Spacer()
+                Button("打开数据补全中心") {
+                    session
+                        .drillDownToDataCompletionCenter()
                 }
             }
+            Text(
+                items.isEmpty
+                    ? "当前没有数据缺口；本页只保留摘要，详细字段、影响和完成条件统一由数据补全中心管理。"
+                    : "\(blockingCount) 项必填阻塞 · \(enhancementCount) 项选填增强。详细字段、影响和完成条件请在数据补全中心处理。"
+            )
+            .font(.callout)
+            .foregroundStyle(.secondary)
         }
         .padding(18)
         .analysisSurface()
@@ -349,265 +756,14 @@ struct AnalysisView: View {
         .frame(maxWidth: .infinity, minHeight: 120)
     }
 
-    private var cashSafetySection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Label(
-                    "未来 90 天现金安全",
-                    systemImage: "chart.line.uptrend.xyaxis"
-                )
-                .font(.title3.weight(.semibold))
-                Spacer()
-                Button {
-                    generateCashForecast()
-                } label: {
-                    if isGeneratingCashForecast {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Label(
-                            "生成预测",
-                            systemImage: "arrow.clockwise"
-                        )
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(isGeneratingCashForecast)
-            }
-            if let forecast = snapshot
-                .cashSafetyForecastHistory.forecasts.last {
-                LazyVGrid(
-                    columns: [
-                        GridItem(
-                            .adaptive(minimum: 190),
-                            spacing: 10
-                        )
-                    ],
-                    spacing: 10
-                ) {
-                    cashForecastMetric(
-                        title: "90 天最低余额",
-                        value: cashRange(
-                            lower:
-                                forecast.minimumLowerBalance,
-                            upper:
-                                forecast.minimumUpperBalance
-                        ),
-                        detail:
-                            financialDateText(
-                                forecast.minimumBalanceDate
-                            )
-                    )
-                    cashForecastMetric(
-                        title: "最早资金缺口",
-                        value: forecast
-                            .earliestShortfallDate.map(
-                                financialDateText
-                            ) ?? "区间下界未低于 0",
-                        detail:
-                            "恰好为 0 不判定为资金缺口"
-                    )
-                    cashForecastMetric(
-                        title: "证据",
-                        value:
-                            "\(forecast.eventVersionIDs.count) 个事项版本",
-                        detail: forecast.baselineID.map {
-                            "月末基线 \($0.uuidString.prefix(8))"
-                        } ?? "缺少可用月末基线"
-                    )
-                    cashForecastMetric(
-                        title: "输入版本",
-                        value:
-                            "账本修订 \(forecast.sourceLedgerRevision)",
-                        detail:
-                            "\(financialDateText(forecast.analysisDate)) · 90 天"
-                    )
-                }
-                VStack(alignment: .leading, spacing: 7) {
-                    Text("公式与边界")
-                        .font(.headline)
-                    Text(
-                        "可立即使用的高流动现金 + 明示流入 − 明示流出。保守下界采用最小流入与最大流出，上界采用最大流入与最小流出。"
-                    )
-                    Text(
-                        "不推断工资、日常消费、市场收益或重复事项；不创建交易、转账或自动调仓。"
-                    )
-                    .foregroundStyle(.secondary)
-                    Text(forecast.formulaVersion)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.tertiary)
-                }
-                if forecast.unassignedOccurrenceCount > 0 {
-                    Label(
-                        "\(forecast.unassignedOccurrenceCount) 个未关联账户的事项，净影响区间 \(cashRange(lower: forecast.unassignedNetLowerAmount, upper: forecast.unassignedNetUpperAmount))；系统不会任意分派。",
-                        systemImage:
-                            "tray.and.arrow.down"
-                    )
-                    .foregroundStyle(.secondary)
-                }
-                if !forecast.accountForecasts.isEmpty {
-                    VStack(
-                        alignment: .leading,
-                        spacing: 8
-                    ) {
-                        Text("逐账户资金位置")
-                            .font(.headline)
-                        ForEach(
-                            forecast.accountForecasts,
-                            id:
-                                \AccountCashSafetyForecast
-                                    .accountID
-                        ) {
-                            (
-                                accountForecast:
-                                    AccountCashSafetyForecast
-                            ) in
-                            HStack {
-                                Text(
-                                    snapshot.accounts.first {
-                                        $0.id
-                                            == accountForecast
-                                                .accountID
-                                    }?.name ?? "历史账户"
-                                )
-                                Spacer()
-                                Text(
-                                    cashRange(
-                                        lower:
-                                            accountForecast
-                                                .minimumLowerBalance,
-                                        upper:
-                                            accountForecast
-                                                .minimumUpperBalance
-                                    )
-                                )
-                                .monospacedDigit()
-                                Text(
-                                    accountForecast
-                                        .earliestShortfallDate
-                                        .map {
-                                            "不足 \($0.year)-\($0.month)-\($0.day)"
-                                        } ?? "未见不足"
-                                )
-                                .foregroundStyle(
-                                    accountForecast
-                                        .earliestShortfallDate
-                                        == nil
-                                        ? Color.secondary
-                                        : Color.orange
-                                )
-                            }
-                            .font(.callout)
-                        }
-                        Text(
-                            "逐账户不足只表示资金位置需要复核，不等同于总体资金不足，也不会触发自动转账。"
-                        )
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    }
-                }
-                if !forecast.gaps.isEmpty {
-                    VStack(alignment: .leading, spacing: 7) {
-                        Text("数据缺口")
-                            .font(.headline)
-                        ForEach(
-                            Array(
-                                forecast.gaps.enumerated()
-                            ),
-                            id: \.offset
-                        ) { _, gap in
-                            Label(
-                                cashForecastGapText(gap),
-                                systemImage:
-                                    "exclamationmark.triangle"
-                            )
-                            .font(.callout)
-                            .foregroundStyle(.orange)
-                        }
-                    }
-                }
-            } else {
-                ContentUnavailableView(
-                    "尚未生成现金安全预测",
-                    systemImage:
-                        "calendar.badge.exclamationmark",
-                    description: Text(
-                        "先在“计划”记录未来 90 天的一次性或周期现金事项，再基于当前可用现金生成确定性区间。"
-                    )
-                )
-                .frame(
-                    maxWidth: .infinity,
-                    minHeight: 130
-                )
-            }
-        }
-        .padding(18)
-        .analysisSurface()
-    }
-
-    private func cashForecastMetric(
-        title: String,
-        value: String,
-        detail: String
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.headline)
-                .monospacedDigit()
-            Text(detail)
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-        }
-        .frame(
-            maxWidth: .infinity,
-            minHeight: 72,
-            alignment: .topLeading
-        )
-        .padding(12)
-        .background(
-            .quaternary.opacity(0.45),
-            in: RoundedRectangle(cornerRadius: 10)
-        )
-    }
-
-    private func generateCashForecast() {
-        let calendar =
-            BusinessDateValidator.utcGregorianCalendar()
-        guard let components =
-                BusinessDateValidator.supportedComponents(
-                    for: referenceDate,
-                    calendar: calendar
-                ),
-              let date = try? FinancialDate(
-                  year: components.year,
-                  month: components.month,
-                  day: components.day
-              ) else {
-            return
-        }
-        isGeneratingCashForecast = true
-        Task { @MainActor in
-            _ = await CashSafetyForecastCommand(
-                store: store
-            ).run(
-                analysisDate: date,
-                reportingCurrency:
-                    snapshot.reportingCurrency,
-                at: referenceDate
-            )
-            isGeneratingCashForecast = false
-        }
-    }
-
     private func cashRange(
         lower: Money,
         upper: Money
     ) -> String {
         if lower == upper {
-            return moneyFormatter.string(from: lower)
+            return moneyFormatter.string(
+                from: lower
+            )
         }
         return "\(moneyFormatter.string(from: lower)) – \(moneyFormatter.string(from: upper))"
     }
@@ -621,242 +777,6 @@ struct AnalysisView: View {
             date.month,
             date.day
         )
-    }
-
-    private func cashForecastGapText(
-        _ gap: CashSafetyForecastGap
-    ) -> String {
-        switch gap {
-        case .missingMonthEndBaseline:
-            "缺少最近月末财务基线"
-        case .incompleteMonthEndBaseline:
-            "最近月末基线不完整"
-        case .staleMonthEndBaseline:
-            "最近月末基线已超过 45 天"
-        case .missingCashValuation(let assetID):
-            "现金资产 \(assetID.uuidString.prefix(8)) 缺少估值"
-        case .staleCashEvidence(let assetID):
-            "现金资产 \(assetID.uuidString.prefix(8)) 的证据已超过 45 天"
-        case .missingExchangeRate(_, let currency):
-            "无法将可用现金 \(currency.rawValue) 换算为报告币种"
-        case .missingEventExchangeRate(_, let currency):
-            "无法将现金事项 \(currency.rawValue) 换算为报告币种"
-        }
-    }
-
-    private var longTermWealthSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Label(
-                "长期财富与退休覆盖",
-                systemImage: "chart.xyaxis.line"
-            )
-            .font(.title3.weight(.semibold))
-            if let projection = snapshot
-                .longTermWealthHistory.projections.last,
-               let scenario = snapshot
-                .longTermWealthHistory.scenarios.first(
-                    where: {
-                        $0.id
-                            == projection.scenarioVersionID
-                    }
-               ) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(
-                            "\(scenario.name) · v\(scenario.version)"
-                        )
-                        .font(.headline)
-                        Text(
-                            "来源月末基线 \(financialDateText(projection.baselineCutoff)) · \(projection.baselineStatus == .complete ? "完整" : "不完整")"
-                        )
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Text(projection.formulaVersion)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.tertiary)
-                }
-                LazyVGrid(
-                    columns: [
-                        GridItem(
-                            .adaptive(minimum: 190),
-                            spacing: 10
-                        )
-                    ],
-                    spacing: 10
-                ) {
-                    cashForecastMetric(
-                        title: "退休时名义净资产",
-                        value: moneyFormatter.string(
-                            from: projection
-                                .retirementNominalNetWorth
-                        ),
-                        detail: "未扣除未建模税费"
-                    )
-                    cashForecastMetric(
-                        title: "退休时实际购买力",
-                        value: moneyFormatter.string(
-                            from: projection
-                                .retirementRealNetWorth
-                        ),
-                        detail: "按用户明示通胀折算"
-                    )
-                    cashForecastMetric(
-                        title: "最早资金不足",
-                        value: projection
-                            .earliestShortfallYear
-                            .map(String.init)
-                            ?? "未出现",
-                        detail: "终点年龄 \(scenario.assumptions.endAge)"
-                    )
-                    cashForecastMetric(
-                        title: "终点实际余额",
-                        value: moneyFormatter.string(
-                            from: projection
-                                .endingRealNetWorth
-                        ),
-                        detail:
-                            "名义 \(moneyFormatter.string(from: projection.endingNominalNetWorth))"
-                    )
-                }
-                Chart(
-                    projection.annual,
-                    id: \.calendarYear
-                ) { point in
-                    LineMark(
-                        x: .value(
-                            "年份",
-                            point.calendarYear
-                        ),
-                        y: .value(
-                            "名义净资产",
-                            NSDecimalNumber(
-                                decimal: point
-                                    .nominalNetWorth.amount
-                            ).doubleValue
-                        )
-                    )
-                    .foregroundStyle(by: .value(
-                        "口径",
-                        "名义"
-                    ))
-                    LineMark(
-                        x: .value(
-                            "年份",
-                            point.calendarYear
-                        ),
-                        y: .value(
-                            "实际净资产",
-                            NSDecimalNumber(
-                                decimal:
-                                    point.realNetWorth.amount
-                            ).doubleValue
-                        )
-                    )
-                    .foregroundStyle(by: .value(
-                        "口径",
-                        "实际购买力"
-                    ))
-                }
-                .frame(height: 250)
-                .chartLegend(position: .bottom)
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("逐年现金流与类别构成")
-                        .font(.headline)
-                    ForEach(
-                        projection.annual,
-                        id: \.calendarYear
-                    ) { point in
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(
-                                "\(point.calendarYear) · \(point.age) 岁"
-                            )
-                            .frame(width: 105, alignment: .leading)
-                            Text(
-                                "投入 \(moneyFormatter.string(from: point.annualContribution))"
-                            )
-                            Text(
-                                "收入 \(moneyFormatter.string(from: point.annualPensionIncome))"
-                            )
-                            Text(
-                                "支出 \(moneyFormatter.string(from: point.annualRetirementSpending))"
-                            )
-                            Text(
-                                "目标 \(moneyFormatter.string(from: point.annualGoalSpending))"
-                            )
-                            Spacer()
-                            if point.simulatedRebalance {
-                                Label(
-                                    "模拟再平衡",
-                                    systemImage:
-                                        "arrow.triangle.2.circlepath"
-                                )
-                            }
-                        }
-                        .font(.caption)
-                        Text(
-                            point.categoryBalances
-                                .sorted {
-                                    $0.key.rawValue
-                                        < $1.key.rawValue
-                                }.map {
-                                    "\($0.key.displayName) \(moneyFormatter.string(from: $0.value))"
-                                }.joined(separator: " · ")
-                        )
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    }
-                }
-                Divider()
-                VStack(alignment: .leading, spacing: 7) {
-                    Text("全部冻结假设与限制")
-                        .font(.headline)
-                    Text(
-                        "当前 \(scenario.assumptions.currentAge) 岁；\(financialDateText(scenario.assumptions.retirementDate)) 退休；规划到 \(scenario.assumptions.endAge) 岁。月投入 \(moneyFormatter.string(from: scenario.assumptions.monthlyContribution))，退休月支出 \(moneyFormatter.string(from: scenario.assumptions.retirementMonthlySpending))，养老金/长期月收入 \(moneyFormatter.string(from: scenario.assumptions.monthlyPensionIncome))。"
-                    )
-                    Text(
-                        "类别名义收益：\(longTermReturnText(scenario))；通胀 \(NSDecimalNumber(decimal: scenario.assumptions.annualInflationRate * 100).stringValue)%；配置策略 \(scenario.assumptions.allocationEvolution.kind == .naturalDrift ? "自然漂移" : "定期模拟再平衡")。"
-                    )
-                    Text(
-                        "Data Completeness：\(longTermGapText(projection))。结果不包含 Monte Carlo 成功率、财务自由分数、税务结果、保证性结论或证券建议。"
-                    )
-                    .foregroundStyle(.secondary)
-                }
-                .font(.callout)
-            } else {
-                ContentUnavailableView(
-                    "尚无长期财富投影",
-                    systemImage: "chart.xyaxis.line",
-                    description: Text(
-                        "前往“计划 → 长期财富”，选择月末基线并逐项确认长期假设。"
-                    )
-                )
-                .frame(
-                    maxWidth: .infinity,
-                    minHeight: 130
-                )
-            }
-        }
-        .padding(18)
-        .analysisSurface()
-    }
-
-    private func longTermReturnText(
-        _ scenario: LongTermScenarioVersion
-    ) -> String {
-        scenario.assumptions.categoryReturns.map {
-            "\($0.category.displayName) \(NSDecimalNumber(decimal: $0.annualNominalRate * 100).stringValue)%"
-        }.joined(separator: " · ")
-    }
-
-    private func longTermGapText(
-        _ projection: LongTermProjectionResult
-    ) -> String {
-        projection.gaps.isEmpty
-            ? "完整"
-            : projection.gaps.map(\.rawValue)
-                .joined(separator: "、")
     }
 
     private func metricText(_ display: AnalysisMetricDisplay) -> some View {
@@ -1004,24 +924,25 @@ struct AnalysisView: View {
 
     @MainActor
     private func recompute() async {
-        if evidence == .empty,
+        if analysisSession.evidence == .empty,
            DevelopmentAnalysisFixture.isEnabled,
            let completeEvidence = try? PreviewData.completeAnalysisEvidence(
                snapshot: snapshot,
                referenceDate: referenceDate
            ) {
-            evidence = completeEvidence
-            evidenceRevision += 1
+            analysisSession.replaceEvidence(
+                completeEvidence
+            )
             return
         }
         advisorController?.updateLocalAnalysisEvidence(
-            evidence,
+            analysisSession.evidence,
             ledgerRevision: snapshot.revision,
             referenceDate: referenceDate
         )
         let ledger = snapshot
         let date = referenceDate
-        let currentEvidence = evidence
+        let currentEvidence = analysisSession.evidence
         let result = await Task.detached(priority: .userInitiated) {
             do {
                 return AnalysisComputationResult.success(
@@ -1049,24 +970,29 @@ struct AnalysisView: View {
 
     private func applyStressInput(_ input: StressTestInput) {
         do {
-            evidence = try AnalysisEvidenceInput(
-                timeWeightedPeriods: evidence.timeWeightedPeriods,
-                moneyWeightedCashFlows: evidence.moneyWeightedCashFlows,
-                volatility: evidence.volatility,
-                drawdown: evidence.drawdown,
-                riskContribution: evidence.riskContribution,
-                stressTest: input
-            )
-            evidenceRevision += 1
+            try analysisSession.applyStressInput(input)
         } catch {
             errorText = "压力情景无法绑定到当前分析快照。"
         }
     }
 
     private func clearExternalEvidence() {
-        guard evidence != .empty else { return }
-        evidence = .empty
-        evidenceRevision += 1
+        analysisSession.clear()
+    }
+
+    private func applyPendingTarget() {
+        switch session.pendingTarget {
+        case .stressScenarioInput:
+            showStressEditor = true
+        case let .analysisInput(section):
+            inputEditorSection = section
+            showInputEditor = true
+        default:
+            return
+        }
+        _ = session.consumePendingTarget(
+            for: .analysis
+        )
     }
 }
 

@@ -1,10 +1,9 @@
 import SwiftUI
 
 struct SidebarView: View {
-    @Binding var selection: PrimaryWorkspace
+    @Binding var selection: PrimaryWorkspace?
     let reminderCount: Int
     let onOpenReview: () -> Void
-    let onOpenDataQuality: () -> Void
 
     var body: some View {
         List(selection: $selection) {
@@ -12,13 +11,17 @@ struct SidebarView: View {
                 ForEach(PrimaryWorkspace.allCases) { workspace in
                     Label(workspace.title, systemImage: workspace.systemImage)
                         .tag(workspace)
+                        .accessibilityIdentifier(
+                            "sidebar.workspace."
+                                + workspace.id
+                        )
                 }
             }
 
-            Section("复核") {
+            Section("需要处理") {
                 Button(action: onOpenReview) {
                     HStack {
-                        Label("待复核事项", systemImage: "checklist")
+                        Label("需要处理", systemImage: "checklist")
                         Spacer()
                         if reminderCount > 0 {
                             Text("\(reminderCount)")
@@ -28,21 +31,16 @@ struct SidebarView: View {
                             Image(systemName: "checkmark")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.green)
-                                .accessibilityLabel("没有待复核事项")
+                                .accessibilityLabel("没有需要处理的事项")
                         }
                     }
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(
                     reminderCount > 0
-                        ? "待复核事项，\(reminderCount) 项"
-                        : "待复核事项，目前为空"
+                        ? "需要处理，\(reminderCount) 项"
+                        : "需要处理，目前为空"
                 )
-
-                Button(action: onOpenDataQuality) {
-                    Label("数据完整性", systemImage: "checkmark.shield")
-                }
-                .buttonStyle(.plain)
             }
         }
         .listStyle(.sidebar)

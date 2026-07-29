@@ -1,10 +1,88 @@
+import Charts
 import SwiftUI
+
+struct LongTermProjectionBaselineSelector:
+    Sendable
+{
+    func compatibleBaselines(
+        in history: MonthEndBaselineHistory,
+        for scenario: LongTermScenarioVersion
+    ) -> [MonthEndFinancialBaseline] {
+        completeBaselines(
+            in: history,
+            reportingCurrency:
+                scenario.reportingCurrency
+        ).filter {
+            scenario.assumptions
+                .retirementDate.isAfter(
+                    $0.cutoff
+                )
+        }
+    }
+
+    func reconciledSelection(
+        _ selectedID: UUID?,
+        in history: MonthEndBaselineHistory,
+        for scenario: LongTermScenarioVersion
+    ) -> UUID? {
+        let compatible = compatibleBaselines(
+            in: history,
+            for: scenario
+        )
+        if let selectedID,
+           compatible.contains(
+               where: {
+                   $0.id == selectedID
+               }
+           ) {
+            return selectedID
+        }
+        return compatible.first {
+            $0.id == scenario.baselineID
+        }?.id ?? compatible.first?.id
+    }
+
+    func completeBaselines(
+        in history: MonthEndBaselineHistory,
+        reportingCurrency: Currency? = nil
+    ) -> [MonthEndFinancialBaseline] {
+        history.baselines
+            .filter {
+                $0.status == .complete
+                    && !history.isSuperseded(
+                        $0.id
+                    )
+                    && (
+                        reportingCurrency == nil
+                            || $0.reportingCurrency
+                                == reportingCurrency
+                    )
+            }
+            .sorted {
+                if $0.cutoff != $1.cutoff {
+                    return $0.cutoff.utcStartDate
+                        > $1.cutoff.utcStartDate
+                }
+                if $0.version != $1.version {
+                    return $0.version > $1.version
+                }
+                if $0.createdAt != $1.createdAt {
+                    return $0.createdAt
+                        > $1.createdAt
+                }
+                return $0.id.uuidString
+                    < $1.id.uuidString
+            }
+    }
+}
 
 struct LongTermWealthView: View {
     let store: AppStore
     let snapshot: LedgerSnapshot
     let query: String
     @Binding var selection: UUID?
+    let openDataCompletion: () -> Void
+    let openFinancialReview: () -> Void
 
     @State private var editorParent:
         LongTermScenarioVersion?
@@ -18,6 +96,7 @@ struct LongTermWealthView: View {
         LongTermDeletion?
     @State private var operationMessage: String?
     @State private var visibleScenarioLimit = 50
+    @State private var showsRiskAssessment = false
     private let formatter = MoneyFormatter()
     private let scenarioPageSize = 50
 
@@ -70,6 +149,15 @@ struct LongTermWealthView: View {
         }
     }
 
+    private var hasCompleteBaseline: Bool {
+        !LongTermProjectionBaselineSelector()
+            .completeBaselines(
+                in:
+                    snapshot
+                    .monthEndBaselineHistory
+            ).isEmpty
+    }
+
     var body: some View {
         HSplitView {
             scenarioList
@@ -88,7 +176,9 @@ struct LongTermWealthView: View {
         .onChange(of: selection) { _, _ in
             ensureSelectionVisible()
             projectionBaselineID =
-                selectedScenario?.baselineID
+                selectedScenario.flatMap(
+                    defaultProjectionBaselineID
+                )
             comparisonProjectionID = nil
         }
         .sheet(isPresented: $showEditor) {
@@ -97,6 +187,21 @@ struct LongTermWealthView: View {
                 snapshot: snapshot,
                 parent: editorParent
             )
+        }
+        .sheet(
+            isPresented: $showsRiskAssessment
+        ) {
+            RiskProfileAssessmentView {
+                profile in
+                let saved = await store
+                    .setRiskProfileVersion(
+                        profile
+                    )
+                return saved
+                    ? nil
+                    : store.lastError?
+                        .userFacingDescription
+            }
         }
         .confirmationDialog(
             "确认彻底删除？",
@@ -132,6 +237,14 @@ struct LongTermWealthView: View {
                 Text("情景版本")
                     .font(.headline)
                 Spacer()
+                Button(
+                    snapshot.analysisInputState
+                        .riskProfileVersion == nil
+                        ? "建立风险画像"
+                        : "更新风险画像"
+                ) {
+                    showsRiskAssessment = true
+                }
                 Button {
                     editorParent = nil
                     showEditor = true
@@ -142,8 +255,7 @@ struct LongTermWealthView: View {
                     )
                 }
                 .disabled(
-                    snapshot.monthEndBaselineHistory
-                        .baselines.isEmpty
+                    !hasCompleteBaseline
                 )
             }
             .padding(12)
@@ -153,12 +265,23 @@ struct LongTermWealthView: View {
                     query.isEmpty ? "尚无长期情景" : "没有匹配情景",
                     systemImage: "chart.line.uptrend.xyaxis",
                     description: Text(
-                        snapshot.monthEndBaselineHistory
-                            .baselines.isEmpty
-                            ? "先冻结月末财务基线，再创建长期情景。"
+                        !hasCompleteBaseline
+                            ? "先完成财务复核并冻结完整月末基线，再创建长期情景。"
                             : "创建情景时需逐项确认长期假设。"
                     )
                 )
+                if query.isEmpty,
+                   !hasCompleteBaseline {
+                    Button(
+                        "开始或继续上月财务复核",
+                        action:
+                            openFinancialReview
+                    )
+                    .buttonStyle(
+                        .borderedProminent
+                    )
+                    .padding(.bottom, 12)
+                }
             } else {
                 List(
                     visibleScenarios,
@@ -241,12 +364,21 @@ struct LongTermWealthView: View {
                 $0.scenarioVersionID == scenario.id
             }.sorted { $0.generatedAt > $1.generatedAt }
         let latest = projections.first
-        let coverage = latest.flatMap { projection in
-            snapshot.longTermWealthHistory
+        let coverage:
+            LongTermFundingCoverage? =
+            latest.flatMap {
+                projection
+                -> LongTermFundingCoverage?
+                in
+            guard !projection
+                    .hasBlockingEvidenceGaps else {
+                return nil
+            }
+            return snapshot.longTermWealthHistory
                 .fundingCoverage.last {
                     $0.projectionID == projection.id
                 }
-        }
+            }
         let archived = snapshot.longTermWealthHistory
             .archivedFamilyIDs.contains(
                 scenario.familyID
@@ -323,6 +455,13 @@ struct LongTermWealthView: View {
                             "\(scenario.sourceLedgerRevision)"
                     )
                     LabeledContent(
+                        "风险画像",
+                        value:
+                            riskProfileReferenceLabel(
+                                scenario
+                            )
+                    )
+                    LabeledContent(
                         "父版本",
                         value: scenario.parentVersionID?
                             .uuidString ?? "首个版本"
@@ -372,10 +511,16 @@ struct LongTermWealthView: View {
                                         )
                                     operationMessage = ok
                                         ? "投影已生成并冻结。"
-                                        : "投影失败，请检查基线与假设。"
+                                        : store.lastError?
+                                            .userFacingDescription
+                                            ?? "投影失败，请检查基线与假设。"
                                 }
                             }
-                            .disabled(archived)
+                            .disabled(
+                                archived
+                                    || projectionBaselineID
+                                        == nil
+                            )
                             TextField(
                                 "月投入求解上限",
                                 text: $maximumContribution
@@ -386,11 +531,29 @@ struct LongTermWealthView: View {
                             }
                             .disabled(
                                 archived
+                                    || projectionBaselineID
+                                        == nil
                                     || Decimal(
                                         string:
                                             maximumContribution
                                     ) == nil
                             )
+                        }
+                        if compatibleBaselines(
+                            for: scenario
+                        ).isEmpty {
+                            Label(
+                                "没有与该情景兼容的完整月末基线。请先完成财务复核并冻结完整基线。",
+                                systemImage:
+                                    "exclamationmark.triangle"
+                            )
+                            .foregroundStyle(.orange)
+                            Button(
+                                "开始或继续上月财务复核",
+                                action:
+                                    openFinancialReview
+                            )
+                            .buttonStyle(.bordered)
                         }
                         Text(
                             "求解目标：规划终点实际余额不低于 0；使用 Decimal 二分法和 0.01 \(scenario.reportingCurrency.isoCode) 收敛区间。"
@@ -406,10 +569,26 @@ struct LongTermWealthView: View {
                 }
 
                 if let latest {
-                    projectionSummary(
-                        latest,
-                        coverage: coverage
-                    )
+                    if latest
+                        .hasBlockingEvidenceGaps {
+                        incompleteProjectionNotice(
+                            latest
+                        )
+                    } else {
+                        projectionSummary(
+                            latest,
+                            coverage: coverage
+                        )
+                        projectionChart(
+                            latest,
+                            scenario: scenario
+                        )
+                        comparisonSection(
+                            current: latest,
+                            scenario: scenario
+                        )
+                        annualTable(latest)
+                    }
                     Button(
                         "删除最新投影",
                         role: .destructive
@@ -417,11 +596,6 @@ struct LongTermWealthView: View {
                         pendingDeletion =
                             .projection(latest.id)
                     }
-                    comparisonSection(
-                        current: latest,
-                        scenario: scenario
-                    )
-                    annualTable(latest)
                 } else {
                     ContentUnavailableView(
                         "尚无投影结果",
@@ -436,6 +610,55 @@ struct LongTermWealthView: View {
             .padding(20)
             .frame(maxWidth: 960, alignment: .leading)
             .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func incompleteProjectionNotice(
+        _ projection: LongTermProjectionResult
+    ) -> some View {
+        GroupBox("最新投影") {
+            VStack(
+                alignment: .leading,
+                spacing: 10
+            ) {
+                Label(
+                    "关键证据不完整，暂不判断",
+                    systemImage:
+                        "exclamationmark.triangle"
+                )
+                .font(.headline)
+                .foregroundStyle(.orange)
+                Text(
+                    "该投影缺少完整月末基线或换算汇率。缺失金额不会按 0 处理，因此退休金额、终点余额、最早不足年份、资金覆盖、曲线和逐年表均暂不作为可用结论。"
+                )
+                .foregroundStyle(.secondary)
+                LabeledContent(
+                    "待补证据",
+                    value:
+                        projection.gaps.map(
+                            \.displayName
+                        ).joined(separator: "、")
+                )
+                HStack {
+                    Button("前往数据补全") {
+                        openDataCompletion()
+                    }
+                    .buttonStyle(
+                        .borderedProminent
+                    )
+                    Button(
+                        "开始或继续上月财务复核",
+                        action:
+                            openFinancialReview
+                    )
+                    .buttonStyle(.bordered)
+                    Text(
+                        "补齐事实并冻结完整基线后，在上方选择新基线重新生成投影。"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+            }
         }
     }
 
@@ -542,7 +765,7 @@ struct LongTermWealthView: View {
                         ?? "未出现"
                 )
                 LabeledContent(
-                    "Data Completeness",
+                    "数据完整性",
                     value: projection.gaps.isEmpty
                         ? "完整"
                         : projection.gaps.map(
@@ -565,20 +788,187 @@ struct LongTermWealthView: View {
         }
     }
 
+    private func projectionChart(
+        _ projection: LongTermProjectionResult,
+        scenario: LongTermScenarioVersion
+    ) -> some View {
+        let axes =
+            LongTermWealthChartAxisPresentation(
+                yearToAge: Dictionary(
+                    uniqueKeysWithValues:
+                        projection.annual.map {
+                            (
+                                $0.calendarYear,
+                                $0.age
+                            )
+                        }
+                ),
+                currency:
+                    scenario.reportingCurrency
+            )
+        return GroupBox("财富与退休覆盖曲线") {
+            VStack(alignment: .leading, spacing: 8) {
+                Chart {
+                    ForEach(
+                        projection.annual,
+                        id: \.calendarYear
+                    ) { point in
+                        LineMark(
+                            x: .value(
+                                "年份",
+                                point.calendarYear
+                            ),
+                            y: .value(
+                                "名义净资产",
+                                NSDecimalNumber(
+                                    decimal:
+                                        point
+                                            .nominalNetWorth
+                                            .amount
+                                ).doubleValue
+                            )
+                        )
+                        .foregroundStyle(
+                            by: .value(
+                                "口径",
+                                "名义"
+                            )
+                        )
+                        LineMark(
+                            x: .value(
+                                "年份",
+                                point.calendarYear
+                            ),
+                            y: .value(
+                                "实际净资产",
+                                NSDecimalNumber(
+                                    decimal:
+                                        point.realNetWorth
+                                            .amount
+                                ).doubleValue
+                            )
+                        )
+                        .foregroundStyle(
+                            by: .value(
+                                "口径",
+                                "实际购买力"
+                            )
+                        )
+                    }
+                    RuleMark(
+                        x: .value(
+                            "退休年份",
+                            scenario.assumptions
+                                .retirementDate.year
+                        )
+                    )
+                    .foregroundStyle(.secondary)
+                    .lineStyle(
+                        StrokeStyle(
+                            lineWidth: 1,
+                            dash: [5, 4]
+                        )
+                    )
+                }
+                .frame(height: 260)
+                .chartLegend(position: .bottom)
+                .chartXScale(domain: axes.yearDomain)
+                .chartXAxis {
+                    AxisMarks(
+                        values: axes.yearTicks
+                    ) { value in
+                        AxisGridLine()
+                        AxisTick()
+                        AxisValueLabel {
+                            if let year =
+                                value.as(Int.self) {
+                                Text(
+                                    axes
+                                        .longTermChartYearLabel(
+                                            year
+                                        )
+                                )
+                                .multilineTextAlignment(
+                                    .center
+                                )
+                            }
+                        }
+                    }
+                }
+                .chartYAxis {
+                    AxisMarks(
+                        position: .leading
+                    ) { value in
+                        AxisGridLine()
+                        AxisTick()
+                        AxisValueLabel {
+                            if let amount =
+                                value.as(Double.self) {
+                                Text(
+                                    axes
+                                        .longTermChartAmountLabel(
+                                            amount
+                                        )
+                                )
+                            }
+                        }
+                    }
+                }
+                .accessibilityLabel(
+                    "长期财富与退休覆盖曲线"
+                )
+                .accessibilityValue(
+                    "\(LongTermWealthChartAxisPresentation.timeAxisNote)。\(axes.amountAxisNote)。\(LongTermWealthChartAxisPresentation.seriesNote)"
+                )
+                Text(
+                    "\(LongTermWealthChartAxisPresentation.timeAxisNote)。\(axes.amountAxisNote)。\(LongTermWealthChartAxisPresentation.seriesNote)"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private func annualTable(
         _ projection: LongTermProjectionResult
     ) -> some View {
         GroupBox("逐年结果") {
             VStack(spacing: 0) {
-                HStack {
+                HStack(
+                    spacing:
+                        LongTermWealthChartAxisPresentation
+                        .annualTableColumnSpacing
+                ) {
                     Text("年份 / 年龄")
-                    Spacer()
+                        .frame(
+                            width:
+                                LongTermWealthChartAxisPresentation
+                                .annualTableYearColumnWidth,
+                            alignment: .leading
+                        )
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
                     Text("名义净资产")
-                        .frame(width: 150, alignment: .trailing)
+                        .frame(
+                            width:
+                                LongTermWealthChartAxisPresentation
+                                .annualTableAmountColumnWidth,
+                            alignment: .trailing
+                        )
                     Text("实际净资产")
-                        .frame(width: 150, alignment: .trailing)
+                        .frame(
+                            width:
+                                LongTermWealthChartAxisPresentation
+                                .annualTableAmountColumnWidth,
+                            alignment: .trailing
+                        )
                     Text("现金流")
-                        .frame(width: 150, alignment: .trailing)
+                        .frame(
+                            width:
+                                LongTermWealthChartAxisPresentation
+                                .annualTableAmountColumnWidth,
+                            alignment: .trailing
+                        )
                 }
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
@@ -587,45 +977,76 @@ struct LongTermWealthView: View {
                     projection.annual,
                     id: \.calendarYear
                 ) { point in
-                    HStack {
-                        Text(
-                            "\(point.calendarYear) / \(point.age)"
-                        )
-                        if point.simulatedRebalance {
-                            Image(
-                                systemName:
-                                    "arrow.triangle.2.circlepath"
+                    HStack(
+                        spacing:
+                            LongTermWealthChartAxisPresentation
+                            .annualTableColumnSpacing
+                    ) {
+                        HStack(spacing: 4) {
+                            Text(
+                                verbatim:
+                                    LongTermWealthChartAxisPresentation
+                                    .annualTableLabel(
+                                        year:
+                                            point.calendarYear,
+                                        age: point.age
+                                    )
                             )
-                            .help("本年模拟再平衡")
+                            .lineLimit(1)
+                            if point.simulatedRebalance {
+                                Image(
+                                    systemName:
+                                        "arrow.triangle.2.circlepath"
+                                )
+                                .help("本年模拟再平衡")
+                            }
                         }
-                        Spacer()
+                        .frame(
+                            width:
+                                LongTermWealthChartAxisPresentation
+                                .annualTableYearColumnWidth,
+                            alignment: .leading
+                        )
+                        Spacer(minLength: 0)
                         Text(
                             formatter.string(
                                 from: point.nominalNetWorth
                             )
                         )
                         .frame(
-                            width: 150,
+                            width:
+                                LongTermWealthChartAxisPresentation
+                                .annualTableAmountColumnWidth,
                             alignment: .trailing
                         )
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
                         Text(
                             formatter.string(
                                 from: point.realNetWorth
                             )
                         )
                         .frame(
-                            width: 150,
+                            width:
+                                LongTermWealthChartAxisPresentation
+                                .annualTableAmountColumnWidth,
                             alignment: .trailing
                         )
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
                         Text(
                             formatter.string(
                                 from: netCash(point)
                             )
                         )
                         .frame(
-                            width: 150,
+                            width:
+                                LongTermWealthChartAxisPresentation
+                                .annualTableAmountColumnWidth,
                             alignment: .trailing
                         )
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
                     }
                     .font(.callout.monospacedDigit())
                     .padding(.vertical, 6)
@@ -732,7 +1153,7 @@ struct LongTermWealthView: View {
                             "\(comparison.leftShortfallYear.map(String.init) ?? "无") → \(comparison.rightShortfallYear.map(String.init) ?? "无")"
                     )
                     LabeledContent(
-                        "Data Completeness 变化",
+                        "数据完整性变化",
                         value: gapDeltaText(comparison)
                     )
                 } else if candidates.isEmpty {
@@ -758,17 +1179,26 @@ struct LongTermWealthView: View {
     private func compatibleBaselines(
         for scenario: LongTermScenarioVersion
     ) -> [MonthEndFinancialBaseline] {
-        snapshot.monthEndBaselineHistory.baselines
-            .filter {
-                $0.reportingCurrency
-                    == scenario.reportingCurrency
-                    && scenario.assumptions
-                        .retirementDate.isAfter(
-                            $0.cutoff
-                        )
-            }
-            .sorted { $0.cutoff.utcStartDate
-                > $1.cutoff.utcStartDate }
+        LongTermProjectionBaselineSelector()
+            .compatibleBaselines(
+                in:
+                    snapshot
+                    .monthEndBaselineHistory,
+                for: scenario
+            )
+    }
+
+    private func defaultProjectionBaselineID(
+        for scenario: LongTermScenarioVersion
+    ) -> UUID? {
+        LongTermProjectionBaselineSelector()
+            .reconciledSelection(
+                nil,
+                in:
+                    snapshot
+                    .monthEndBaselineHistory,
+                for: scenario
+            )
     }
 
     private func comparisonCandidates(
@@ -884,13 +1314,17 @@ struct LongTermWealthView: View {
             let ok = await store
                 .solveLongTermFundingCoverage(
                     scenarioVersionID: scenario.id,
+                    baselineID:
+                        projectionBaselineID,
                     maximumMonthlyContribution:
                         maximum,
                     tolerance: tolerance
                 )
             operationMessage = ok
                 ? "资金覆盖求解已保存。"
-                : "求解失败或证据不足。"
+                : store.lastError?
+                    .userFacingDescription
+                    ?? "求解失败或证据不足。"
         }
     }
 
@@ -918,17 +1352,26 @@ struct LongTermWealthView: View {
         let ids = Set(filteredScenarios.map(\.id))
         if let selection, ids.contains(selection) {
             ensureSelectionVisible()
-            if projectionBaselineID == nil {
-                projectionBaselineID =
-                    filteredScenarios.first {
-                        $0.id == selection
-                    }?.baselineID
-            }
+            projectionBaselineID =
+                filteredScenarios.first {
+                    $0.id == selection
+                }.flatMap { scenario in
+                    LongTermProjectionBaselineSelector()
+                        .reconciledSelection(
+                            projectionBaselineID,
+                            in:
+                                snapshot
+                                .monthEndBaselineHistory,
+                            for: scenario
+                        )
+                }
             return
         }
         selection = filteredScenarios.first?.id
         projectionBaselineID =
-            filteredScenarios.first?.baselineID
+            filteredScenarios.first.flatMap(
+                defaultProjectionBaselineID
+            )
     }
 
     private func ensureSelectionVisible() {
@@ -985,6 +1428,22 @@ struct LongTermWealthView: View {
 
     private func percent(_ value: Decimal) -> String {
         "\(NSDecimalNumber(decimal: value * 100).stringValue)%"
+    }
+
+    private func riskProfileReferenceLabel(
+        _ scenario: LongTermScenarioVersion
+    ) -> String {
+        guard let riskProfileVersionID =
+                scenario.riskProfileVersionID else {
+            return "创建时未引用"
+        }
+        guard let profile =
+                snapshot.analysisInputState
+                .riskProfileVersion,
+              profile.id == riskProfileVersionID else {
+            return "历史版本 \(riskProfileVersionID.uuidString)"
+        }
+        return "版本 \(profile.id.uuidString) · \(profile.effectiveAt.formatted(date: .abbreviated, time: .omitted))"
     }
 }
 
@@ -1043,10 +1502,26 @@ private struct LongTermScenarioEditor: View {
         _kind = State(
             initialValue: parent?.kind ?? .baseline
         )
+        let completeBaselines =
+            LongTermProjectionBaselineSelector()
+                .completeBaselines(
+                    in:
+                        snapshot
+                        .monthEndBaselineHistory,
+                    reportingCurrency:
+                        parent?
+                        .reportingCurrency
+                )
+        let parentBaselineID =
+            parent.flatMap { parent in
+                completeBaselines.first {
+                    $0.id == parent.baselineID
+                }?.id
+            }
         _baselineID = State(
-            initialValue: parent?.baselineID
-                ?? snapshot.monthEndBaselineHistory
-                    .baselines.last?.id
+            initialValue: parentBaselineID
+                ?? completeBaselines
+                    .first?.id
         )
         _currentAge = State(
             initialValue: value?.currentAge ?? 40
@@ -1148,6 +1623,20 @@ private struct LongTermScenarioEditor: View {
             .first { $0.id == baselineID }
     }
 
+    private var completeBaselines:
+        [MonthEndFinancialBaseline]
+    {
+        LongTermProjectionBaselineSelector()
+            .completeBaselines(
+                in:
+                    snapshot
+                    .monthEndBaselineHistory,
+                reportingCurrency:
+                    parent?
+                    .reportingCurrency
+            )
+    }
+
     private var categories: [AssetCategory] {
         guard let baseline else { return [] }
         return Array(
@@ -1184,9 +1673,7 @@ private struct LongTermScenarioEditor: View {
                         selection: $baselineID
                     ) {
                         ForEach(
-                            snapshot
-                                .monthEndBaselineHistory
-                                .baselines
+                            completeBaselines
                         ) { item in
                             Text(
                                 "\(financialDateText(item.cutoff)) · \(item.status.displayName)"
@@ -1196,7 +1683,7 @@ private struct LongTermScenarioEditor: View {
                     }
                     if let baseline {
                         Text(
-                            "覆盖 \(NSDecimalNumber(decimal: baseline.coverage.coverageRatio * 100).stringValue)% · \(baseline.status.displayName)。部分或过期基线可以使用，但会持续披露。"
+                            "覆盖 \(NSDecimalNumber(decimal: baseline.coverage.coverageRatio * 100).stringValue)% · 完整。长期投影只接受已完成复核并冻结的完整基线。"
                         )
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -1488,7 +1975,9 @@ private struct LongTermScenarioEditor: View {
                     dismiss()
                 } else {
                     errorText =
-                        "冻结失败；请检查来源基线、日期、类别收益和版本关系。"
+                        store.lastError?
+                        .userFacingDescription
+                        ?? "冻结失败；请检查来源基线、日期、类别收益和版本关系。"
                 }
             }
         } catch {

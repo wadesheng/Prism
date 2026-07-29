@@ -84,13 +84,13 @@ struct AdvisorAccountEvidenceTests {
             $0.hasPrefix("account.maximum.evidence:")
         })
 
-        let candidate = try accountCandidate(evidenceID: evidenceID)
+        let candidate = try accountCandidate(evidenceID: evidenceID, input: input)
         _ = try AdvisorCandidateValidator().validate(candidate: candidate, against: input)
 
         let forgedID = "account.maximum.evidence:\(String(repeating: "f", count: 64))"
         #expect(throws: AdvisorReportError.self) {
             try AdvisorCandidateValidator().validate(
-                candidate: accountCandidate(evidenceID: forgedID),
+                candidate: accountCandidate(evidenceID: forgedID, input: input),
                 against: input
             )
         }
@@ -109,7 +109,7 @@ struct AdvisorAccountEvidenceTests {
                 || $0.hasPrefix("institution.maximum.evidence:")
         }.sorted()
         #expect(evidenceIDs.count == 2)
-        let candidate = try accountCandidate(evidenceIDs: evidenceIDs)
+        let candidate = try accountCandidate(evidenceIDs: evidenceIDs, input: input)
         let guarded = try AdvisorCandidateValidator().validate(
             candidate: candidate,
             against: input
@@ -306,37 +306,8 @@ struct AdvisorAccountEvidenceTests {
             generatedAt: generatedAt,
             timeZone: TimeZone(identifier: "Asia/Shanghai")!
         )
-        let conclusionMetricID: String
-        let conclusionTemplate: String
-        if input.metrics.contains(where: { $0.id == "balance.netWorth" }) {
-            conclusionMetricID = "balance.netWorth"
-            conclusionTemplate = "overallBalance"
-        } else {
-            conclusionMetricID = "quality.kind.missingValuation.count"
-            conclusionTemplate = "overallDataLimitation"
-        }
-        let object: [String: Any] = [
-            "schemaVersion": AdvisorReport.currentSchemaVersion,
-            "conclusion": [
-                "templateID": conclusionTemplate,
-                "metricIDs": [conclusionMetricID],
-                "allocationIDs": [],
-                "goalIDs": [],
-            ],
-            "support": [], "counterevidence": [], "advantages": [], "risks": [],
-            "dataGaps": [], "scenarios": [], "plans": [],
-            "triggers": [[
-                "templateID": "reviewTrigger",
-                "metricIDs": [conclusionMetricID],
-                "allocationIDs": [],
-                "goalIDs": [],
-            ]],
-            "reviewConditions": [], "confidence": 0.2,
-        ]
-        let candidate = try JSONDecoder().decode(
-            AdvisorReportCandidate.self,
-            from: JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
-        )
+        let candidate = try DeepSeekAdvisorRequestFactory()
+            .locallyValidatedFallback(for: input)
         let guarded = try AdvisorCandidateValidator().validate(
             candidate: candidate,
             against: input
@@ -359,41 +330,83 @@ struct AdvisorAccountEvidenceTests {
         )
     }
 
-    private func accountCandidate(evidenceID: String) throws -> AdvisorReportCandidate {
-        try accountCandidate(evidenceIDs: [evidenceID])
+    private func accountCandidate(
+        evidenceID: String,
+        input: AdvisorAnalysisInput
+    ) throws -> AdvisorReportCandidate {
+        try accountCandidate(evidenceIDs: [evidenceID], input: input)
     }
 
-    private func accountCandidate(evidenceIDs: [String]) throws -> AdvisorReportCandidate {
+    private func accountCandidate(
+        evidenceIDs: [String],
+        input: AdvisorAnalysisInput
+    ) throws -> AdvisorReportCandidate {
         let statement: [String: Any] = [
             "templateID": "accountFact",
             "metricIDs": evidenceIDs.sorted(),
             "allocationIDs": [],
             "goalIDs": [],
+            "officialNewsItemIDs": [],
         ]
-        let conclusion: [String: Any] = [
-            "templateID": "overallBalance",
-            "metricIDs": ["balance.netWorth"],
-            "allocationIDs": [],
-            "goalIDs": [],
-        ]
-        let object: [String: Any] = [
-            "schemaVersion": AdvisorReport.currentSchemaVersion,
-            "conclusion": conclusion,
-            "support": [statement],
-            "counterevidence": [],
-            "advantages": [],
-            "risks": [],
-            "dataGaps": [],
-            "scenarios": [],
-            "plans": [],
-            "triggers": [],
-            "reviewConditions": [],
-            "confidence": 0.4,
-        ]
+        let fallback = try DeepSeekAdvisorRequestFactory()
+            .locallyValidatedFallback(for: input)
+        var object = candidateObject(fallback)
+        object["support"] = fallback.support
+            .filter { $0.templateID != .accountFact }
+            .map(statementObject) + [statement]
         return try JSONDecoder().decode(
             AdvisorReportCandidate.self,
             from: JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
         )
+    }
+
+    private func candidateObject(
+        _ candidate: AdvisorReportCandidate
+    ) -> [String: Any] {
+        [
+            "schemaVersion": candidate.schemaVersion,
+            "conclusion": statementObject(candidate.conclusion),
+            "support": candidate.support.map(statementObject),
+            "counterevidence": candidate.counterevidence.map(statementObject),
+            "advantages": candidate.advantages.map(statementObject),
+            "risks": candidate.risks.map(statementObject),
+            "dataGaps": candidate.dataGaps.map(statementObject),
+            "scenarios": candidate.scenarios.map {
+                [
+                    "templateID": $0.templateID.rawValue,
+                    "scenarioKind": $0.scenarioKind.rawValue,
+                    "metricIDs": $0.metricIDs,
+                    "allocationIDs": $0.allocationIDs,
+                    "goalIDs": $0.goalIDs,
+                    "officialNewsItemIDs": $0.officialNewsItemIDs,
+                ]
+            },
+            "plans": candidate.plans.map {
+                [
+                    "templateID": $0.templateID.rawValue,
+                    "proposalTaskID": $0.proposalTaskID,
+                    "metricIDs": $0.metricIDs,
+                    "allocationIDs": $0.allocationIDs,
+                    "goalIDs": $0.goalIDs,
+                    "officialNewsItemIDs": $0.officialNewsItemIDs,
+                ]
+            },
+            "triggers": candidate.triggers.map(statementObject),
+            "reviewConditions": candidate.reviewConditions.map(statementObject),
+            "confidence": candidate.confidence,
+        ]
+    }
+
+    private func statementObject(
+        _ statement: AdvisorStatementCandidate
+    ) -> [String: Any] {
+        [
+            "templateID": statement.templateID.rawValue,
+            "metricIDs": statement.metricIDs,
+            "allocationIDs": statement.allocationIDs,
+            "goalIDs": statement.goalIDs,
+            "officialNewsItemIDs": statement.officialNewsItemIDs,
+        ]
     }
 
     private func accountLedger(

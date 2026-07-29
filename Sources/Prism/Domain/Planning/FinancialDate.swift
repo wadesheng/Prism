@@ -30,6 +30,28 @@ public struct FinancialDate: Codable, Hashable, Sendable {
         self.day = day
     }
 
+    public static func businessDate(
+        from instant: Date,
+        timeZone: TimeZone
+    ) -> FinancialDate? {
+        var calendar =
+            Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        guard let components =
+                BusinessDateValidator
+                    .supportedComponents(
+                        for: instant,
+                        calendar: calendar
+                    ) else {
+            return nil
+        }
+        return try? FinancialDate(
+            year: components.year,
+            month: components.month,
+            day: components.day
+        )
+    }
+
     private enum CodingKeys: String, CodingKey {
         case year
         case month

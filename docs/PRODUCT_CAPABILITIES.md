@@ -148,7 +148,7 @@ Twelve Data 还要求在“设置 → 行情”中保存许可/合同信息、�
 - 报告历史最多 5,000 份，不可编辑且绝不自动淘汰；
 - 达到上限后停止生成，直到用户明确删除报告。
 
-OpenAI 请求固定使用 `store: false`、`background: false`、`stream: false` 和空工具列表；这不等同于承诺 Provider 完全不保留数据。DeepSeek 稳定接口没有与 `store: false` 等价的控制。实际数据处理仍受所选 Provider 当时的条款约束。
+OpenAI 请求固定使用 `store: false`、`stream: false` 和空工具列表，并且不发送 `background` 字段；这不等同于承诺 Provider 完全不保留数据。DeepSeek 稳定接口没有与 `store: false` 等价的控制。实际数据处理仍受所选 Provider 当时的条款约束。
 
 完整顾问报告历史支持备份、恢复、搜索，以及单份 Markdown、HTML 和版本化 JSON 导出。每日自动顾问分析默认关闭，且只有 Prism 正在活动时才会检查当天任务。
 

@@ -224,11 +224,13 @@ enum AppBootstrap {
 
     static var storageDirectoryName: String {
 #if PRISM_DISTRIBUTION_RELEASE
-        "Prism"
+        return "Prism"
 #elseif PRISM_LOCAL_PERSONAL_RELEASE
-        "Prism Local"
+        return "Prism Local"
 #else
-        "Prism Development"
+        return DevelopmentAnalysisFixture.isEnabled
+            ? "Prism Analysis QA"
+            : "Prism Development"
 #endif
     }
 
@@ -318,13 +320,6 @@ enum AppBootstrap {
         return try await makeAdvisorRuntime(
             applicationSupportURL: applicationSupportURL,
             store: store,
-            credentials: LocalDatabaseOpenAIAdvisorCredentialStore(
-                databaseURL: localDatabaseURL
-            ),
-            deepSeekCredentials: LocalDatabaseDeepSeekAdvisorCredentialStore(
-                databaseURL: localDatabaseURL
-            ),
-            providerPreferences: CloudAdvisorProviderPreferences(),
             epochAnchor: LocalDatabaseAdvisorReportEpochAnchor(
                 databaseURL: localDatabaseURL
             ),
@@ -341,27 +336,80 @@ enum AppBootstrap {
         store: AppStore,
         credentials: (any AdvisorCredentialManaging)? = nil,
         deepSeekCredentials: (any AdvisorCredentialManaging)? = nil,
-        providerPreferences: CloudAdvisorProviderPreferences = CloudAdvisorProviderPreferences(),
+        providerPreferences: CloudAdvisorProviderPreferences? = nil,
         httpClient: any HTTPClient = URLSessionHTTPClient(redirectPolicy: .rejectAll),
         keyProvider: (any AdvisorReportKeyProvider)? = nil,
         epochAnchor: (any AdvisorReportEpochAnchor)? = nil,
         historyEpochAnchor: (any AdvisorReportEpochAnchor)? = nil,
         newsEvidenceLoader: (any AdvisorNewsEvidenceLoading)? = nil,
         clock: any AppClock = SystemAppClock(),
-        timeZone: TimeZone = TimeZone(identifier: "Asia/Shanghai")!
+        timeZone: TimeZone = TimeZone(identifier: "Asia/Shanghai")!,
+        developmentScenario: DevelopmentReleaseScenario? =
+            DevelopmentAnalysisFixture.selectedScenario
     ) async throws -> AdvisorRuntime {
         let storageRoot = storageRootURL(applicationSupportURL: applicationSupportURL)
         let localDatabaseURL = databaseURL(
             applicationSupportURL: applicationSupportURL
         )
-        let resolvedCredentials = credentials
-            ?? LocalDatabaseOpenAIAdvisorCredentialStore(
-                databaseURL: localDatabaseURL
+        let usesUnavailableFixture =
+            developmentScenario?
+                .forcesCloudUnavailable
+                == true
+        let isolatedDefaults =
+            usesUnavailableFixture
+                ? DevelopmentAnalysisFixture
+                    .makeIsolatedAdvisorDefaults()
+                : nil
+        let resolvedProviderPreferences:
+            CloudAdvisorProviderPreferences
+        if let isolatedDefaults {
+            let preferences =
+                CloudAdvisorProviderPreferences(
+                    defaults:
+                        isolatedDefaults.defaults,
+                    defaultSelection:
+                        .openAIResponses
+                )
+            preferences.confirmUse(
+                of: .openAIResponses,
+                at: PreviewData
+                    .completeAnalysisReferenceDate
             )
-        let resolvedDeepSeekCredentials = deepSeekCredentials
-            ?? LocalDatabaseDeepSeekAdvisorCredentialStore(
-                databaseURL: localDatabaseURL
-            )
+            resolvedProviderPreferences =
+                preferences
+        } else {
+            resolvedProviderPreferences =
+                providerPreferences
+                ?? CloudAdvisorProviderPreferences()
+        }
+        let resolvedCredentials:
+            any AdvisorCredentialManaging
+        if usesUnavailableFixture {
+            resolvedCredentials =
+                DevelopmentUnavailableAdvisorCredentialStore()
+        } else if let credentials {
+            resolvedCredentials = credentials
+        } else {
+            resolvedCredentials =
+                LocalDatabaseOpenAIAdvisorCredentialStore(
+                    databaseURL:
+                        localDatabaseURL
+                )
+        }
+        let resolvedDeepSeekCredentials:
+            any AdvisorCredentialManaging
+        if usesUnavailableFixture {
+            resolvedDeepSeekCredentials =
+                DevelopmentUnavailableAdvisorCredentialStore()
+        } else if let deepSeekCredentials {
+            resolvedDeepSeekCredentials =
+                deepSeekCredentials
+        } else {
+            resolvedDeepSeekCredentials =
+                LocalDatabaseDeepSeekAdvisorCredentialStore(
+                    databaseURL: localDatabaseURL
+                )
+        }
         let reportURL = advisorReportURL(applicationSupportURL: applicationSupportURL)
         let historyURL = advisorReportHistoryURL(applicationSupportURL: applicationSupportURL)
         let resolvedKeyProvider = keyProvider ?? defaultAdvisorReportKeyProvider(
@@ -413,17 +461,34 @@ enum AppBootstrap {
         }
         let openAIProvider = OpenAIResponsesAdvisorProvider(
             credentials: resolvedCredentials,
-            httpClient: httpClient
+            httpClient: httpClient,
+            requestFactory: OpenAIAdvisorRequestFactory(
+                endpointState:
+                    resolvedProviderPreferences
+                    .openAIEndpointState
+            )
         )
         let deepSeekProvider = DeepSeekChatAdvisorProvider(
             credentials: resolvedDeepSeekCredentials,
             httpClient: httpClient
         )
-        let provider = SelectedAdvisorCandidateProvider(
-            selection: providerPreferences.selectionState,
-            openAI: openAIProvider,
-            deepSeek: deepSeekProvider
-        )
+        let selectedProvider =
+            SelectedAdvisorCandidateProvider(
+                selection:
+                    resolvedProviderPreferences
+                    .selectionState,
+                openAI: openAIProvider,
+                deepSeek: deepSeekProvider
+            )
+        let provider:
+            any AdvisorCandidateProviding =
+                usesUnavailableFixture
+                ? DevelopmentUnavailableAdvisorProvider(
+                    providerID:
+                        selectedProvider
+                        .providerID
+                )
+                : selectedProvider
         let analysisEvidenceState = AdvisorAnalysisEvidenceState()
         let resolvedNewsEvidenceLoader: any AdvisorNewsEvidenceLoading
         if let newsEvidenceLoader {
@@ -448,16 +513,39 @@ enum AppBootstrap {
             clock: clock,
             timeZone: timeZone
         )
-        let dailyPreferences = AdvisorDailyAnalysisPreferences(
-            providerID: providerPreferences.selectedProvider?.rawValue
-        )
-        let dailyJournal = AdvisorDailyExecutionJournal(clock: clock)
+        let dailyPreferences =
+            AdvisorDailyAnalysisPreferences(
+                defaults:
+                    isolatedDefaults?
+                        .defaults
+                        ?? .standard,
+                providerID:
+                    resolvedProviderPreferences
+                    .selectedProvider?
+                    .rawValue
+            )
+        let dailyJournal =
+            AdvisorDailyExecutionJournal(
+                defaults:
+                    isolatedDefaults?
+                        .defaults
+                        ?? .standard,
+                clock: clock
+            )
+        if let isolatedDefaults {
+            isolatedDefaults.defaults
+                .removePersistentDomain(
+                    forName:
+                        isolatedDefaults.domain
+                )
+        }
         let controller = AdvisorAnalysisController(
             credentialsByProvider: [
                 .openAIResponses: resolvedCredentials,
                 .deepSeekChatCompletions: resolvedDeepSeekCredentials,
             ],
-            providerPreferences: providerPreferences,
+            providerPreferences:
+                resolvedProviderPreferences,
             provider: provider,
             service: service,
             dailyPreferences: dailyPreferences,
@@ -1430,7 +1518,7 @@ final class SharedAppContext {
             marketDataFailureMessage = nil
         } catch {
             if generation == marketDataPreparationGeneration {
-                marketDataFailureMessage = "行情缓存或 Provider 初始化失败；本地账本仍可正常使用。"
+                marketDataFailureMessage = "行情缓存或行情服务初始化失败；本地账本仍可正常使用。"
             }
         }
     }

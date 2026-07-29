@@ -77,6 +77,8 @@ public enum LedgerSnapshotError: Error, Equatable, Sendable {
     case invalidExpectedCashOccurrence(UUID)
     case invalidCashSafetyForecast(UUID)
     case invalidLongTermWealth(UUID)
+    case invalidFinancialReviewSession(UUID)
+    case invalidOnboardingProgress
 }
 
 public struct LedgerSnapshot: Codable, Equatable, Sendable {
@@ -112,6 +114,10 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         CashSafetyForecastHistory
     public let longTermWealthHistory:
         LongTermWealthHistory
+    public let financialReviewSessionHistory:
+        FinancialReviewSessionHistory
+    public let onboardingProgress:
+        OnboardingProgress?
     public let institutions: [Institution]
     public let accounts: [Account]
     public let transfers: [Transfer]
@@ -151,6 +157,10 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
             CashSafetyForecastHistory = .empty,
         longTermWealthHistory:
             LongTermWealthHistory = .empty,
+        financialReviewSessionHistory:
+            FinancialReviewSessionHistory = .empty,
+        onboardingProgress:
+            OnboardingProgress? = nil,
         institutions: [Institution] = [],
         accounts: [Account] = [],
         transfers: [Transfer] = [],
@@ -170,6 +180,24 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         guard restoredHistorySourceRevisionCeiling.map({ $0 >= 0 }) ?? true else {
             throw LedgerSnapshotError
                 .invalidRestoredHistorySourceRevisionCeiling
+        }
+        if let onboardingProgress {
+            guard (0...OnboardingProgress
+                    .maximumStep)
+                    .contains(
+                        onboardingProgress.step
+                    ),
+                  onboardingProgress.manualDraft
+                    .name.utf8.count <= 512,
+                  onboardingProgress.manualDraft
+                    .amount.utf8.count <= 128,
+                  onboardingProgress.manualDraft
+                    .valuationDate
+                    .timeIntervalSinceReferenceDate
+                    .isFinite else {
+                throw LedgerSnapshotError
+                    .invalidOnboardingProgress
+            }
         }
         let restoredHistoryTimestampMilliseconds: Int64?
         if let restoredHistorySourceUpdatedAt {
@@ -273,6 +301,12 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         }).union(reconciliationHistory.records.map(\.accountID))
             .union(
                 securitiesReconciliationHistory.records.map(\.accountID)
+            )
+            .union(
+                financialReviewSessionHistory
+                    .sessions.flatMap(
+                        \.initialAccountIDs
+                    )
             )
         for accountID in referencedAccounts where accountsByID[accountID] == nil {
             throw LedgerSnapshotError.missingAccountForReferenceHistory(accountID)
@@ -1023,6 +1057,118 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
                 throw LedgerSnapshotError.invalidActionPlanHistory
             }
         }
+        let completedReviewSessions =
+            try financialReviewSessionHistory
+                .sessions.map { session in
+                    let valuationIDs = Set(
+                        portfolio.valuations.map(\.id)
+                    )
+                    let liabilityObservationIDs =
+                        Set(
+                            liabilityBalanceHistory
+                                .observations.map(\.id)
+                        )
+                    guard session
+                            .sourceLedgerRevision
+                            <= historyRevisionCeiling,
+                          ledgerInstant(
+                              session.startedAt,
+                              isNotAfter:
+                                historyTimestampCeiling
+                          ),
+                          ledgerInstant(
+                              session.statusUpdatedAt,
+                              isNotAfter:
+                                historyTimestampCeiling
+                          ),
+                          session
+                            .initialAccountIDs
+                            .allSatisfy({
+                                accountsByID[$0] != nil
+                            }),
+                          session.initialAssetIDs
+                            .allSatisfy({
+                                assetsByID[$0] != nil
+                            }),
+                          session
+                            .initialLiabilityIDs
+                            .allSatisfy({
+                                liabilityIDs
+                                    .contains($0)
+                            }),
+                          Set(
+                              session
+                                  .sourceValuationIDs
+                          ).isSubset(
+                              of: valuationIDs
+                          ),
+                          Set(
+                              session
+                                  .sourceLiabilityObservationIDs
+                          ).isSubset(
+                              of:
+                                liabilityObservationIDs
+                          ),
+                          session.confirmations
+                            .allSatisfy({
+                                $0.evidenceLedgerRevision
+                                    <= historyRevisionCeiling
+                                    && ledgerInstant(
+                                        $0.confirmedAt,
+                                        isNotAfter:
+                                            historyTimestampCeiling
+                                    )
+                            }) else {
+                        throw LedgerSnapshotError
+                            .invalidFinancialReviewSession(
+                                session.id
+                            )
+                    }
+                    guard session.status
+                            != .completed else {
+                        // Completion is immutable evidence
+                        // bound to its ledger revision. A
+                        // later undo/correction makes it
+                        // stale; it must not make the new
+                        // ledger undecodable or block a
+                        // replacement review.
+                        return session
+                    }
+                    let progress =
+                        FinancialReviewEvidenceResolver
+                            .progress(
+                                for: session,
+                                portfolio:
+                                    portfolio,
+                                accounts: accounts,
+                                reconciliationHistory:
+                                    reconciliationHistory,
+                                securitiesReconciliationHistory:
+                                    securitiesReconciliationHistory,
+                                liabilityBalanceHistory:
+                                    completeLiabilityBalanceHistory,
+                                reconciliationWorkflowHistory:
+                                    reconciliationWorkflowHistory,
+                                reviewCadenceHistory:
+                                    reviewCadenceHistory,
+                                exchangeRateBook:
+                                    exchangeRateBook,
+                                reportingCurrency:
+                                    reportingCurrency
+                            )
+                    return try session
+                        .completingIfNeeded(
+                            progress: progress,
+                            completionLedgerRevision:
+                                revision,
+                            at: canonicalUpdatedAt
+                        )
+                }
+        let completeFinancialReviewHistory =
+            try FinancialReviewSessionHistory(
+                sessions:
+                    completedReviewSessions
+            )
         self.portfolio = portfolio
         self.exchangeRateBook = exchangeRateBook
         self.reportingCurrency = reportingCurrency
@@ -1051,6 +1197,10 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
             cashSafetyForecastHistory
         self.longTermWealthHistory =
             longTermWealthHistory
+        self.financialReviewSessionHistory =
+            completeFinancialReviewHistory
+        self.onboardingProgress =
+            onboardingProgress
         self.institutions = institutions
         self.accounts = accounts
         self.transfers = transfers
@@ -1091,6 +1241,8 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         case expectedCashOccurrenceHistory
         case cashSafetyForecastHistory
         case longTermWealthHistory
+        case financialReviewSessionHistory
+        case onboardingProgress
         case institutions
         case accounts
         case transfers
@@ -1261,6 +1413,27 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
         } else {
             longTermWealthHistory = .empty
         }
+        let financialReviewSessionHistory:
+            FinancialReviewSessionHistory
+        if container.contains(
+            .financialReviewSessionHistory
+        ) {
+            financialReviewSessionHistory =
+                try container.decode(
+                    FinancialReviewSessionHistory
+                        .self,
+                    forKey:
+                        .financialReviewSessionHistory
+                )
+        } else {
+            financialReviewSessionHistory =
+                .empty
+        }
+        let onboardingProgress =
+            try container.decodeIfPresent(
+                OnboardingProgress.self,
+                forKey: .onboardingProgress
+            )
         let institutions = try container.contains(.institutions)
             ? prismDecodeBoundedArray(
                 Institution.self,
@@ -1335,6 +1508,10 @@ public struct LedgerSnapshot: Codable, Equatable, Sendable {
                 cashSafetyForecastHistory,
             longTermWealthHistory:
                 longTermWealthHistory,
+            financialReviewSessionHistory:
+                financialReviewSessionHistory,
+            onboardingProgress:
+                onboardingProgress,
             institutions: institutions,
             accounts: accounts,
             transfers: transfers,

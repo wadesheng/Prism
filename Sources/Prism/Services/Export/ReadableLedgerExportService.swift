@@ -483,16 +483,26 @@ struct ReadableLedgerExportService: Sendable {
             }
         }
         for report in snapshot.reportHistory.reports {
+            let evidence =
+                PeriodicReportEvidencePresentation(
+                    report: report
+                )
             let reportDetailsData =
-                report.cashSafetyFact == nil
-                    && report.longTermFact == nil
+                evidence.cashSafetyFact == nil
+                    && evidence.longTermFact == nil
+                    && evidence.cashSafetyNotice == nil
+                    && evidence.longTermNotice == nil
                 ? nil
                 : try detailsEncoder.encode(
                     PeriodicReportReadableDetails(
                         cashSafety:
-                            report.cashSafetyFact,
+                            evidence.cashSafetyFact,
                         longTerm:
-                            report.longTermFact
+                            evidence.longTermFact,
+                        cashSafetyNotice:
+                            evidence.cashSafetyNotice,
+                        longTermNotice:
+                            evidence.longTermNotice
                     )
                 )
             let reportDetailsJSON = try reportDetailsData.map {
@@ -1018,6 +1028,8 @@ private struct LongTermProjectionReadableDetails:
 private struct PeriodicReportReadableDetails: Codable {
     let cashSafety: PeriodicCashSafetyFact?
     let longTerm: PeriodicLongTermFact?
+    let cashSafetyNotice: String?
+    let longTermNotice: String?
 }
 
 private extension LedgerSnapshot {

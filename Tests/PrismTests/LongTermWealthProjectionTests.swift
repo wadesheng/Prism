@@ -4,6 +4,48 @@ import Testing
 
 @Suite("Deterministic long-term wealth planning")
 struct LongTermWealthProjectionTests {
+    @Test("Scenario versions retain an optional risk-profile reference and migrate older data")
+    func riskProfileReferenceRoundTrip() throws {
+        let baseline = try makeBaseline(
+            balances: [.cash: 100]
+        )
+        let riskProfileID = UUID()
+        let scenario = try makeScenario(
+            baseline: baseline,
+            riskProfileVersionID:
+                riskProfileID
+        )
+        let encoded = try JSONEncoder()
+            .encode(scenario)
+        #expect(
+            try JSONDecoder().decode(
+                LongTermScenarioVersion.self,
+                from: encoded
+            ).riskProfileVersionID
+                == riskProfileID
+        )
+
+        var legacy = try #require(
+            JSONSerialization.jsonObject(
+                with: encoded
+            ) as? [String: Any]
+        )
+        legacy.removeValue(
+            forKey:
+                "riskProfileVersionID"
+        )
+        let legacyData =
+            try JSONSerialization.data(
+                withJSONObject: legacy
+            )
+        #expect(
+            try JSONDecoder().decode(
+                LongTermScenarioVersion.self,
+                from: legacyData
+            ).riskProfileVersionID == nil
+        )
+    }
+
     private let cutoff = try! FinancialDate(
         year: 2026,
         month: 12,
@@ -127,6 +169,61 @@ struct LongTermWealthProjectionTests {
         #expect(
             rebalancedResult.annual[1]
                 .simulatedRebalance
+        )
+    }
+
+    @Test("Long multi-category contributions preserve exact annual totals")
+    func longMultiCategoryContributions() throws {
+        let baseline = try makeBaseline(
+            balances: [
+                .cash: 115_000,
+                .fund: 165_600,
+                .bond: 204_000,
+            ]
+        )
+        let scenario = try makeScenario(
+            baseline: baseline,
+            endAge: 70,
+            retirementDate: FinancialDate(
+                year: 2046,
+                month: 1,
+                day: 1
+            ),
+            monthlyContribution: 8_000,
+            categoryReturns: [
+                LongTermCategoryReturn(
+                    category: .cash,
+                    annualNominalRate: 0
+                ),
+                LongTermCategoryReturn(
+                    category: .fund,
+                    annualNominalRate: 0
+                ),
+                LongTermCategoryReturn(
+                    category: .bond,
+                    annualNominalRate: 0
+                ),
+            ]
+        )
+
+        let projection = try project(
+            scenario,
+            baseline: baseline
+        )
+
+        #expect(projection.annual.count == 31)
+        #expect(
+            projection.annual.allSatisfy { point in
+                point.categoryBalances.keys
+                    .sorted {
+                        $0.rawValue < $1.rawValue
+                    }.reduce(Decimal.zero) {
+                        $0 + point.categoryBalances[
+                            $1
+                        ]!.amount
+                    }
+                    == point.nominalAssets.amount
+            }
         )
     }
 
@@ -423,6 +520,364 @@ struct LongTermWealthProjectionTests {
             markdown.contains(
                 projection.id.uuidString
             )
+        )
+    }
+
+    @Test(
+        "Dashboard follows the primary scenario instead of a newer non-primary projection"
+    )
+    func dashboardUsesPrimaryScenarioProjection()
+        throws
+    {
+        let baseline = try makeBaseline(
+            balances: [.cash: 1_000]
+        )
+        let primary = try makeScenario(
+            baseline: baseline,
+            name: "Primary A",
+            retirementMonthlySpending: 100
+        )
+        let alternative = try makeScenario(
+            baseline: baseline,
+            name: "Alternative B",
+            createdAt:
+                createdAt.addingTimeInterval(2)
+        )
+        let primaryProjection = try project(
+            primary,
+            baseline: baseline,
+            generatedAt:
+                createdAt.addingTimeInterval(1)
+        )
+        let alternativeProjection = try project(
+            alternative,
+            baseline: baseline,
+            generatedAt:
+                createdAt.addingTimeInterval(3)
+        )
+        let shortfallYear = try #require(
+            primaryProjection
+                .earliestShortfallYear
+        )
+        #expect(
+            alternativeProjection
+                .earliestShortfallYear == nil
+        )
+        let history = try LongTermWealthHistory(
+            scenarios: [
+                primary,
+                alternative,
+            ],
+            projections: [
+                primaryProjection,
+                alternativeProjection,
+            ],
+            primaryScenarioVersionID:
+                primary.id
+        )
+        #expect(
+            history.projections.last?.id
+                == alternativeProjection.id
+        )
+        let updatedAt =
+            createdAt.addingTimeInterval(3)
+        let ledger = try LedgerSnapshot(
+            portfolio: Portfolio(),
+            exchangeRateBook:
+                ExchangeRateBook(
+                    rates: [],
+                    snapshotDate: updatedAt
+                ),
+            reportingCurrency: .cny,
+            monthEndBaselineHistory:
+                MonthEndBaselineHistory(
+                    baselines: [baseline]
+                ),
+            longTermWealthHistory: history,
+            revision: 7,
+            updatedAt: updatedAt
+        )
+
+        let dashboard =
+            DashboardPresenter().present(
+                ledger,
+                referenceDate: updatedAt
+            )
+
+        #expect(
+            dashboard.longTerm?
+                .scenarioVersionID
+                == primary.id
+        )
+        #expect(
+            dashboard.longTerm?.status
+                == .shortfall(shortfallYear)
+        )
+    }
+
+    @Test(
+        "Dashboard prioritizes incomplete primary projection evidence over positive amounts",
+        arguments: [
+            LongTermProjectionGap
+                .baselineIncomplete,
+            LongTermProjectionGap
+                .unconvertedBaselineFacts,
+        ]
+    )
+    func dashboardPrioritizesIncompleteEvidence(
+        gap: LongTermProjectionGap
+    ) throws {
+        let baseline =
+            try makePositiveBaseline(
+                with: gap
+            )
+        let primary = try makeScenario(
+            baseline: baseline,
+            name: "Primary A"
+        )
+        let incompleteProjection = try project(
+            primary,
+            baseline: baseline
+        )
+        #expect(
+            incompleteProjection
+                .earliestShortfallYear == nil
+        )
+        #expect(
+            incompleteProjection
+                .retirementRealNetWorth
+                .amount > .zero
+        )
+        #expect(
+            incompleteProjection.gaps
+                .contains(gap)
+        )
+        let history = try LongTermWealthHistory(
+            scenarios: [primary],
+            projections:
+                [incompleteProjection],
+            primaryScenarioVersionID:
+                primary.id
+        )
+        let ledger = try LedgerSnapshot(
+            portfolio: Portfolio(),
+            exchangeRateBook:
+                ExchangeRateBook(
+                    rates: [],
+                    snapshotDate: createdAt
+                ),
+            reportingCurrency: .cny,
+            monthEndBaselineHistory:
+                MonthEndBaselineHistory(
+                    baselines: [baseline]
+                ),
+            longTermWealthHistory: history,
+            revision: 7,
+            updatedAt: createdAt
+        )
+
+        let dashboard =
+            DashboardPresenter().present(
+                ledger,
+                referenceDate: createdAt
+            )
+
+        #expect(
+            dashboard.longTerm?
+                .scenarioVersionID
+                == primary.id
+        )
+        #expect(
+            dashboard.longTerm?.status
+                == .incomplete
+        )
+        let report = try
+            PeriodicReportGenerator(
+                timeZone: .gmt
+            ).generate(
+                kind: .annual,
+                ledger: ledger,
+                generatedAt:
+                    createdAt
+                        .addingTimeInterval(60),
+                baseline: nil
+            )
+        #expect(report.longTermFact == nil)
+        #expect(
+            report.dataGaps.contains(
+                .longTermProjectionIncomplete
+            )
+        )
+        #expect(
+            !report.dataGaps.contains(
+                .longTermProjectionMissing
+            )
+        )
+    }
+
+    @Test(
+        "Store refuses to generate or solve projections from an incomplete baseline"
+    )
+    @MainActor
+    func storeRejectsIncompleteBaseline()
+        async throws
+    {
+        let baseline =
+            try makePositiveBaseline(
+                with: .baselineIncomplete
+            )
+        #expect(baseline.status == .incomplete)
+        let scenario = try makeScenario(
+            baseline: baseline
+        )
+        let ledger = try LedgerSnapshot(
+            portfolio: Portfolio(),
+            exchangeRateBook:
+                ExchangeRateBook(
+                    rates: [],
+                    snapshotDate: createdAt
+                ),
+            reportingCurrency: .cny,
+            monthEndBaselineHistory:
+                MonthEndBaselineHistory(
+                    baselines: [baseline]
+                ),
+            longTermWealthHistory:
+                LongTermWealthHistory(
+                    scenarios: [scenario]
+                ),
+            revision: 7,
+            updatedAt: createdAt
+        )
+        let store = AppStore(
+            repository:
+                InMemoryLedgerRepository(
+                    snapshot: ledger
+                )
+        )
+        await store.load()
+
+        #expect(
+            await store
+                .generateLongTermProjection(
+                    scenarioVersionID:
+                        scenario.id,
+                    baselineID: baseline.id,
+                    at: createdAt
+                ) == false
+        )
+        #expect(
+            store.lastError
+                == .monthEndBaselineCoverageIncomplete
+        )
+
+        let maximumContribution = try Money(
+            10_000,
+            currency: .cny
+        )
+        let tolerance = try Money(
+            0.01,
+            currency: .cny
+        )
+        #expect(
+            await store
+                .solveLongTermFundingCoverage(
+                    scenarioVersionID:
+                        scenario.id,
+                    baselineID: baseline.id,
+                    maximumMonthlyContribution:
+                        maximumContribution,
+                    tolerance:
+                        tolerance,
+                    at: createdAt
+                ) == false
+        )
+        #expect(
+            store.lastError
+                == .monthEndBaselineCoverageIncomplete
+        )
+        #expect(
+            store.snapshot?
+                .longTermWealthHistory
+                .projections.isEmpty == true
+        )
+    }
+
+    @Test(
+        "Projection baseline selection excludes incomplete and superseded baselines and repairs stale state"
+    )
+    func projectionBaselineSelectionRepair()
+        throws
+    {
+        let original = try makeBaseline(
+            balances: [.cash: 1_000]
+        )
+        let correction = try makeBaseline(
+            balances: [.cash: 1_100],
+            revision: 8,
+            createdAt:
+                createdAt.addingTimeInterval(60),
+            version: 2,
+            correctsBaselineID:
+                original.id
+        )
+        let scenario = try makeScenario(
+            baseline: original
+        )
+        let history = try MonthEndBaselineHistory(
+            baselines: [
+                original,
+                correction,
+            ]
+        )
+        let selector =
+            LongTermProjectionBaselineSelector()
+
+        #expect(
+            selector.compatibleBaselines(
+                in: history,
+                for: scenario
+            ).map(\.id) == [correction.id]
+        )
+        #expect(
+            selector.reconciledSelection(
+                original.id,
+                in: history,
+                for: scenario
+            ) == correction.id
+        )
+        #expect(
+            selector.reconciledSelection(
+                correction.id,
+                in: history,
+                for: scenario
+            ) == correction.id
+        )
+
+        let incomplete =
+            try makePositiveBaseline(
+                with: .baselineIncomplete
+            )
+        let incompleteScenario =
+            try makeScenario(
+                baseline: incomplete
+            )
+        let incompleteHistory =
+            try MonthEndBaselineHistory(
+                baselines: [incomplete]
+            )
+        #expect(
+            selector.compatibleBaselines(
+                in: incompleteHistory,
+                for: incompleteScenario
+            ).isEmpty
+        )
+        #expect(
+            selector.reconciledSelection(
+                incomplete.id,
+                in: incompleteHistory,
+                for: incompleteScenario
+            ) == nil
         )
     }
 
@@ -869,8 +1324,10 @@ struct LongTermWealthProjectionTests {
         familyID: UUID = UUID(),
         version: Int = 1,
         parentVersionID: UUID? = nil,
+        riskProfileVersionID: UUID? = nil,
         endAge: Int = 43,
         currentAge: Int = 40,
+        retirementDate: FinancialDate? = nil,
         monthlyContribution: Decimal = 0,
         retirementMonthlySpending: Decimal = 0,
         monthlyPensionIncome: Decimal = 0,
@@ -898,11 +1355,12 @@ struct LongTermWealthProjectionTests {
         let assumptions = try
             LongTermScenarioAssumptions(
                 currentAge: currentAge,
-                retirementDate: FinancialDate(
-                    year: 2028,
-                    month: 1,
-                    day: 1
-                ),
+                retirementDate: retirementDate
+                    ?? FinancialDate(
+                        year: 2028,
+                        month: 1,
+                        day: 1
+                    ),
                 endAge: endAge,
                 monthlyContribution: Money(
                     monthlyContribution,
@@ -936,6 +1394,8 @@ struct LongTermWealthProjectionTests {
             baseline: baseline,
             sourceLedgerRevision:
                 baseline.sourceLedgerRevision,
+            riskProfileVersionID:
+                riskProfileVersionID,
             assumptions: assumptions,
             changedFields: changedFields,
             createdAt: createdAt ?? self.createdAt
@@ -947,7 +1407,10 @@ struct LongTermWealthProjectionTests {
         balances: [AssetCategory: Decimal],
         revision: Int = 7,
         createdAt: Date? = nil,
-        id: UUID = UUID()
+        id: UUID = UUID(),
+        version: Int = 1,
+        correctsBaselineID:
+            UUID? = nil
     ) throws -> MonthEndFinancialBaseline {
         let cutoff = cutoff ?? self.cutoff
         let facts = try balances.map {
@@ -972,6 +1435,7 @@ struct LongTermWealthProjectionTests {
                 evidenceDate: cutoff,
                 reviewCadence: .monthly,
                 status: .reconciled,
+                reviewConfirmation: nil,
                 convertedValue: try Money(
                     amount,
                     currency: .cny
@@ -987,8 +1451,10 @@ struct LongTermWealthProjectionTests {
             cutoff: cutoff,
             reportingCurrency: .cny,
             sourceLedgerRevision: revision,
-            version: 1,
+            version: version,
             createdAt: createdAt ?? self.createdAt,
+            correctsBaselineID:
+                correctsBaselineID,
             assets: facts,
             liabilities: [],
             exchangeRates: [],
@@ -1002,6 +1468,89 @@ struct LongTermWealthProjectionTests {
                 convertedLiabilityValue:
                     Money.zero(currency: .cny),
                 unconvertedValues: []
+            )
+        )
+    }
+
+    private func makePositiveBaseline(
+        with gap: LongTermProjectionGap
+    ) throws -> MonthEndFinancialBaseline {
+        let complete = try makeBaseline(
+            balances: [.cash: 1_000]
+        )
+        let assets: [MonthEndAssetFact]
+        let unconvertedValues: [Money]
+        switch gap {
+        case .baselineIncomplete:
+            let missingAsset = try Asset(
+                name: "Missing fund",
+                category: .fund,
+                market: .notApplicable,
+                currency: .usd,
+                liquidity: .medium
+            )
+            let missingFact =
+                MonthEndAssetFact(
+                    asset: missingAsset,
+                    ownership:
+                        MonthEndAccountOwnership(
+                            accountID: nil,
+                            accountName: nil,
+                            institutionID: nil,
+                            institutionName: nil
+                        ),
+                    valuation: nil,
+                    evidenceDate: nil,
+                    reviewCadence: .monthly,
+                    status: .missing,
+                    reviewConfirmation: nil,
+                    convertedValue: nil
+                )
+            assets = (
+                complete.assets
+                    + [missingFact]
+            ).sorted {
+                $0.id.uuidString
+                    < $1.id.uuidString
+            }
+            unconvertedValues = []
+        case .unconvertedBaselineFacts:
+            assets = complete.assets
+            unconvertedValues = [
+                try Money(
+                    100,
+                    currency: .usd
+                ),
+            ]
+        default:
+            throw LongTermWealthError
+                .invalidBaseline
+        }
+        return try MonthEndFinancialBaseline(
+            cutoff: complete.cutoff,
+            reportingCurrency:
+                complete.reportingCurrency,
+            sourceLedgerRevision:
+                complete
+                .sourceLedgerRevision,
+            version: 1,
+            createdAt: complete.createdAt,
+            assets: assets,
+            liabilities: [],
+            exchangeRates: [],
+            coverage: MonthEndCoverage(
+                objectCount: assets.count,
+                convertedObjectCount:
+                    complete.coverage
+                    .convertedObjectCount,
+                convertedAssetValue:
+                    complete.coverage
+                    .convertedAssetValue,
+                convertedLiabilityValue:
+                    complete.coverage
+                    .convertedLiabilityValue,
+                unconvertedValues:
+                    unconvertedValues
             )
         )
     }

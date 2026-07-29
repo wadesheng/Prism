@@ -60,7 +60,8 @@ struct OpenAIResponsesAdvisorProvider: AdvisorCandidateProviding, Sendable {
         do { key = try await AdvisorCredentialBackgroundAccess.apiKey(in: credentials) }
         catch { throw mapCredential(error) }
         try Self.requireActiveTask()
-        var request = URLRequest(url: OpenAIAdvisorConfiguration.modelEndpoint)
+        let connectionCheck = requestFactory.connectionCheck()
+        var request = URLRequest(url: connectionCheck.endpoint)
         request.httpMethod = "GET"
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         try Self.requireActiveTask()
@@ -73,13 +74,61 @@ struct OpenAIResponsesAdvisorProvider: AdvisorCandidateProviding, Sendable {
         do {
             try StrictJSONPreflight.validate(response.body, maximumBytes: 32_768)
             let object = try Self.object(response.body)
-            guard Set(object.keys).isSubset(of: ["id", "object", "created", "owned_by"]),
-                  object["id"] as? String == OpenAIAdvisorConfiguration.requestModelID,
-                  object["object"] as? String == "model" else {
-                throw AdvisorProviderError.malformedEnvelope
+            switch connectionCheck.responseKind {
+            case .modelDetail:
+                try Self.validateModelDetail(object)
+            case .modelList:
+                try Self.validateModelList(object)
             }
         } catch let error as AdvisorProviderError { throw error }
         catch { throw AdvisorProviderError.malformedEnvelope }
+    }
+
+    private static func validateModelDetail(_ object: [String: Any]) throws {
+        guard Set(object.keys).isSubset(of: ["id", "object", "created", "owned_by"]),
+              object["id"] as? String == OpenAIAdvisorConfiguration.requestModelID,
+              object["object"] as? String == "model" else {
+            throw AdvisorProviderError.malformedEnvelope
+        }
+    }
+
+    private static func validateModelList(_ object: [String: Any]) throws {
+        let allowedRootKeys: Set<String> = [
+            "object", "data", "first_id", "last_id", "has_more",
+        ]
+        guard Set(object.keys).isSubset(of: allowedRootKeys),
+              object["object"] as? String == "list",
+              let data = object["data"] as? [Any],
+              data.count <= 1_000 else {
+            throw AdvisorProviderError.malformedEnvelope
+        }
+        var foundRequestedModel = false
+        for rawModel in data {
+            guard let model = rawModel as? [String: Any],
+                  Set(model.keys).isSubset(
+                    of: [
+                        "id", "object", "created", "owned_by",
+                        "type", "created_at", "display_name",
+                    ]
+                  ),
+                  let id = model["id"] as? String,
+                  isBoundedIdentifier(id) else {
+                throw AdvisorProviderError.malformedEnvelope
+            }
+            let objectType = model["object"] as? String
+            let compatibilityType = model["type"] as? String
+            guard objectType == "model" || compatibilityType == "model",
+                  model["object"] == nil || objectType == "model",
+                  model["type"] == nil || compatibilityType == "model" else {
+                throw AdvisorProviderError.malformedEnvelope
+            }
+            if id == OpenAIAdvisorConfiguration.requestModelID {
+                foundRequestedModel = true
+            }
+        }
+        guard foundRequestedModel else {
+            throw AdvisorProviderError.malformedEnvelope
+        }
     }
 
     private static func extractCandidate(from data: Data) throws -> (model: String, text: String) {
@@ -89,11 +138,13 @@ struct OpenAIResponsesAdvisorProvider: AdvisorCandidateProviding, Sendable {
         let root = try object(data)
         let allowedRoot: Set<String> = [
             "id", "object", "created_at", "completed_at", "status", "background", "billing", "error",
+            "frequency_penalty", "moderation", "presence_penalty",
             "incomplete_details", "instructions", "max_output_tokens", "max_tool_calls",
             "model", "output", "parallel_tool_calls", "previous_response_id", "prompt",
-            "prompt_cache_key", "reasoning", "safety_identifier", "service_tier", "store",
+            "prompt_cache_key", "prompt_cache_retention", "reasoning",
+            "safety_identifier", "service_tier", "store",
             "temperature", "text", "tool_choice", "tools", "top_logprobs", "top_p",
-            "truncation", "usage", "user", "metadata"
+            "tool_usage", "truncation", "usage", "user", "metadata"
         ]
         guard Set(root.keys).isSubset(of: allowedRoot), root["status"] as? String == "completed",
               root["error"] == nil || root["error"] is NSNull,
@@ -115,8 +166,12 @@ struct OpenAIResponsesAdvisorProvider: AdvisorCandidateProviding, Sendable {
                 try validateReasoningItem(item)
                 continue
             }
-            guard type == "message", Set(item.keys).isSubset(of: ["type", "id", "status", "role", "content"]),
+            guard type == "message",
+                  Set(item.keys).isSubset(
+                    of: ["type", "id", "status", "role", "content", "phase"]
+                  ),
                   item["status"] as? String == "completed", item["role"] as? String == "assistant",
+                  item["phase"] == nil || item["phase"] as? String == "final_answer",
                   let content = item["content"] as? [Any], content.count == 1,
                   let part = content.first as? [String: Any], let partType = part["type"] as? String else {
                 throw AdvisorProviderError.malformedEnvelope
@@ -153,11 +208,17 @@ struct OpenAIResponsesAdvisorProvider: AdvisorCandidateProviding, Sendable {
     }
 
     private static func validateReasoningItem(_ item: [String: Any]) throws {
-        guard Set(item.keys).isSubset(of: ["type", "id", "summary", "status", "encrypted_content"]),
+        guard Set(item.keys).isSubset(
+                of: [
+                    "type", "id", "summary", "status",
+                    "content", "encrypted_content",
+                ]
+              ),
               let id = item["id"] as? String, isBoundedIdentifier(id),
               let summary = item["summary"] as? [Any], summary.count <= 16,
               item["status"] == nil || item["status"] as? String == "completed",
-              item["encrypted_content"] == nil || item["encrypted_content"] is NSNull else {
+              item["content"] == nil || isEmptyArray(item["content"]),
+              isAllowedEncryptedReasoning(item["encrypted_content"]) else {
             throw AdvisorProviderError.malformedEnvelope
         }
         var summaryBytes = 0
@@ -186,6 +247,16 @@ struct OpenAIResponsesAdvisorProvider: AdvisorCandidateProviding, Sendable {
 
     private static func isEmptyArray(_ value: Any?) -> Bool {
         (value as? [Any])?.isEmpty == true
+    }
+
+    private static func isAllowedEncryptedReasoning(_ value: Any?) -> Bool {
+        if value == nil || value is NSNull {
+            return true
+        }
+        guard let value = value as? String else {
+            return false
+        }
+        return !value.isEmpty && value.utf8.count <= 131_072
     }
 
     private static func object(_ data: Data) throws -> [String: Any] {

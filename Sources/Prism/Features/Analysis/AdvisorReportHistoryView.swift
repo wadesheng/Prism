@@ -4,7 +4,7 @@ struct AdvisorReportHistoryView: View {
     let controller: AdvisorAnalysisController
     let searchText: String
     let openDeterministicProposal: (ActionPlanProposal) -> Void
-    @State private var isExpanded = false
+    @State private var isExpanded = true
     @State private var originFilter = AdvisorHistoryOriginFilter.all
     @State private var newsParticipation = AdvisorReportNewsParticipation.any
     @State private var includesStartDate = false

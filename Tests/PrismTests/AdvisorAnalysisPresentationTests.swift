@@ -112,23 +112,23 @@ struct AdvisorAnalysisPresentationTests {
         #expect(scope.groups.flatMap(\.fieldPaths).contains("allocations[].adjustmentToTarget"))
         #expect(scope.groups.flatMap(\.fieldPaths).contains("goals[].fundingGap"))
         #expect(scope.groups.flatMap(\.fieldPaths).contains("proposal.fingerprint"))
-        let accountGroup = scope.groups.first { $0.title == "匿名 Account 洞察" }
+        let accountGroup = scope.groups.first { $0.title == "匿名账户洞察" }
         #expect(accountGroup?.approvedIdentifiers.contains("account.active.count") == true)
         #expect(accountGroup?.approvedIdentifiers.contains(
             "account.maximum.evidence:<opaque-sha256>"
         ) == true)
         #expect(scope.valueDisclosure.contains("数值"))
         #expect(scope.valueDisclosure.contains("枚举"))
-        #expect(scope.valueDisclosure.contains("匿名 Account"))
+        #expect(scope.valueDisclosure.contains("匿名账户"))
         #expect(scope.valueDisclosure.contains("不透明证据 ID"))
-        #expect(scope.releaseBoundaryDisclosure.contains("Daily Brief"))
+        #expect(scope.releaseBoundaryDisclosure.contains("每日简报"))
         #expect(scope.releaseBoundaryDisclosure.contains("24 KiB"))
         #expect(scope.releaseBoundaryDisclosure.contains("URL"))
         #expect(scope.privacyText.contains("0 个资讯 URL"))
         #expect(scope.privacyText.contains("资产名称"))
         for banned in [
-            "证券代码", "Account/Institution 名称", "逐 Account 余额",
-            "Transfer 明细", "金融账号", "内部 UUID", "备注", "路径",
+            "证券代码", "账户/机构名称", "逐账户余额",
+            "转账明细", "金融账号", "内部 UUID", "备注", "路径",
         ] {
             #expect(scope.privacyText.contains(banned))
         }
@@ -162,6 +162,20 @@ struct AdvisorAnalysisPresentationTests {
             #expect(!copy.contains("sk-"))
             #expect(!copy.localizedCaseInsensitiveContains("response body"))
         }
+        for error in [
+            AdvisorUserError.timeout,
+            .networkUnavailable,
+            .serviceUnavailable,
+            .refusal,
+            .incompleteResponse,
+            .invalidResponse,
+        ] {
+            let copy =
+                AdvisorAnalysisPresentation
+                    .message(for: error)
+            #expect(copy.contains("本次结果未保存"))
+            #expect(copy.contains("本地分析不受影响"))
+        }
         let combined = errors.map { AdvisorAnalysisPresentation.message(for: $0) }.joined()
         for banned in ["买入", "卖出", "具体证券推荐", "自动交易"] {
             #expect(!combined.contains(banned))
@@ -172,8 +186,8 @@ struct AdvisorAnalysisPresentationTests {
     func privacyCopy() {
         let privacy = AdvisorAnalysisPresentation.privacyDisclosure
         for required in [
-            "匿名 Account 聚合证据", "资产名称", "证券代码", "交易明细",
-            "Account/Institution 名称", "逐 Account 余额", "Transfer 明细",
+            "匿名账户聚合证据", "资产名称", "证券代码", "交易明细",
+            "账户/机构名称", "逐账户余额", "转账明细",
             "金融账号", "内部 UUID", "备注", "路径", "store:false", "OpenAI",
         ] {
             #expect(privacy.contains(required))
@@ -185,8 +199,199 @@ struct AdvisorAnalysisPresentationTests {
         let deepSeek = AdvisorAnalysisPresentation.analysisDisclosure(
             for: .deepSeekChatCompletions
         )
-        #expect(deepSeek.contains("不追加 API 调用"))
-        #expect(deepSeek.contains("本地安全报告"))
+        #expect(deepSeek.contains("整份拒绝"))
+        #expect(deepSeek.contains("不保存"))
+    }
+
+    @Test("Provider confirmation shows the normalized OpenAI destination and its trust boundary")
+    func providerDestinationDisclosure() {
+        let official = AdvisorAnalysisPresentation
+            .providerUseConfirmationDisclosure(
+                for: .openAIResponses,
+                openAIBaseURLString: ""
+            )
+        #expect(
+            official.contains(
+                "当前 OpenAI Base URL：https://api.openai.com/v1"
+            )
+        )
+        #expect(
+            official.contains(
+                "只向当前配置的云端接收地址发送"
+            )
+        )
+        #expect(official.contains("OpenAI 官方默认 API 地址"))
+        #expect(official.contains("数据接收方为 OpenAI"))
+        #expect(official.contains("OpenAI 请求明确设置 store:false"))
+        #expect(
+            official.contains(
+                "API 使用费用由你的 OpenAI 账户承担"
+            )
+        )
+        #expect(!official.contains("可能是第三方"))
+        #expect(!official.contains("传输未加密"))
+
+        let customHTTPS = AdvisorAnalysisPresentation
+            .providerUseConfirmationDisclosure(
+                for: .openAIResponses,
+                openAIBaseURLString:
+                    " HTTPS://Gateway.Example.com/openai/v1/ "
+            )
+        #expect(
+            customHTTPS.contains(
+                "当前 OpenAI Base URL：https://gateway.example.com/openai/v1"
+            )
+        )
+        #expect(customHTTPS.contains("自定义数据接收地址"))
+        #expect(customHTTPS.contains("不能假定其由 OpenAI 运营"))
+        #expect(customHTTPS.contains("可能是第三方"))
+        #expect(customHTTPS.contains("Prism 不验证其身份"))
+        #expect(customHTTPS.contains("请求仍会携带 store:false"))
+        #expect(
+            customHTTPS.contains(
+                "不构成自定义地址运营方的保证"
+            )
+        )
+        #expect(
+            customHTTPS.contains(
+                "可能与 OpenAI 不同"
+            )
+        )
+        #expect(
+            customHTTPS.contains(
+                "API 用量与费用由该地址运营方的规则决定"
+            )
+        )
+        #expect(
+            customHTTPS.contains(
+                "OpenAI 官方账户的计费方式不构成"
+            )
+        )
+        #expect(
+            !customHTTPS.contains(
+                "OpenAI 请求明确设置 store:false"
+            )
+        )
+        #expect(
+            !customHTTPS.contains(
+                "API 使用费用由你的 OpenAI 账户承担"
+            )
+        )
+        #expect(
+            !customHTTPS.contains(
+                "OpenAI 仍可能依据其数据控制"
+            )
+        )
+        #expect(
+            !customHTTPS.contains(
+                "只向 OpenAI 发送"
+            )
+        )
+        #expect(
+            !customHTTPS.contains(
+                "只向OpenAI发送"
+            )
+        )
+        #expect(!customHTTPS.contains("传输未加密"))
+
+        let customHTTP = AdvisorAnalysisPresentation
+            .providerUseConfirmationDisclosure(
+                for: .openAIResponses,
+                openAIBaseURLString:
+                    " HTTP://LOCALHOST:8080/v1/ "
+            )
+        #expect(
+            customHTTP.contains(
+                "当前 OpenAI Base URL：http://localhost:8080/v1"
+            )
+        )
+        #expect(customHTTP.contains("HTTP"))
+        #expect(customHTTP.contains("传输未加密"))
+        #expect(customHTTP.contains("API Key 与分析数据"))
+        #expect(customHTTP.contains("读取或篡改"))
+        #expect(
+            customHTTP.contains(
+                "OpenAI 官方的数据处理和保留政策"
+            )
+        )
+        #expect(
+            customHTTP.contains(
+                "用量与费用由该地址运营方的规则决定"
+            )
+        )
+        #expect(
+            !customHTTP.contains(
+                "API 使用费用由你的 OpenAI 账户承担"
+            )
+        )
+
+        let deepSeek = AdvisorAnalysisPresentation
+            .providerUseConfirmationDisclosure(
+                for: .deepSeekChatCompletions,
+                openAIBaseURLString:
+                    "http://localhost:8080/v1"
+            )
+        #expect(!deepSeek.contains("OpenAI Base URL"))
+        #expect(!deepSeek.contains("localhost"))
+        #expect(deepSeek.contains("只向DeepSeek发送"))
+        #expect(
+            deepSeek.contains(
+                "API 使用费用由你的 DeepSeek 账户承担"
+            )
+        )
+    }
+
+    @Test("Persistent and compact disclosures follow custom endpoint policy and billing")
+    func customEndpointPolicyDisclosures() {
+        let baseURL = "https://proxy.example.net/v1"
+        let persistent = AdvisorAnalysisPresentation
+            .privacyDisclosure(
+                for: .openAIResponses,
+                openAIBaseURLString: baseURL
+            )
+        let billing = AdvisorAnalysisPresentation
+            .billingDisclosure(
+                for: .openAIResponses,
+                openAIBaseURLString: baseURL
+            )
+        let compact = AdvisorAnalysisPresentation
+            .analysisDisclosure(
+                for: .openAIResponses,
+                openAIBaseURLString: baseURL
+            )
+
+        #expect(persistent.contains("请求仍会携带 store:false"))
+        #expect(persistent.contains("以其自身规则为准"))
+        #expect(
+            !persistent.contains(
+                "OpenAI 请求明确设置 store:false"
+            )
+        )
+        #expect(
+            billing.contains(
+                "费用由该地址运营方的规则决定"
+            )
+        )
+        #expect(
+            !billing.contains(
+                "费用由你的 OpenAI 账户承担"
+            )
+        )
+        #expect(
+            compact.contains(
+                "运营方是否支持及如何处理以其规则为准"
+            )
+        )
+        #expect(
+            compact.contains(
+                "用量与费用由自定义地址运营方规则决定"
+            )
+        )
+        #expect(
+            !compact.contains(
+                "用量计入你的 OpenAI 账户"
+            )
+        )
     }
 
     @Test("Report presentation exposes local labels and values, never internal citation IDs")
@@ -211,11 +416,12 @@ struct AdvisorAnalysisPresentationTests {
 
         #expect(value.sections.map(\.kind) == [
             .support, .counterevidence, .advantages,
-            .scenarios, .categoryPlans, .triggers, .reviewConditions,
+            .risks, .scenarios, .categoryPlans, .triggers,
+            .reviewConditions,
         ])
         #expect(value.sections.map(\.title) == [
             "支持证据", "反证", "优势",
-            "情景", "类别计划", "触发条件", "复核条件",
+            "风险", "情景", "类别计划", "触发条件", "复核条件",
         ])
         #expect(value.sections.first(where: { $0.kind == .support })?.items.count == 1)
         #expect(value.sections.first(where: { $0.kind == .advantages })?.items.count == 1)
@@ -226,8 +432,8 @@ struct AdvisorAnalysisPresentationTests {
         #expect(value.sections.first(where: { $0.kind == .triggers })?.items.count == 1)
         #expect(value.sections.first(where: { $0.kind == .reviewConditions })?.items.count == 1)
         #expect(value.decisionEvidence.count == 2)
-        #expect(value.risksAndLimitations.count == 2)
-        #expect(value.nextSteps.count == 3)
+        #expect(value.risksAndLimitations.count == 3)
+        #expect(value.nextSteps.count == 4)
     }
 
     @Test("A completed analysis leads with concrete facts and omits empty modules")
@@ -236,6 +442,17 @@ struct AdvisorAnalysisPresentationTests {
 
         #expect(value.conclusion.summary.contains("净资产"))
         #expect(value.conclusion.summary.contains("¥"))
+        #expect(!value.conclusion.summary.contains("可评估状态"))
+        #expect(value.risksAndLimitations.allSatisfy { !$0.evidence.isEmpty })
+        #expect(value.risksAndLimitations.allSatisfy {
+            $0.evidence.contains { $0.contains("¥") || $0.contains("%") }
+                && ($0.summary.contains("¥") || $0.summary.contains("%"))
+        })
+        #expect(value.nextSteps.allSatisfy { !$0.evidence.isEmpty })
+        let nextStepText = value.nextSteps.map(\.summary).joined(separator: " ")
+        #expect(nextStepText.contains("无需重复评估"))
+        #expect(nextStepText.contains("不需要重新生成"))
+        #expect(nextStepText.contains("打开本地调整计划"))
         #expect(value.sections.allSatisfy { !$0.items.isEmpty })
         #expect(value.sections.count >= 4)
 
@@ -302,10 +519,10 @@ struct AdvisorAnalysisPresentationTests {
 
     private func makeReport() throws -> AdvisorReport {
         let input = try AdvisorTestSupport.input(officialNewsItemIDs: [])
-        let candidate = try JSONDecoder().decode(
-            AdvisorReportCandidate.self,
-            from: Data(Self.candidateJSON.utf8)
-        )
+        let candidate = try DeepSeekAdvisorRequestFactory()
+            .locallyValidatedFallback(
+                for: input
+            )
         let guarded = try AdvisorCandidateValidator().validate(candidate: candidate, against: input)
         let audit = try AdvisorAuditMetadata(
             providerID: "openai.responses",
@@ -321,7 +538,7 @@ struct AdvisorAnalysisPresentationTests {
 
     private func makeRichReport() throws -> AdvisorReport {
         let input = try AdvisorTestSupport.completeInput()
-        let proposalTask = try #require(input.proposal?.tasks.first)
+        let proposalTasks = try #require(input.proposal?.tasks)
         let object: [String: Any] = [
             "schemaVersion": 1,
             "conclusion": statement("overallBalance", metrics: ["balance.netWorth"]),
@@ -331,7 +548,10 @@ struct AdvisorAnalysisPresentationTests {
                 allocations: ["allocation:cash"]
             )],
             "advantages": [statement("portfolioAdvantage", metrics: ["balance.netWorth"])],
-            "risks": [],
+            "risks": [statement(
+                "configuredStressRisk",
+                metrics: ["stress.impact.netWorthChange"]
+            )],
             "dataGaps": [],
             "scenarios": [[
                 "templateID": "configuredStressInterpretation",
@@ -340,13 +560,17 @@ struct AdvisorAnalysisPresentationTests {
                 "allocationIDs": [],
                 "goalIDs": [],
             ]],
-            "plans": [[
-                "templateID": "categoryPlanExplanation",
-                "proposalTaskID": proposalTask.id,
-                "metricIDs": [],
-                "allocationIDs": ["allocation:\(proposalTask.category.rawValue)"],
-                "goalIDs": [],
-            ]],
+            "plans": proposalTasks.map { task in
+                [
+                    "templateID": "categoryPlanExplanation",
+                    "proposalTaskID": task.id,
+                    "metricIDs": [],
+                    "allocationIDs": [
+                        "allocation:\(task.category.rawValue)",
+                    ],
+                    "goalIDs": [],
+                ] as [String: Any]
+            },
             "triggers": [statement("reviewTrigger", metrics: ["balance.netWorth"])],
             "reviewConditions": [statement("reviewCondition", metrics: ["balance.netWorth"])],
             "confidence": 0.4,
@@ -415,5 +639,4 @@ struct AdvisorAnalysisPresentationTests {
         ]
     }
 
-    private static let candidateJSON = #"{"schemaVersion":1,"conclusion":{"templateID":"overallBalance","metricIDs":["balance.netWorth"],"allocationIDs":[],"goalIDs":[]},"support":[],"counterevidence":[],"advantages":[{"templateID":"portfolioAdvantage","metricIDs":["balance.netWorth"],"allocationIDs":[],"goalIDs":[]}],"risks":[],"dataGaps":[],"scenarios":[],"plans":[],"triggers":[],"reviewConditions":[],"confidence":0.4}"#
 }

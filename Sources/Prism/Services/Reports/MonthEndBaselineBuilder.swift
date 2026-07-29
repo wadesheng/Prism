@@ -3,15 +3,87 @@ import Foundation
 public struct MonthEndBaselineBuilder: Sendable {
     public init() {}
 
+    func confirmationBlocker(
+        ledger: LedgerSnapshot,
+        period: FinancialReviewPeriod,
+        reportingCurrency: Currency,
+        subject: FinancialReviewSubject,
+        availableAt: Date,
+        timeZone: TimeZone = .current
+    ) -> FinancialReviewConfirmationBlocker? {
+        guard let baseline = try? build(
+            ledger: ledger,
+            cutoff: period.end,
+            reportingCurrency:
+                reportingCurrency,
+            createdAt: availableAt,
+            timeZone: timeZone
+        ) else {
+            return subject.kind == .liability
+                ? .missingLiabilityObservation
+                : .missingValuation
+        }
+        switch subject.kind {
+        case .account:
+            let facts = baseline.assets.filter {
+                $0.ownership.accountID
+                    == subject.id
+            }
+            if facts.contains(where: {
+                $0.valuation == nil
+            }) {
+                return .missingValuation
+            }
+            if facts.contains(where: {
+                $0.convertedValue == nil
+            }) {
+                return .missingExchangeRate
+            }
+        case .asset:
+            guard let fact = baseline.assets.first(
+                where: { $0.id == subject.id }
+            ) else {
+                return .missingValuation
+            }
+            if fact.valuation == nil {
+                return .missingValuation
+            }
+            if fact.convertedValue == nil {
+                return .missingExchangeRate
+            }
+        case .liability:
+            guard let fact =
+                    baseline.liabilities.first(
+                        where: {
+                            $0.id == subject.id
+                        }
+                    ),
+                  fact.observation != nil else {
+                return .missingLiabilityObservation
+            }
+            if fact.convertedValue == nil {
+                return .missingExchangeRate
+            }
+        }
+        return nil
+    }
+
     public func build(
         ledger: LedgerSnapshot,
         cutoff: FinancialDate,
         reportingCurrency: Currency,
         createdAt: Date,
+        timeZone: TimeZone =
+            TimeZone(secondsFromGMT: 0)!,
+        reviewSession:
+            FinancialReviewSession? = nil,
         correcting original:
             MonthEndFinancialBaseline? = nil
     ) throws -> MonthEndFinancialBaseline {
-        let exclusive = try cutoffExclusive(cutoff)
+        let exclusive = try cutoffExclusive(
+            cutoff,
+            timeZone: timeZone
+        )
         guard createdAt >= exclusive,
               createdAt >= ledger.updatedAt else {
             throw MonthEndBaselineError.invalidCreatedAt
@@ -42,6 +114,12 @@ public struct MonthEndBaselineBuilder: Sendable {
             uniqueKeysWithValues:
                 ledger.institutions.map { ($0.id, $0) }
         )
+        let reviewConfirmations =
+            reviewConfirmationIndex(
+                reviewSession,
+                cutoff: cutoff,
+                createdAt: createdAt
+            )
         var assetFacts: [MonthEndAssetFact] = []
         var convertedAssetValue = Money.zero(
             currency: reportingCurrency
@@ -58,7 +136,10 @@ public struct MonthEndBaselineBuilder: Sendable {
                 }
                 .max(by: { $0.asOf < $1.asOf })
             let evidenceDate = valuation.flatMap {
-                financialDate($0.asOf)
+                FinancialDate.businessDate(
+                    from: $0.asOf,
+                    timeZone: timeZone
+                )
             }
             let cadence: ReviewCadence
             let ownership: MonthEndAccountOwnership
@@ -89,13 +170,35 @@ public struct MonthEndBaselineBuilder: Sendable {
                     accountID: asset.accountID,
                     ledger: ledger,
                     cutoff: cutoff,
-                    exclusive: exclusive
+                    availableAt: createdAt
                 )
+            let reviewConfirmation:
+                FinancialReviewFactConfirmation?
+            if let accountID =
+                    asset.accountID {
+                reviewConfirmation =
+                    reviewConfirmations[
+                        FinancialReviewSubject(
+                            kind: .account,
+                            id: accountID
+                        )
+                    ]
+            } else {
+                reviewConfirmation =
+                    reviewConfirmations[
+                        FinancialReviewSubject(
+                            kind: .asset,
+                            id: asset.id
+                        )
+                    ]
+            }
             let status = objectStatus(
                 evidenceDate: evidenceDate,
                 cadence: cadence,
                 reconciliationStatus:
                     reconciliationStatus,
+                reviewConfirmation:
+                    reviewConfirmation,
                 cutoff: cutoff
             )
             let converted = valuation.flatMap {
@@ -117,6 +220,8 @@ public struct MonthEndBaselineBuilder: Sendable {
                 evidenceDate: evidenceDate,
                 reviewCadence: cadence,
                 status: status,
+                reviewConfirmation:
+                    reviewConfirmation,
                 convertedValue: converted
             ))
         }
@@ -127,7 +232,8 @@ public struct MonthEndBaselineBuilder: Sendable {
             let observation = effectiveObservation(
                 liabilityID: liability.id,
                 ledger: ledger,
-                exclusive: exclusive
+                cutoff: cutoff,
+                availableAt: createdAt
             )
             let evidenceDate = observation?.asOf
             let cadence = ledger.reviewCadence(
@@ -138,13 +244,22 @@ public struct MonthEndBaselineBuilder: Sendable {
                     liabilityID: liability.id,
                     ledger: ledger,
                     cutoff: cutoff,
-                    exclusive: exclusive
+                    availableAt: createdAt
                 )
+            let reviewConfirmation =
+                reviewConfirmations[
+                    FinancialReviewSubject(
+                        kind: .liability,
+                        id: liability.id
+                    )
+                ]
             let status = objectStatus(
                 evidenceDate: evidenceDate,
                 cadence: cadence,
                 reconciliationStatus:
                     reconciliationStatus,
+                reviewConfirmation:
+                    reviewConfirmation,
                 cutoff: cutoff
             )
             let converted = observation.flatMap {
@@ -182,6 +297,8 @@ public struct MonthEndBaselineBuilder: Sendable {
                 evidenceDate: evidenceDate,
                 reviewCadence: cadence,
                 status: status,
+                reviewConfirmation:
+                    reviewConfirmation,
                 convertedValue: converted
             ))
         }
@@ -234,12 +351,12 @@ public struct MonthEndBaselineBuilder: Sendable {
         accountID: UUID?,
         ledger: LedgerSnapshot,
         cutoff: FinancialDate,
-        exclusive: Date
+        availableAt: Date
     ) -> ReconciliationStatus? {
         let cash = ledger.reconciliationHistory.records
             .filter {
                 $0.confirmedChange.asset.id == assetID
-                    && $0.createdAt < exclusive
+                    && $0.createdAt <= availableAt
                     && sameMonth(
                         $0.snapshot.asOf,
                         cutoff
@@ -249,7 +366,7 @@ public struct MonthEndBaselineBuilder: Sendable {
             .securitiesReconciliationHistory.records
             .filter {
                 $0.accountID == accountID
-                    && $0.createdAt < exclusive
+                    && $0.createdAt <= availableAt
                     && $0.decisions.contains {
                         $0.assetID == assetID
                             && sameMonth(
@@ -275,7 +392,7 @@ public struct MonthEndBaselineBuilder: Sendable {
             recordID: recordID,
             fallback: fallback,
             ledger: ledger,
-            exclusive: exclusive
+            availableAt: availableAt
         )
     }
 
@@ -283,12 +400,12 @@ public struct MonthEndBaselineBuilder: Sendable {
         liabilityID: UUID,
         ledger: LedgerSnapshot,
         cutoff: FinancialDate,
-        exclusive: Date
+        availableAt: Date
     ) -> ReconciliationStatus? {
         let candidates = ledger.liabilityBalanceHistory
             .reconciliationRecords.filter({
                 $0.liabilityID == liabilityID
-                    && $0.createdAt < exclusive
+                    && $0.createdAt <= availableAt
             }).filter { record in
                 ledger.liabilityBalanceHistory.observations
                     .first {
@@ -306,7 +423,7 @@ public struct MonthEndBaselineBuilder: Sendable {
             recordID: record.id,
             fallback: .reconciled,
             ledger: ledger,
-            exclusive: exclusive
+            availableAt: availableAt
         )
     }
 
@@ -314,12 +431,12 @@ public struct MonthEndBaselineBuilder: Sendable {
         recordID: UUID,
         fallback: ReconciliationStatus?,
         ledger: LedgerSnapshot,
-        exclusive: Date
+        availableAt: Date
     ) -> ReconciliationStatus? {
         ledger.reconciliationWorkflowHistory.events
             .filter {
                 $0.recordID == recordID
-                    && $0.occurredAt < exclusive
+                    && $0.occurredAt <= availableAt
             }.max(by: { $0.sequence < $1.sequence })?
             .status ?? fallback
     }
@@ -327,7 +444,8 @@ public struct MonthEndBaselineBuilder: Sendable {
     private func effectiveObservation(
         liabilityID: UUID,
         ledger: LedgerSnapshot,
-        exclusive: Date
+        cutoff: FinancialDate,
+        availableAt: Date
     ) -> LiabilityBalanceObservation? {
         let inactive = Set(
             ledger.liabilityBalanceHistory
@@ -337,7 +455,7 @@ public struct MonthEndBaselineBuilder: Sendable {
                         recordID: record.id,
                         fallback: .reconciled,
                         ledger: ledger,
-                        exclusive: exclusive
+                        availableAt: availableAt
                     )
                     return status == .undone
                         || status == .superseded
@@ -348,8 +466,8 @@ public struct MonthEndBaselineBuilder: Sendable {
         return ledger.liabilityBalanceHistory.observations
             .filter {
                 $0.liabilityID == liabilityID
-                    && $0.createdAt < exclusive
-                    && $0.asOf.utcStartDate < exclusive
+                    && $0.createdAt <= availableAt
+                    && !$0.asOf.isAfter(cutoff)
                     && !inactive.contains($0.id)
             }.max(by: liabilityObservationPrecedes)
     }
@@ -358,6 +476,8 @@ public struct MonthEndBaselineBuilder: Sendable {
         evidenceDate: FinancialDate?,
         cadence: ReviewCadence,
         reconciliationStatus: ReconciliationStatus?,
+        reviewConfirmation:
+            FinancialReviewFactConfirmation?,
         cutoff: FinancialDate
     ) -> MonthEndObjectStatus {
         if reconciliationStatus == .partial {
@@ -365,6 +485,9 @@ public struct MonthEndBaselineBuilder: Sendable {
         }
         if reconciliationStatus == .reconciled {
             return .reconciled
+        }
+        if reviewConfirmation != nil {
+            return .confirmed
         }
         guard let evidenceDate else { return .missing }
         if cadence == .onDemand { return .notDue }
@@ -375,7 +498,7 @@ public struct MonthEndBaselineBuilder: Sendable {
             return .overdue
         }
         if monthEndDateKey(due)
-            >= monthEndDateKey(cutoff) {
+            > monthEndDateKey(cutoff) {
             return .notDue
         }
         let monthStart = try? FinancialDate(
@@ -389,6 +512,39 @@ public struct MonthEndBaselineBuilder: Sendable {
             return .due
         }
         return .overdue
+    }
+
+    private func reviewConfirmationIndex(
+        _ session: FinancialReviewSession?,
+        cutoff: FinancialDate,
+        createdAt: Date
+    ) -> [
+        FinancialReviewSubject:
+            FinancialReviewFactConfirmation
+    ] {
+        guard let session,
+              session.status == .completed,
+              session.period.end == cutoff else {
+            return [:]
+        }
+        return Dictionary(
+            uniqueKeysWithValues:
+                session.confirmations
+                    .filter {
+                        $0.confirmedAt
+                            <= createdAt
+                    }
+                    .map {
+                        (
+                            FinancialReviewSubject(
+                                kind:
+                                    $0.subjectKind,
+                                id: $0.subjectID
+                            ),
+                            $0
+                        )
+                    }
+        )
     }
 
     private func addingCadence(
@@ -478,10 +634,12 @@ public struct MonthEndBaselineBuilder: Sendable {
     }
 
     private func cutoffExclusive(
-        _ cutoff: FinancialDate
+        _ cutoff: FinancialDate,
+        timeZone: TimeZone
     ) throws -> Date {
-        let calendar =
-            BusinessDateValidator.utcGregorianCalendar()
+        var calendar =
+            Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
         guard let instant = calendar.date(
             from: DateComponents(
                 year: cutoff.year,
@@ -499,25 +657,6 @@ public struct MonthEndBaselineBuilder: Sendable {
             throw MonthEndBaselineError.invalidCutoff
         }
         return next
-    }
-
-    private func financialDate(
-        _ instant: Date
-    ) -> FinancialDate? {
-        let calendar =
-            BusinessDateValidator.utcGregorianCalendar()
-        guard let components =
-            BusinessDateValidator.supportedComponents(
-                for: instant,
-                calendar: calendar
-            ) else {
-            return nil
-        }
-        return try? FinancialDate(
-            year: components.year,
-            month: components.month,
-            day: components.day
-        )
     }
 
     private func sameMonth(

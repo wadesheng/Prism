@@ -5,9 +5,8 @@ struct AdvisorAnalysisCard: View {
     let initializationFailureMessage: String?
     let isPreparing: Bool
     let ledgerSnapshot: LedgerSnapshot
-    let historySearchText: String
     let retryInitialization: () async -> Void
-    let openDeterministicProposal: (ActionPlanProposal) -> Void
+    let openAdvisorRecords: () -> Void
     @State private var showsProviderUseConfirmation = false
 
     var body: some View {
@@ -22,29 +21,40 @@ struct AdvisorAnalysisCard: View {
             if presentation.phase == .report, let report = presentation.report {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(alignment: .firstTextBaseline) {
-                        Label("最新分析报告", systemImage: "doc.text.magnifyingglass")
+                        Label(
+                            "最近一次云端解释",
+                            systemImage:
+                                "doc.text.magnifyingglass"
+                        )
                             .font(.title3.weight(.semibold))
                         Spacer()
                         Label("已验证", systemImage: "checkmark.shield.fill")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.green)
                     }
-                    AdvisorReportView(
-                        report: report,
-                        openDeterministicProposal: openDeterministicProposal
-                    )
-                }
-                .padding(18)
-                .analysisSurface()
-            }
-
-            if let controller {
-                VStack(alignment: .leading, spacing: 10) {
-                    AdvisorReportHistoryView(
-                        controller: controller,
-                        searchText: historySearchText,
-                        openDeterministicProposal: openDeterministicProposal
-                    )
+                    Text(report.conclusion.summary)
+                        .font(.callout)
+                        .fixedSize(
+                            horizontal: false,
+                            vertical: true
+                        )
+                    HStack(spacing: 10) {
+                        Text(report.modelText)
+                        Text(report.generatedAtText)
+                        Text(report.ledgerRevisionText)
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    Button {
+                        openAdvisorRecords()
+                    } label: {
+                        Label(
+                            "在记录中查看完整报告",
+                            systemImage:
+                                "arrow.up.right.square"
+                        )
+                    }
+                    .buttonStyle(.bordered)
                 }
                 .padding(18)
                 .analysisSurface()
@@ -62,7 +72,7 @@ struct AdvisorAnalysisCard: View {
             await controller?.refreshPreview()
         }
         .confirmationDialog(
-            "确认使用 \(controller?.selectedProvider?.shortName ?? "当前 Provider")？",
+            "确认使用 \(controller?.selectedProvider?.shortName ?? "当前云端服务")？",
             isPresented: $showsProviderUseConfirmation,
             titleVisibility: .visible
         ) {
@@ -73,7 +83,15 @@ struct AdvisorAnalysisCard: View {
             Button("取消", role: .cancel) {}
         } message: {
             if let provider = controller?.selectedProvider {
-                Text("\(AdvisorAnalysisPresentation.privacyDisclosure(for: provider)) \(provider.billingDisclosure)")
+                Text(
+                    AdvisorAnalysisPresentation
+                        .providerUseConfirmationDisclosure(
+                            for: provider,
+                            openAIBaseURLString:
+                                controller?.openAIBaseURLString
+                                ?? ""
+                        )
+                )
             }
         }
     }
@@ -82,11 +100,14 @@ struct AdvisorAnalysisCard: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Label("云端顾问控制", systemImage: "wand.and.stars")
+                    Label(
+                        "让云端顾问解释这份分析",
+                        systemImage: "wand.and.stars"
+                    )
                         .font(.title3.weight(.semibold))
                     Text(controller?.selectedProvider.map {
-                        "\($0.shortName) · \($0.modelID)"
-                    } ?? "尚未选择 Provider")
+                        "当前服务 \($0.shortName) · 当前模型 \($0.modelID)"
+                    } ?? "当前服务尚未选择")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -173,7 +194,7 @@ struct AdvisorAnalysisCard: View {
         case .failed:
             let reason = switch record.errorCode {
             case .credentialUnavailable: "API Key 不可用"
-            case .providerUnavailable: "当前 Provider 或网络暂时不可用"
+            case .providerUnavailable: "当前云端服务或网络暂时不可用"
             case .storageUnavailable: "本地执行状态或报告历史不可用"
             case .cancelled: "当天请求已取消"
             case .interrupted: "上次运行在完成前中断"
@@ -234,8 +255,14 @@ struct AdvisorAnalysisCard: View {
                     Label("打开设置", systemImage: "gearshape")
                 }
                 .buttonStyle(.borderedProminent)
+                .simultaneousGesture(
+                    TapGesture().onEnded {
+                        SettingsNavigationRouter
+                            .request(.cloudAdvisor)
+                    }
+                )
                 Text(controller?.selectedProvider == nil
-                    ? "选择 Provider 并保存 API Key 后返回此处手动生成。"
+                    ? "选择云端服务并保存 API Key 后返回此处手动生成。"
                     : "保存 API Key 后返回此处手动生成。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -267,6 +294,12 @@ struct AdvisorAnalysisCard: View {
                     SettingsLink {
                         Text("检查云分析设置")
                     }
+                    .simultaneousGesture(
+                        TapGesture().onEnded {
+                            SettingsNavigationRouter
+                                .request(.cloudAdvisor)
+                        }
+                    )
                 }
                 if controller == nil && !isPreparing {
                     Button("重试初始化") { Task { await retryInitialization() } }
@@ -274,8 +307,13 @@ struct AdvisorAnalysisCard: View {
                 Spacer()
             }
             Text(controller?.selectedProvider.map {
-                AdvisorAnalysisPresentation.analysisDisclosure(for: $0)
-            } ?? "先在设置中选择云端顾问 Provider。")
+                AdvisorAnalysisPresentation.analysisDisclosure(
+                    for: $0,
+                    openAIBaseURLString:
+                        controller?.openAIBaseURLString
+                        ?? ""
+                )
+            } ?? "先在设置中选择云端服务。")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             if presentation.canCancel {
@@ -318,7 +356,7 @@ struct AdvisorAnalysisCard: View {
         let detail: String = switch preview.newsCoverage.status {
         case .included:
             includedNewsCoverageDetail(preview.newsCoverage)
-        case .noBrief: "没有可复用的当天 Daily Brief，将生成纯财务报告。"
+        case .noBrief: "没有可复用的当天每日简报，将生成纯财务报告。"
         case .noEligibleNews:
             "许可过滤后为空，将生成纯财务报告。\(newsCoverageGapText(preview.newsCoverage))"
         case .unavailable: "资讯读取失败，将生成纯财务报告。"
@@ -329,7 +367,7 @@ struct AdvisorAnalysisCard: View {
     private func includedNewsCoverageDetail(_ coverage: AdvisorNewsCoverage) -> String {
         let gapText = newsCoverageGapText(coverage)
         return gapText.isEmpty
-            ? "均来自北京时间当天的 Daily Brief。"
+            ? "均来自北京时间当天的每日简报。"
             : "覆盖缺口：\(gapText)"
     }
 

@@ -24,11 +24,14 @@ final class CloudAdvisorProviderPreferences {
     enum StorageKey {
         static let selectedProvider = "advisor.cloud.selectedProvider"
         static let useConfirmations = "advisor.cloud.providerUseConfirmations"
+        static let openAIBaseURL = "advisor.cloud.openAIBaseURL"
     }
 
     private(set) var selectedProvider: CloudAdvisorProviderID?
+    private(set) var openAIBaseURLString: String
 
     @ObservationIgnored let selectionState: CloudAdvisorProviderSelectionState
+    @ObservationIgnored let openAIEndpointState: OpenAIAdvisorEndpointState
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var confirmations:
         [CloudAdvisorProviderID: CloudAdvisorProviderUseConfirmation]
@@ -42,8 +45,13 @@ final class CloudAdvisorProviderPreferences {
             from: defaults,
             defaultSelection: defaultSelection
         )
+        let resolvedOpenAIBaseURL = Self.restoreOpenAIBaseURL(from: defaults)
         selectedProvider = resolvedSelection
+        openAIBaseURLString = resolvedOpenAIBaseURL?.absoluteString ?? ""
         selectionState = CloudAdvisorProviderSelectionState(resolvedSelection)
+        openAIEndpointState = OpenAIAdvisorEndpointState(
+            customBaseURL: resolvedOpenAIBaseURL
+        )
         confirmations = Self.restoreConfirmations(from: defaults)
         persistConfirmations()
     }
@@ -59,15 +67,39 @@ final class CloudAdvisorProviderPreferences {
     }
 
     func hasCurrentUseConfirmation(for providerID: CloudAdvisorProviderID) -> Bool {
-        confirmations[providerID]?.isCurrent == true
+        guard let confirmation = confirmations[providerID],
+              confirmation.isCurrent else {
+            return false
+        }
+        return confirmation.destinationIdentity
+            == destinationIdentity(for: providerID)
     }
 
     func confirmUse(of providerID: CloudAdvisorProviderID, at date: Date = Date()) {
         guard BusinessDateValidator.isSupportedUTCInstant(date) else { return }
         confirmations[providerID] = CloudAdvisorProviderUseConfirmation(
             providerID: providerID,
-            confirmedAt: date
+            confirmedAt: date,
+            destinationIdentity: destinationIdentity(for: providerID)
         )
+        persistConfirmations()
+    }
+
+    func setOpenAIBaseURL(_ rawValue: String) throws {
+        let normalized = try OpenAIAdvisorConfiguration.normalizedCustomBaseURL(
+            from: rawValue
+        )
+        let normalizedString = normalized?.absoluteString ?? ""
+        guard normalizedString != openAIBaseURLString else { return }
+
+        openAIBaseURLString = normalizedString
+        openAIEndpointState.setCustomBaseURL(normalized)
+        if let normalized {
+            defaults.set(normalized.absoluteString, forKey: StorageKey.openAIBaseURL)
+        } else {
+            defaults.removeObject(forKey: StorageKey.openAIBaseURL)
+        }
+        confirmations.removeValue(forKey: .openAIResponses)
         persistConfirmations()
     }
 
@@ -79,6 +111,17 @@ final class CloudAdvisorProviderPreferences {
             defaults.set(data, forKey: StorageKey.useConfirmations)
         } else {
             defaults.removeObject(forKey: StorageKey.useConfirmations)
+        }
+    }
+
+    private func destinationIdentity(
+        for providerID: CloudAdvisorProviderID
+    ) -> String? {
+        switch providerID {
+        case .openAIResponses:
+            openAIEndpointState.endpoints().baseURL.absoluteString
+        case .deepSeekChatCompletions:
+            nil
         }
     }
 
@@ -114,6 +157,26 @@ final class CloudAdvisorProviderPreferences {
                 .map { ($0.providerID, $0) },
             uniquingKeysWith: { _, latest in latest }
         )
+    }
+
+    private static func restoreOpenAIBaseURL(from defaults: UserDefaults) -> URL? {
+        guard let rawValue = defaults.string(forKey: StorageKey.openAIBaseURL) else {
+            return nil
+        }
+        do {
+            let restored = try OpenAIAdvisorConfiguration.normalizedCustomBaseURL(
+                from: rawValue
+            )
+            if let restored {
+                defaults.set(restored.absoluteString, forKey: StorageKey.openAIBaseURL)
+            } else {
+                defaults.removeObject(forKey: StorageKey.openAIBaseURL)
+            }
+            return restored
+        } catch {
+            defaults.removeObject(forKey: StorageKey.openAIBaseURL)
+            return nil
+        }
     }
 
     private static let encoder: JSONEncoder = {

@@ -515,6 +515,7 @@ public struct LongTermScenarioVersion:
     public let baselineStatus: MonthEndBaselineStatus
     public let reportingCurrency: Currency
     public let sourceLedgerRevision: Int
+    public let riskProfileVersionID: UUID?
     public let assumptions:
         LongTermScenarioAssumptions
     public let changedFields:
@@ -530,6 +531,7 @@ public struct LongTermScenarioVersion:
         kind: LongTermScenarioKind,
         baseline: MonthEndFinancialBaseline,
         sourceLedgerRevision: Int,
+        riskProfileVersionID: UUID? = nil,
         assumptions: LongTermScenarioAssumptions,
         changedFields:
             [LongTermScenarioChangeField] = [],
@@ -595,6 +597,8 @@ public struct LongTermScenarioVersion:
             baseline.reportingCurrency
         self.sourceLedgerRevision =
             sourceLedgerRevision
+        self.riskProfileVersionID =
+            riskProfileVersionID
         self.assumptions = assumptions
         self.changedFields = Array(
             Set(changedFields)
@@ -611,7 +615,8 @@ public struct LongTermScenarioVersion:
         case id, familyID, version, parentVersionID
         case name, kind, baselineID, baselineCutoff
         case baselineStatus, reportingCurrency
-        case sourceLedgerRevision, assumptions
+        case sourceLedgerRevision
+        case riskProfileVersionID, assumptions
         case changedFields, createdAt
     }
 
@@ -703,6 +708,12 @@ public struct LongTermScenarioVersion:
         )
         reportingCurrency = decodedCurrency
         sourceLedgerRevision = decodedRevision
+        riskProfileVersionID =
+            try container.decodeIfPresent(
+                UUID.self,
+                forKey:
+                    .riskProfileVersionID
+            )
         assumptions = decodedAssumptions
         changedFields = try Array(
             Set(
@@ -799,9 +810,8 @@ public struct LongTermAnnualProjection:
                   annualRetirementSpending,
                   annualGoalSpending,
               ].allSatisfy({ $0.amount >= .zero }),
-              categoryBalances.values.reduce(
-                  Decimal.zero,
-                  { $0 + $1.amount }
+              longTermMoneyBalanceTotal(
+                  categoryBalances
               ) == nominalAssets.amount else {
             throw LongTermWealthError
                 .invalidProjection
@@ -926,6 +936,14 @@ public struct LongTermProjectionResult:
     public let endingRealNetWorth: Money
     public let annual: [LongTermAnnualProjection]
     public let gaps: [LongTermProjectionGap]
+
+    public var hasBlockingEvidenceGaps:
+        Bool {
+        gaps.contains(.baselineIncomplete)
+            || gaps.contains(
+                .unconvertedBaselineFacts
+            )
+    }
 
     public init(
         id: UUID = UUID(),
@@ -1589,20 +1607,6 @@ public struct LongTermProjectionEngine: Sendable {
                         assumptions.allocationEvolution,
                     offset: offset
                 )
-            let assets = balances.values.reduce(
-                Decimal.zero,
-                +
-            )
-            let nominal = assets - liability
-            if offset > 0 {
-                inflationFactor *= Decimal(1)
-                    + assumptions.annualInflationRate
-            }
-            guard inflationFactor > .zero else {
-                throw LongTermWealthError
-                    .calculationFailed
-            }
-            let real = nominal / inflationFactor
             let moneyBalances = try Dictionary(
                 uniqueKeysWithValues:
                     balances.map {
@@ -1615,6 +1619,20 @@ public struct LongTermProjectionEngine: Sendable {
                         )
                     }
             )
+            balances = moneyBalances.mapValues(\.amount)
+            let assets = longTermMoneyBalanceTotal(
+                moneyBalances
+            )
+            let nominal = assets - liability
+            if offset > 0 {
+                inflationFactor *= Decimal(1)
+                    + assumptions.annualInflationRate
+            }
+            guard inflationFactor > .zero else {
+                throw LongTermWealthError
+                    .calculationFailed
+            }
+            let real = nominal / inflationFactor
             points.append(
                 try LongTermAnnualProjection(
                     calendarYear: year,
@@ -1692,9 +1710,11 @@ public struct LongTermProjectionEngine: Sendable {
         guard !cash.isNaN else {
             throw LongTermWealthError.calculationFailed
         }
-        let positiveTotal = balances.values
-            .filter { $0 > .zero }
-            .reduce(Decimal.zero, +)
+        let positiveTotal = balances.keys
+            .sorted { $0.rawValue < $1.rawValue }
+            .reduce(Decimal.zero) {
+                $0 + max(.zero, balances[$1]!)
+            }
         if positiveTotal > .zero {
             for category in balances.keys {
                 let weight = max(
@@ -1752,9 +1772,8 @@ public struct LongTermProjectionEngine: Sendable {
                 strategy.allocationPolicy else {
             return false
         }
-        let total = balances.values.reduce(
-            Decimal.zero,
-            +
+        let total = longTermDecimalBalanceTotal(
+            balances
         )
         guard total >= .zero else {
             return false
@@ -1770,4 +1789,24 @@ public struct LongTermProjectionEngine: Sendable {
         )
         return true
     }
+}
+
+private func longTermDecimalBalanceTotal(
+    _ balances: [AssetCategory: Decimal]
+) -> Decimal {
+    balances.keys
+        .sorted { $0.rawValue < $1.rawValue }
+        .reduce(Decimal.zero) {
+            $0 + balances[$1]!
+        }
+}
+
+private func longTermMoneyBalanceTotal(
+    _ balances: [AssetCategory: Money]
+) -> Decimal {
+    balances.keys
+        .sorted { $0.rawValue < $1.rawValue }
+        .reduce(Decimal.zero) {
+            $0 + balances[$1]!.amount
+        }
 }

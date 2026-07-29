@@ -6,7 +6,7 @@ import Testing
 struct OpenAIAdvisorCandidateSchemaTests {
     @Test("schema closes every object and binds exact trusted IDs")
     func exactDynamicEnums() throws {
-        let input = try AdvisorTestSupport.input(officialNewsItemIDs: [])
+        let input = try AdvisorTestSupport.completeInput()
         let schema = try OpenAIAdvisorCandidateSchema.make(for: input)
         let data = try JSONSerialization.data(withJSONObject: schema, options: [.sortedKeys])
         let text = try #require(String(data: data, encoding: .utf8))
@@ -18,39 +18,168 @@ struct OpenAIAdvisorCandidateSchemaTests {
             #expect(text.contains("\"​\(id)\"".replacingOccurrences(of: "​", with: "")))
         }
         let definitions = try #require(schema["$defs"] as? [String: Any])
-        try expectEnum(definitions, name: "conclusion", values: ["overallBalance", "overallResilience", "overallAttention", "overallDataLimitation"])
         try expectEnum(definitions, name: "scenario", property: "templateID", values: AdvisorScenarioTemplateID.allCases.map(\.rawValue))
         try expectEnum(definitions, name: "scenario", property: "scenarioKind", values: AdvisorScenarioKind.allCases.map(\.rawValue))
         try expectEnum(definitions, name: "plan", property: "templateID", values: AdvisorPlanTemplateID.allCases.map(\.rawValue))
+        let proposalTasks = try #require(input.proposal?.tasks)
+        let planDefinition = try #require(definitions["plan"] as? [String: Any])
+        let planVariants = definitionObjects(planDefinition)
+        #expect(planVariants.count == proposalTasks.count)
+        for task in proposalTasks {
+            let variant = try #require(planVariants.first { object in
+                guard let properties = object["properties"] as? [String: Any],
+                      let taskField = properties["proposalTaskID"] as? [String: Any] else {
+                    return false
+                }
+                return taskField["enum"] as? [String] == [task.id]
+            })
+            let properties = try #require(variant["properties"] as? [String: Any])
+            let allocationIDs = try #require(
+                properties["allocationIDs"] as? [String: Any]
+            )
+            let allocationItems = try #require(
+                allocationIDs["items"] as? [String: Any]
+            )
+            #expect(
+                allocationItems["enum"] as? [String]
+                    == ["allocation:\(task.category.rawValue)"]
+            )
+            #expect(allocationIDs["minItems"] as? Int == 1)
+            #expect(allocationIDs["maxItems"] as? Int == 1)
+            #expect(
+                (properties["metricIDs"] as? [String: Any])?["maxItems"] as? Int
+                    == 0
+            )
+            #expect(
+                (properties["goalIDs"] as? [String: Any])?["maxItems"] as? Int
+                    == 0
+            )
+            #expect(
+                (properties["officialNewsItemIDs"] as? [String: Any])?["maxItems"]
+                    as? Int == 0
+            )
+        }
+        let scenario = try #require(definitions["scenario"] as? [String: Any])
+        let scenarioProperties = try #require(
+            scenario["properties"] as? [String: Any]
+        )
+        #expect(
+            (scenarioProperties["metricIDs"] as? [String: Any])?["$ref"] as? String
+                == "#/$defs/stressMetricIDs"
+        )
+        #expect(
+            (scenarioProperties["allocationIDs"] as? [String: Any])?["$ref"] as? String
+                == "#/$defs/emptyAllocationIDs"
+        )
+        #expect(
+            (scenarioProperties["goalIDs"] as? [String: Any])?["$ref"] as? String
+                == "#/$defs/emptyGoalIDs"
+        )
+        let stressMetricIDs = try #require(
+            definitions["stressMetricIDs"] as? [String: Any]
+        )
+        let stressItems = try #require(
+            stressMetricIDs["items"] as? [String: Any]
+        )
+        #expect(
+            stressItems["enum"] as? [String]
+                == input.metrics.map(\.id).filter { $0.hasPrefix("stress.") }
+        )
+        #expect(
+            (definitions["emptyAllocationIDs"] as? [String: Any])?["maxItems"]
+                as? Int == 0
+        )
+        #expect(
+            (definitions["emptyGoalIDs"] as? [String: Any])?["maxItems"]
+                as? Int == 0
+        )
         let statementDefinitionNames = ["conclusion", "support", "counterevidence", "advantage", "risk", "dataGap", "trigger", "reviewCondition"]
         let statementValues = try statementDefinitionNames.flatMap { name -> [String] in
             let definition = try #require(definitions[name] as? [String: Any])
-            let properties = try #require(definition["properties"] as? [String: Any])
-            let field = try #require(properties["templateID"] as? [String: Any])
-            return try #require(field["enum"] as? [String])
+            return try definitionObjects(definition).flatMap { object in
+                let properties = try #require(
+                    object["properties"] as? [String: Any]
+                )
+                let field = try #require(
+                    properties["templateID"] as? [String: Any]
+                )
+                return try #require(field["enum"] as? [String])
+            }
         }
         let financeOnlyTemplates = AdvisorStatementTemplateID.allCases.filter {
             ![.newsSourceFact, .newsAssetRelationship, .newsScenarioInference].contains($0)
         }
-        #expect(Set(statementValues) == Set(financeOnlyTemplates.map(\.rawValue)))
-        #expect(statementValues.count == financeOnlyTemplates.count)
+        #expect(
+            Set(statementValues).isSubset(
+                of: Set(financeOnlyTemplates.map(\.rawValue))
+            )
+        )
+        #expect(statementValues.contains("overallBalance"))
+        #expect(!statementValues.contains("overallAttention"))
         let properties = try #require(schema["properties"] as? [String: Any])
         let triggers = try #require(properties["triggers"] as? [String: Any])
         let reviewConditions = try #require(
             properties["reviewConditions"] as? [String: Any]
         )
+        let plans = try #require(properties["plans"] as? [String: Any])
+        let counterevidence = try #require(
+            properties["counterevidence"] as? [String: Any]
+        )
+        let risks = try #require(properties["risks"] as? [String: Any])
         let confidence = try #require(properties["confidence"] as? [String: Any])
         #expect(triggers["minItems"] as? Int == 1)
         #expect(reviewConditions["minItems"] as? Int == 1)
+        #expect(plans["minItems"] as? Int == proposalTasks.count)
+        #expect(plans["maxItems"] as? Int == proposalTasks.count)
+        #expect(counterevidence["minItems"] as? Int == 1)
+        #expect(risks["minItems"] as? Int == 1)
         #expect(confidence["exclusiveMinimum"] as? Int == 0)
         try assertClosedObjects(schema)
     }
 
+    @Test("available risk and data-gap sections cannot be omitted")
+    func requiredRiskAndDataGapSections() throws {
+        let input = try AdvisorTestSupport.completeInput(adverse: true)
+        let requirements = AdvisorCandidateSectionRequirements(input: input)
+        let schema = try OpenAIAdvisorCandidateSchema.make(
+            for: input
+        )
+        let properties = try #require(schema["properties"] as? [String: Any])
+        let counterevidence = try #require(
+            properties["counterevidence"] as? [String: Any]
+        )
+        let risks = try #require(properties["risks"] as? [String: Any])
+        let dataGaps = try #require(properties["dataGaps"] as? [String: Any])
+        #expect(
+            counterevidence["minItems"] as? Int
+                == requirements.counterevidenceTemplates.count
+        )
+        #expect(
+            risks["minItems"] as? Int
+                == requirements.riskTemplates.count
+        )
+        #expect(
+            dataGaps["minItems"] as? Int
+                == requirements.dataGapTemplates.count
+        )
+    }
+
     private func expectEnum(_ definitions: [String: Any], name: String, property: String = "templateID", values: [String]) throws {
         let definition = try #require(definitions[name] as? [String: Any])
-        let properties = try #require(definition["properties"] as? [String: Any])
-        let field = try #require(properties[property] as? [String: Any])
-        #expect(Set(field["enum"] as? [String] ?? []) == Set(values))
+        let actual = try definitionObjects(definition).flatMap { object in
+            let properties = try #require(
+                object["properties"] as? [String: Any]
+            )
+            let field = try #require(properties[property] as? [String: Any])
+            return try #require(field["enum"] as? [String])
+        }
+        #expect(Set(actual) == Set(values))
+    }
+
+    private func definitionObjects(
+        _ definition: [String: Any]
+    ) -> [[String: Any]] {
+        definition["anyOf"] as? [[String: Any]] ?? [definition]
     }
 
     @Test("empty dynamic sets use maxItems zero and never empty enum")

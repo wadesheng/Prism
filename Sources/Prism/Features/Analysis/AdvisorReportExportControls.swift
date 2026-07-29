@@ -66,7 +66,7 @@ struct AdvisorReportExportControls: View {
             }
             Button("取消", role: .cancel) { pendingExport = nil }
         } message: {
-            Text("文件未加密，可能包含 Account/Institution 名称、资讯引用和敏感财务信息。请只保存到可信位置。")
+            Text("文件未加密，可能包含账户/机构名称、资讯引用和敏感财务信息。请只保存到可信位置。")
         }
         .fileExporter(
             isPresented: $showMarkdownExporter,

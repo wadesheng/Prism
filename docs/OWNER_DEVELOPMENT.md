@@ -30,7 +30,12 @@
 ./script/build_and_run.sh --logs          # 启动后查看进程日志
 ./script/build_and_run.sh --telemetry     # 查看 Prism 子系统遥测
 ./script/build_and_run.sh --seed-analysis # 载入完整分析开发样例
+./script/build_and_run.sh --scenario stale # 载入指定发布验收场景
 ```
+
+五场景发布验收使用 `empty`、`partial`、`complete`、`stale` 和
+`cloud-unavailable`；另有 `monthly-review` 用于可重复的月度复核计时。
+详细检查边界见 [TESTING.md](TESTING.md)。
 
 Codex 工作区通过 `.codex/environments/environment.toml` 将 Run 操作连接到同一脚本。
 

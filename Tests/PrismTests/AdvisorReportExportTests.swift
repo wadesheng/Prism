@@ -15,7 +15,8 @@ struct AdvisorReportExportTests {
         #expect(text.contains("**报告来源：** 每日自动"))
         #expect(text.contains("**生成时间（北京时间）：** 2026-07-14 08:00"))
         #expect(text.contains("## 概览"))
-        #expect(text.contains("整体财务结构处于可评估状态。"))
+        #expect(text.contains("当前净资产为非负"))
+        #expect(!text.contains("可评估状态"))
         #expect(!text.contains("## 来源事实"))
         #expect(!text.contains("本次分析没有可验证内容。"))
         #expect(text.contains("## 支持证据"))
@@ -182,25 +183,8 @@ struct AdvisorReportExportTests {
             officialNewsFacts: [fact],
             generatedAt: generatedAt
         )
-        let candidateObject: [String: Any] = [
-            "schemaVersion": 1,
-            "conclusion": [
-                "templateID": "overallBalance", "metricIDs": ["balance.netWorth"],
-                "allocationIDs": [], "goalIDs": [], "officialNewsItemIDs": [],
-            ],
-            "support": [[
-                "templateID": "newsSourceFact", "metricIDs": [],
-                "allocationIDs": [], "goalIDs": [],
-                "officialNewsItemIDs": [fact.newsItemID],
-            ]],
-            "counterevidence": [], "advantages": [], "risks": [], "dataGaps": [],
-            "scenarios": [], "plans": [], "triggers": [], "reviewConditions": [],
-            "confidence": 0.4,
-        ]
-        let candidate = try JSONDecoder().decode(
-            AdvisorReportCandidate.self,
-            from: JSONSerialization.data(withJSONObject: candidateObject, options: [.sortedKeys])
-        )
+        let candidate = try DeepSeekAdvisorRequestFactory()
+            .locallyValidatedFallback(for: input)
         let guarded = try AdvisorCandidateValidator().validate(candidate: candidate, against: input)
         let audit = try AdvisorAuditMetadata(
             providerID: OpenAIAdvisorConfiguration.providerID,

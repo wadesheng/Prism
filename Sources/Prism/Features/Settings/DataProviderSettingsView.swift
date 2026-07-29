@@ -1,8 +1,103 @@
 import SwiftUI
 
+enum ManualExchangeRateDraftError:
+    Error,
+    Equatable
+{
+    case identicalCurrencies
+    case invalidRate
+    case invalidDate
+    case afterCutoff
+    case invalidSource
+}
+
+struct ManualExchangeRateDraft:
+    Equatable
+{
+    var base: Currency
+    var quote: Currency
+    var rateText: String
+    var asOf: Date
+    var source: String
+
+    init(
+        base: Currency = .usd,
+        quote: Currency = .cny,
+        rateText: String = "",
+        asOf: Date = Date(),
+        source: String =
+            "用户提供的历史参考汇率"
+    ) {
+        self.base = base
+        self.quote = quote
+        self.rateText = rateText
+        self.asOf = asOf
+        self.source = source
+    }
+
+    func build(
+        timeZone: TimeZone,
+        cutoff: FinancialDate? = nil
+    ) throws -> ExchangeRate {
+        guard base != quote else {
+            throw ManualExchangeRateDraftError
+                .identicalCurrencies
+        }
+        let trimmedRate =
+            rateText.trimmingCharacters(
+                in: .whitespacesAndNewlines
+            )
+        guard !trimmedRate.isEmpty,
+              let rate = Decimal(
+                  string: trimmedRate,
+                  locale: Locale(
+                      identifier: "en_US_POSIX"
+                  )
+              ),
+              !rate.isNaN,
+              rate > .zero else {
+            throw ManualExchangeRateDraftError
+                .invalidRate
+        }
+        guard let financialDate =
+                FinancialDate.businessDate(
+                    from: asOf,
+                    timeZone: timeZone
+                ) else {
+            throw ManualExchangeRateDraftError
+                .invalidDate
+        }
+        if let cutoff,
+           financialDate.isAfter(cutoff) {
+            throw ManualExchangeRateDraftError
+                .afterCutoff
+        }
+        let trimmedSource =
+            source.trimmingCharacters(
+                in: .whitespacesAndNewlines
+            )
+        guard !trimmedSource.isEmpty else {
+            throw ManualExchangeRateDraftError
+                .invalidSource
+        }
+        return try ExchangeRate(
+            base: base,
+            quote: quote,
+            rate: rate,
+            asOf:
+                financialDate.utcStartDate,
+            source:
+                "手工录入 · "
+                + trimmedSource
+        )
+    }
+}
+
 struct DataProviderSettingsView: View {
     let context: SharedAppContext
     let preferences: MarketDataProviderPreferences
+    let historicalExchangeRateRequest:
+        HistoricalExchangeRateSettingsRequest?
 
     @State private var apiKey = ""
     @State private var licenseID = ""
@@ -14,6 +109,14 @@ struct DataProviderSettingsView: View {
     @State private var feedback: String?
     @State private var isUpdatingKey = false
     @State private var isSavingConfiguration = false
+    @State private var manualRateDraft =
+        ManualExchangeRateDraft()
+    @State private var manualRateFeedback:
+        String?
+    @State private var manualRateSaved =
+        false
+    @State private var isSavingManualRate =
+        false
     private let keyStore = LocalDatabaseProviderAPIKeyStore()
 
     var body: some View {
@@ -81,6 +184,8 @@ struct DataProviderSettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            manualExchangeRate
+
             Section {
                 HStack {
                     Button("保存授权并重新初始化") {
@@ -107,7 +212,178 @@ struct DataProviderSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .task { await load() }
+        .task {
+            await load()
+            configureManualRateDraft()
+        }
+        .onChange(
+            of: historicalExchangeRateRequest
+        ) { _, _ in
+            configureManualRateDraft()
+        }
+    }
+
+    private var manualExchangeRate:
+        some View
+    {
+        Section("手工历史参考汇率") {
+            if let request =
+                    historicalExchangeRateRequest {
+                Label(
+                    "正在补充截至 \(request.cutoffLabel) 的 \(request.base.isoCode)/\(request.quote.isoCode) 汇率",
+                    systemImage:
+                        "calendar.badge.exclamationmark"
+                )
+                .font(.callout.weight(.medium))
+                Text(
+                    "本次用于历史财务复核。汇率日期必须为 \(request.cutoffLabel) 或更早；保存后返回“需要处理”，本项会自动重新校验。"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            } else {
+                Text(
+                    "用于补录账本中缺少的历史参考汇率。请输入可核对的日期与来源；这不是交易成交价。"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+
+            Picker(
+                "基准币种",
+                selection:
+                    $manualRateDraft.base
+            ) {
+                ForEach(
+                    Currency.allCases,
+                    id: \.self
+                ) {
+                    Text($0.isoCode)
+                        .tag($0)
+                }
+            }
+            .onChange(
+                of: manualRateDraft.base
+            ) { _, base in
+                if manualRateDraft.quote
+                    == base {
+                    manualRateDraft.quote =
+                        Currency.allCases
+                            .first {
+                                $0 != base
+                            } ?? .cny
+                }
+            }
+
+            Picker(
+                "报价币种",
+                selection:
+                    $manualRateDraft.quote
+            ) {
+                ForEach(
+                    Currency.allCases.filter {
+                        $0
+                            != manualRateDraft
+                                .base
+                    },
+                    id: \.self
+                ) {
+                    Text($0.isoCode)
+                        .tag($0)
+                }
+            }
+
+            LabeledContent(
+                "换算关系"
+            ) {
+                HStack(spacing: 6) {
+                    Text(
+                        "1 \(manualRateDraft.base.isoCode) ="
+                    )
+                    TextField(
+                        "例如 7.25",
+                        text:
+                            $manualRateDraft
+                                .rateText
+                    )
+                    .frame(width: 110)
+                    Text(
+                        manualRateDraft
+                            .quote.isoCode
+                    )
+                }
+            }
+
+            DatePicker(
+                "汇率日期",
+                selection:
+                    $manualRateDraft.asOf,
+                in:
+                    ...manualRateMaximumDate,
+                displayedComponents: .date
+            )
+            .environment(
+                \.timeZone,
+                manualRateTimeZone
+            )
+
+            TextField(
+                "来源（例如银行月结单或央行参考价）",
+                text:
+                    $manualRateDraft.source
+            )
+
+            Button(
+                historicalExchangeRateRequest
+                    == nil
+                    ? "保存历史参考汇率"
+                    : "保存并重新校验财务复核"
+            ) {
+                Task {
+                    await saveManualRate()
+                }
+            }
+            .disabled(
+                isSavingManualRate
+                    || manualRateDraft
+                        .rateText
+                        .trimmingCharacters(
+                            in:
+                                .whitespacesAndNewlines
+                        )
+                        .isEmpty
+            )
+
+            if let manualRateFeedback {
+                Label(
+                    manualRateFeedback,
+                    systemImage:
+                        manualRateSaved
+                        ? "checkmark.circle"
+                        : "exclamationmark.triangle"
+                )
+                .font(.caption)
+                .foregroundStyle(
+                    manualRateSaved
+                        ? .green
+                        : .red
+                )
+            }
+        }
+    }
+
+    private var manualRateTimeZone:
+        TimeZone
+    {
+        historicalExchangeRateRequest?
+            .timeZone ?? .current
+    }
+
+    private var manualRateMaximumDate:
+        Date
+    {
+        historicalExchangeRateRequest?
+            .cutoffDate()
+            ?? Date()
     }
 
     private func venueBinding(_ venue: TradingVenue) -> Binding<Bool> {
@@ -121,6 +397,108 @@ struct DataProviderSettingsView: View {
                 }
             }
         )
+    }
+
+    private func configureManualRateDraft() {
+        manualRateFeedback = nil
+        manualRateSaved = false
+        if let request =
+                historicalExchangeRateRequest {
+            manualRateDraft.base =
+                request.base
+            manualRateDraft.quote =
+                request.quote
+            manualRateDraft.asOf =
+                request.cutoffDate()
+                    ?? request
+                        .cutoff
+                        .utcStartDate
+            return
+        }
+        if let reportingCurrency =
+                context.store?
+                    .snapshot?
+                    .reportingCurrency {
+            manualRateDraft.quote =
+                reportingCurrency
+            if manualRateDraft.base
+                == reportingCurrency {
+                manualRateDraft.base =
+                    Currency.allCases.first {
+                        $0
+                            != reportingCurrency
+                    } ?? .usd
+            }
+        }
+    }
+
+    private func saveManualRate() async {
+        guard !isSavingManualRate else {
+            return
+        }
+        guard let store = context.store else {
+            manualRateSaved = false
+            manualRateFeedback =
+                "账本尚未加载，请稍后重试。"
+            return
+        }
+        isSavingManualRate = true
+        manualRateSaved = false
+        manualRateFeedback = nil
+        defer {
+            isSavingManualRate = false
+        }
+        do {
+            let rate = try manualRateDraft
+                .build(
+                    timeZone:
+                        manualRateTimeZone,
+                    cutoff:
+                        historicalExchangeRateRequest?
+                            .cutoff
+                )
+            guard await store
+                    .recordManualExchangeRate(
+                        rate
+                    ) else {
+                manualRateFeedback =
+                    store.lastError?
+                        .userFacingDescription
+                    ?? "参考汇率未保存，请刷新后重试。"
+                return
+            }
+            manualRateSaved = true
+            let date = FinancialDate
+                .businessDate(
+                    from: rate.asOf,
+                    timeZone: .gmt
+                )
+            let dateLabel = date.map {
+                String(
+                    format:
+                        "%04d-%02d-%02d",
+                    $0.year,
+                    $0.month,
+                    $0.day
+                )
+            } ?? "所选日期"
+            manualRateFeedback =
+                "已保存 \(dateLabel) "
+                + "\(rate.base.isoCode)/"
+                + "\(rate.quote.isoCode) "
+                + "参考汇率；返回“需要处理”后可继续复核。"
+        } catch ManualExchangeRateDraftError
+                    .afterCutoff {
+            manualRateFeedback =
+                "汇率日期不能晚于本次复核截止日。"
+        } catch ManualExchangeRateDraftError
+                    .identicalCurrencies {
+            manualRateFeedback =
+                "基准币种与报价币种不能相同。"
+        } catch {
+            manualRateFeedback =
+                "请输入正数汇率、有效日期和可核对来源。"
+        }
     }
 
     private func load() async {

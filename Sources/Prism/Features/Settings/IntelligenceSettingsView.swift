@@ -37,7 +37,7 @@ struct IntelligenceSettingsView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("财务账本、行情缓存和 Provider API Key 不会被删除。此操作无法撤销。")
+            Text("财务账本、行情缓存和云端服务 API Key 不会被删除。此操作无法撤销。")
         }
     }
 
@@ -99,7 +99,7 @@ struct IntelligenceSettingsView: View {
                 step: 30
             )
             Stepper(
-                "简报 revision：\(preferences.briefRetentionDays) 天",
+                "简报保留期：\(preferences.briefRetentionDays) 天",
                 value: Binding(
                     get: { preferences.briefRetentionDays },
                     set: { preferences.briefRetentionDays = $0 }
