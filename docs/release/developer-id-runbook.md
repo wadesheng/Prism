@@ -14,7 +14,7 @@
 
 所有产物位于 `dist/release/`，主二进制仅包含 Apple Silicon `arm64`，不支持 Intel Mac。脚本不会读取或保存 Apple ID、密码、私钥或 API key。
 
-当前 `0.1.0` 是首个商业发行格式。普通 Debug/E2E 使用 `Application Support/Prism Development`，`--local` 使用 `Application Support/Prism Local`，Developer ID 发行包使用 `Application Support/Prism`；三者不会自动互相读取或迁移。每个根目录中的 owner-only 主 SQLite 数据库保存账本，以及原 Keychain/密钥文件中的账本、行情缓存、资讯缓存、完整顾问报告历史、本地诊断密钥，Provider API Key 和顾问 epoch 状态。Prism 应用运行时不读取或写入 Keychain。AES-GCM/ChaChaPoly 仍验证完整性和格式，但密钥与密文共享同一数据空间，因此不作为独立静态数据保密或完整目录回滚检测边界。早期构建的 Keychain 项只属于历史格式；如需保留旧数据，应先使用创建该数据的旧构建完成受控导出，不得通过清空目录伪造迁移成功。
+发行构建使用独立的生产数据格式。普通 Debug/E2E 使用 `Application Support/Prism Development`，`--local` 使用 `Application Support/Prism Local`，Developer ID 发行包使用 `Application Support/Prism`；三者不会自动互相读取或迁移。每个根目录中的 owner-only 主 SQLite 数据库保存账本，以及原 Keychain/密钥文件中的账本、行情缓存、资讯缓存、完整顾问报告历史、本地诊断密钥，Provider API Key 和顾问 epoch 状态。Prism 应用运行时不读取或写入 Keychain。AES-GCM/ChaChaPoly 仍验证完整性和格式，但密钥与密文共享同一数据空间，因此不作为独立静态数据保密或完整目录回滚检测边界。早期构建的 Keychain 项只属于历史格式；如需保留旧数据，应先使用创建该数据的旧构建完成受控导出，不得通过清空目录伪造迁移成功。
 
 ## 2. 准备签名 identity
 
@@ -87,7 +87,7 @@ codesign -dvvv --entitlements - --xml dist/release/Prism.app
 ./script/verify_release_bundle.sh --signed dist/release/Prism.app
 ```
 
-签名模式会生成 `dist/release/Prism-0.1.0-1.zip`，但没有公证 ticket，不能作为最终下载文件。
+签名模式会生成 `dist/release/Prism-<版本>-<构建号>.zip`，但没有公证 ticket，不能作为最终下载文件。
 
 2026-07-13 当前云端 MVP 已执行本地结构验证：`package_release --local` 通过；`file` 为 Mach-O 64-bit arm64，`lipo` 仅返回 `arm64`，严格 codesign 验证有效并满足 designated requirement。`build_and_run.sh --verify` 也通过，但它只验证 build、launch 与 `pgrep`，不读取日志或自动判断 fault。四项固定 succeeded 事件与未观察到 Prism 自有 fault 来自随后单独执行的一次手工 `/usr/bin/log show` 时间窗，受当时账本/配置影响；证据见 [2026-07-13 手工日志 smoke](evidence/2026-07-13-openai-advisor-mvp-log-smoke.md)。这些结果仍是 ad-hoc local 证据，不能勾选下面的 Developer ID、公证、stapling、Gatekeeper 或干净 Mac 项。
 

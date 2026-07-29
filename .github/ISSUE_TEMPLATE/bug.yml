@@ -14,7 +14,7 @@ body:
     attributes:
       label: Prism version
       description: Use the version shown in the app or the source commit SHA.
-      placeholder: 0.2.0 or 04c2bbe
+      placeholder: 0.3.0 or source commit SHA
     validations:
       required: true
   - type: input
