@@ -8,6 +8,7 @@ public enum AssetEditorDraftError: Error, Equatable, Sendable {
     case invalidValuationSource
     case invalidValuationNote
     case currencyChangeRequiresMigration
+    case stockAssociationImmutable
 }
 
 public struct AssetEditorState: Equatable, Sendable {
@@ -55,10 +56,18 @@ public struct AssetEditorDraft: Identifiable, Sendable {
     public var reviewCadence:
         ReviewCadence?
     private var originalCurrency: Currency?
+    private var originalName: String?
+    private var originalCategory: AssetCategory?
+    private var originalMarket: Market?
+    private var originalInstrumentIdentifier: InstrumentIdentifier?
     private var originalValuationID: UUID?
     public var isCurrencyLocked: Bool { originalCurrency != nil }
+    public var isExistingAsset: Bool { originalCategory != nil }
+    public var isStockIdentityLocked: Bool {
+        originalCategory == .stock
+    }
     public var supportsInstrumentMapping: Bool {
-        category == .stock || category == .fund || category == .bond
+        category == .fund || category == .bond
     }
     public var supportsMaturityDate: Bool {
         switch category {
@@ -84,6 +93,10 @@ public struct AssetEditorDraft: Identifiable, Sendable {
         market = asset.market
         currency = asset.currency
         originalCurrency = asset.currency
+        originalName = asset.name
+        originalCategory = asset.category
+        originalMarket = asset.market
+        originalInstrumentIdentifier = asset.instrumentIdentifier
         originalValuationID =
             appendingValuationAt == nil
                 ? valuation?.id : nil
@@ -117,6 +130,14 @@ public struct AssetEditorDraft: Identifiable, Sendable {
         if let originalCurrency, currency != originalCurrency {
             throw AssetEditorDraftError.currencyChangeRequiresMigration
         }
+        if originalCategory == .stock,
+           name != originalName
+            || category != originalCategory
+            || market != originalMarket
+            || tradingVenue != originalInstrumentIdentifier?.venue
+            || instrumentSymbol != originalInstrumentIdentifier?.symbol {
+            throw AssetEditorDraftError.stockAssociationImmutable
+        }
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AssetEditorDraftError.invalidName }
         guard let value = decimal(currentValue), value >= 0 else { throw AssetEditorDraftError.invalidCurrentValue }
         let parsedCost: Decimal?
@@ -125,8 +146,15 @@ public struct AssetEditorDraft: Identifiable, Sendable {
         else { throw AssetEditorDraftError.invalidCostBasis }
         let parsedQuantity: Decimal?
         if quantity.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parsedQuantity = nil }
-        else if let value = decimal(quantity), value >= 0 { parsedQuantity = value }
+        else if let value = decimal(quantity),
+                value >= 0,
+                category != .stock || value > 0 && Self.isInteger(value) {
+            parsedQuantity = value
+        }
         else { throw AssetEditorDraftError.invalidQuantity }
+        if category == .stock, parsedQuantity == nil {
+            throw AssetEditorDraftError.invalidQuantity
+        }
         let normalizedValuationSource = valuationSource.trimmingCharacters(
             in: .whitespacesAndNewlines
         )
@@ -138,6 +166,13 @@ public struct AssetEditorDraft: Identifiable, Sendable {
             in: .whitespacesAndNewlines
         )
         let instrumentIdentifier: InstrumentIdentifier?
+        if category == .stock {
+            guard let originalInstrumentIdentifier,
+                  originalCategory == .stock else {
+                throw AssetEditorDraftError.invalidInstrument
+            }
+            instrumentIdentifier = originalInstrumentIdentifier
+        } else {
         switch (tradingVenue, normalizedSymbol.isEmpty) {
         case (nil, true):
             instrumentIdentifier = nil
@@ -157,6 +192,7 @@ public struct AssetEditorDraft: Identifiable, Sendable {
             }
         case (nil, false), (.some, true):
             throw AssetEditorDraftError.invalidInstrument
+        }
         }
 
         let asset = try Asset(
@@ -217,6 +253,13 @@ public struct AssetEditorDraft: Identifiable, Sendable {
         return try FinancialDate(year: year, month: month, day: day)
     }
 
+    private static func isInteger(_ value: Decimal) -> Bool {
+        var source = value
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &source, 0, .plain)
+        return rounded == value
+    }
+
     private static func date(from date: FinancialDate) -> Date? {
         Calendar.current.date(from: DateComponents(
             year: date.year,
@@ -245,6 +288,19 @@ struct AssetEditor: View {
     @State private var errorText: String?
     @State private var state = AssetEditorState()
     @State private var showsAdvanced: Bool
+    @State private var stockPositionController:
+        StockPositionCreationController?
+    @State private var stockMarket: Market =
+        .mainlandChina
+    @State private var stockCode = ""
+    @State private var stockQuantity = ""
+    @State private var stockAverageCost = ""
+    @State private var stockAccountID: UUID?
+    @State private var stockManualUnitPrice = ""
+    @State private var stockManualValuationDate =
+        Date()
+    @State private var stockManualSource =
+        "手工估值"
 
     init(
         draft: AssetEditorDraft,
@@ -253,6 +309,8 @@ struct AssetEditor: View {
         showsAdvanced: Bool = false,
         financialReviewRoute:
             FinancialReviewEvidenceRoute? = nil,
+        stockPositionController:
+            StockPositionCreationController? = nil,
         onSave: @escaping (AssetEditorBuildResult) async -> String?
     ) {
         _draft = State(initialValue: draft)
@@ -263,6 +321,10 @@ struct AssetEditor: View {
         self.accounts = accounts
         self.financialReviewRoute =
             financialReviewRoute
+        _stockPositionController = State(
+            initialValue:
+                stockPositionController
+        )
         self.onSave = onSave
     }
 
@@ -270,10 +332,6 @@ struct AssetEditor: View {
         VStack(spacing: 0) {
             Form {
                 Section("基础信息") {
-                    TextField(
-                        "名称",
-                        text: $draft.name
-                    )
                     Picker(
                         "类别",
                         selection: $draft.category
@@ -286,78 +344,17 @@ struct AssetEditor: View {
                                 .tag($0)
                         }
                     }
-                    TextField(
-                        "当前金额",
-                        text: $draft.currentValue
+                    .disabled(
+                        draft.isStockIdentityLocked
                     )
-                    .accessibilityLabel("当前金额")
-                    Picker(
-                        "币种",
-                        selection: $draft.currency
-                    ) {
-                        ForEach(
-                            Currency.allCases,
-                            id: \.self
-                        ) {
-                            Text($0.isoCode).tag($0)
-                        }
-                    }
-                    .disabled(draft.isCurrencyLocked)
-                    .help(
-                        draft.isCurrencyLocked
-                            ? "已有估值的资产需要迁移流程才能更改币种"
-                            : "选择资产及估值使用的币种"
-                    )
-                    if let route =
-                        financialReviewRoute {
-                        Text(
-                            "本次录入用于截至 \(route.cutoffLabel) 的财务复核；请保存该日或更早、能代表期末状况的估值。"
-                        )
-                        .font(.caption)
-                        .foregroundStyle(
-                            .secondary
-                        )
-                        if route.subject.kind
-                            == .account {
-                            Text(
-                                "保存后请返回“需要处理”，点击“确认账户事实已核对”，完成整个账户的复核。"
-                            )
-                            .font(.caption)
-                            .foregroundStyle(
-                                .secondary
-                            )
-                        }
-                        DatePicker(
-                            "截至 \(route.cutoffLabel) 的估值日期",
-                            selection:
-                                $draft
-                                    .valuationDate,
-                            in:
-                                ...(
-                                    route
-                                        .cutoffDate()
-                                        ?? draft
-                                            .valuationDate
-                                ),
-                            displayedComponents:
-                                .date
-                        )
-                        .environment(
-                            \.timeZone,
-                            route.timeZone
-                        )
+                    if isCreatingStock {
+                        stockCreationFields
                     } else {
-                        DatePicker(
-                            "估值日期",
-                            selection:
-                                $draft
-                                    .valuationDate,
-                            displayedComponents:
-                                .date
-                        )
+                        standardBasicFields
                     }
                 }
-                Section {
+                if !isCreatingStock {
+                    Section {
                     Button {
                         withAnimation(
                             .easeInOut(duration: 0.16)
@@ -412,6 +409,11 @@ struct AssetEditor: View {
                     )
                     if showsAdvanced {
                         advancedFields
+                            .disabled(
+                                draft
+                                    .isStockIdentityLocked
+                            )
+                    }
                     }
                 }
                 if let errorText {
@@ -426,6 +428,18 @@ struct AssetEditor: View {
                         "保存错误：\(errorText)"
                     )
                 }
+                if draft
+                    .isStockIdentityLocked {
+                    Label(
+                        "已保存股票由许可行情更新估值和正式名称；如已全部卖出，请关闭持仓。当前版本不在通用资产编辑器中改写股票持仓事实。",
+                        systemImage:
+                            "lock.shield"
+                    )
+                    .font(.callout)
+                    .foregroundStyle(
+                        .secondary
+                    )
+                }
             }
             .formStyle(.grouped)
             Divider()
@@ -433,7 +447,21 @@ struct AssetEditor: View {
                 Spacer()
                 if state.isSaving { ProgressView().controlSize(.small).accessibilityLabel("正在保存") }
                 Button("取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction).disabled(!state.canDismiss)
-                Button("保存") { save() }.keyboardShortcut(.defaultAction).disabled(state.isSaving)
+                Button("保存") { save() }
+                    .keyboardShortcut(
+                        .defaultAction
+                    )
+                    .disabled(
+                        state.isSaving
+                            || draft
+                                .isStockIdentityLocked
+                            || isCreatingStock
+                                && stockPositionController
+                                    == nil
+                            || stockPositionController?
+                                .isConfirming
+                                == true
+                    )
             }
             .padding()
         }
@@ -457,6 +485,332 @@ struct AssetEditor: View {
             }
             if !draft.supportsMaturityDate { draft.hasMaturityDate = false }
             if !draft.supportsRenewalDate { draft.hasRenewalDate = false }
+        }
+        .onChange(of: stockMarket) { _, _ in
+            stockPositionController?
+                .clearSelection()
+        }
+        .onChange(of: stockCode) { _, _ in
+            if stockPositionController?
+                .confirmedSecurity == nil {
+                stockPositionController?
+                    .clearSelection()
+            }
+        }
+    }
+
+    private var isCreatingStock: Bool {
+        draft.category == .stock
+            && !draft.isExistingAsset
+    }
+
+    @ViewBuilder
+    private var standardBasicFields:
+        some View {
+        TextField(
+            "名称",
+            text: $draft.name
+        )
+        .disabled(
+            draft.isStockIdentityLocked
+        )
+        TextField(
+            "当前金额",
+            text: $draft.currentValue
+        )
+        .accessibilityLabel("当前金额")
+        .disabled(
+            draft.isStockIdentityLocked
+        )
+        Picker(
+            "币种",
+            selection: $draft.currency
+        ) {
+            ForEach(
+                Currency.allCases,
+                id: \.self
+            ) {
+                Text($0.isoCode).tag($0)
+            }
+        }
+        .disabled(draft.isCurrencyLocked)
+        .help(
+            draft.isCurrencyLocked
+                ? "已有估值的资产需要迁移流程才能更改币种"
+                : "选择资产及估值使用的币种"
+        )
+        if let route =
+            financialReviewRoute {
+            Text(
+                "本次录入用于截至 \(route.cutoffLabel) 的财务复核；请保存该日或更早、能代表期末状况的估值。"
+            )
+            .font(.caption)
+            .foregroundStyle(
+                .secondary
+            )
+            if route.subject.kind
+                == .account {
+                Text(
+                    "保存后请返回“需要处理”，点击“确认账户事实已核对”，完成整个账户的复核。"
+                )
+                .font(.caption)
+                .foregroundStyle(
+                    .secondary
+                )
+            }
+            DatePicker(
+                "截至 \(route.cutoffLabel) 的估值日期",
+                selection:
+                    $draft
+                        .valuationDate,
+                in:
+                    ...(
+                        route
+                            .cutoffDate()
+                            ?? draft
+                                .valuationDate
+                    ),
+                displayedComponents:
+                    .date
+            )
+            .environment(
+                \.timeZone,
+                route.timeZone
+            )
+        } else {
+            DatePicker(
+                "估值日期",
+                selection:
+                    $draft
+                        .valuationDate,
+                displayedComponents:
+                    .date
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var stockCreationFields:
+        some View {
+        if stockPositionController == nil {
+            Label(
+                "请先在设置中配置 Twelve Data API Key、商业展示授权和可用交易所。",
+                systemImage:
+                    "exclamationmark.triangle"
+            )
+            .font(.callout)
+            .foregroundStyle(.orange)
+        }
+        Picker(
+            "市场",
+            selection: $stockMarket
+        ) {
+            Text("A 股")
+                .tag(Market.mainlandChina)
+            Text("港股")
+                .tag(Market.hongKong)
+            Text("美股")
+                .tag(Market.unitedStates)
+        }
+        .disabled(
+            stockPositionController?
+                .confirmedSecurity != nil
+        )
+        HStack {
+            TextField(
+                "精确股票代码",
+                text: $stockCode
+            )
+            .textCase(.uppercase)
+            .disabled(
+                stockPositionController?
+                    .confirmedSecurity != nil
+            )
+            Button("查询") {
+                guard let controller =
+                        stockPositionController
+                else { return }
+                Task {
+                    await controller.search(
+                        market: stockMarket,
+                        exactCode: stockCode
+                    )
+                }
+            }
+            .disabled(
+                stockPositionController == nil
+                    || stockPositionController?
+                        .isSearching == true
+                    || stockPositionController?
+                        .confirmedSecurity != nil
+            )
+        }
+        if stockPositionController?
+            .isSearching == true {
+            ProgressView("正在验证股票代码…")
+                .controlSize(.small)
+        }
+        if let controller =
+            stockPositionController {
+            ForEach(
+                controller.matches,
+                id: \.instrument
+            ) { match in
+                HStack {
+                    VStack(
+                        alignment: .leading,
+                        spacing: 2
+                    ) {
+                        Text(
+                            match.officialName
+                        )
+                        Text(
+                            "\(match.instrument.venue.displayName) · \(match.instrument.symbol) · \(match.instrument.currency.isoCode)"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(
+                            .secondary
+                        )
+                    }
+                    Spacer()
+                    if controller
+                        .confirmedSecurity
+                        == match {
+                        Label(
+                            "已确认",
+                            systemImage:
+                                "checkmark.seal.fill"
+                        )
+                        .foregroundStyle(.green)
+                    } else {
+                        Button("确认关联") {
+                            Task {
+                                await controller
+                                    .confirm(match)
+                            }
+                        }
+                        .disabled(
+                            controller
+                                .isConfirming
+                        )
+                    }
+                }
+            }
+            if let security =
+                controller.confirmedSecurity {
+                LabeledContent(
+                    "正式名称",
+                    value:
+                        security.officialName
+                )
+                LabeledContent(
+                    "证券标识",
+                    value:
+                        security.instrument
+                        .canonical
+                )
+                LabeledContent(
+                    "币种",
+                    value:
+                        security.instrument
+                        .currency.isoCode
+                )
+                Button("重新选择股票") {
+                    controller
+                        .clearSelection()
+                }
+                .disabled(
+                    controller.isConfirming
+                )
+                if controller.isConfirming {
+                    ProgressView(
+                        "正在获取参考报价…"
+                    )
+                    .controlSize(.small)
+                }
+                if let quote =
+                    controller.quote {
+                    LabeledContent(
+                        "参考单价",
+                        value:
+                            "\(quote.price.currency.isoCode) \(NSDecimalNumber(decimal: quote.price.amount).stringValue)"
+                    )
+                    Text(
+                        "当前金额将按持有数量 × 参考单价自动计算。"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                } else if !controller
+                    .isConfirming {
+                    TextField(
+                        "手工单价",
+                        text:
+                            $stockManualUnitPrice
+                    )
+                    DatePicker(
+                        "估值日期",
+                        selection:
+                            $stockManualValuationDate,
+                        in: ...Date(),
+                        displayedComponents:
+                            .date
+                    )
+                    TextField(
+                        "估值来源",
+                        text:
+                            $stockManualSource
+                    )
+                }
+                TextField(
+                    "持有数量（正整数）",
+                    text: $stockQuantity
+                )
+                TextField(
+                    "每股平均成本（可选）",
+                    text:
+                        $stockAverageCost
+                )
+                Picker(
+                    "所属账户",
+                    selection:
+                        $stockAccountID
+                ) {
+                    Text(
+                        "未归属（稍后可关联）"
+                    )
+                    .tag(
+                        Optional<UUID>
+                            .none
+                    )
+                    ForEach(
+                        accounts.filter {
+                            !$0.isArchived
+                        }
+                    ) { account in
+                        Text(account.name)
+                            .tag(
+                                Optional(
+                                    account.id
+                                )
+                            )
+                    }
+                }
+            }
+            if let message =
+                controller.lastErrorMessage {
+                Label(
+                    message,
+                    systemImage:
+                        "exclamationmark.triangle.fill"
+                )
+                .foregroundStyle(
+                    controller
+                        .confirmedSecurity
+                        == nil
+                        ? .red : .orange
+                )
+                .font(.callout)
+            }
         }
     }
 
@@ -507,6 +861,9 @@ struct AssetEditor: View {
                 Text($0.displayName).tag($0)
             }
         }
+        .disabled(
+            draft.isStockIdentityLocked
+        )
         Picker(
             "流动性",
             selection: $draft.liquidity
@@ -523,13 +880,30 @@ struct AssetEditor: View {
             .font(.caption.weight(.semibold))
             .foregroundStyle(.secondary)
         TextField(
-            "成本基础（可选）",
+            draft.category == .stock
+                ? "总成本（可选）"
+                : "成本基础（可选）",
             text: $draft.costBasis
         )
         TextField(
-            "数量（可选）",
+            draft.category == .stock
+                ? "持有数量（正整数）"
+                : "数量（可选）",
             text: $draft.quantity
         )
+        if draft.isStockIdentityLocked,
+           let venue = draft.tradingVenue {
+            LabeledContent(
+                "已关联股票",
+                value:
+                    "\(venue.displayName) · \(draft.instrumentSymbol)"
+            )
+            Text(
+                "正式名称、市场、币种、交易场所和股票代码已锁定。关闭持仓后，如再次买入会创建新的活跃持仓。"
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
         if draft.supportsInstrumentMapping {
             Picker(
                 "交易场所",
@@ -637,6 +1011,10 @@ struct AssetEditor: View {
     }
 
     private func save() {
+        if isCreatingStock {
+            saveStockPosition()
+            return
+        }
         do {
             let result = try draft.build()
             state.beginSaving()
@@ -662,6 +1040,7 @@ struct AssetEditor: View {
             case .invalidValuationSource: "请输入估值来源。"
             case .invalidValuationNote: "估值备注不能超过 4,096 个 UTF-8 字节。"
             case .currencyChangeRequiresMigration: "已有估值的资产不能直接更改币种，请使用后续迁移流程。"
+            case .stockAssociationImmutable: "已关联股票的正式名称、市场、币种和证券标识不能修改。"
             }
             errorText =
                 reason
@@ -669,6 +1048,45 @@ struct AssetEditor: View {
         } catch {
             errorText =
                 "输入无法创建有效资产；内容已保留，请检查基础字段和高级信息。"
+        }
+    }
+
+    private func saveStockPosition() {
+        guard let controller =
+                stockPositionController else {
+            errorText =
+                "请先在设置中配置可用的证券目录与行情授权。"
+            return
+        }
+        state.beginSaving()
+        Task {
+            let succeeded =
+                await controller.save(
+                    StockPositionCreationInput(
+                        quantity:
+                            stockQuantity,
+                        averageCostPerShare:
+                            stockAverageCost,
+                        accountID:
+                            stockAccountID,
+                        manualUnitPrice:
+                            stockManualUnitPrice,
+                        manualValuationDate:
+                            controller.quote
+                                == nil
+                                ? stockManualValuationDate
+                                : nil,
+                        manualValuationSource:
+                            stockManualSource
+                    )
+                )
+            let shouldDismiss =
+                state.completeSaving(
+                    succeeded: succeeded
+                )
+            if shouldDismiss {
+                dismiss()
+            }
         }
     }
 }

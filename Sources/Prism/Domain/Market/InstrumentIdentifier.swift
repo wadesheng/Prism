@@ -7,24 +7,28 @@ public enum InstrumentIdentifierError: Error, Equatable, Sendable {
 public enum TradingVenue: String, CaseIterable, Codable, Hashable, Sendable {
     case shanghai = "XSHG"
     case shenzhen = "XSHE"
+    case beijing = "BJSE"
     case hongKong = "XHKG"
     case nasdaq = "XNAS"
     case newYork = "XNYS"
+    case nyseAmerican = "XASE"
     case nyseArca = "ARCX"
 
     public var market: Market {
         switch self {
-        case .shanghai, .shenzhen: .mainlandChina
+        case .shanghai, .shenzhen, .beijing: .mainlandChina
         case .hongKong: .hongKong
-        case .nasdaq, .newYork, .nyseArca: .unitedStates
+        case .nasdaq, .newYork, .nyseAmerican, .nyseArca:
+            .unitedStates
         }
     }
 
     public var currency: Currency {
         switch self {
-        case .shanghai, .shenzhen: .cny
+        case .shanghai, .shenzhen, .beijing: .cny
         case .hongKong: .hkd
-        case .nasdaq, .newYork, .nyseArca: .usd
+        case .nasdaq, .newYork, .nyseAmerican, .nyseArca:
+            .usd
         }
     }
 
@@ -32,9 +36,11 @@ public enum TradingVenue: String, CaseIterable, Codable, Hashable, Sendable {
         switch self {
         case .shanghai: "上海证券交易所（XSHG）"
         case .shenzhen: "深圳证券交易所（XSHE）"
+        case .beijing: "北京证券交易所（BJSE）"
         case .hongKong: "香港交易所（XHKG）"
         case .nasdaq: "纳斯达克（XNAS）"
         case .newYork: "纽约证券交易所（XNYS）"
+        case .nyseAmerican: "NYSE American（XASE）"
         case .nyseArca: "NYSE Arca（ARCX）"
         }
     }

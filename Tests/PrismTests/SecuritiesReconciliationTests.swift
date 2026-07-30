@@ -11,6 +11,53 @@ private struct SecuritiesReconciliationFixedClock: AppClock {
 struct SecuritiesReconciliationTests {
     private let importedAt = Date(timeIntervalSince1970: 1_767_312_000)
 
+    @Test("Generic securities reconciliation cannot create an unverified stock")
+    func rejectsUnverifiedStockCreation() throws {
+        let account = try makeAccount()
+        let csv = """
+        date,name,market,code,externalId,currency,quantity,currentValue,unitPrice,totalCost,unitCost,rowType
+        2026-01-02,Apple,XNAS,AAPL,XNAS:AAPL,USD,2,500,250,300,150,position
+        """
+        let preview =
+            SecuritiesReconciliationCSVService()
+                .preview(
+                    csv: csv,
+                    fileFingerprint:
+                        String(
+                            repeating: "e",
+                            count: 64
+                        ),
+                    account: account,
+                    mapping: .standard,
+                    assets: [],
+                    valuations: [],
+                    sourceLedgerRevision: 0
+                )
+        let row = try #require(
+            preview.positionRows.first
+        )
+
+        #expect(
+            throws:
+                SecuritiesReconciliationProposalError
+                    .unverifiedStockCreation(
+                        row.sourceRow
+                    )
+        ) {
+            try preview.proposal(
+                resolutions: [
+                    row.sourceRow:
+                        .create(
+                            category: .stock,
+                            liquidity: .high
+                        )
+                ],
+                sourceLabel:
+                    "券商月结单"
+            )
+        }
+    }
+
     @Test("Stable instrument identifiers match before names and duplicate identifiers stay ambiguous")
     func matchesOnlyWithDeterministicEvidence() throws {
         let account = try makeAccount()
@@ -18,7 +65,8 @@ struct SecuritiesReconciliationTests {
             name: "Apple",
             accountID: account.id,
             venue: .nasdaq,
-            symbol: "AAPL"
+            symbol: "AAPL",
+            quantity: 1
         )
         let renamed = try makeAsset(
             name: "Apple Holdings",
@@ -510,7 +558,8 @@ struct SecuritiesReconciliationTests {
             name: "Apple",
             accountID: account.id,
             venue: .nasdaq,
-            symbol: "AAPL"
+            symbol: "AAPL",
+            quantity: 1
         )
         let initial = try emptySnapshot(
             account: account,

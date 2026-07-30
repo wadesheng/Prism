@@ -11,6 +11,14 @@ extension AppStoreError {
             "本地账本操作失败，现有数据未被更改。"
         case .assetCurrencyChangeRequiresMigration:
             "已有历史估值的资产不能直接更改币种，请使用后续迁移流程。"
+        case .stockAssociationRequired:
+            "股票资产必须先关联经过验证的公司股票。"
+        case .invalidStockQuantity:
+            "股票持仓数量必须是大于零的整数。"
+        case .duplicateActiveStockPosition:
+            "同一账户已经有这只股票的活跃持仓。"
+        case .stockAssociationImmutable:
+            "已保存的股票不能更换上市证券关联。"
         case .duplicateInstitution:
             "同一机构不能重复添加。"
         case .duplicateInstitutionName:

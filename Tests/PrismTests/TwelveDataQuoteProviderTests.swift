@@ -172,6 +172,70 @@ struct TwelveDataQuoteProviderTests {
         }
     }
 
+    @Test("Stock directory returns only exact company-stock matches on allowed venues")
+    func exactCompanyStockDirectory() async throws {
+        TwelveDataURLProtocol.install { request in
+            let components = try #require(URLComponents(url: request.url!, resolvingAgainstBaseURL: false))
+            let query = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+            #expect(components.path == "/stocks")
+            #expect(query["symbol"] == "AAPL")
+            #expect(query["type"] == "Common Stock")
+            #expect(query["outputsize"] == "100")
+            #expect(query["apikey"] == secret)
+            return .json(Data(#"""
+            {
+              "count": 4,
+              "data": [
+                {"symbol":"AAPL","name":"Apple Inc","currency":"USD","exchange":"NASDAQ","mic_code":"XNGS","country":"United States","type":"Common Stock"},
+                {"symbol":"AAPL.MX","name":"Apple Inc","currency":"MXN","exchange":"BMV","mic_code":"XMEX","country":"Mexico","type":"Common Stock"},
+                {"symbol":"AAPL","name":"Apple ETF","currency":"USD","exchange":"NASDAQ","mic_code":"XNAS","country":"United States","type":"ETF"},
+                {"symbol":"AAPL","name":"Apple Inc","currency":"USD","exchange":"NYSE ARCA","mic_code":"ARCX","country":"United States","type":"Common Stock"}
+              ],
+              "status":"ok"
+            }
+            """#.utf8))
+        }
+        let provider = try makeDirectoryProvider(
+            entitlement: entitlement(approvedVenues: [.nasdaq, .newYork, .nyseAmerican])
+        )
+
+        let matches = try await ProviderContract.companyStocks(
+            from: provider,
+            matchingExact: " aapl ",
+            in: .unitedStates
+        )
+
+        #expect(matches.count == 1)
+        #expect(matches.first?.officialName == "Apple Inc")
+        #expect(matches.first?.instrument.canonical == "XNAS:AAPL")
+    }
+
+    @Test("Stock directory reports an exact match on an unlicensed venue as a license failure")
+    func exactCompanyStockDirectoryEntitlementGate() async throws {
+        TwelveDataURLProtocol.install { _ in
+            .json(Data(#"""
+            {
+              "count": 1,
+              "data": [
+                {"symbol":"IBM","name":"International Business Machines Corp","currency":"USD","exchange":"NYSE","mic_code":"XNYS","country":"United States","type":"Common Stock"}
+              ],
+              "status":"ok"
+            }
+            """#.utf8))
+        }
+        let provider = try makeDirectoryProvider(
+            entitlement: entitlement(approvedVenues: [.nasdaq])
+        )
+
+        await #expect(throws: ProviderError.licenseNotPermitted) {
+            try await ProviderContract.companyStocks(
+                from: provider,
+                matchingExact: "IBM",
+                in: .unitedStates
+            )
+        }
+    }
+
     private func makeProvider(
         entitlement: ProviderCommercialEntitlement,
         keyStore: any ProviderAPIKeyReading = FixedProviderAPIKeyStore(apiKey: "td-secret-do-not-log")
@@ -179,6 +243,20 @@ struct TwelveDataQuoteProviderTests {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [TwelveDataURLProtocol.self]
         return try TwelveDataQuoteProvider(
+            httpClient: URLSessionHTTPClient(configuration: configuration),
+            keyStore: keyStore,
+            entitlement: entitlement,
+            clock: FixedProviderClock(now)
+        )
+    }
+
+    private func makeDirectoryProvider(
+        entitlement: ProviderCommercialEntitlement,
+        keyStore: any ProviderAPIKeyReading = FixedProviderAPIKeyStore(apiKey: "td-secret-do-not-log")
+    ) throws -> TwelveDataSecurityDirectoryProvider {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [TwelveDataURLProtocol.self]
+        return try TwelveDataSecurityDirectoryProvider(
             httpClient: URLSessionHTTPClient(configuration: configuration),
             keyStore: keyStore,
             entitlement: entitlement,

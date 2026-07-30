@@ -5,6 +5,8 @@ struct ContentView: View {
     let marketDataController: MarketDataController?
     let marketDataFailureMessage: String?
     let retryMarketData: (() async -> Void)?
+    let makeStockPositionCreationController:
+        () -> StockPositionCreationController?
     let intelligenceController: HoldingsIntelligenceController?
     let intelligenceFailureMessage: String?
     let retryIntelligence: (() async -> Void)?
@@ -107,7 +109,9 @@ struct ContentView: View {
             AssetEditor(
                 draft: AssetEditorDraft(),
                 title: "添加资产",
-                accounts: store.snapshot?.accounts ?? []
+                accounts: store.snapshot?.accounts ?? [],
+                stockPositionController:
+                    makeStockPositionCreationController()
             ) { result in
                 await store.addAsset(
                     result.asset,
@@ -263,7 +267,9 @@ struct ContentView: View {
                             query: workspaceSession.currentQuery,
                             referenceDate: referenceDate,
                             session: workspaceSession,
-                            onImport: { showAssetImport = true }
+                            onImport: { showAssetImport = true },
+                            makeStockPositionCreationController:
+                                makeStockPositionCreationController
                         )
                     case .analysis:
                         AnalysisView(

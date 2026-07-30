@@ -85,6 +85,9 @@ private struct BootstrapView: View {
                         context.marketDataController?.startScheduling()
                     }
                 },
+                makeStockPositionCreationController: {
+                    context.makeStockPositionCreationController()
+                },
                 intelligenceController: context.intelligenceController,
                 intelligenceFailureMessage: context.intelligenceFailureMessage,
                 retryIntelligence: {

@@ -73,6 +73,71 @@ public enum ProviderContract {
         }
     }
 
+    public static func companyStocks<
+        Provider: SecurityDirectoryProvider
+    >(
+        from provider: Provider,
+        matchingExact rawCode: String,
+        in market: Market
+    ) async throws -> [ListedCompanyStock] {
+        let code = rawCode
+            .trimmingCharacters(
+                in: .whitespacesAndNewlines
+            )
+            .uppercased(
+                with: Locale(
+                    identifier: "en_US_POSIX"
+                )
+            )
+        guard market != .notApplicable,
+              (1...32).contains(
+                  code.utf8.count
+              ),
+              code.range(
+                  of:
+                      #"^[A-Z0-9][A-Z0-9.\-]*$"#,
+                  options: .regularExpression
+              ) != nil
+        else {
+            throw ProviderError
+                .malformedResponse
+        }
+        do {
+            try Task.checkCancellation()
+            let response =
+                try await provider.companyStocks(
+                    matchingExact: code,
+                    in: market
+                )
+            try Task.checkCancellation()
+            var seen =
+                Set<InstrumentIdentifier>()
+            guard response.allSatisfy({
+                $0.instrument.symbol == code
+                    && $0.instrument.market
+                        == market
+                    && ListedCompanyStock
+                        .supportedVenues
+                        .contains(
+                            $0.instrument
+                                .venue
+                        )
+                    && seen.insert(
+                        $0.instrument
+                    ).inserted
+            }) else {
+                throw ProviderError
+                    .malformedResponse
+            }
+            return response.sorted {
+                $0.instrument.canonical
+                    < $1.instrument.canonical
+            }
+        } catch {
+            throw normalized(error)
+        }
+    }
+
     private static func validateQuotes(
         _ quotes: [MarketQuote],
         requested: Set<InstrumentIdentifier>,

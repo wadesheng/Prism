@@ -46,6 +46,66 @@ struct MarketRefreshServiceTests {
         #expect(await repository.saveCount == 1)
     }
 
+    @Test("Refresh applies an official company-name change without changing the saved security")
+    @MainActor
+    func officialStockNameRefresh() async throws {
+        let asset = try makeAsset(quantity: 10)
+        let snapshot = try makeSnapshot(
+            asset: asset,
+            revision: 4
+        )
+        let security = try ListedCompanyStock(
+            officialName: "Apple Inc",
+            instrument: asset.instrumentIdentifier!
+        )
+        let service = MarketRefreshService(
+            directoryProvider:
+                RefreshDirectoryProvider(
+                    securities: [security]
+                )
+        )
+
+        let proposal = try await service.refresh(
+            snapshot: snapshot,
+            now: now
+        )
+        #expect(
+            proposal.stockNameUpdates
+                == [
+                    StockOfficialNameUpdate(
+                        instrument:
+                            security.instrument,
+                        officialName:
+                            security.officialName
+                    )
+                ]
+        )
+
+        let repository =
+            RefreshLedgerRepository(
+                snapshot: snapshot
+            )
+        let store = AppStore(
+            repository: repository,
+            clock: RefreshClock(now)
+        )
+        await store.load()
+        #expect(
+            await store.applyMarketData(
+                proposal
+            )
+        )
+        let updated = try #require(
+            store.snapshot?.portfolio
+                .activeAssets.first
+        )
+        #expect(updated.name == "Apple Inc")
+        #expect(
+            updated.instrumentIdentifier
+                == asset.instrumentIdentifier
+        )
+    }
+
     @Test(
         "A latest USD cash event requests FX and becomes a current forecast after persistence"
     )
@@ -932,6 +992,23 @@ private struct RefreshClock: AppClock {
     let value: Date
     init(_ value: Date) { self.value = value }
     func now() -> Date { value }
+}
+
+private struct RefreshDirectoryProvider:
+    SecurityDirectoryProvider {
+    let providerID = "fake-directory"
+    let securities: [ListedCompanyStock]
+
+    func companyStocks(
+        matchingExact code: String,
+        in market: Market
+    ) async throws -> [ListedCompanyStock] {
+        securities.filter {
+            $0.instrument.symbol == code
+                && $0.instrument.market
+                    == market
+        }
+    }
 }
 
 private struct RefreshQuoteProvider: QuoteProvider {

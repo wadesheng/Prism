@@ -8,6 +8,7 @@ public enum MarketRefreshIssue: Equatable, Sendable {
     case missingQuantity(assetID: UUID)
     case invalidQuantity(assetID: UUID)
     case quoteProvider(ProviderError)
+    case directoryProvider(ProviderError)
     case fxProvider(ProviderError)
     case futureQuote(assetID: UUID)
     case staleQuote(assetID: UUID)
@@ -19,6 +20,20 @@ public enum MarketRefreshIssue: Equatable, Sendable {
     case invalidFX(CurrencyPair)
     case cacheLoadFailed
     case cacheSaveFailed
+}
+
+public struct StockOfficialNameUpdate:
+    Equatable, Sendable {
+    public let instrument: InstrumentIdentifier
+    public let officialName: String
+
+    init(
+        instrument: InstrumentIdentifier,
+        officialName: String
+    ) {
+        self.instrument = instrument
+        self.officialName = officialName
+    }
 }
 
 public struct StaleQuoteFallback: Equatable, Sendable {
@@ -117,6 +132,8 @@ public struct MarketRefreshProposal: Equatable, Sendable {
     public let generatedAt: Date
     public let valuationUpdates: [MarketValuationUpdate]
     public let fxRateUpdates: [MarketFXRateUpdate]
+    public let stockNameUpdates:
+        [StockOfficialNameUpdate]
     public let issues: [MarketRefreshIssue]
     public let staleQuoteFallbacks: [StaleQuoteFallback]
     public let staleFXFallbacks: [StaleFXFallback]
@@ -126,6 +143,8 @@ public struct MarketRefreshProposal: Equatable, Sendable {
         generatedAt: Date,
         valuationUpdates: [MarketValuationUpdate],
         fxRateUpdates: [MarketFXRateUpdate],
+        stockNameUpdates:
+            [StockOfficialNameUpdate] = [],
         issues: [MarketRefreshIssue],
         staleQuoteFallbacks: [StaleQuoteFallback] = [],
         staleFXFallbacks: [StaleFXFallback] = []
@@ -134,23 +153,43 @@ public struct MarketRefreshProposal: Equatable, Sendable {
         self.generatedAt = generatedAt
         self.valuationUpdates = valuationUpdates
         self.fxRateUpdates = fxRateUpdates
+        self.stockNameUpdates =
+            stockNameUpdates
         self.issues = issues
         self.staleQuoteFallbacks = staleQuoteFallbacks
         self.staleFXFallbacks = staleFXFallbacks
     }
 }
 
+private struct StockDirectoryLookupResult:
+    Sendable {
+    let instrument: InstrumentIdentifier
+    let result:
+        Result<
+            ListedCompanyStock?,
+            ProviderError
+        >
+}
+
 public struct MarketRefreshService: Sendable {
+    static let maximumNameRefreshLookupsPerRun =
+        16
     private let quoteProvider: (any QuoteProvider)?
+    private let directoryProvider:
+        (any SecurityDirectoryProvider)?
     private let fxProvider: (any FXRateProvider)?
     private let cacheRepository: (any MarketCacheRepository)?
 
     public init(
         quoteProvider: (any QuoteProvider)? = nil,
+        directoryProvider:
+            (any SecurityDirectoryProvider)? = nil,
         fxProvider: (any FXRateProvider)? = nil,
         cacheRepository: (any MarketCacheRepository)? = nil
     ) {
         self.quoteProvider = quoteProvider
+        self.directoryProvider =
+            directoryProvider
         self.fxProvider = fxProvider
         self.cacheRepository = cacheRepository
     }
@@ -193,6 +232,136 @@ public struct MarketRefreshService: Sendable {
                 continue
             }
             assetsByInstrument[asset.instrumentIdentifier!, default: []].append(asset)
+        }
+
+        var stockNameUpdates:
+            [StockOfficialNameUpdate] = []
+        if let directoryProvider {
+            let stockInstruments = Set(
+                mappedAssets.compactMap {
+                    $0.category == .stock
+                        ? $0.instrumentIdentifier
+                        : nil
+                }
+            ).sorted {
+                $0.canonical < $1.canonical
+            }
+            let scheduled =
+                Self.rotatedNameRefreshBatch(
+                    stockInstruments,
+                    revision: snapshot.revision,
+                    now: now
+                )
+            let results = await withTaskGroup(
+                of:
+                    StockDirectoryLookupResult
+                    .self,
+                returning:
+                    [StockDirectoryLookupResult]
+                    .self
+            ) { group in
+                for instrument in scheduled {
+                    group.addTask {
+                        do {
+                            let matches =
+                                try await ProviderContract
+                                    .companyStocks(
+                                        from:
+                                            directoryProvider,
+                                        matchingExact:
+                                            instrument
+                                                .symbol,
+                                        in:
+                                            instrument
+                                                .market
+                                    )
+                            return StockDirectoryLookupResult(
+                                instrument:
+                                    instrument,
+                                result:
+                                    .success(
+                                        matches.first {
+                                            $0.instrument
+                                                == instrument
+                                        }
+                                    )
+                            )
+                        } catch let error
+                            as ProviderError {
+                            return StockDirectoryLookupResult(
+                                instrument:
+                                    instrument,
+                                result:
+                                    .failure(
+                                        error
+                                    )
+                            )
+                        } catch {
+                            return StockDirectoryLookupResult(
+                                instrument:
+                                    instrument,
+                                result:
+                                    .failure(
+                                        .malformedResponse
+                                    )
+                            )
+                        }
+                    }
+                }
+                var collected:
+                    [StockDirectoryLookupResult] = []
+                for await result in group {
+                    collected.append(result)
+                }
+                return collected
+            }
+            for result in results.sorted(
+                by: {
+                    $0.instrument.canonical
+                        < $1.instrument
+                            .canonical
+                }
+            ) {
+                switch result.result {
+                case .success(let security):
+                    guard let security else {
+                        continue
+                    }
+                    let needsUpdate =
+                        assetsByInstrument[
+                            result.instrument,
+                            default: []
+                        ].contains {
+                            $0.category == .stock
+                                && $0.name
+                                    != security
+                                        .officialName
+                        }
+                    if needsUpdate {
+                        stockNameUpdates.append(
+                            StockOfficialNameUpdate(
+                                instrument:
+                                    result.instrument,
+                                officialName:
+                                    security
+                                        .officialName
+                            )
+                        )
+                    }
+                case .failure(let error):
+                    if error == .cancelled {
+                        throw CancellationError()
+                    }
+                    let issue =
+                        MarketRefreshIssue
+                            .directoryProvider(
+                                error
+                            )
+                    if !issues.contains(issue) {
+                        issues.append(issue)
+                    }
+                }
+            }
         }
 
         let instruments = assetsByInstrument.keys.sorted {
@@ -541,6 +710,8 @@ public struct MarketRefreshService: Sendable {
             generatedAt: now,
             valuationUpdates: valuationUpdates,
             fxRateUpdates: fxRateUpdates,
+            stockNameUpdates:
+                stockNameUpdates,
             issues: issues,
             staleQuoteFallbacks: staleQuoteFallbacks,
             staleFXFallbacks: staleFXFallbacks
@@ -567,6 +738,41 @@ public struct MarketRefreshService: Sendable {
                 try? CurrencyPair(base: $0, quote: snapshot.reportingCurrency)
             }
             .sorted { $0.canonical < $1.canonical }
+    }
+
+    private static func rotatedNameRefreshBatch(
+        _ instruments: [InstrumentIdentifier],
+        revision: Int,
+        now: Date
+    ) -> [InstrumentIdentifier] {
+        guard !instruments.isEmpty else {
+            return []
+        }
+        let day = Int64(
+            floor(
+                now.timeIntervalSince1970
+                    / 86_400
+            )
+        )
+        let seed = Int64(revision)
+            + day
+        let count = Int64(
+            instruments.count
+        )
+        let start = Int(
+            (seed % count + count)
+                % count
+        )
+        let rotated =
+            Array(instruments[start...])
+                + Array(
+                    instruments[..<start]
+                )
+        return Array(
+            rotated.prefix(
+                maximumNameRefreshLookupsPerRun
+            )
+        )
     }
 
     static func sourceDescription(
