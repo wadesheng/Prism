@@ -54,10 +54,14 @@ enum AppBootstrap {
 
         func makeRefreshService(
             quoteProvider: (any QuoteProvider)? = nil,
+            directoryProvider:
+                (any SecurityDirectoryProvider)? = nil,
             fxProvider: (any FXRateProvider)? = nil
         ) -> MarketRefreshService {
             MarketRefreshService(
                 quoteProvider: quoteProvider,
+                directoryProvider:
+                    directoryProvider,
                 fxProvider: fxProvider,
                 cacheRepository: cacheRepository
             )
@@ -858,6 +862,10 @@ final class SharedAppContext {
     @ObservationIgnored private let makeAdvisorRuntime: @MainActor (AppStore) async throws
         -> AppBootstrap.AdvisorRuntime
     @ObservationIgnored private var marketDataRuntime: AppBootstrap.MarketDataRuntime?
+    @ObservationIgnored private var stockDirectoryProvider:
+        (any SecurityDirectoryProvider)?
+    @ObservationIgnored private var stockQuoteProvider:
+        (any QuoteProvider)?
     @ObservationIgnored private var marketDataPreparationGeneration: UInt64 = 0
     @ObservationIgnored private var intelligenceRuntime: AppBootstrap.IntelligenceRuntime?
     @ObservationIgnored private var localDiagnosticsRuntime: AppBootstrap.LocalDiagnosticsRuntime?
@@ -941,6 +949,8 @@ final class SharedAppContext {
                 await cancelAdvisorPreparation()
                 await advisorController?.shutdown()
                 marketDataController = nil
+                stockDirectoryProvider = nil
+                stockQuoteProvider = nil
                 intelligenceController = nil
                 marketDataRuntime = nil
                 intelligenceRuntime = nil
@@ -1012,6 +1022,8 @@ final class SharedAppContext {
         await advisorRuntime?.historyRepository?.close()
         await store?.close()
         marketDataController = nil
+        stockDirectoryProvider = nil
+        stockQuoteProvider = nil
         intelligenceController = nil
         marketDataRuntime = nil
         intelligenceRuntime = nil
@@ -1243,6 +1255,8 @@ final class SharedAppContext {
         await originalHistory.close()
         await originalStore.close()
         marketDataController = nil
+        stockDirectoryProvider = nil
+        stockQuoteProvider = nil
         intelligenceController = nil
         marketDataRuntime = nil
         intelligenceRuntime = nil
@@ -1330,6 +1344,8 @@ final class SharedAppContext {
         await marketDataController?.stopScheduling()
         await intelligenceController?.stopScheduling()
         marketDataController = nil
+        stockDirectoryProvider = nil
+        stockQuoteProvider = nil
         intelligenceController = nil
         marketDataRuntime = nil
         intelligenceRuntime = nil
@@ -1479,6 +1495,7 @@ final class SharedAppContext {
                   self.store === store else { return }
             let fxProvider = try ECBReferenceFXProvider(httpClient: httpClient)
             let quoteProvider: (any QuoteProvider)?
+            let directoryProvider: (any SecurityDirectoryProvider)?
             let quoteAccess: MarketQuoteAccess
             if let entitlement = providerPreferences.entitlement {
                 quoteProvider = try TwelveDataQuoteProvider(
@@ -1486,13 +1503,21 @@ final class SharedAppContext {
                     keyStore: keyStore,
                     entitlement: entitlement
                 )
+                directoryProvider = try TwelveDataSecurityDirectoryProvider(
+                    httpClient: httpClient,
+                    keyStore: keyStore,
+                    entitlement: entitlement
+                )
                 quoteAccess = .configured
             } else {
                 quoteProvider = nil
+                directoryProvider = nil
                 quoteAccess = .unlicensed
             }
             let service = runtime.makeRefreshService(
                 quoteProvider: quoteProvider,
+                directoryProvider:
+                    directoryProvider,
                 fxProvider: fxProvider
             )
             if let marketDataController {
@@ -1515,12 +1540,29 @@ final class SharedAppContext {
                     diagnosticsRecorder: diagnosticsRecordingHandler
                 )
             }
+            stockQuoteProvider = quoteProvider
+            stockDirectoryProvider = directoryProvider
             marketDataFailureMessage = nil
         } catch {
             if generation == marketDataPreparationGeneration {
+                stockQuoteProvider = nil
+                stockDirectoryProvider = nil
                 marketDataFailureMessage = "行情缓存或行情服务初始化失败；本地账本仍可正常使用。"
             }
         }
+    }
+
+    func makeStockPositionCreationController() -> StockPositionCreationController? {
+        guard let store,
+              let stockDirectoryProvider,
+              let stockQuoteProvider else {
+            return nil
+        }
+        return StockPositionCreationController(
+            store: store,
+            directoryProvider: stockDirectoryProvider,
+            quoteProvider: stockQuoteProvider
+        )
     }
 
     func prepareIntelligence(

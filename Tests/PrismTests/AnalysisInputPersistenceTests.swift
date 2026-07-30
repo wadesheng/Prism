@@ -657,7 +657,7 @@ struct AnalysisInputPersistenceTests {
         await store.updateAsset(changed)
 
         #expect(store.snapshot == original)
-        #expect(store.lastError == .assetCurrencyChangeRequiresMigration)
+        #expect(store.lastError == .stockAssociationImmutable)
         #expect(await repository.saves().isEmpty)
     }
 

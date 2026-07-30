@@ -149,6 +149,53 @@ private actor ImportBlockingRepository:
 struct AssetImportStoreTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_100)
 
+    @Test("Generic snapshot import cannot create an unverified stock")
+    @MainActor
+    func rejectsUnverifiedStockImport() async throws {
+        let repository = ImportRecordingRepository(
+            snapshot: try snapshot()
+        )
+        let store = AppStore(
+            repository: repository,
+            clock: ImportFixedClock(date: now)
+        )
+        await store.load()
+        let service = AssetImportService()
+        let source = ImportSource(
+            id: "manual",
+            displayName: "Manual"
+        )
+        let csv = """
+        name,category,market,currency,liquidity,currentValue,valuationDate,quantity
+        Apple,stock,unitedStates,USD,high,100,2026-07-09T00:00:00Z,1
+        """
+        let proposal = try service.proposal(
+            preview: service.preview(
+                csv: csv,
+                source: source
+            ),
+            source: source,
+            fileName: "stock.csv",
+            fileFingerprint:
+                String(repeating: "e", count: 64),
+            createdAt: now
+        )
+
+        #expect(
+            !(await store.applyAssetImport(
+                proposal
+            ))
+        )
+        #expect(
+            store.lastError
+                == .invalidImportProposal
+        )
+        #expect(
+            await repository.saves()
+                .isEmpty
+        )
+    }
+
     @Test("Apply and undo each use one revision and preserve unrelated data")
     @MainActor
     func atomicApplyAndUndo() async throws {

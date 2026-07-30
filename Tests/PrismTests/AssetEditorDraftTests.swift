@@ -225,8 +225,8 @@ struct AssetEditorDraftTests {
     @Test("Draft requires a complete venue and symbol pair")
     func instrumentPairValidation() throws {
         var draft = AssetEditorDraft()
-        draft.name = "股票"
-        draft.category = .stock
+        draft.name = "基金"
+        draft.category = .fund
         draft.market = .unitedStates
         draft.currency = .usd
         draft.currentValue = "100"
@@ -246,7 +246,8 @@ struct AssetEditorDraftTests {
             market: .hongKong,
             currency: .hkd,
             liquidity: .medium,
-            instrumentIdentifier: identifier
+            instrumentIdentifier: identifier,
+            quantity: 100
         )
         var draft = AssetEditorDraft(asset: asset, valuation: nil)
         draft.currentValue = "50000"
@@ -254,6 +255,54 @@ struct AssetEditorDraftTests {
         #expect(draft.tradingVenue == .hongKong)
         #expect(draft.instrumentSymbol == "0700")
         #expect(try draft.build().asset.instrumentIdentifier == identifier)
+    }
+
+    @Test("Stock drafts require the verified creation flow and keep saved identity immutable")
+    func stockIdentityAndQuantityRules() throws {
+        var newDraft = AssetEditorDraft()
+        newDraft.name = "Apple"
+        newDraft.category = .stock
+        newDraft.market = .unitedStates
+        newDraft.currency = .usd
+        newDraft.currentValue = "100"
+        newDraft.quantity = "1"
+        newDraft.tradingVenue = .nasdaq
+        newDraft.instrumentSymbol = "AAPL"
+        #expect(throws: AssetEditorDraftError.invalidInstrument) {
+            try newDraft.build()
+        }
+
+        let identifier = try InstrumentIdentifier(
+            venue: .nasdaq,
+            symbol: "AAPL"
+        )
+        let asset = try Asset(
+            name: "Apple Inc",
+            category: .stock,
+            market: .unitedStates,
+            currency: .usd,
+            liquidity: .high,
+            instrumentIdentifier: identifier,
+            quantity: 1
+        )
+        var existing = AssetEditorDraft(
+            asset: asset,
+            valuation: nil
+        )
+        existing.currentValue = "100"
+        existing.name = "Renamed"
+        #expect(throws: AssetEditorDraftError.stockAssociationImmutable) {
+            try existing.build()
+        }
+        existing.name = asset.name
+        existing.quantity = ""
+        #expect(throws: AssetEditorDraftError.invalidQuantity) {
+            try existing.build()
+        }
+        existing.quantity = "1.5"
+        #expect(throws: AssetEditorDraftError.invalidQuantity) {
+            try existing.build()
+        }
     }
 
     @Test("Draft exposes and preserves optional account ownership")

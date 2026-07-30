@@ -20,6 +20,8 @@ struct AssetsView: View {
     let referenceDate: Date
     let session: WorkspaceSession
     let onImport: () -> Void
+    let makeStockPositionCreationController:
+        () -> StockPositionCreationController?
     @State private var editorDraft: AssetEditorDraft?
     @State private var liabilityEditorDraft: LiabilityEditorDraft?
     @State private var liabilityReconciliation: Liability?
@@ -242,6 +244,12 @@ struct AssetsView: View {
                     nil
                 return
             }
+            guard asset.category
+                    != .stock else {
+                self.pendingAssetEditorRequest =
+                    nil
+                return
+            }
             switch request.intent {
             case .valuation:
                 editValuation(asset)
@@ -261,7 +269,13 @@ struct AssetsView: View {
                 showsAdvanced:
                     editorShowsAdvanced,
                 financialReviewRoute:
-                    assetFinancialReviewRoute
+                    assetFinancialReviewRoute,
+                stockPositionController:
+                    snapshot?.portfolio.assets.contains(
+                        where: { $0.id == draft.id }
+                    ) == true
+                        ? nil
+                        : makeStockPositionCreationController()
             ) { result in
                 if self.snapshot?.portfolio.assets.contains(where: { $0.id == result.asset.id }) == true {
                     await store.updateAsset(
@@ -320,13 +334,29 @@ struct AssetsView: View {
         .sheet(isPresented: $showImportHistory) {
             ImportHistoryView(store: store)
         }
-        .confirmationDialog("归档资产？", isPresented: Binding(get: { archiveAsset != nil }, set: { if !$0 { archiveAsset = nil } })) {
-            Button("归档", role: .destructive) {
+        .confirmationDialog(
+            archiveAsset?.category == .stock
+                ? "关闭持仓？"
+                : "归档资产？",
+            isPresented: Binding(get: { archiveAsset != nil }, set: { if !$0 { archiveAsset = nil } })
+        ) {
+            Button(
+                archiveAsset?.category == .stock
+                    ? "关闭持仓"
+                    : "归档",
+                role: .destructive
+            ) {
                 guard let id = archiveAsset?.id else { return }
                 Task { await store.archiveAsset(id: id); archiveAsset = nil }
             }
             Button("取消", role: .cancel) { archiveAsset = nil }
-        } message: { Text("归档后不会删除历史估值，但不会再计入总览。") }
+        } message: {
+            Text(
+                archiveAsset?.category == .stock
+                    ? "关闭后会保留历史估值并归档；再次买入同一股票时会创建新的活跃持仓。"
+                    : "归档后不会删除历史估值，但不会再计入总览。"
+            )
+        }
         .confirmationDialog(
             "归档负债？",
             isPresented: Binding(
@@ -402,10 +432,19 @@ struct AssetsView: View {
             .contextMenu(forSelectionType: UUID.self) { ids in
                 if let id = ids.first, let asset = assets.first(where: { $0.id == id }) {
                     Button("编辑") { edit(asset) }
+                        .disabled(
+                            asset.category
+                                == .stock
+                        )
                     Button("估值历史") { historyAsset = asset }
                         .disabled(valuationCount(for: asset) == 0)
                     Divider()
-                    Button("归档", role: .destructive) { archiveAsset = asset }
+                    Button(
+                        asset.category == .stock
+                            ? "关闭持仓"
+                            : "归档",
+                        role: .destructive
+                    ) { archiveAsset = asset }
                 }
             }
             assetInspector
@@ -622,13 +661,22 @@ struct AssetsView: View {
                 Divider()
                 HStack(spacing: 8) {
                     Button("编辑") { edit(asset) }
+                        .disabled(
+                            asset.category
+                                == .stock
+                        )
                         .keyboardShortcut(.return, modifiers: [.command])
                     Button("历史（\(valuationCount(for: asset))）") {
                         historyAsset = asset
                     }
                     .disabled(valuationCount(for: asset) == 0)
                     Spacer(minLength: 0)
-                    Button("归档", role: .destructive) { archiveAsset = asset }
+                    Button(
+                        asset.category == .stock
+                            ? "关闭持仓"
+                            : "归档",
+                        role: .destructive
+                    ) { archiveAsset = asset }
                 }
                 .padding(10)
                 .controlSize(.small)
@@ -656,6 +704,9 @@ struct AssetsView: View {
     }
 
     private func edit(_ asset: Asset) {
+        guard asset.category != .stock else {
+            return
+        }
         editorShowsAdvanced = false
         var draft = AssetEditorDraft(
             asset: asset,
@@ -675,6 +726,9 @@ struct AssetsView: View {
     private func editValuation(
         _ asset: Asset
     ) {
+        guard asset.category != .stock else {
+            return
+        }
         editorShowsAdvanced = true
         let route = session
             .consumePendingFinancialReviewEvidenceRoute(
@@ -704,6 +758,9 @@ struct AssetsView: View {
     private func editDetails(
         _ asset: Asset
     ) {
+        guard asset.category != .stock else {
+            return
+        }
         editorShowsAdvanced = true
         var draft = AssetEditorDraft(
             asset: asset,

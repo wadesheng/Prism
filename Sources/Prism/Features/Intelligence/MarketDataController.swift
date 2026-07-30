@@ -209,6 +209,8 @@ final class MarketDataController {
                     generatedAt: refreshed.generatedAt,
                     valuationUpdates: refreshed.valuationUpdates,
                     fxRateUpdates: refreshed.fxRateUpdates,
+                    stockNameUpdates:
+                        refreshed.stockNameUpdates,
                     issues: refreshed.issues + [
                         .quoteProvider(.licenseNotPermitted)
                     ],
@@ -218,7 +220,9 @@ final class MarketDataController {
             }
             try Task.checkCancellation()
             guard token == serviceToken else { return }
-            if !refreshed.valuationUpdates.isEmpty || !refreshed.fxRateUpdates.isEmpty {
+            if !refreshed.valuationUpdates.isEmpty
+                || !refreshed.fxRateUpdates.isEmpty
+                || !refreshed.stockNameUpdates.isEmpty {
                 guard await store.applyMarketData(refreshed) else {
                     guard token == serviceToken else { return }
                     lastErrorMessage = store.lastError?.userFacingDescription
@@ -273,6 +277,7 @@ final class MarketDataController {
         guard let revision = store.snapshot?.revision else { return false }
         let containsAppliedUpdates = !proposal.valuationUpdates.isEmpty
             || !proposal.fxRateUpdates.isEmpty
+            || !proposal.stockNameUpdates.isEmpty
         if containsAppliedUpdates {
             guard proposal.ledgerRevision < Int.max else { return false }
             return revision == proposal.ledgerRevision + 1

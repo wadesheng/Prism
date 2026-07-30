@@ -240,6 +240,7 @@ public enum SecuritiesReconciliationProposalError: Error, Equatable, Sendable {
     case invalidResolutionRow(Int)
     case invalidExistingAsset(UUID)
     case newCandidateRequiresInstrument(Int)
+    case unverifiedStockCreation(Int)
     case newCandidateConflicts(Int)
     case valuationDateConflict(assetID: UUID, asOf: Date)
     case duplicateValuationDate(assetID: UUID, asOf: Date)
@@ -745,6 +746,12 @@ public struct SecuritiesReconciliationPreview: Equatable, Sendable {
                 }
                 selected = (asset, false, .userSelected)
             case let .create(category, liquidity):
+                guard category != .stock else {
+                    throw SecuritiesReconciliationProposalError
+                        .unverifiedStockCreation(
+                            row.sourceRow
+                        )
+                }
                 guard let instrument = row.snapshot.instrumentIdentifier else {
                     throw SecuritiesReconciliationProposalError
                         .newCandidateRequiresInstrument(row.sourceRow)

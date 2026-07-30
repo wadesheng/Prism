@@ -130,6 +130,16 @@ public protocol FXRateProvider: Sendable {
     ) throws -> Date?
 }
 
+public protocol SecurityDirectoryProvider:
+    Sendable {
+    var providerID: String { get }
+
+    func companyStocks(
+        matchingExact code: String,
+        in market: Market
+    ) async throws -> [ListedCompanyStock]
+}
+
 public extension QuoteProvider {
     func commercialUseValidThrough(
         for instruments: [InstrumentIdentifier],

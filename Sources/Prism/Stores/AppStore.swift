@@ -6,6 +6,13 @@ public enum AppStoreError: Error, Equatable, Sendable {
     case busy
     case duplicateAsset(UUID)
     case missingAsset(UUID)
+    case stockAssociationRequired
+    case invalidStockQuantity
+    case duplicateActiveStockPosition(
+        InstrumentIdentifier,
+        UUID?
+    )
+    case stockAssociationImmutable
     case duplicateInstitution(UUID)
     case duplicateInstitutionName
     case missingInstitution(UUID)
@@ -1219,6 +1226,10 @@ public final class AppStore {
     public func addAsset(_ asset: Asset) async {
         await mutate { current in
             try self.requireAssignableAccount(for: asset, in: current)
+            try self.requireValidStockPosition(
+                asset,
+                in: current
+            )
             guard !current.portfolio.assets.contains(where: { $0.id == asset.id }) else {
                 throw AppStoreError.duplicateAsset(asset.id)
             }
@@ -2890,6 +2901,11 @@ public final class AppStore {
                 .flatMap(\.acceptedRows)
                 .compactMap(\.identityFingerprint))
             for row in batch.acceptedRows {
+                guard row.asset.category
+                        != .stock else {
+                    throw AppStoreError
+                        .invalidImportProposal
+                }
                 try self.requireAssignableAccount(for: row.asset, in: current)
                 guard !current.portfolio.assets.contains(where: { $0.id == row.asset.id }),
                       !current.portfolio.valuations.contains(where: {
@@ -3030,7 +3046,9 @@ public final class AppStore {
             let newAssetIDs = Set(proposal.newAssets.map(\.id))
             let newAssetsBelongToAccount =
                 proposal.newAssets.allSatisfy({
-                    !$0.isArchived && $0.accountID == account.id
+                    !$0.isArchived
+                        && $0.accountID == account.id
+                        && $0.category != .stock
                 })
             guard newAssetIDs.count == proposal.newAssets.count,
                   newAssetIDs.isDisjoint(with: existingAssetIDs),
@@ -3114,6 +3132,13 @@ public final class AppStore {
                     asset.accountID == account.id,
                     asset.quantity == candidate.beforeQuantity,
                     candidate.afterQuantity >= .zero,
+                    asset.category != .stock
+                        || candidate.afterQuantity
+                            > .zero
+                            && Self.isInteger(
+                                candidate
+                                    .afterQuantity
+                            ),
                     proposal.decisions.contains(where: {
                         $0.assetID == candidate.assetID
                             && $0.snapshot.asOf == candidate.asOf
@@ -3203,6 +3228,21 @@ public final class AppStore {
                         accountID: asset.accountID,
                         isArchived: asset.isArchived
                     )
+                }
+                for asset in adjustedAssets
+                where asset.category == .stock {
+                    let original =
+                        current.portfolio.assets
+                            .first {
+                                $0.id == asset.id
+                            }
+                    try self
+                        .requireValidStockPosition(
+                            asset,
+                            replacing:
+                                original,
+                            in: current
+                        )
                 }
                 let portfolio = try Portfolio(
                     assets: adjustedAssets,
@@ -3374,6 +3414,11 @@ public final class AppStore {
                 throw AppStoreError.missingAsset(asset.id)
             }
             let original = current.portfolio.assets[index]
+            try self.requireValidStockPosition(
+                asset,
+                replacing: original,
+                in: current
+            )
             try self.requireAssignableAccount(
                 for: asset,
                 preserving: original.accountID,
@@ -3411,6 +3456,11 @@ public final class AppStore {
                 throw AppStoreError.valuationAssetMismatch
             }
             let original = current.portfolio.assets[index]
+            try self.requireValidStockPosition(
+                asset,
+                replacing: original,
+                in: current
+            )
             try self.requireAssignableAccount(
                 for: asset,
                 preserving: original.accountID,
@@ -4212,11 +4262,87 @@ public final class AppStore {
                 )
             } + proposal.fxRateUpdates.map(\.rate)
 
-            guard !proposal.valuationUpdates.isEmpty || !proposal.fxRateUpdates.isEmpty else {
+            var assets =
+                current.portfolio.assets
+            var seenNameInstruments =
+                Set<InstrumentIdentifier>()
+            for update in
+                proposal.stockNameUpdates {
+                guard seenNameInstruments
+                        .insert(
+                            update.instrument
+                        ).inserted,
+                      current.portfolio
+                        .activeAssets
+                        .contains(
+                            where: {
+                                $0.category
+                                    == .stock
+                                    && $0.instrumentIdentifier
+                                        == update.instrument
+                            }
+                        ),
+                      (try? ListedCompanyStock(
+                          officialName:
+                              update.officialName,
+                          instrument:
+                              update.instrument
+                      )) != nil else {
+                    throw AppStoreError
+                        .invalidMarketDataProposal
+                }
+                for index in
+                    assets.indices
+                where !assets[index]
+                    .isArchived
+                    && assets[index]
+                        .category == .stock
+                    && assets[index]
+                        .instrumentIdentifier
+                        == update.instrument {
+                    let asset =
+                        assets[index]
+                    assets[index] = try Asset(
+                        id: asset.id,
+                        name:
+                            update
+                                .officialName,
+                        category:
+                            asset.category,
+                        market:
+                            asset.market,
+                        currency:
+                            asset.currency,
+                        liquidity:
+                            asset.liquidity,
+                        instrumentIdentifier:
+                            asset
+                                .instrumentIdentifier,
+                        quantity:
+                            asset.quantity,
+                        costBasis:
+                            asset.costBasis,
+                        maturityDate:
+                            asset
+                                .maturityDate,
+                        renewalDate:
+                            asset.renewalDate,
+                        accountID:
+                            asset.accountID,
+                        isArchived:
+                            asset.isArchived
+                    )
+                }
+            }
+
+            guard !proposal.valuationUpdates.isEmpty
+                    || !proposal.fxRateUpdates.isEmpty
+                    || !proposal.stockNameUpdates
+                        .isEmpty else {
                 return current
             }
             let portfolio = try Portfolio(
-                assets: current.portfolio.assets,
+                assets: assets,
                 liabilities: current.portfolio.liabilities,
                 valuations: valuations
             )
@@ -4385,6 +4511,10 @@ public final class AppStore {
             for: asset,
             in: current
         )
+        try requireValidStockPosition(
+            asset,
+            in: current
+        )
         guard initialValuation.assetID
                 == asset.id,
               initialValuation.value.currency
@@ -4504,6 +4634,87 @@ public final class AppStore {
         guard !account.isArchived else {
             throw AppStoreError.inactiveAccount(accountID)
         }
+    }
+
+    private func requireValidStockPosition(
+        _ asset: Asset,
+        replacing original: Asset? = nil,
+        in current: LedgerSnapshot
+    ) throws {
+        if let original,
+           original.category == .stock {
+            guard asset.category == .stock,
+                  asset.name == original.name,
+                  asset.market == original.market,
+                  asset.currency
+                    == original.currency,
+                  asset.instrumentIdentifier
+                    == original
+                    .instrumentIdentifier
+            else {
+                throw AppStoreError
+                    .stockAssociationImmutable
+            }
+        }
+        guard asset.category == .stock else {
+            return
+        }
+        guard let instrument =
+                asset.instrumentIdentifier
+        else {
+            throw AppStoreError
+                .stockAssociationRequired
+        }
+        guard ListedCompanyStock
+                .supportedVenues
+                .contains(
+                    instrument.venue
+                ) else {
+            throw AppStoreError
+                .stockAssociationRequired
+        }
+        guard let quantity = asset.quantity,
+              quantity > .zero,
+              Self.isInteger(quantity)
+        else {
+            throw AppStoreError
+                .invalidStockQuantity
+        }
+        guard asset.isArchived
+                || !current.portfolio
+                .activeAssets.contains(
+                    where: {
+                        $0.id != asset.id
+                            && $0.category
+                                == .stock
+                            && $0
+                                .instrumentIdentifier
+                                == instrument
+                            && $0.accountID
+                                == asset.accountID
+                    }
+                )
+        else {
+            throw AppStoreError
+                .duplicateActiveStockPosition(
+                    instrument,
+                    asset.accountID
+                )
+        }
+    }
+
+    private static func isInteger(
+        _ value: Decimal
+    ) -> Bool {
+        var source = value
+        var rounded = Decimal()
+        NSDecimalRound(
+            &rounded,
+            &source,
+            0,
+            .plain
+        )
+        return rounded == value
     }
 
     private func reviewCadenceHistory(

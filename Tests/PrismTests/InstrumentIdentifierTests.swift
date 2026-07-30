@@ -14,6 +14,41 @@ struct InstrumentIdentifierTests {
         #expect(hongKong.canonical == "XHKG:600519")
     }
 
+    @Test("Supported stock venues cover Beijing and NYSE American")
+    func newlySupportedStockVenues() throws {
+        let beijing = try InstrumentIdentifier(
+            venue: .beijing,
+            symbol: "920000"
+        )
+        let nyseAmerican =
+            try InstrumentIdentifier(
+                venue: .nyseAmerican,
+                symbol: "AMEX"
+            )
+
+        #expect(beijing.market == .mainlandChina)
+        #expect(beijing.currency == .cny)
+        #expect(
+            nyseAmerican.market
+                == .unitedStates
+        )
+        #expect(nyseAmerican.currency == .usd)
+    }
+
+    @Test("Listed company stocks reject venues outside the supported company-stock scope")
+    func listedCompanyStockVenueScope() throws {
+        let arca = try InstrumentIdentifier(
+            venue: .nyseArca,
+            symbol: "SPY"
+        )
+        #expect(throws: ListedCompanyStockError.unsupportedMarket) {
+            try ListedCompanyStock(
+                officialName: "SPDR S&P 500 ETF Trust",
+                instrument: arca
+            )
+        }
+    }
+
     @Test("Symbols normalize deterministically and reject unsafe input")
     func symbolValidation() throws {
         let identifier = try InstrumentIdentifier(venue: .nasdaq, symbol: " aapl ")

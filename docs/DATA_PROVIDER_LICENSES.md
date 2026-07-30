@@ -32,9 +32,11 @@ Official references:
 
 ### Technical behavior
 
-Prism currently requests one daily bar through `/time_series?interval=1day&outputsize=1`. Daily equity timestamps are interpreted in the exchange timezone returned by Twelve Data. These values are labeled delayed/EOD; Prism does not present them as real-time quotes.
+Prism requests one daily bar through `/time_series?interval=1day&outputsize=1`. Daily equity timestamps are interpreted in the exchange timezone returned by Twelve Data. These values are labeled delayed/EOD; Prism does not present them as real-time quotes.
 
-The adapter enforces a 15-second request timeout and a 1 MiB streaming response limit. API keys remain in the current build's owner-only main SQLite database and are redacted from provider and error descriptions. Prism runtime does not read or write Keychain. The request URL must never be logged because it contains the API key query item.
+For new company-stock positions and official-name refreshes, Prism queries the daily updated `/stocks` reference catalog with the user-entered symbol and `type=Common Stock`, then independently requires an exact normalized symbol match. It accepts only XSHG, XSHE, and BJSE for A shares; XHKG for Hong Kong; and XNAS, XNYS, and XASE for US stocks. Twelve Data Nasdaq segment MICs XNGS, XNMS, and XNCM are unambiguously canonicalized to the supported XNAS venue. Prism excludes ETFs, funds, preferred shares, depositary receipts, OTC instruments, NYSE Arca, delisted results, fuzzy matches, and unauthorized venues. A result on the requested market but outside the configured entitlement fails as `licenseNotPermitted` rather than being presented as “not found.”
+
+The quote and security-directory adapters enforce a 15-second request timeout and a 1 MiB streaming response limit. API keys remain in the current build's owner-only main SQLite database and are redacted from provider and error descriptions. Prism runtime does not read or write Keychain. The request URL must never be logged because it contains the API key query item.
 
 ## ECB reference FX
 

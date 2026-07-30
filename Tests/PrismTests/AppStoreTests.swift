@@ -468,6 +468,11 @@ struct AppStoreTests {
             market: .unitedStates,
             currency: .usd,
             liquidity: .medium,
+            instrumentIdentifier:
+                InstrumentIdentifier(
+                    venue: .nasdaq,
+                    symbol: "AAPL"
+                ),
             quantity: 12,
             costBasis: Money(345, currency: .usd)
         )

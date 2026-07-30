@@ -453,7 +453,10 @@ struct OnboardingView: View {
                                 .assetCategory
                     ) {
                         ForEach(
-                            AssetCategory.allCases,
+                            AssetCategory.allCases
+                                .filter {
+                                    $0 != .stock
+                                },
                             id: \.self
                         ) {
                             Text(
@@ -470,6 +473,13 @@ struct OnboardingView: View {
                             $progress.manualDraft
                                 .valuationDate,
                         displayedComponents: .date
+                    )
+                    Text(
+                        "股票需要在完成首次设置后，通过许可证券目录按精确代码验证并添加。"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(
+                        .secondary
                     )
                 } else {
                     Picker(
